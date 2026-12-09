@@ -1,0 +1,161 @@
+# Roadmap — lphant-cli
+
+> Borrador guardado en el directorio de planes porque Plan mode solo permite
+> escribir aquí. Al salir de Plan mode, copiar a
+> `/home/projects/lphant-cli/ROADMAP.md`.
+
+## Estado de partida (v0.1, verificado)
+
+- Port Mono del cliente de consola 1.08 sobre el kernel 3.51 ofuscado.
+- Arranque in-process por reflexión: `l7` (CKernel), `l7.k[0]` (`ff` gateway),
+  `l7.f()` (StartKernel), `new cg(gw, out, in, true)` (sesión telnet),
+  `l7.b()` (CloseKernel).
+- `LineStream` resuelve las dos regresiones del kernel 3.51: `null` en EOF y
+  `StreamReader` nuevo por línea. Paginador incluido.
+- Verificado: `help`, `status`, `files`, `servers` (paginado), `uploads`,
+  cierre limpio. `tests/smoke.sh` en verde (~10 s).
+- Solo perfilado el build `eLePhant.dll` SHA-256
+  `20fb2ff1d5d0af2e998e2f9a872e19663915e0d7ccf97e86221cb0d636d10a8b`.
+
+## Estado (v0.2.0)
+
+- [x] Fase 0 — baseline, tests y documentación.
+- [x] Fase 1 — cierre con SIGINT/SIGTERM/SIGHUP, `CloseKernel` único y lock
+      de instancia (`flock`; el mutex nombrado de Mono no es cross-process).
+- [x] Fase 2 — router de comandos propios (`version`, `web ...`), paridad
+      revisada y web amuleweb verificada (login, WelcomePage, addelink).
+- [x] Fase 3 — descubrimiento estructural con Cecil (`--discover`).
+- [x] Fase 4 — paquetes `dist/...tar.gz` con y sin runtime Mono.
+- [ ] Fase 5 — CLI en Rust.
+
+Desviaciones respecto al borrador inicial:
+
+- `setconfig WebInterfacePort` no existe en el parser telnet del 3.51; la web
+  se activa con `ah.b(string, object)` (dispara el evento que crea el listener).
+- El kernel responde `HTTP/1.x`, inaceptable para clientes modernos: se genera
+  `eLePhant.http11.dll` parcheado (4 literales, mismo tamaño).
+- `RemotePassword` guarda un hash; el login usa el texto de `setpass`.
+
+## Decisiones fijadas
+
+- Objetivo: **una última build estable del CLI en Mono** y después **port a
+  Rust**.
+- No se quiere un “front-end” independiente: el producto es **CLI + acceso
+  web** al mismo kernel.
+- Acceso web = **el servidor HTTP interno del kernel 3.51**, estilo amuleweb:
+  plantillas embebidas `LoginPage.asp`, `ConfigurationPage.html`,
+  `DownloadsPage.html`, `addlink.asp`, `servers`, `uploads`, `status`, JS/CSS.
+  El CLI lo activa, configura puerto/password y muestra la URL.
+- `WebInterfacePort` no tiene valor por defecto (es `0`): el servidor queda
+  desactivado hasta `setconfig WebInterfacePort <puerto>` +
+  `setconfig WebInterfaceEnabled true`.
+- El kernel .NET sigue siendo el motor; el port a Rust no reescribe
+  eDonkey/Kad/BitTorrent.
+
+## Fase 0 — Baseline
+
+- `git init`, tag `v0.1.0`, README y `analysis/api-map.md` ya existentes.
+- Criterio: `tests/smoke.sh` verde y `--api-check` ok.
+
+## Fase 1 — Apagado limpio + instancia única
+
+- `SIGINT`/`SIGTERM`/`SIGHUP` → cierre ordenado con `l7.b()` una sola vez.
+- `l7.b()` idempotente; no cerrar dos veces si la sesión ya terminó.
+- Lock de instancia:
+  - preferencia: mutex nombrado `{lphantbt-DD14EC11-CB90-4956-B8F4-F5D6D708DC33}`
+    (el mismo del GUI), o
+  - fallback: `flock` sobre `$XDG_DATA_HOME/Lphant/.lock`.
+- Criterio de aceptación:
+  - `kill -TERM` durante una sesión: exit 0, `config.xml` actualizado, sin
+    ficheros temporales.
+  - Segunda instancia rechazada con mensaje claro.
+  - Ctrl-D y Ctrl-C cierran igual que `exit`.
+
+## Fase 2 — Paridad de comandos 1.08 ↔ 3.51
+
+- Extraer la tabla de comandos de `CTelnetSession` (1.08) y `cg` (3.51).
+- Matriz: comando, argumentos, comportamiento, estado (ok / cambiado /
+  eliminado / nuevo).
+- Router en el host para comandos propios antes de reenviar al kernel
+  (p. ej. `version`, ayuda extendida).
+- Web amuleweb: comandos `web on [puerto]`, `web off`, `web status`, `web url`;
+  gestionar `WebInterfaceEnabled`, `WebInterfacePort` y `setpass`.
+- Verificar la web con HTTP real: login, configuración, añadir elink/descarga,
+  estado y listas de descargas/uploads.
+- Documentar en `analysis/commands.md` y `analysis/web-interface.md`.
+- Criterio: cada comando 1.08 funciona o tiene reemplazo documentado; tests por
+  grupo (`status`, `files`, `servers`, `uploads`, `setconfig`, web).
+
+## Fase 3 — Descubrimiento estructural
+
+- Resolver sin nombres de Dotfuscator:
+  - sesión: tipo con ctor `(T, Stream, Stream, bool)` y `T : MarshalByRefObject`;
+  - gateway: primer parámetro del ctor;
+  - kernel: tipo con campo estático `T[]`;
+  - start: método estático `void()` cuyo IL carga `INIT_KRN`;
+  - close: método estático `void()` que guarda config (`ah::d`/`c.d()`), con
+    ranking y validación.
+- Fallback al perfil `l7/ff/cg/f/b` si el descubrimiento es ambiguo.
+- Criterio: `--api-check --discover` pasa con el build conocido sin usar el
+  perfil; error claro si hay ambigüedad.
+
+## Fase 4 — Build estable Mono
+
+- `dist/lphant-cli-<ver>-linux-x64.tar.gz` con:
+  - `lphantCli.exe`, `eLePhant.dll`, `eLePhantRes.dll`,
+    `ICSharpCode.SharpZipLib.dll`, `Language/kernel_*.xml`;
+  - runtime Mono mínimo o dependencia declarada de `mono` del sistema;
+  - launcher + `install.sh` + manifiesto SHA-256.
+- Criterio: en HOME limpio, `--api-check` y una sesión `status` funcionan; el
+  launcher no requiere variables de entorno manuales.
+- `--machine` opcional (NDJSON/marcadores) para consumo por la futura CLI Rust
+  y por la capa web.
+
+## Fase 5 — Port a Rust (CLI + acceso web)
+
+Objetivo: binario Rust que ofrece la consola y el acceso web, sin reescribir el
+motor. Decisión de implementación: **R1**, Rust gestiona el host Mono headless
+por pipes (el binario Rust es la CLI; no hay interfaz gráfica). El acceso web
+sigue siendo el del kernel (W1), gestionado por la CLI.
+
+- **R1 (host)** — Rust lanza el host Mono headless y habla con él por
+  pipes. Dos procesos, más simple y robusto. *(elegido)*
+- **R2 (embedding)** — Rust embebe `libmono`. Un solo proceso, requiere runtime
+  Mono y FFI; queda como evolución futura.
+- **R3 (reescritura del motor)** — fuera de alcance.
+
+El acceso web es **W1**: el servidor HTTP interno del kernel 3.51. Rust no
+reimplementa la UI; gestiona su ciclo de vida (activar, puerto, password,
+estado) y puede abrir el navegador o exponer un proxy. Una UI propia queda como
+opción futura, no como requisito.
+
+Sub-fases:
+
+1. Protocolo estable CLI ↔ kernel (texto o NDJSON), versión y handshake.
+2. Cliente Rust: interactivo, `-e/--exec`, scripting, parseo de `status`,
+   paginación, reconexión, perfiles.
+3. Web: activar/desactivar, puerto, password (`setpass`), comprobación de
+   estado/URL y paridad con las páginas amuleweb del kernel.
+4. Empaquetado (cargo, binario + runtime Mono si aplica).
+
+Criterio: paridad funcional del front-end (comandos Fase 2), sesión web
+accesible desde navegador, tests de integración, binario reproducible.
+
+## Bucle de trabajo
+
+Por fase: implementar → `tests/smoke.sh` → actualizar docs y evidencias →
+tag. Cada fase termina con un checkpoint funcional y un informe corto.
+
+## Riesgos
+
+- Mutex nombrado en Mono/Linux (validar; fallback `flock`).
+- `SIGTERM` sin `Mono.Posix`: P/Invoke a `signal(2)`.
+- Nombres de Dotfuscator no estables entre builds.
+- GUI + CLI comparten `config.xml`: el lock debe cubrirlo.
+- Puerto por defecto y autenticación del servidor web del kernel: verificar en
+  Fase 2 (el banner menciona 4662, que también es el puerto eDonkey).
+- Mono fijado a 6.12; probar la build estable en una máquina/HOME limpios.
+- La web del kernel usa `System.Web` (`HttpUtility`) y su propio `TcpListener`;
+  validar en Mono 6.12 que sirve plantillas, login y formularios.
+- Elegir un puerto libre: el banner menciona 4662, que choca con el puerto
+  eDonkey TCP; por defecto `WebInterfacePort` es 0 (desactivado).

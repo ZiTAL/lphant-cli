@@ -1,0 +1,16 @@
+# Local toolchain and build outputs
+/toolchain/
+/.venv/
+/build/
+/dist/
+/scratch/
+
+# Generated at runtime by the HTTP/1.x patch
+/vendor/lphant-3.51/app/eLePhant.http11.dll
+/vendor/lphant-3.51/tmp/
+
+# Large regenerable evidence (see README for the monodis command)
+/analysis/eLePhant351.il
+
+__pycache__/
+*.pyc
