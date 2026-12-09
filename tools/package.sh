@@ -29,7 +29,7 @@ echo "== build =="
 
 echo "== copy app =="
 cp "$ROOT/build/lphantCli.exe" "$DIST/bin/"
-CECIL="$MONO/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll"
+CECIL="$ROOT/tools/lib/Mono.Cecil.dll"
 if [[ ! -f "$CECIL" ]]; then
     CECIL=$(find "$MONO/lib/mono/gac/Mono.Cecil" -name Mono.Cecil.dll | sort | tail -1)
 fi

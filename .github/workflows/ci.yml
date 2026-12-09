@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Mono
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mono-devel
+
+      - name: Build Mono host
+        run: ./build.sh
+
+      - name: Build Rust CLI
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml
+
+      - name: Sanity checks
+        run: |
+          bash -n build.sh run.sh tests/*.sh tools/*.sh
+          mono build/lphantCli.exe --version
+          rust/target/release/lphant-cli --version
+          rust/target/release/lphant-cli --help >/dev/null
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: lphant-cli-binaries
+          path: |
+            build/lphantCli.exe
+            build/Mono.Cecil.dll
+            rust/target/release/lphant-cli

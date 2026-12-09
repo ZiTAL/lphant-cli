@@ -1,5 +1,7 @@
 # lphant-cli
 
+[![CI](https://github.com/ZiTAL/lphant-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/ZiTAL/lphant-cli/actions/workflows/ci.yml)
+
 Port del cliente de consola de **Lphant** (`lphant-CmdLine-v1.08`) al kernel
 **Lphant 3.51**, que está ofuscado con Dotfuscator. El kernel se arranca en
 proceso por reflexión y su sesión telnet local se conecta a stdin/stdout. La
@@ -98,9 +100,11 @@ salida. No reimplementa el motor ni la UI web.
 ## Estructura
 
 ```
-build.sh, run.sh          compilación y ejecución con el Mono local
+CHANGELOG.md              historial de versiones
+build.sh, run.sh          compilación y ejecución (toolchain local o Mono del sistema)
 rust/                     CLI nativa (Rust, sin dependencias)
 tools/package.sh          tarball distribuible (opcional --with-mono)
+tools/lib/                Mono.Cecil 0.11.1 (MIT) para --discover
 tools/mddump.py           volcado de metadatos .NET (dnfile)
 tests/smoke.sh            api-check + sesiones básicas
 tests/lifecycle.sh        SIGTERM limpio + lock de instancia
