@@ -17,3 +17,4 @@ __pycache__/
 
 # Rust build outputs
 /rust/target/
+/vendor/lphant-3.51/app/server.met
