@@ -26,7 +26,8 @@
       revisada y web amuleweb verificada (login, WelcomePage, addelink).
 - [x] Fase 3 — descubrimiento estructural con Cecil (`--discover`).
 - [x] Fase 4 — paquetes `dist/...tar.gz` con y sin runtime Mono.
-- [ ] Fase 5 — CLI en Rust.
+- [x] Fase 5 — CLI nativa en Rust (R1): host Mono por pipes, `--exec`,
+      señales, localización de host/Mono/kernel; empaquetada junto al host.
 
 Desviaciones respecto al borrador inicial:
 

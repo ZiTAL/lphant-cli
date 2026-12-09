@@ -41,6 +41,14 @@ for file in eLePhant.dll eLePhantRes.dll ICSharpCode.SharpZipLib.dll license.txt
 done
 cp "$ROOT"/vendor/lphant-3.51/app/Language/kernel_*.xml "$DIST/bin/kernel/Language/"
 
+echo "== rust cli =="
+if [[ -f "$ROOT/rust/Cargo.toml" ]] && command -v cargo >/dev/null; then
+    (cd "$ROOT/rust" && cargo build --release --offline >/dev/null 2>&1 || cargo build --release >/dev/null)
+    cp "$ROOT/rust/target/release/lphant-cli" "$DIST/lphant-cli"
+else
+    echo "cargo not found, skipping the native CLI" >&2
+fi
+
 echo "== launcher =="
 cat >"$DIST/run.sh" <<'LAUNCHER'
 #!/usr/bin/env bash
@@ -73,9 +81,11 @@ lphant-cli $VERSION
 
 Port del cliente de consola de Lphant al kernel 3.51.
 
-  ./run.sh --api-check
+  ./run.sh --api-check          # Mono host CLI
   ./run.sh
-  ./run.sh --help
+  ./lphant-cli --api-check      # CLI nativa (Rust), gestiona el host Mono
+  ./lphant-cli
+  ./lphant-cli --help
 
 Comandos propios: version, web [status|on [puerto]|off|url|open].
 El resto (help, status, files, servers, uploads, setconfig, setpass, exit)

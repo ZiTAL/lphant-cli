@@ -173,7 +173,7 @@ namespace LphantCli
     /// </summary>
     internal sealed class HostCommands
     {
-        public const string Version = "0.2.0";
+        public const string Version = "0.3.0";
 
         private readonly KernelConfig _config;
 

@@ -5,10 +5,25 @@ Port del cliente de consola de **Lphant** (`lphant-CmdLine-v1.08`) al kernel
 proceso por reflexión y su sesión telnet local se conecta a stdin/stdout. La
 interfaz web del propio kernel (estilo amuleweb) se activa desde la CLI.
 
+Hay dos frontales equivalentes:
+
+- `run.sh` — host Mono (C#), la implementación de referencia.
+- `rust/target/release/lphant-cli` — CLI nativa en Rust que gestiona el host
+  Mono por pipes (REPL, `--exec`, señales, tiempos de espera).
+
 ```
 ./build.sh
 ./run.sh --api-check
 ./run.sh
+```
+
+CLI nativa:
+
+```
+cd rust && cargo build --release
+./target/release/lphant-cli --api-check
+./target/release/lphant-cli
+./target/release/lphant-cli -e "setpass mipassword" -e "web on 4711"
 ```
 
 Requiere el toolchain de Mono incluido en `toolchain/monosys` (extraído de los
@@ -51,10 +66,27 @@ lphant> web on 4711
 # navegador: http://127.0.0.1:4711/  (usuario: sin usuario; password: mipassword)
 ```
 
+## CLI nativa (Rust)
+
+`rust/src/main.rs` es un binario sin dependencias externas:
+
+- lanza `mono lphantCli.exe` y reenvía stdout/stderr byte a byte (mantiene el
+  prompt `lphant> ` y los colores);
+- lee stdin en un hilo y un canal, de modo que `SIGINT`/`SIGTERM`/`SIGHUP`
+  interrumpen y piden `exit` al kernel (cierre limpio, `config.xml` guardada);
+- `--exec CMD` (repetible) ejecuta comandos y termina;
+- localiza host, Mono y kernel por argumentos, entorno, layout del paquete o
+  árbol de desarrollo; `--quiet`, `--version`.
+
+Los comandos `web ...` y `version` los atiende el host Mono (que ve la config
+en vivo); la CLI nativa controla el terminal, los tiempos y los códigos de
+salida. No reimplementa el motor ni la UI web.
+
 ## Estructura
 
 ```
 build.sh, run.sh          compilación y ejecución con el Mono local
+rust/                     CLI nativa (Rust, sin dependencias)
 tools/package.sh          tarball distribuible (opcional --with-mono)
 tools/mddump.py           volcado de metadatos .NET (dnfile)
 tests/smoke.sh            api-check + sesiones básicas
@@ -122,15 +154,16 @@ l7Type.GetMethod("b", ...).Invoke(null, null);          // CloseKernel
 ## Distribución
 
 ```
-tools/package.sh                # dist/lphant-cli-0.2.0-linux-x64.tar.gz (~568K)
+tools/package.sh                # dist/lphant-cli-0.3.0-linux-x64.tar.gz (~570K)
 tools/package.sh --with-mono    # ...-with-mono.tar.gz (~92M, runtime incluido)
 ```
 
 El paquete con Mono funciona sin `mono` en el sistema:
 
 ```
-tar -xzf lphant-cli-0.2.0-linux-x64-with-mono.tar.gz
-./lphant-cli-0.2.0-linux-x64-with-mono/run.sh
+tar -xzf lphant-cli-0.3.0-linux-x64-with-mono.tar.gz
+./lphant-cli-0.3.0-linux-x64-with-mono/run.sh        # host Mono
+./lphant-cli-0.3.0-linux-x64-with-mono/lphant-cli    # CLI Rust
 ```
 
 ## Tests

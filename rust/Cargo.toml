@@ -1,0 +1,14 @@
+[package]
+name = "lphant-cli"
+version = "0.3.0"
+edition = "2021"
+description = "Native console client for the Lphant 3.51 kernel"
+license = "GPL-2.0-or-later"
+
+[[bin]]
+name = "lphant-cli"
+path = "src/main.rs"
+
+[profile.release]
+strip = true
+lto = true
