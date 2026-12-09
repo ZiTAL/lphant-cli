@@ -1,8 +1,7 @@
 # Roadmap — lphant-cli
 
-> Borrador guardado en el directorio de planes porque Plan mode solo permite
-> escribir aquí. Al salir de Plan mode, copiar a
-> `/home/projects/lphant-cli/ROADMAP.md`.
+- Repositorio: <https://github.com/ZiTAL/lphant-cli>
+- Release: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.3.0>
 
 ## Estado de partida (v0.1, verificado)
 
@@ -17,7 +16,7 @@
 - Solo perfilado el build `eLePhant.dll` SHA-256
   `20fb2ff1d5d0af2e998e2f9a872e19663915e0d7ccf97e86221cb0d636d10a8b`.
 
-## Estado (v0.2.0)
+## Estado (v0.3.0)
 
 - [x] Fase 0 — baseline, tests y documentación.
 - [x] Fase 1 — cierre con SIGINT/SIGTERM/SIGHUP, `CloseKernel` único y lock
