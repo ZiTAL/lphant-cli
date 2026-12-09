@@ -26,6 +26,19 @@ cd rust && cargo build --release
 ./target/release/lphant-cli -e "setpass mipassword" -e "web on 4711"
 ```
 
+## Obtener los binarios originales
+
+Este repositorio **no redistribuye** los binarios de Lphant. Antes de compilar o
+ejecutar, copia los artefactos originales a `vendor/`:
+
+```
+./tools/setup-vendor.sh ~/Downloads/lphant-CmdLine-v1.08.zip \
+                       ~/Downloads/3.51_Lphant-v3.51-Installer.exe
+```
+
+Requiere `7z` (p7zip) e `innoextract`; deja `vendor/lphantcli-1.08/` y
+`vendor/lphant-3.51/app/` con las DLLs y ejecutables originales.
+
 Requiere el toolchain de Mono incluido en `toolchain/monosys` (extraído de los
 paquetes de Arch `mono` y `libgdiplus`; no se instala nada en el sistema).
 
@@ -94,10 +107,10 @@ tests/lifecycle.sh        SIGTERM limpio + lock de instancia
 tests/web.sh              login web + addelink de punta a punta
 analysis/api-map.md       evidencias REA, mapeo 1.08 -> 3.51
 analysis/web-interface.md web amuleweb: activación, login, bug HTTP/1.x
-analysis/rea-session.json bundle de evidencias del MCP REA
-analysis/eLePhant351.il   IL completo del kernel 3.51 (monodis)
+analysis/rea-session.json evidencias REA (local, no versionado)
+analysis/eLePhant351.il   IL del kernel 3.51 (local, no versionado)
 decompiled/               ILSpy: cliente 1.08, kernels y bootstrap del GUI
-vendor/                   ZIP 1.08 e instalador 3.51 extraído
+vendor/                   ZIP 1.08 e instalador 3.51 (local, no versionado)
 src/LphantCli/            host C# (Program, LineStream, WebPatch, ...)
 toolchain/                Mono 6.12 + libgdiplus + ILSpy (local)
 ```
