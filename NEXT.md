@@ -11,7 +11,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T2 — Web: página de descargas con formulario
 
-- [ ] Mejorar `/downloads` en `engine/crates/web/src/server.rs`: tabla con
+- [x] Mejorar `/downloads` en `engine/crates/web/src/server.rs`: tabla con
   nombre/tamaño/progreso y formulario `addlink` integrado.
 - Aceptación: test HTTP que vea el formulario y el listado.
 

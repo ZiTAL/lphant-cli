@@ -327,6 +327,12 @@ fn render_login(error: bool) -> String {
     )
 }
 
+fn render_addlink_form() -> &'static str {
+    "<form method=\"post\" action=\"/addlink\">\
+     <input name=\"elink\" size=\"60\" placeholder=\"ed2k://|file|...\">\
+     <button type=\"submit\">add link</button></form>"
+}
+
 fn render_index(state: &WebState) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>lphant</title></head>\
@@ -339,13 +345,12 @@ fn render_index(state: &WebState) -> String {
          <li><a href=\"/config\">config</a></li>\
          <li><a href=\"/logout\">logout</a></li>\
          </ul>\
-         <form method=\"post\" action=\"/addlink\">\
-         <input name=\"elink\" size=\"60\" placeholder=\"ed2k://|file|...\">\
-         <button type=\"submit\">add link</button></form>\
+         {}\
          </body></html>",
         escape(&state.version),
         state.downloads.len(),
-        state.servers.len()
+        state.servers.len(),
+        render_addlink_form()
     )
 }
 
@@ -364,16 +369,22 @@ fn render_downloads(state: &WebState) -> String {
     let mut rows = String::new();
     for download in &state.downloads {
         rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{} / {}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td></tr>",
             escape(&download.name),
+            download.size,
             percent(download.progress, download.size),
             download.progress,
             download.size
         ));
     }
+    if rows.is_empty() {
+        rows.push_str("<tr><td colspan=\"3\">(none)</td></tr>");
+    }
+    let form = render_addlink_form();
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>downloads</title></head>\
-         <body><h1>downloads</h1><table border=\"1\"><tr><th>name</th><th>progress</th><th>bytes</th></tr>{rows}</table>\
+         <body><h1>downloads</h1>{form}<table border=\"1\">\
+         <tr><th>name</th><th>size</th><th>progress</th></tr>{rows}</table>\
          <p><a href=\"/\">home</a></p></body></html>"
     )
 }
@@ -584,6 +595,55 @@ mod tests {
             state.read().unwrap().pending_links,
             vec!["ed2k://|file|a|1|H|/".to_string()]
         );
+    }
+
+    #[test]
+    fn downloads_page_shows_table_and_addlink_form() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        {
+            let state = server.state();
+            let mut state = state.write().unwrap();
+            state.downloads.push(DownloadRow {
+                name: "file.bin".into(),
+                size: 200,
+                progress: 50,
+            });
+            state.downloads.push(DownloadRow {
+                name: "a<b>.iso".into(),
+                size: 0,
+                progress: 0,
+            });
+        }
+
+        let worker = std::thread::spawn(move || server.serve_once());
+        let response = http_request(address, "GET", "/downloads", None, "");
+        worker.join().unwrap().unwrap();
+
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        // Integrated addlink form posting to /addlink with the elink field.
+        assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
+        assert!(response.contains("name=\"elink\""));
+        assert!(response.contains("add link"));
+        // Listing table: name / size / progress columns.
+        assert!(response.contains("<th>name</th><th>size</th><th>progress</th>"));
+        assert!(response.contains("<td>file.bin</td><td>200</td><td>25.0% (50 / 200)</td>"));
+        // Zero-size download renders 100% and the name is HTML-escaped.
+        assert!(response.contains("<td>a&lt;b&gt;.iso</td><td>0</td><td>100% (0 / 0)</td>"));
+    }
+
+    #[test]
+    fn downloads_page_empty_still_shows_form() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let worker = std::thread::spawn(move || server.serve_once());
+        let response = http_request(address, "GET", "/downloads", None, "");
+        worker.join().unwrap().unwrap();
+
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
+        assert!(response.contains("name=\"elink\""));
+        assert!(response.contains("<tr><td colspan=\"3\">(none)</td></tr>"));
     }
 
     #[test]
