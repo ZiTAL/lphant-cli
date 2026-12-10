@@ -30,9 +30,14 @@ cargo test
 cargo run -p lphant-cli-engine --bin lphant-engine
 ```
 
-El binario `lphant-engine` es por ahora un REPL de **parseo**: `help` imprime
-la ayuda de 1.09 y cada comando se muestra como `Command`. Los servicios
-(downloads, servidores, web) se conectarán después.
+`lphant-engine` carga `config.xml`/`server.met` y ya responde a `help`,
+`status`, `config` y `servers`; el resto de comandos se reportan como
+pendientes hasta integrar la capa de red:
+
+```bash
+cargo run -p lphant-cli-engine --bin lphant-engine -- \
+  --config /path/config.xml --server-met /path/server.met
+```
 
 ## Referencias
 

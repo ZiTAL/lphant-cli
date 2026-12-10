@@ -229,11 +229,12 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [ ] Servidor HTTP + plantillas (1.09/3.51), login/password y páginas
   (`status`, `downloads`, `servers`, `uploads`, `config`, `addlink`).
 
-### M6 — CLI
+### M6 — CLI (en curso)
 
 - [x] Parser de comandos (gramática 1.09).
-- [ ] Conectar comandos a servicios reales (`status`, `files`, `servers`,
-  `search`, `download`).
+- [x] `status`, `config` y `servers` conectados a `config.xml`/`server.met`.
+- [ ] `connect`/`search`/`download` (capa de red).
+- [ ] `files`/`uploads` (cola de descargas/subidas).
 - [ ] Foreground y daemon.
 
 ### M7 — Kad (DHT)

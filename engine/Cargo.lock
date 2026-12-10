@@ -5,6 +5,10 @@ version = 4
 [[package]]
 name = "lphant-cli-engine"
 version = "0.1.0"
+dependencies = [
+ "lphant-core",
+ "lphant-ed2k",
+]
 
 [[package]]
 name = "lphant-core"

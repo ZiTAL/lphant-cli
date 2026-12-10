@@ -8,3 +8,7 @@ description = "CLI command parser for the Lphant Rust engine"
 [[bin]]
 name = "lphant-engine"
 path = "src/main.rs"
+
+[dependencies]
+lphant-core = { path = "../core" }
+lphant-ed2k = { path = "../ed2k" }
