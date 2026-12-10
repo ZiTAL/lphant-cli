@@ -23,7 +23,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T4 — Protocolo de subida: peticiones
 
-- [ ] `StartUploadRequest` (0x54), `AcceptUploadRequest` (0x55) y
+- [x] `StartUploadRequest` (0x54), `AcceptUploadRequest` (0x55) y
   `CancelTransfer` (0x56) en `engine/crates/ed2k/src/client.rs`.
 - Aceptación: round-trip de bytes para cada comando.
 

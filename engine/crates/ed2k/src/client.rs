@@ -360,6 +360,92 @@ impl HashSetResponse {
     }
 }
 
+/// `StartUploadRequest` (client command 0x54): ask a peer to start uploading
+/// the file identified by its hash.
+///
+/// Ported from Lphant 1.01/1.09 `CStartDownload`, which writes the 16-byte
+/// file hash as the whole payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartUploadRequest {
+    pub file_hash: [u8; 16],
+}
+
+impl StartUploadRequest {
+    pub fn to_packet(&self) -> Packet {
+        Packet::new(
+            ClientCommand::StartUploadRequest as u8,
+            self.file_hash.to_vec(),
+        )
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() != 16 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "StartUploadRequest payload must be 16 bytes, got {}",
+                    payload.len()
+                ),
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(payload);
+        Ok(Self { file_hash })
+    }
+}
+
+/// `AcceptUploadRequest` (client command 0x55): grant an upload slot.
+///
+/// Ported from Lphant 1.01/1.09 `CStartUpload`, which sends an empty payload:
+/// the file is identified by the preceding `SetRequestFileID`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AcceptUploadRequest;
+
+impl AcceptUploadRequest {
+    pub fn to_packet(&self) -> Packet {
+        Packet::new(ClientCommand::AcceptUploadRequest as u8, Vec::new())
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if !payload.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "AcceptUploadRequest payload must be empty, got {} bytes",
+                    payload.len()
+                ),
+            ));
+        }
+        Ok(Self)
+    }
+}
+
+/// `CancelTransfer` (client command 0x56): abort the current transfer.
+///
+/// Ported from Lphant 1.01/1.09 `CCancelTransfer`, which sends an empty
+/// payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CancelTransfer;
+
+impl CancelTransfer {
+    pub fn to_packet(&self) -> Packet {
+        Packet::new(ClientCommand::CancelTransfer as u8, Vec::new())
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if !payload.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "CancelTransfer payload must be empty, got {} bytes",
+                    payload.len()
+                ),
+            ));
+        }
+        Ok(Self)
+    }
+}
+
 /// UDP `ReaskFilePing` (0xC5 0x90) used to ask a peer for missing parts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileReask {
@@ -565,5 +651,75 @@ mod tests {
         assert_eq!(result[0].sources[0].port, 5000);
         assert_eq!(result[1].file_hash, [0xBB; 16]);
         assert_eq!(result[1].sources[0].port, 5002);
+    }
+
+    #[test]
+    fn start_upload_request_round_trip() {
+        let request = StartUploadRequest {
+            file_hash: [0x42; 16],
+        };
+        let packet = request.to_packet();
+        assert_eq!(packet.command, ClientCommand::StartUploadRequest as u8);
+        assert_eq!(packet.command, 0x54);
+        assert_eq!(packet.payload, request.file_hash);
+
+        let mut bytes = Vec::new();
+        packet.write(&mut bytes).unwrap();
+        // E3 | length = 1 (command) + 16 (hash) = 17 | command 54 | hash
+        let mut expected = vec![0xE3, 17, 0, 0, 0, 0x54];
+        expected.extend_from_slice(&[0x42; 16]);
+        assert_eq!(bytes, expected);
+
+        let parsed = Packet::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(parsed.command, 0x54);
+        assert_eq!(StartUploadRequest::parse(&parsed.payload).unwrap(), request);
+
+        assert!(StartUploadRequest::parse(&[]).is_err());
+        assert!(StartUploadRequest::parse(&[0x42; 15]).is_err());
+        assert!(StartUploadRequest::parse(&[0x42; 17]).is_err());
+    }
+
+    #[test]
+    fn accept_upload_request_round_trip() {
+        let packet = AcceptUploadRequest.to_packet();
+        assert_eq!(packet.command, ClientCommand::AcceptUploadRequest as u8);
+        assert_eq!(packet.command, 0x55);
+        assert!(packet.payload.is_empty());
+
+        let mut bytes = Vec::new();
+        packet.write(&mut bytes).unwrap();
+        // E3 | length = 1 (command only) | command 55 | no payload
+        assert_eq!(bytes, vec![0xE3, 1, 0, 0, 0, 0x55]);
+
+        let parsed = Packet::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(parsed.command, 0x55);
+        assert_eq!(
+            AcceptUploadRequest::parse(&parsed.payload).unwrap(),
+            AcceptUploadRequest
+        );
+
+        assert!(AcceptUploadRequest::parse(&[0x42]).is_err());
+    }
+
+    #[test]
+    fn cancel_transfer_round_trip() {
+        let packet = CancelTransfer.to_packet();
+        assert_eq!(packet.command, ClientCommand::CancelTransfer as u8);
+        assert_eq!(packet.command, 0x56);
+        assert!(packet.payload.is_empty());
+
+        let mut bytes = Vec::new();
+        packet.write(&mut bytes).unwrap();
+        // E3 | length = 1 (command only) | command 56 | no payload
+        assert_eq!(bytes, vec![0xE3, 1, 0, 0, 0, 0x56]);
+
+        let parsed = Packet::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(parsed.command, 0x56);
+        assert_eq!(
+            CancelTransfer::parse(&parsed.payload).unwrap(),
+            CancelTransfer
+        );
+
+        assert!(CancelTransfer::parse(&[0x42; 16]).is_err());
     }
 }
