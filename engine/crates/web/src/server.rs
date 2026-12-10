@@ -112,6 +112,10 @@ impl WebServer {
 struct Request {
     method: String,
     path: String,
+    /// Raw query string (without `?`), kept for the amuleweb-style
+    /// `?op=addelink&elink=...` / `?psw=...` parameters (1.09 parsed its
+    /// variables from the query string).
+    query: String,
     cookie: String,
     body: Vec<u8>,
 }
@@ -131,13 +135,15 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     };
     let authenticated = stored_password.is_none() || request.cookie.contains("lphant_session=ok");
 
-    if request.path == "/login" {
-        if request.method == "POST" {
-            let password = form_value(&request.body, "password").unwrap_or_default();
+    if is_login_path(&request.path) {
+        // `Password` (3.51 form), `password` (clean form) or `psw` (1.09
+        // logon template, submitted as a GET query parameter).
+        let submitted = request_param(&request, &["Password", "psw"]);
+        if let Some(password) = submitted {
             if stored_password.as_deref() == Some(password.as_str()) {
                 return redirect(
                     &mut stream,
-                    "/",
+                    "/WelcomePage.asp",
                     Some("lphant_session=ok; Path=/; HttpOnly"),
                 );
             }
@@ -148,11 +154,15 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
                 &render_login(true),
             );
         }
+        // Already validated sessions skip the form (1.09 `m_ProcessLogonScreen`).
+        if request.method == "GET" && request.cookie.contains("lphant_session=ok") {
+            return redirect(&mut stream, "/WelcomePage.asp", None);
+        }
         return respond(
             &mut stream,
             200,
             "text/html; charset=utf-8",
-            &render_login(false),
+            &render_login(request.method == "POST"),
         );
     }
 
@@ -168,8 +178,15 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         return redirect(&mut stream, "/login", None);
     }
 
-    if request.path == "/addlink" && request.method == "POST" {
-        if let Some(link) = form_value(&request.body, "elink") {
+    // Add link: `POST /addlink` (clean form), `POST /DownloadsPage.asp`
+    // with `op=addelink&elink=...` (3.51), or the 1.09 GET query form.
+    let is_addelink =
+        request_param(&request, &["op"]).is_some_and(|op| op.eq_ignore_ascii_case("addelink"));
+    if (is_addlink_path(&request.path)
+        || (is_downloads_path(&request.path) && (request.method == "POST" || is_addelink)))
+        && (request.method == "POST" || is_addelink)
+    {
+        if let Some(link) = request_param(&request, &["elink"]) {
             if !link.is_empty() {
                 let mut state = state
                     .write()
@@ -180,10 +197,10 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         return redirect(&mut stream, "/downloads", None);
     }
 
-    if request.path == "/config" && request.method == "POST" {
-        let key = form_value(&request.body, "key").unwrap_or_default();
+    if is_config_path(&request.path) && request.method == "POST" {
+        let key = request_param(&request, &["key"]).unwrap_or_default();
         if !key.is_empty() {
-            let value = form_value(&request.body, "value").unwrap_or_default();
+            let value = request_param(&request, &["value"]).unwrap_or_default();
             let mut state = state
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -195,50 +212,28 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     let state = state
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match request.path.as_str() {
-        "/" | "/index.html" => respond(
-            &mut stream,
-            200,
-            "text/html; charset=utf-8",
-            &render_index(&state),
-        ),
-        "/status" => respond(
-            &mut stream,
-            200,
-            "text/html; charset=utf-8",
-            &render_status(&state),
-        ),
-        "/downloads" => respond(
-            &mut stream,
-            200,
-            "text/html; charset=utf-8",
-            &render_downloads(&state),
-        ),
-        "/servers" => respond(
-            &mut stream,
-            200,
-            "text/html; charset=utf-8",
-            &render_servers(&state),
-        ),
-        "/uploads" => respond(
-            &mut stream,
-            200,
-            "text/html; charset=utf-8",
-            &render_uploads(&state),
-        ),
-        "/config" => respond(
-            &mut stream,
-            200,
-            "text/html; charset=utf-8",
-            &render_config(&state),
-        ),
-        "/api/status" => respond(
+    let mut html = |body: String| respond(&mut stream, 200, "text/html; charset=utf-8", &body);
+    if is_welcome_path(&request.path) {
+        html(render_welcome(&state))
+    } else if is_status_path(&request.path) {
+        html(render_status(&state))
+    } else if is_downloads_path(&request.path) {
+        html(render_downloads(&state))
+    } else if is_servers_path(&request.path) {
+        html(render_servers(&state))
+    } else if is_uploads_path(&request.path) {
+        html(render_uploads(&state))
+    } else if is_config_path(&request.path) {
+        html(render_config(&state))
+    } else if request.path == "/api/status" {
+        respond(
             &mut stream,
             200,
             "application/json; charset=utf-8",
             &render_json(&state),
-        ),
-        _ => respond(&mut stream, 404, "text/plain; charset=utf-8", "not found"),
+        )
+    } else {
+        respond(&mut stream, 404, "text/plain; charset=utf-8", "not found")
     }
 }
 
@@ -252,10 +247,11 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("GET").to_string();
     let target = parts.next().unwrap_or("/");
-    let (path, _query) = match target.split_once('?') {
+    let (path, query) = match target.split_once('?') {
         Some((path, query)) => (path, query),
         None => (target, ""),
     };
+    let query = query.to_string();
 
     let mut content_length = 0usize;
     let mut cookie = String::new();
@@ -280,6 +276,7 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
     Ok(Some(Request {
         method,
         path: path.to_string(),
+        query,
         cookie,
         body,
     }))
@@ -289,11 +286,78 @@ fn form_value(body: &[u8], key: &str) -> Option<String> {
     let text = std::str::from_utf8(body).ok()?;
     for pair in text.split('&') {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if url_decode(name) == key {
+        // Field names differ across generations (`password` here, `Password`
+        // in the 3.51 login form, `psw` in the 1.09 logon template), so the
+        // comparison is ASCII case-insensitive.
+        if url_decode(name).eq_ignore_ascii_case(key) {
             return Some(url_decode(value));
         }
     }
     None
+}
+
+/// First present parameter among `keys`, looking in the POST body first and
+/// then in the query string (amuleweb forms mix both).
+fn request_param(request: &Request, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(value) = form_value(&request.body, key) {
+            return Some(value);
+        }
+    }
+    for key in keys {
+        if let Some(value) = form_value(request.query.as_bytes(), key) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+// --- amuleweb page names (1.09 templates / 3.51 `.asp` pages) ---------------
+
+/// Every page is reachable under its clean Rust name and its amuleweb name,
+/// e.g. `/login` and `/LoginPage.asp` render the same template.
+fn is_login_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/login" | "/LoginPage.asp" | "/LoginPage.html" | "/logon.asp"
+    )
+}
+
+fn is_welcome_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/" | "/index.html" | "/WelcomePage.asp" | "/WelcomePage.html" | "/main.asp"
+    )
+}
+
+fn is_downloads_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/downloads" | "/DownloadsPage.asp" | "/DownloadsPage.html"
+    )
+}
+
+fn is_servers_path(path: &str) -> bool {
+    matches!(path, "/servers" | "/ServersPage.asp" | "/ServersPage.html")
+}
+
+fn is_uploads_path(path: &str) -> bool {
+    matches!(path, "/uploads" | "/UploadsPage.asp" | "/UploadsPage.html")
+}
+
+fn is_config_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/config" | "/ConfigurationPage.asp" | "/ConfigurationPage.html" | "/preferences.asp"
+    )
+}
+
+fn is_status_path(path: &str) -> bool {
+    matches!(path, "/status" | "/StatusPage.asp" | "/StatusPage.html")
+}
+
+fn is_addlink_path(path: &str) -> bool {
+    matches!(path, "/addlink" | "/addlink.asp")
 }
 
 fn url_decode(value: &str) -> String {
@@ -351,6 +415,60 @@ fn redirect(stream: &mut TcpStream, location: &str, cookie: Option<&str>) -> io:
     stream.flush()
 }
 
+/// Inline page style shared by every template, lifted from the 1.09
+/// `servers.asp`/`uploads.asp` `<STYLE>` blocks (Arial 11px, `#D4D0CB`
+/// header cells with the bevelled borders).
+const PAGE_STYLE: &str = "<style>\
+TH{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#000000;background-color:#D4D0CB;border-top:1px solid #F1EFE2;border-right:1px solid #000000;border-bottom:1px solid #000000;border-left:1px solid #F1EFE2;}\
+TD{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#000000;padding:2px 4px 0px 4px;}\
+TR{background-color:#FFFFFF;}\
+.normal{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#000000;}\
+.active{font-weight:bold;}\
+.toolbar{background-color:#d4d0cb;padding:4px;font-family:Arial,Helvetica,sans-serif;font-size:11px;}\
+BODY{background-color:#FFFFFF;margin:0px;font-family:Arial,Helvetica,sans-serif;}\
+</style>";
+
+/// Common amuleweb chrome (3.51 WelcomePage resume bar): toolbar nav to every
+/// page under its `.asp` name, on the `#d4d0cb` background of the 1.09
+/// templates. `refresh` mirrors the auto-reload `<meta>` of the 1.09
+/// `status.asp` (20 s) and `uploads.asp` (30 s) templates.
+fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: &str) -> String {
+    let links = [
+        ("/WelcomePage.asp", "Home"),
+        ("/DownloadsPage.asp", "Downloads"),
+        ("/ServersPage.asp", "Servers"),
+        ("/UploadsPage.asp", "Uploads"),
+        ("/StatusPage.asp", "Status"),
+        ("/ConfigurationPage.asp", "Config"),
+        ("/logout", "Logout"),
+    ];
+    let nav = links
+        .iter()
+        .map(|(href, label)| {
+            let class = if *label == active {
+                "normal active"
+            } else {
+                "normal"
+            };
+            format!("<a href=\"{href}\" class=\"{class}\">{label}</a>")
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let refresh_meta = match refresh {
+        Some((seconds, url)) => {
+            format!("<meta http-equiv=\"Refresh\" content=\"{seconds};URL={url}\">")
+        }
+        None => String::new(),
+    };
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title>{refresh_meta}{PAGE_STYLE}</head>\
+         <body><p class=\"toolbar\">{nav}</p>{content}</body></html>",
+        escape(title)
+    )
+}
+
+/// 1.09 `logon.asp` / 3.51 `LoginPage.asp`: centred form on `#d4d0cb`
+/// posting `Password` to `/LoginPage.asp`.
 fn render_login(error: bool) -> String {
     let message = if error {
         "<p style=\"color:red\">wrong password</p>"
@@ -358,52 +476,53 @@ fn render_login(error: bool) -> String {
         ""
     };
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>login</title></head>\
-         <body><h1>lphant login</h1>{message}\
-         <form method=\"post\" action=\"/login\">\
-         <input type=\"password\" name=\"password\" autofocus>\
-         <button type=\"submit\">login</button></form></body></html>"
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Login</title>{PAGE_STYLE}</head>\
+         <body bgcolor=\"#d4d0cb\"><center><h1>lphant login</h1>{message}\
+         <form method=\"post\" action=\"/LoginPage.asp\">\
+         <label>Password: <input type=\"password\" name=\"Password\" autofocus></label>\
+         <button type=\"submit\">login</button></form></center></body></html>"
     )
 }
 
 fn render_addlink_form() -> &'static str {
     "<form method=\"post\" action=\"/addlink\">\
+     <input type=\"hidden\" name=\"op\" value=\"addelink\">\
      <input name=\"elink\" size=\"60\" placeholder=\"ed2k://|file|...\">\
      <button type=\"submit\">add link</button></form>"
 }
 
-fn render_index(state: &WebState) -> String {
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>lphant</title></head>\
-         <body><h1>lphant {}</h1>\
+/// 3.51 `WelcomePage` (`<title>Home</title>`): resume counts for the
+/// downloads/servers/uploads sections plus the addlink form.
+fn render_welcome(state: &WebState) -> String {
+    let content = format!(
+        "<h1>lphant {}</h1>\
          <ul>\
-         <li><a href=\"/status\">status</a></li>\
-         <li><a href=\"/downloads\">downloads ({})</a></li>\
-         <li><a href=\"/servers\">servers ({})</a></li>\
-         <li><a href=\"/uploads\">uploads ({})</a></li>\
-         <li><a href=\"/config\">config</a></li>\
-         <li><a href=\"/logout\">logout</a></li>\
+         <li><a href=\"/DownloadsPage.asp\">Downloads</a> ({})</li>\
+         <li><a href=\"/ServersPage.asp\">Servers</a> ({})</li>\
+         <li><a href=\"/UploadsPage.asp\">Uploads</a> ({})</li>\
+         <li><a href=\"/StatusPage.asp\">Status</a></li>\
+         <li><a href=\"/ConfigurationPage.asp\">Config</a></li>\
+         <li><a href=\"/logout\">Logout</a></li>\
          </ul>\
-         {}\
-         </body></html>",
+         {}",
         escape(&state.version),
         state.downloads.len(),
         state.servers.len(),
         state.uploads.len(),
         render_addlink_form()
-    )
+    );
+    page_shell("Home", "Home", None, &content)
 }
 
 fn render_status(state: &WebState) -> String {
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>status</title></head>\
-         <body><h1>status</h1><p>version: {}</p><p>downloads: {}</p><p>servers: {}</p><p>uploads: {}</p>\
-         <p><a href=\"/\">home</a></p></body></html>",
+    let content = format!(
+        "<h1>status</h1><p>version: {}</p><p>downloads: {}</p><p>servers: {}</p><p>uploads: {}</p>",
         escape(&state.version),
         state.downloads.len(),
         state.servers.len(),
         state.uploads.len()
-    )
+    );
+    page_shell("Status", "Status", Some((20, "/StatusPage.asp")), &content)
 }
 
 fn render_downloads(state: &WebState) -> String {
@@ -422,12 +541,11 @@ fn render_downloads(state: &WebState) -> String {
         rows.push_str("<tr><td colspan=\"3\">(none)</td></tr>");
     }
     let form = render_addlink_form();
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>downloads</title></head>\
-         <body><h1>downloads</h1>{form}<table border=\"1\">\
-         <tr><th>name</th><th>size</th><th>progress</th></tr>{rows}</table>\
-         <p><a href=\"/\">home</a></p></body></html>"
-    )
+    let content = format!(
+        "<h1>downloads</h1>{form}<table border=\"1\">\
+         <tr><th>name</th><th>size</th><th>progress</th></tr>{rows}</table>"
+    );
+    page_shell("Downloads", "Downloads", None, &content)
 }
 
 fn render_servers(state: &WebState) -> String {
@@ -441,11 +559,10 @@ fn render_servers(state: &WebState) -> String {
             server.files
         ));
     }
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>servers</title></head>\
-         <body><h1>servers</h1><table border=\"1\"><tr><th>name</th><th>address</th><th>users</th><th>files</th></tr>{rows}</table>\
-         <p><a href=\"/\">home</a></p></body></html>"
-    )
+    let content = format!(
+        "<h1>servers</h1><table border=\"1\"><tr><th>name</th><th>address</th><th>users</th><th>files</th></tr>{rows}</table>"
+    );
+    page_shell("Servers", "Servers", None, &content)
 }
 
 fn render_uploads(state: &WebState) -> String {
@@ -462,11 +579,15 @@ fn render_uploads(state: &WebState) -> String {
     if rows.is_empty() {
         rows.push_str("<tr><td colspan=\"4\">(none)</td></tr>");
     }
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>uploads</title></head>\
-         <body><h1>uploads</h1><table border=\"1\">\
-         <tr><th>peer</th><th>requested</th><th>granted</th><th>status</th></tr>{rows}</table>\
-         <p><a href=\"/\">home</a></p></body></html>"
+    let content = format!(
+        "<h1>uploads</h1><table border=\"1\">\
+         <tr><th>peer</th><th>requested</th><th>granted</th><th>status</th></tr>{rows}</table>"
+    );
+    page_shell(
+        "Uploads",
+        "Uploads",
+        Some((30, "/UploadsPage.asp")),
+        &content,
     )
 }
 
@@ -482,16 +603,15 @@ fn render_config(state: &WebState) -> String {
     if rows.is_empty() {
         rows.push_str("<tr><td colspan=\"2\">(none)</td></tr>");
     }
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>config</title></head>\
-         <body><h1>config</h1>\
+    let content = format!(
+        "<h1>config</h1>\
          <form method=\"post\" action=\"/config\">\
          <input name=\"key\" size=\"30\" placeholder=\"key\">\
          <input name=\"value\" size=\"30\" placeholder=\"value\">\
          <button type=\"submit\">save</button></form>\
-         <table border=\"1\"><tr><th>key</th><th>value</th></tr>{rows}</table>\
-         <p><a href=\"/\">home</a></p></body></html>"
-    )
+         <table border=\"1\"><tr><th>key</th><th>value</th></tr>{rows}</table>"
+    );
+    page_shell("Configuration", "Config", None, &content)
 }
 
 fn render_json(state: &WebState) -> String {
@@ -553,11 +673,13 @@ fn percent(progress: u64, size: u64) -> String {
 }
 
 fn escape(value: &str) -> String {
+    // Mirrors the 1.09 `m_XmlEscape` (also `'` -> `&apos;`).
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 fn escape_json(value: &str) -> String {
@@ -892,6 +1014,258 @@ mod tests {
 
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<tr><td colspan=\"4\">(none)</td></tr>"));
+    }
+
+    #[test]
+    fn amuleweb_login_and_welcome_parity() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        {
+            let state = server.state();
+            let mut state = state.write().unwrap();
+            state.password = Some("secret".into());
+            state.downloads.push(DownloadRow {
+                name: "file.bin".into(),
+                size: 200,
+                progress: 50,
+            });
+            state.servers.push(ServerRow {
+                name: "Razorback 2.0".into(),
+                address: "195.245.244.243:4661".into(),
+                users: 1000,
+                files: 2000,
+            });
+        }
+
+        let worker = std::thread::spawn(move || {
+            for _ in 0..9 {
+                let _ = server.serve_once();
+            }
+        });
+
+        // 3.51 LoginPage.asp (and its clean `/login` alias): same template,
+        // posting `Password` to `/LoginPage.asp`, on the 1.09 `#d4d0cb` ground.
+        for path in ["/LoginPage.asp", "/login"] {
+            let response = http_request(address, "GET", path, None, "");
+            assert!(
+                response.starts_with("HTTP/1.1 200 OK"),
+                "{path}: {response}"
+            );
+            assert!(
+                response.contains("<title>Login</title>"),
+                "{path}: {response}"
+            );
+            assert!(
+                response.contains("<form method=\"post\" action=\"/LoginPage.asp\">"),
+                "{path}: {response}"
+            );
+            assert!(response.contains("name=\"Password\""), "{path}: {response}");
+            assert!(
+                response.contains("bgcolor=\"#d4d0cb\""),
+                "{path}: {response}"
+            );
+        }
+
+        // Wrong password re-renders the form with an error, without a cookie.
+        let response = http_request(address, "POST", "/LoginPage.asp", None, "Password=wrong");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("wrong password"));
+        assert!(!response.contains("Set-Cookie: lphant_session=ok"));
+
+        // Correct password (3.51 field name) -> 302 to the welcome page.
+        let response = http_request(address, "POST", "/LoginPage.asp", None, "Password=secret");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /WelcomePage.asp"));
+        assert!(response.contains("Set-Cookie: lphant_session=ok"));
+
+        // 3.51 WelcomePage: `<title>Home</title>`, amuleweb nav, real counts.
+        for path in ["/WelcomePage.asp", "/WelcomePage.html"] {
+            let response = http_request(address, "GET", path, Some("lphant_session=ok"), "");
+            assert!(
+                response.starts_with("HTTP/1.1 200 OK"),
+                "{path}: {response}"
+            );
+            assert!(
+                response.contains("<title>Home</title>"),
+                "{path}: {response}"
+            );
+            assert!(
+                response.contains("<a href=\"/WelcomePage.asp\" class=\"normal active\">Home</a>"),
+                "{path}: {response}"
+            );
+            assert!(
+                response.contains("<a href=\"/DownloadsPage.asp\""),
+                "{path}: {response}"
+            );
+            assert!(
+                response.contains("<a href=\"/ConfigurationPage.asp\""),
+                "{path}: {response}"
+            );
+            assert!(
+                response.contains("<a href=\"/DownloadsPage.asp\">Downloads</a> (1)"),
+                "{path}: {response}"
+            );
+        }
+
+        // Unauthenticated .asp pages bounce to the login form, like `/`.
+        let response = http_request(address, "GET", "/DownloadsPage.asp", None, "");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /login"));
+
+        // 1.09 logon: `GET /logon.asp?psw=...` also validates.
+        let response = http_request(address, "GET", "/logon.asp?psw=secret", None, "");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /WelcomePage.asp"));
+        assert!(response.contains("Set-Cookie: lphant_session=ok"));
+
+        // An already validated session is taken straight to the welcome page.
+        let response = http_request(address, "GET", "/login", Some("lphant_session=ok"), "");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /WelcomePage.asp"));
+
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn amuleweb_pages_render_real_state() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        {
+            let state = server.state();
+            let mut state = state.write().unwrap();
+            state.downloads.push(DownloadRow {
+                name: "file.bin".into(),
+                size: 200,
+                progress: 50,
+            });
+            state.servers.push(ServerRow {
+                name: "Razorback 2.0".into(),
+                address: "195.245.244.243:4661".into(),
+                users: 1000,
+                files: 2000,
+            });
+            state.uploads.push(UploadRow {
+                peer_name: "peer-1".into(),
+                requested: 1_000,
+                granted: 250,
+                status: "uploading".into(),
+            });
+            state.config = vec![("Language".into(), "en-US".into())];
+        }
+
+        let worker = std::thread::spawn(move || {
+            for _ in 0..7 {
+                let _ = server.serve_once();
+            }
+        });
+
+        // DownloadsPage.asp: title, active nav, addlink form (with the 3.51
+        // `op=addelink` marker) and the seeded row.
+        let response = http_request(address, "GET", "/DownloadsPage.asp", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<title>Downloads</title>"));
+        assert!(response
+            .contains("<a href=\"/DownloadsPage.asp\" class=\"normal active\">Downloads</a>"));
+        assert!(response.contains("<input type=\"hidden\" name=\"op\" value=\"addelink\">"));
+        assert!(response.contains("<td>file.bin</td><td>200</td><td>25.0% (50 / 200)</td>"));
+
+        // ServersPage.asp renders the seeded server row.
+        let response = http_request(address, "GET", "/ServersPage.asp", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<title>Servers</title>"));
+        assert!(response.contains(
+            "<td>Razorback 2.0</td><td>195.245.244.243:4661</td><td>1000</td><td>2000</td>"
+        ));
+
+        // UploadsPage.asp auto-refreshes every 30 s (1.09 `uploads.asp`).
+        let response = http_request(address, "GET", "/UploadsPage.asp", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<title>Uploads</title>"));
+        assert!(
+            response.contains("<meta http-equiv=\"Refresh\" content=\"30;URL=/UploadsPage.asp\">")
+        );
+        assert!(response.contains("<td>peer-1</td><td>1000</td><td>250</td><td>uploading</td>"));
+
+        // ConfigurationPage.asp renders the editable config state.
+        let response = http_request(address, "GET", "/ConfigurationPage.asp", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<title>Configuration</title>"));
+        assert!(response.contains("<form method=\"post\" action=\"/config\">"));
+        assert!(response.contains("<td>Language</td><td>en-US</td>"));
+
+        // StatusPage.asp auto-refreshes every 20 s (1.09 `status.asp`).
+        let response = http_request(address, "GET", "/StatusPage.asp", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<title>Status</title>"));
+        assert!(
+            response.contains("<meta http-equiv=\"Refresh\" content=\"20;URL=/StatusPage.asp\">")
+        );
+        assert!(response.contains("<p>downloads: 1</p><p>servers: 1</p><p>uploads: 1</p>"));
+
+        // The clean names keep rendering the same templates.
+        let response = http_request(address, "GET", "/servers", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<td>Razorback 2.0</td>"));
+
+        let response = http_request(address, "GET", "/config", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<td>Language</td><td>en-US</td>"));
+
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn amuleweb_addlink_via_downloadspage_op() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+
+        let worker = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let _ = server.serve_once();
+            }
+        });
+
+        // 3.51: `POST /DownloadsPage.asp` with `op=addelink&elink=...`.
+        let response = http_request(
+            address,
+            "POST",
+            "/DownloadsPage.asp",
+            None,
+            "op=addelink&elink=ed2k%3A%2F%2F%7Cfile%7Ctest.txt%7C100%7CH%7C%2F",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /downloads"));
+
+        // 1.09 style: the same variables as a GET query string.
+        let response = http_request(
+            address,
+            "GET",
+            "/DownloadsPage.asp?op=addelink&elink=ed2k%3A%2F%2F%7Cfile%7Cb.txt%7C5%7CH2%7C%2F",
+            None,
+            "",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+
+        // The clean form keeps working.
+        let response = http_request(
+            address,
+            "POST",
+            "/addlink",
+            None,
+            "op=addelink&elink=ed2k%3A%2F%2F%7Cc%7C1%7C%2F",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+
+        worker.join().unwrap();
+        assert_eq!(
+            state.read().unwrap().pending_links,
+            vec![
+                "ed2k://|file|test.txt|100|H|/".to_string(),
+                "ed2k://|file|b.txt|5|H2|/".to_string(),
+                "ed2k://|c|1|/".to_string(),
+            ]
+        );
     }
 
     #[test]

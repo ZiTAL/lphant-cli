@@ -73,7 +73,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T13 — Web: paridad amuleweb
 
-- [ ] Plantillas equivalentes a 1.09/3.51 (`login`, `welcome`, `downloads`,
+- [x] Plantillas equivalentes a 1.09/3.51 (`login`, `welcome`, `downloads`,
   `servers`, `uploads`, `config`) con el estado real.
 - Aceptación: tests de las páginas y del login.
 
