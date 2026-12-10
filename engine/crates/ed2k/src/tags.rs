@@ -21,10 +21,13 @@ pub const TAG_UINT16: u8 = 0x08;
 pub const TAG_UINT8: u8 = 0x09;
 
 /// The 6-byte eDonkey packet header.
+///
+/// `length` is the 32-bit field written on the wire: the command byte plus the
+/// payload. The total frame size is `5 + length`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DonkeyHeader {
     pub protocol: ProtocolType,
-    /// Total packet length, including these 6 header bytes.
+    /// Command byte + payload length (the on-wire `length` field).
     pub length: u32,
     pub command: u8,
 }
@@ -33,7 +36,7 @@ impl DonkeyHeader {
     pub fn new(command: u8) -> Self {
         Self {
             protocol: ProtocolType::EDonkey,
-            length: 6,
+            length: 1,
             command,
         }
     }
@@ -41,7 +44,7 @@ impl DonkeyHeader {
     pub fn with_protocol(command: u8, protocol: ProtocolType) -> Self {
         Self {
             protocol,
-            length: 6,
+            length: 1,
             command,
         }
     }
@@ -316,7 +319,7 @@ mod tests {
         let header = DonkeyHeader::with_protocol(0xE3, ProtocolType::EMule);
         let mut bytes = Vec::new();
         header.write(&mut bytes).unwrap();
-        assert_eq!(bytes, vec![0xC5, 0x06, 0x00, 0x00, 0x00, 0xE3]);
+        assert_eq!(bytes, vec![0xC5, 0x01, 0x00, 0x00, 0x00, 0xE3]);
         let read = DonkeyHeader::read(&mut std::io::Cursor::new(&bytes)).unwrap();
         assert_eq!(read, header);
     }

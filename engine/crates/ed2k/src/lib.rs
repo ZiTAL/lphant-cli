@@ -4,10 +4,22 @@
 //! source. Names and values are kept identical to simplify differential
 //! testing against the 3.51 kernel oracle.
 
+pub mod client;
+pub mod connection;
+pub mod download;
+pub mod packet;
 pub mod part;
 pub mod protocol;
+pub mod server;
+pub mod servermet;
 pub mod tags;
 
+pub use client::*;
+pub use connection::*;
+pub use download::*;
+pub use packet::*;
 pub use part::*;
 pub use protocol::*;
+pub use server::*;
+pub use servermet::*;
 pub use tags::*;

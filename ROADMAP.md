@@ -159,3 +159,87 @@ tag. Cada fase termina con un checkpoint funcional y un informe corto.
   validar en Mono 6.12 que sirve plantillas, login y formularios.
 - Elegir un puerto libre: el banner menciona 4662, que choca con el puerto
   eDonkey TCP; por defecto `WebInterfacePort` es 0 (desactivado).
+
+## R3 — Motor en Rust (sustituye a Mono)
+
+Objetivo: un binario **Rust** que ejecute eDonkey/Kad/BitTorrent y sirva el
+front-end web, sin Mono ni C#. El kernel .NET no se reescribe desde cero: se
+porta dirigido por fuente.
+
+Referencias:
+
+- `reference/lphant-1.01/`: fuente C# GPL sin ofuscar (eDonkey puro).
+- `reference/lphant-1.09/`: decompilación ILSpy de la 1.09, **sin ofuscar**
+  (eDonkey + CLI telnet + web básica). Ver `analysis/lphant-1.09-mapping.md`.
+- `vendor/lphant-3.51/app/eLePhant.dll`: oráculo verificado
+  (SHA-256 `20fb2ff1…d10a8b`).
+
+Estado: **en curso**. Ver `analysis/hito1.md` y `engine/README.md`.
+
+### M0 — Referencias y oráculo ✅
+
+- [x] Kernel 3.51 verificado; `--api-check` y `tests/smoke.sh` en verde.
+- [x] Fuente 1.01 y decompilación 1.09 integradas.
+- [x] Mapeo 1.09 → 3.51 (`analysis/lphant-1.09-mapping.md`).
+
+### M1 — Core ✅ (salvo eDonkeyOld)
+
+- [x] MD4 (RFC 1320) y hashing ed2k (partes/crumbs) con vectores
+  independientes (OpenSSL legacy).
+- [x] `.part.met` eMule (0xE0) validado con un `.met` real de 3.51.
+- [x] `config.xml` (tipos y entidades) validado con el config real de 3.51.
+- [x] Codec de tags y cabecera `DonkeyHeader`.
+- [ ] `.part.met` eDonkeyOld 0xE1/0xE2.
+
+### M2 — Protocolo eDonkey TCP ✅
+
+- [x] Framing TCP y conexión (`Packet`, `ServerConnection`).
+- [x] Login de servidor: `LoginRequest`, `ServerIdent`, `IDChange`,
+  `ServerMessage`.
+- [x] Lista de servidores (`ServerList`) y búsqueda (`SearchRequest`/
+  `SearchResult`).
+- [x] Hello cliente/cliente (`ClientHello`/`HelloInfo`).
+- [x] `server.met` (118 servidores reales de 1.09).
+- [x] Tests con servidor mock en localhost (login + búsqueda).
+- [ ] `FileRequest`/`FileState`.
+
+Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
+
+### M3 — Descargas y ficheros (en curso)
+
+- [x] `.part` store posicional, `GapList` y progreso de chunks
+  (`Download`).
+- [x] `server.met`.
+- [ ] hashset completo y `.met` de descarga (gaps como tags).
+- [ ] transferencia de bloques (`FileRequest`/`SendingPart`), fuentes,
+  reask UDP.
+- [ ] cola de descarga.
+- [ ] Descarga de un fichero de punta a punta (mock/peer).
+
+### M4 — Subidas y colas
+
+- [ ] Cola de subida, créditos y slots.
+
+### M5 — Web
+
+- [ ] Servidor HTTP + plantillas (1.09/3.51), login/password y páginas
+  (`status`, `downloads`, `servers`, `uploads`, `config`, `addlink`).
+
+### M6 — CLI
+
+- [x] Parser de comandos (gramática 1.09).
+- [ ] Conectar comandos a servicios reales (`status`, `files`, `servers`,
+  `search`, `download`).
+- [ ] Foreground y daemon.
+
+### M7 — Kad (DHT)
+
+- [ ] Routing table, bootstrap, search/publish.
+
+### M8 — BitTorrent
+
+- [ ] bencode, trackers, peers, piezas.
+
+### M9 — Empaquetado y retirada de Mono
+
+- [ ] Binario reproducible, tests de integración y paquete sin Mono.

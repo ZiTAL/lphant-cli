@@ -66,6 +66,13 @@ engine/
   priority/stop/resume/...`), con `ed2k://...` enviado solo (sin `addlink`),
   `FilesFilter`, `displaysearch`, `priority` y errores tipados. El binario
   `lphant-engine` es un REPL de parseo por ahora.
+- **Protocolo TCP (M2)**: `Packet` (framing `length = command + payload`),
+  `LoginRequest`, `ServerIdent`, `IdChange`, `ServerMessage`, `ServerList`,
+  `SearchRequest`/`SearchResultItem`, `ClientHello`/`HelloInfo`,
+  `ServerConnection` y `server.met` (validado con el fichero real de 1.09:
+  118 servidores). Tests con servidor mock en localhost.
+- **Descargas (M3, inicio)**: `GapList` (rangos faltantes), `PartFileStore`
+  (`.part` posicional) y `Download` (estado de chunks y progreso).
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
@@ -73,8 +80,8 @@ engine/
 ```
 cargo test
 # cli:  9 passed
-# core: 12 passed
-# ed2k: 12 passed   (33 en total)
+# core: 16 passed
+# ed2k: 27 passed   (52 en total)
 ```
 
 ## Siguiente sub-paso
