@@ -140,6 +140,197 @@ impl HelloInfo {
     }
 }
 
+/// `FileRequest` (client command 0x58): hash + optional chunk bitfield.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRequest {
+    pub file_hash: [u8; 16],
+    pub chunk_status: Option<Vec<bool>>,
+}
+
+impl FileRequest {
+    pub fn to_packet(&self) -> Packet {
+        let mut payload = self.file_hash.to_vec();
+        if let Some(chunks) = &self.chunk_status {
+            payload.extend_from_slice(&encode_chunks(chunks));
+        }
+        Packet::new(ClientCommand::FileRequest as u8, payload)
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() < 16 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "FileRequest shorter than 16 bytes",
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(&payload[..16]);
+        let chunk_status = if payload.len() > 16 {
+            Some(decode_chunks(&mut Cursor::new(&payload[16..]))?)
+        } else {
+            None
+        };
+        Ok(Self {
+            file_hash,
+            chunk_status,
+        })
+    }
+}
+
+/// `FileState`/`FileRequestAnswer` (client commands 0x50/0x59).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileStatus {
+    pub file_hash: Option<[u8; 16]>,
+    pub chunks: Vec<bool>,
+}
+
+impl FileStatus {
+    pub fn to_packet(&self, command: u8) -> Packet {
+        let mut payload = Vec::new();
+        if let Some(hash) = &self.file_hash {
+            payload.extend_from_slice(hash);
+        }
+        payload.extend_from_slice(&encode_chunks(&self.chunks));
+        Packet::new(command, payload)
+    }
+
+    pub fn parse(payload: &[u8], read_hash: bool) -> io::Result<Self> {
+        let mut cursor = Cursor::new(payload);
+        let file_hash = if read_hash {
+            let mut hash = [0u8; 16];
+            cursor.read_exact(&mut hash)?;
+            Some(hash)
+        } else {
+            None
+        };
+        let chunks = decode_chunks(&mut cursor)?;
+        Ok(Self { file_hash, chunks })
+    }
+}
+
+/// `RequestParts` (client command 0x47): up to three `[start, end)` blocks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockRequest {
+    pub file_hash: [u8; 16],
+    pub blocks: Vec<(u32, u32)>,
+}
+
+impl BlockRequest {
+    pub fn to_packet(&self) -> Packet {
+        let mut payload = self.file_hash.to_vec();
+        for index in 0..3 {
+            let (start, end) = self.blocks.get(index).copied().unwrap_or((0, 0));
+            payload.extend_from_slice(&start.to_le_bytes());
+            payload.extend_from_slice(&end.to_le_bytes());
+        }
+        Packet::new(ClientCommand::RequestParts as u8, payload)
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() < 40 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "BlockRequest shorter than 40 bytes",
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(&payload[..16]);
+
+        let mut blocks = Vec::new();
+        for index in 0..3 {
+            let offset = 16 + index * 8;
+            let start = u32::from_le_bytes(payload[offset..offset + 4].try_into().unwrap());
+            let end = u32::from_le_bytes(payload[offset + 4..offset + 8].try_into().unwrap());
+            if end > start {
+                blocks.push((start, end));
+            }
+        }
+        Ok(Self { file_hash, blocks })
+    }
+}
+
+/// `SendingPart` (client command 0x46): hash + start + end + data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendingPart {
+    pub file_hash: [u8; 16],
+    pub start: u32,
+    pub end: u32,
+    pub data: Vec<u8>,
+}
+
+impl SendingPart {
+    pub fn to_packet(&self) -> Packet {
+        let mut payload = self.file_hash.to_vec();
+        payload.extend_from_slice(&self.start.to_le_bytes());
+        payload.extend_from_slice(&self.end.to_le_bytes());
+        payload.extend_from_slice(&self.data);
+        Packet::new(ClientCommand::SendingPart as u8, payload)
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() < 24 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SendingPart shorter than 24 bytes",
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(&payload[..16]);
+        let start = u32::from_le_bytes(payload[16..20].try_into().unwrap());
+        let end = u32::from_le_bytes(payload[20..24].try_into().unwrap());
+        let data = payload[24..].to_vec();
+        if data.len() != (end - start) as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SendingPart data length does not match range",
+            ));
+        }
+        Ok(Self {
+            file_hash,
+            start,
+            end,
+            data,
+        })
+    }
+}
+
+/// One bit per chunk, packed LSB-first, prefixed by the chunk count.
+fn encode_chunks(chunks: &[bool]) -> Vec<u8> {
+    let mut out = (chunks.len() as u16).to_le_bytes().to_vec();
+    let mut current = 0u8;
+    for (index, &have) in chunks.iter().enumerate() {
+        if have {
+            current |= 1 << (index % 8);
+        }
+        if index % 8 == 7 || index + 1 == chunks.len() {
+            out.push(current);
+            current = 0;
+        }
+    }
+    out
+}
+
+fn decode_chunks(cursor: &mut Cursor<&[u8]>) -> io::Result<Vec<bool>> {
+    let count = read_u16(cursor)? as usize;
+    if count > 10_000_000 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unreasonable chunk count",
+        ));
+    }
+    let mut chunks = Vec::with_capacity(count);
+    while chunks.len() < count {
+        let byte = read_u8(cursor)?;
+        for bit in 0..8 {
+            if chunks.len() == count {
+                break;
+            }
+            chunks.push((byte >> bit) & 1 == 1);
+        }
+    }
+    Ok(chunks)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -210,11 +210,14 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] `.part` store posicional, `GapList` y progreso de chunks
   (`Download`).
 - [x] `server.met`.
+- [x] transferencia de bloques: `FileRequest`, `FileState`,
+  `RequestParts`, `SendingPart` (bitfield de chunks).
+- [x] corte vertical con mock peer: petición → estado → bloque → `.part` →
+  descarga completa.
 - [ ] hashset completo y `.met` de descarga (gaps como tags).
-- [ ] transferencia de bloques (`FileRequest`/`SendingPart`), fuentes,
-  reask UDP.
+- [ ] fuentes, reask UDP.
 - [ ] cola de descarga.
-- [ ] Descarga de un fichero de punta a punta (mock/peer).
+- [ ] multi-bloque + verificación de hash de chunk.
 
 ### M4 — Subidas y colas
 

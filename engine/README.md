@@ -17,6 +17,7 @@ nada en C#.
 | `crates/ed2k` | `Packet`, login/ident/IDChange, búsqueda y `server.met` | ✅ con tests |
 | `crates/ed2k` | `ServerConnection` TCP + mock server | ✅ con tests |
 | `crates/ed2k` | Hello cliente/cliente y modelo de descarga/progreso | ✅ con tests |
+| `crates/ed2k` | Transferencia de bloques (mock peer end-to-end) | ✅ con tests |
 | `crates/cli` | Parser de comandos del CLI (gramática 1.09) | ✅ con tests |
 | `crates/kad` | DHT Kademlia | pendiente |
 | `crates/bittorrent` | bencode, trackers, piezas | pendiente |

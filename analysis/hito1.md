@@ -73,6 +73,9 @@ engine/
   118 servidores). Tests con servidor mock en localhost.
 - **Descargas (M3, inicio)**: `GapList` (rangos faltantes), `PartFileStore`
   (`.part` posicional) y `Download` (estado de chunks y progreso).
+- **Transferencia de bloques (M3)**: `FileRequest`, `FileState`,
+  `RequestParts`, `SendingPart` y bitfield de chunks. Test con mock peer:
+  petición → estado → bloque → escritura en `.part` → descarga completa.
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
@@ -81,7 +84,7 @@ engine/
 cargo test
 # cli:  9 passed
 # core: 16 passed
-# ed2k: 27 passed   (52 en total)
+# ed2k: 28 passed   (53 en total)
 ```
 
 ## Siguiente sub-paso

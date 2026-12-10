@@ -1,4 +1,4 @@
-//! Blocking TCP connection to an eDonkey server.
+//! Blocking TCP connection to an eDonkey server or peer.
 
 use std::io;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -7,11 +7,16 @@ use std::time::Duration;
 use crate::packet::Packet;
 use crate::server::{LoginRequest, SearchRequest};
 
-pub struct ServerConnection {
+pub struct Connection {
     stream: TcpStream,
 }
 
-impl ServerConnection {
+/// A connection to an eDonkey server.
+pub type ServerConnection = Connection;
+/// A connection to an eDonkey peer.
+pub type PeerConnection = Connection;
+
+impl Connection {
     pub fn connect(addr: impl ToSocketAddrs) -> io::Result<Self> {
         let stream = TcpStream::connect(addr)?;
         let _ = stream.set_nodelay(true);
@@ -50,9 +55,12 @@ impl ServerConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::ServerCommand;
+    use crate::client::{BlockRequest, FileRequest, FileStatus, SendingPart};
+    use crate::download::Download;
+    use crate::protocol::{ClientCommand, ServerCommand};
     use crate::server::{IdChange, SearchResultItem};
     use crate::tags::{Tag, TagId, TagValue};
+    use lphant_core::partfile::PartFileStore;
     use std::net::TcpListener;
     use std::thread;
 
@@ -112,5 +120,101 @@ mod tests {
         assert_eq!(results[0].size(), Some(1234));
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn download_one_block_from_mock_peer() {
+        let hash = [0x5A; 16];
+        let data = vec![0x7Bu8; 4096];
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let peer_data = data.clone();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ClientCommand::FileRequest as u8);
+            let request = FileRequest::parse(&request.payload).unwrap();
+            assert_eq!(request.file_hash, hash);
+
+            // The peer has the whole (single-chunk) file.
+            let status = FileStatus {
+                file_hash: Some(hash),
+                chunks: vec![true],
+            };
+            status
+                .to_packet(ClientCommand::FileState as u8)
+                .write(&mut stream)
+                .unwrap();
+
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ClientCommand::RequestParts as u8);
+            let request = BlockRequest::parse(&request.payload).unwrap();
+            assert_eq!(request.blocks, vec![(0, 4096)]);
+
+            let part = SendingPart {
+                file_hash: hash,
+                start: 0,
+                end: 4096,
+                data: peer_data,
+            };
+            part.to_packet().write(&mut stream).unwrap();
+        });
+
+        let mut client = PeerConnection::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+
+        client
+            .send(
+                &FileRequest {
+                    file_hash: hash,
+                    chunk_status: Some(vec![false]),
+                }
+                .to_packet(),
+            )
+            .unwrap();
+
+        let status_packet = client.recv().unwrap();
+        let status = FileStatus::parse(&status_packet.payload, true).unwrap();
+        assert_eq!(status.chunks, vec![true]);
+
+        client
+            .send(
+                &BlockRequest {
+                    file_hash: hash,
+                    blocks: vec![(0, 4096)],
+                }
+                .to_packet(),
+            )
+            .unwrap();
+
+        let part_packet = client.recv().unwrap();
+        assert_eq!(part_packet.command, ClientCommand::SendingPart as u8);
+        let part = SendingPart::parse(&part_packet.payload).unwrap();
+        assert_eq!(part.data, data);
+
+        let path = std::env::temp_dir().join(format!(
+            "lphant-transfer-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut store = PartFileStore::open(&path).unwrap();
+        store.write_at(part.start as u64, &part.data).unwrap();
+        assert_eq!(store.len(), 4096);
+
+        let mut download = Download::new(hash, 4096, Vec::new());
+        download.receive(part.start as u64, part.end as u64);
+        assert!(download.is_complete());
+        assert_eq!(download.progress_bytes(), 4096);
+
+        std::fs::remove_file(&path).ok();
+        peer.join().unwrap();
     }
 }
