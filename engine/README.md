@@ -21,7 +21,7 @@ nada en C#.
 | `crates/ed2k` | `.met` con gaps, verificación MD4 y cola de descargas | ✅ con tests |
 | `crates/ed2k` | Descargador de bloques desde peer (end-to-end) | ✅ con tests |
 | `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
-| `crates/web` | HTTP mínimo (`/status`, `/downloads`, `/servers`, `/api/status`) | ✅ con tests |
+| `crates/web` | HTTP + login/cookie, `addlink`, `config`/`uploads` | ✅ con tests |
 | `crates/kad` | `NodeId`, distancia XOR y routing table (modelo) | ✅ con tests |
 | `crates/bittorrent` | bencode y metadatos `.torrent` (modelo) | ✅ con tests |
 | `crates/cli` | Parser de comandos del CLI (gramática 1.09) | ✅ con tests |

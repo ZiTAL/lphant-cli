@@ -86,8 +86,9 @@ engine/
   `connect`+`search` y `download` con mock server/peer.
 - **Subidas (M4, modelo)**: `UploadQueue` (slots, deduplicado, grants) y
   `CreditLedger` (balance/ratio).
-- **Web (M5, inicio)**: `lphant-web` sirve `/`, `/status`, `/downloads`,
-  `/servers` y `/api/status` con un HTTP mínimo y tests de 200/404.
+- **Web (M5)**: `lphant-web` sirve `/`, `/status`, `/downloads`, `/servers`,
+  `/api/status`, `/uploads` y `/config`; login con password + cookie,
+  `logout` y `addlink` POST. Tests de login/302, acceso autenticado y addlink.
 - **Kad (M7, modelo)**: `NodeId`, distancia XOR, índice de bucket y routing
   table con `closest(k)`.
 - **BitTorrent (M8, modelo)**: bencode y metadatos `.torrent`
@@ -103,9 +104,9 @@ cargo test
 # cli:        13 passed
 # core:       16 passed
 # ed2k:       35 passed
-# web:         2 passed
+# web:         3 passed
 # kad:         4 passed
-# bittorrent:  6 passed   (76 en total)
+# bittorrent:  6 passed   (80 en total)
 ```
 
 ## Siguiente sub-paso

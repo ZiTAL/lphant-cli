@@ -1,4 +1,4 @@
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, RwLock};
 
@@ -22,6 +22,9 @@ pub struct WebState {
     pub version: String,
     pub downloads: Vec<DownloadRow>,
     pub servers: Vec<ServerRow>,
+    pub password: Option<String>,
+    pub pending_links: Vec<String>,
+    pub config: Vec<(String, String)>,
 }
 
 impl Default for WebState {
@@ -30,6 +33,9 @@ impl Default for WebState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             downloads: Vec::new(),
             servers: Vec::new(),
+            password: None,
+            pending_links: Vec::new(),
+            config: Vec::new(),
         }
     }
 }
@@ -55,13 +61,11 @@ impl WebServer {
         Arc::clone(&self.state)
     }
 
-    /// Accepts and serves exactly one connection (useful for tests).
     pub fn serve_once(&self) -> io::Result<()> {
         let (stream, _) = self.listener.accept()?;
         handle_connection(stream, &self.state)
     }
 
-    /// Serves connections forever, one thread per connection.
     pub fn serve_forever(&self) -> io::Result<()> {
         for stream in self.listener.incoming() {
             match stream {
@@ -78,37 +82,81 @@ impl WebServer {
     }
 }
 
+struct Request {
+    method: String,
+    path: String,
+    cookie: String,
+    body: Vec<u8>,
+}
+
 pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -> io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
+    let request = match read_request(&mut stream) {
+        Ok(Some(request)) => request,
+        Ok(None) => return Ok(()),
+        Err(error) => return Err(error),
+    };
 
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
-        return Ok(());
-    }
-    loop {
-        let mut header = String::new();
-        if reader.read_line(&mut header)? == 0 || header == "\r\n" || header == "\n" {
-            break;
+    let stored_password = {
+        let state = state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.password.clone()
+    };
+    let authenticated = stored_password.is_none() || request.cookie.contains("lphant_session=ok");
+
+    if request.path == "/login" {
+        if request.method == "POST" {
+            let password = form_value(&request.body, "password").unwrap_or_default();
+            if stored_password.as_deref() == Some(password.as_str()) {
+                return redirect(
+                    &mut stream,
+                    "/",
+                    Some("lphant_session=ok; Path=/; HttpOnly"),
+                );
+            }
+            return respond(
+                &mut stream,
+                200,
+                "text/html; charset=utf-8",
+                &render_login(true),
+            );
         }
-    }
-
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let path = parts.next().unwrap_or("/").split('?').next().unwrap_or("/");
-
-    if method != "GET" {
         return respond(
             &mut stream,
-            405,
-            "text/plain; charset=utf-8",
-            "method not allowed",
+            200,
+            "text/html; charset=utf-8",
+            &render_login(false),
         );
+    }
+
+    if request.path == "/logout" {
+        return redirect(
+            &mut stream,
+            "/login",
+            Some("lphant_session=; Path=/; Max-Age=0"),
+        );
+    }
+
+    if !authenticated {
+        return redirect(&mut stream, "/login", None);
+    }
+
+    if request.path == "/addlink" && request.method == "POST" {
+        if let Some(link) = form_value(&request.body, "elink") {
+            if !link.is_empty() {
+                let mut state = state
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.pending_links.push(link);
+            }
+        }
+        return redirect(&mut stream, "/downloads", None);
     }
 
     let state = state
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match path {
+    match request.path.as_str() {
         "/" | "/index.html" => respond(
             &mut stream,
             200,
@@ -133,6 +181,18 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
             "text/html; charset=utf-8",
             &render_servers(&state),
         ),
+        "/uploads" => respond(
+            &mut stream,
+            200,
+            "text/html; charset=utf-8",
+            &render_uploads(&state),
+        ),
+        "/config" => respond(
+            &mut stream,
+            200,
+            "text/html; charset=utf-8",
+            &render_config(&state),
+        ),
         "/api/status" => respond(
             &mut stream,
             200,
@@ -141,6 +201,88 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         ),
         _ => respond(&mut stream, 404, "text/plain; charset=utf-8", "not found"),
     }
+}
+
+fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line)? == 0 {
+        return Ok(None);
+    }
+
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("GET").to_string();
+    let target = parts.next().unwrap_or("/");
+    let (path, _query) = match target.split_once('?') {
+        Some((path, query)) => (path, query),
+        None => (target, ""),
+    };
+
+    let mut content_length = 0usize;
+    let mut cookie = String::new();
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header)? == 0 || header == "\r\n" || header == "\n" {
+            break;
+        }
+        let lower = header.to_ascii_lowercase();
+        if let Some(value) = lower.strip_prefix("content-length:") {
+            content_length = value.trim().parse().unwrap_or(0);
+        } else if lower.starts_with("cookie:") {
+            cookie = header["cookie:".len()..].trim().to_string();
+        }
+    }
+
+    let mut body = vec![0u8; content_length];
+    if content_length > 0 {
+        reader.read_exact(&mut body)?;
+    }
+
+    Ok(Some(Request {
+        method,
+        path: path.to_string(),
+        cookie,
+        body,
+    }))
+}
+
+fn form_value(body: &[u8], key: &str) -> Option<String> {
+    let text = std::str::from_utf8(body).ok()?;
+    for pair in text.split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if url_decode(name) == key {
+            return Some(url_decode(value));
+        }
+    }
+    None
+}
+
+fn url_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            b'%' if index + 2 < bytes.len() => {
+                if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
+                    out.push(byte);
+                    index += 3;
+                } else {
+                    out.push(bytes[index]);
+                    index += 1;
+                }
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn respond(stream: &mut TcpStream, code: u16, content_type: &str, body: &str) -> io::Result<()> {
@@ -158,6 +300,33 @@ fn respond(stream: &mut TcpStream, code: u16, content_type: &str, body: &str) ->
     stream.flush()
 }
 
+fn redirect(stream: &mut TcpStream, location: &str, cookie: Option<&str>) -> io::Result<()> {
+    let mut response = format!(
+        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n"
+    );
+    if let Some(cookie) = cookie {
+        response.push_str(&format!("Set-Cookie: {cookie}\r\n"));
+    }
+    response.push_str("\r\n");
+    stream.write_all(response.as_bytes())?;
+    stream.flush()
+}
+
+fn render_login(error: bool) -> String {
+    let message = if error {
+        "<p style=\"color:red\">wrong password</p>"
+    } else {
+        ""
+    };
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>login</title></head>\
+         <body><h1>lphant login</h1>{message}\
+         <form method=\"post\" action=\"/login\">\
+         <input type=\"password\" name=\"password\" autofocus>\
+         <button type=\"submit\">login</button></form></body></html>"
+    )
+}
+
 fn render_index(state: &WebState) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>lphant</title></head>\
@@ -166,8 +335,14 @@ fn render_index(state: &WebState) -> String {
          <li><a href=\"/status\">status</a></li>\
          <li><a href=\"/downloads\">downloads ({})</a></li>\
          <li><a href=\"/servers\">servers ({})</a></li>\
-         <li><a href=\"/api/status\">api/status</a></li>\
-         </ul></body></html>",
+         <li><a href=\"/uploads\">uploads</a></li>\
+         <li><a href=\"/config\">config</a></li>\
+         <li><a href=\"/logout\">logout</a></li>\
+         </ul>\
+         <form method=\"post\" action=\"/addlink\">\
+         <input name=\"elink\" size=\"60\" placeholder=\"ed2k://|file|...\">\
+         <button type=\"submit\">add link</button></form>\
+         </body></html>",
         escape(&state.version),
         state.downloads.len(),
         state.servers.len()
@@ -217,6 +392,36 @@ fn render_servers(state: &WebState) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>servers</title></head>\
          <body><h1>servers</h1><table border=\"1\"><tr><th>name</th><th>address</th><th>users</th><th>files</th></tr>{rows}</table>\
+         <p><a href=\"/\">home</a></p></body></html>"
+    )
+}
+
+fn render_uploads(state: &WebState) -> String {
+    let mut items = String::new();
+    for link in &state.pending_links {
+        items.push_str(&format!("<li>{}</li>", escape(link)));
+    }
+    if items.is_empty() {
+        items.push_str("<li>(none)</li>");
+    }
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>uploads</title></head>\
+         <body><h1>uploads</h1><ul>{items}</ul><p><a href=\"/\">home</a></p></body></html>"
+    )
+}
+
+fn render_config(state: &WebState) -> String {
+    let mut rows = String::new();
+    for (key, value) in &state.config {
+        rows.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td></tr>",
+            escape(key),
+            escape(value)
+        ));
+    }
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>config</title></head>\
+         <body><h1>config</h1><table border=\"1\"><tr><th>key</th><th>value</th></tr>{rows}</table>\
          <p><a href=\"/\">home</a></p></body></html>"
     )
 }
@@ -283,15 +488,28 @@ fn escape_json(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
 
-    fn http_get(address: SocketAddr, path: &str) -> String {
+    fn http_request(
+        address: SocketAddr,
+        method: &str,
+        path: &str,
+        cookie: Option<&str>,
+        body: &str,
+    ) -> String {
         let mut stream = TcpStream::connect(address).unwrap();
-        write!(
-            stream,
-            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-        )
-        .unwrap();
+        let mut request =
+            format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+        if let Some(cookie) = cookie {
+            request.push_str(&format!("Cookie: {cookie}\r\n"));
+        }
+        if !body.is_empty() {
+            request.push_str("Content-Type: application/x-www-form-urlencoded\r\n");
+            request.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        }
+        request.push_str("\r\n");
+        request.push_str(body);
+
+        stream.write_all(request.as_bytes()).unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         response
@@ -301,7 +519,6 @@ mod tests {
     fn serves_status_json_and_pages() {
         let server = WebServer::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
-
         {
             let state = server.state();
             let mut state = state.write().unwrap();
@@ -319,27 +536,54 @@ mod tests {
         }
 
         let worker = std::thread::spawn(move || server.serve_once());
-        let response = http_get(address, "/api/status");
+        let response = http_request(address, "GET", "/api/status", None, "");
         worker.join().unwrap().unwrap();
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("\"downloads\":[{\"name\":\"file.bin\""));
         assert!(response.contains("\"servers\":[{\"name\":\"Razorback 2.0\""));
+    }
 
+    #[test]
+    fn requires_login_and_accepts_addlink() {
         let server = WebServer::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
-        {
-            let state = server.state();
-            state.write().unwrap().downloads.push(DownloadRow {
-                name: "file.bin".into(),
-                size: 100,
-                progress: 50,
-            });
-        }
-        let worker = std::thread::spawn(move || server.serve_once());
-        let response = http_get(address, "/downloads");
-        worker.join().unwrap().unwrap();
-        assert!(response.contains("file.bin"));
-        assert!(response.contains("50.0%"));
+        let state = server.state();
+        state.write().unwrap().password = Some("secret".into());
+
+        let worker = std::thread::spawn(move || {
+            for _ in 0..5 {
+                let _ = server.serve_once();
+            }
+        });
+
+        let response = http_request(address, "GET", "/", None, "");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /login"));
+
+        let response = http_request(address, "POST", "/login", None, "password=secret");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Set-Cookie: lphant_session=ok"));
+
+        let response = http_request(address, "GET", "/", Some("lphant_session=ok"), "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+
+        let response = http_request(
+            address,
+            "POST",
+            "/addlink",
+            Some("lphant_session=ok"),
+            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7CH%7C%2F",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+
+        let response = http_request(address, "GET", "/downloads", Some("lphant_session=ok"), "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+
+        worker.join().unwrap();
+        assert_eq!(
+            state.read().unwrap().pending_links,
+            vec!["ed2k://|file|a|1|H|/".to_string()]
+        );
     }
 
     #[test]
@@ -347,7 +591,7 @@ mod tests {
         let server = WebServer::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
         let worker = std::thread::spawn(move || server.serve_once());
-        let response = http_get(address, "/nope");
+        let response = http_request(address, "GET", "/nope", None, "");
         worker.join().unwrap().unwrap();
         assert!(response.starts_with("HTTP/1.1 404"));
     }

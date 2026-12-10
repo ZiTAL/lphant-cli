@@ -231,8 +231,8 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 ### M5 — Web (en curso)
 
 - [x] Servidor HTTP + `/`, `/status`, `/downloads`, `/servers`, `/api/status`.
-- [ ] Login/password y plantillas amuleweb (1.09/3.51).
-- [ ] `uploads`, `config` y `addlink` en la web.
+- [x] Login/password con cookie, `logout`, `addlink`, `uploads` y `config`.
+- [ ] Plantillas amuleweb 1.09/3.51 exactas y paridad de páginas.
 
 ### M6 — CLI (en curso)
 
