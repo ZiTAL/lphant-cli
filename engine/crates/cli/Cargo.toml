@@ -1,0 +1,10 @@
+[package]
+name = "lphant-cli-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI command parser for the Lphant Rust engine"
+
+[[bin]]
+name = "lphant-engine"
+path = "src/main.rs"

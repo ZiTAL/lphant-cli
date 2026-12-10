@@ -1,0 +1,8 @@
+//! Command-line surface of the Lphant engine.
+//!
+//! The grammar mirrors `CTelnetSession` from Lphant 1.09 (see
+//! `reference/lphant-1.09/decompiled/eLePhant.TelnetInterface/CTelnetSession.cs`).
+
+pub mod command;
+
+pub use command::*;

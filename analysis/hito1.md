@@ -61,20 +61,28 @@ engine/
   `lphantKernel/properties/property` con los tipos `bool`, `int`, `uint`,
   `short`, `ushort`, `float`, `string`, `enum` y `string[]`, entidades XML y
   `quick-xml`. Validado con el `config.xml` real de 3.51 (55 propiedades).
+- **CLI parser** (`lphant-cli-engine`): gramática de `CTelnetSession` 1.09
+  (`exit/help/status/files/servers/uploads/setpass/setconfig/search/download/
+  priority/stop/resume/...`), con `ed2k://...` enviado solo (sin `addlink`),
+  `FilesFilter`, `displaysearch`, `priority` y errores tipados. El binario
+  `lphant-engine` es un REPL de parseo por ahora.
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
 
 ```
 cargo test
+# cli:  9 passed
 # core: 12 passed
-# ed2k: 12 passed
+# ed2k: 12 passed   (33 en total)
 ```
 
 ## Siguiente sub-paso
 
-1. `.part.met` eDonkeyOld `0xE1/0xE2` (el eMule `0xE0` ya está).
-2. `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes) y descarga de un
+1. Conectar los comandos del CLI a servicios reales (descargas, servidores,
+   configuración) a medida que el motor los implemente.
+2. `.part.met` eDonkeyOld `0xE1/0xE2` (el eMule `0xE0` ya está).
+3. `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes) y descarga de un
    fichero de punta a punta, con test diferencial contra el oráculo 3.51.
 3. `kad`/`bittorrent`/`web`: siguen dependiendo de la decompilación 3.51
    (no están en 1.01).

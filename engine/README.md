@@ -13,6 +13,7 @@ nada en C#.
 | `crates/ed2k` | Constantes del protocolo eDonkey/eMule | ✅ con tests |
 | `crates/ed2k` | `DonkeyHeader` + codec de tags (`Tag`/`TagValue`) | ✅ con tests |
 | `crates/ed2k` | `.part.met` eMule (lectura/escritura) | ✅ con tests |
+| `crates/cli` | Parser de comandos del CLI (gramática 1.09) | ✅ con tests |
 | `crates/kad` | DHT Kademlia | pendiente |
 | `crates/bittorrent` | bencode, trackers, piezas | pendiente |
 | `crates/web` | HTTP + plantillas | pendiente |
@@ -20,7 +21,12 @@ nada en C#.
 
 ```bash
 cargo test
+cargo run -p lphant-cli-engine --bin lphant-engine
 ```
+
+El binario `lphant-engine` es por ahora un REPL de **parseo**: `help` imprime
+la ayuda de 1.09 y cada comando se muestra como `Command`. Los servicios
+(downloads, servidores, web) se conectarán después.
 
 ## Referencias
 

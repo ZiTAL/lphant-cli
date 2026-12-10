@@ -1,0 +1,509 @@
+//! Parsed CLI commands.
+//!
+//! Source of truth: `CTelnetSession.m_ProcessCommand` and `m_DisplayHelp`
+//! (Lphant 1.09, GPLv2).
+
+use std::fmt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FilesFilter {
+    pub started_only: bool,
+    pub stopped_only: bool,
+    /// `/L`
+    pub local: bool,
+    /// `/D`
+    pub downloading: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchSort {
+    Size,
+    Availability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriorityTarget {
+    Servers,
+    Files,
+    Shared,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Exit,
+    Help,
+    Config,
+    Status,
+    Shared,
+    Uploads,
+    Threads,
+    Memory,
+    Servers {
+        limit: Option<usize>,
+    },
+    Connect {
+        index: Option<usize>,
+    },
+    Files(FilesFilter),
+    Sources {
+        index: usize,
+        only_downloading: bool,
+    },
+    FileInfo {
+        index: usize,
+    },
+    FileNames {
+        index: usize,
+    },
+    FileComments {
+        index: usize,
+    },
+    Cancel {
+        index: usize,
+    },
+    Stop {
+        index: Option<usize>,
+        all: bool,
+    },
+    Resume {
+        index: Option<usize>,
+        all: bool,
+    },
+    Search {
+        query: String,
+    },
+    DisplaySearch {
+        limit: Option<usize>,
+        sort: Option<SearchSort>,
+        descending: bool,
+    },
+    Download {
+        index: usize,
+    },
+    /// `ed2k://|file|...|/` (sent without an `addlink` prefix).
+    AddLink {
+        link: String,
+    },
+    SetPass {
+        password: String,
+    },
+    SetConfig {
+        key: String,
+        value: String,
+    },
+    Priority {
+        target: PriorityTarget,
+        priority: u8,
+        index: usize,
+    },
+    Empty,
+    Unknown(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParseError {
+    MissingArgument(&'static str),
+    InvalidIndex(String),
+    InvalidPriority(String),
+    InvalidPriorityTarget(String),
+    InvalidSort(String),
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingArgument(what) => write!(f, "missing argument: {what}"),
+            Self::InvalidIndex(value) => write!(f, "invalid index: {value}"),
+            Self::InvalidPriority(value) => write!(f, "invalid priority: {value}"),
+            Self::InvalidPriorityTarget(value) => write!(f, "invalid priority target: {value}"),
+            Self::InvalidSort(value) => write!(f, "invalid sort: {value}"),
+        }
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+pub fn parse(line: &str) -> Result<Command, ParseError> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return Ok(Command::Empty);
+    }
+
+    let (head, rest) = split_head(trimmed);
+
+    Ok(match head {
+        "exit" | "quit" | "bye" | "close" => Command::Exit,
+        "help" => Command::Help,
+        "config" => Command::Config,
+        "status" => Command::Status,
+        "shared" => Command::Shared,
+        "uploads" => Command::Uploads,
+        "threads" => Command::Threads,
+        "memory" => Command::Memory,
+        "servers" => Command::Servers {
+            limit: parse_optional_usize(rest)?,
+        },
+        "connect" => Command::Connect {
+            index: parse_optional_usize(rest)?,
+        },
+        "files" => Command::Files(parse_files_filter(rest)),
+        "sources" => {
+            let (index, tail) = split_head(rest);
+            let index = parse_usize(index)?;
+            let only_downloading = tail.trim().eq_ignore_ascii_case("/D");
+            Command::Sources {
+                index,
+                only_downloading,
+            }
+        }
+        "fileinfo" => Command::FileInfo {
+            index: parse_usize(rest)?,
+        },
+        "filenames" => Command::FileNames {
+            index: parse_usize(rest)?,
+        },
+        "filecomments" => Command::FileComments {
+            index: parse_usize(rest)?,
+        },
+        "cancel" => Command::Cancel {
+            index: parse_usize(rest)?,
+        },
+        "stop" => parse_stop_resume(rest, false)?,
+        "resume" => parse_stop_resume(rest, true)?,
+        "search" => {
+            let query = rest.trim();
+            if query.is_empty() {
+                return Err(ParseError::MissingArgument("search query"));
+            }
+            Command::Search {
+                query: query.to_string(),
+            }
+        }
+        "displaysearch" => parse_display_search(rest)?,
+        "download" => Command::Download {
+            index: parse_usize(rest)?,
+        },
+        "setpass" => {
+            let password = rest.trim();
+            if password.is_empty() {
+                return Err(ParseError::MissingArgument("password"));
+            }
+            Command::SetPass {
+                password: password.to_string(),
+            }
+        }
+        "setconfig" => {
+            let mut parts = rest.trim().splitn(2, char::is_whitespace);
+            let key = parts.next().filter(|part| !part.is_empty());
+            let value = parts.next().map(str::trim).filter(|part| !part.is_empty());
+            match (key, value) {
+                (Some(key), Some(value)) => Command::SetConfig {
+                    key: key.to_string(),
+                    value: value.to_string(),
+                },
+                _ => return Err(ParseError::MissingArgument("setconfig <key> <value>")),
+            }
+        }
+        "priority" => parse_priority(rest)?,
+        other if other.starts_with("ed2k") => Command::AddLink {
+            link: trimmed.to_string(),
+        },
+        _ => Command::Unknown(trimmed.to_string()),
+    })
+}
+
+fn split_head(text: &str) -> (&str, &str) {
+    match text.find(char::is_whitespace) {
+        Some(index) => (&text[..index], &text[index..]),
+        None => (text, ""),
+    }
+}
+
+fn parse_usize(text: &str) -> Result<usize, ParseError> {
+    let value = text.trim();
+    value
+        .parse::<usize>()
+        .map_err(|_| ParseError::InvalidIndex(value.to_string()))
+}
+
+fn parse_optional_usize(text: &str) -> Result<Option<usize>, ParseError> {
+    let value = text.trim();
+    if value.is_empty() {
+        Ok(None)
+    } else {
+        parse_usize(value).map(Some)
+    }
+}
+
+fn parse_files_filter(rest: &str) -> FilesFilter {
+    let mut filter = FilesFilter::default();
+    for token in rest.split_whitespace() {
+        match token.to_ascii_lowercase().as_str() {
+            "/started" => filter.started_only = true,
+            "/stopped" => filter.stopped_only = true,
+            "/l" => filter.local = true,
+            "/d" => filter.downloading = true,
+            _ => {}
+        }
+    }
+    filter
+}
+
+fn parse_stop_resume(rest: &str, resume: bool) -> Result<Command, ParseError> {
+    let value = rest.trim();
+    if value.is_empty() {
+        return Ok(if resume {
+            Command::Resume {
+                index: None,
+                all: false,
+            }
+        } else {
+            Command::Stop {
+                index: None,
+                all: false,
+            }
+        });
+    }
+
+    if value.eq_ignore_ascii_case("/all") {
+        return Ok(if resume {
+            Command::Resume {
+                index: None,
+                all: true,
+            }
+        } else {
+            Command::Stop {
+                index: None,
+                all: true,
+            }
+        });
+    }
+
+    let index = parse_usize(value)?;
+    Ok(if resume {
+        Command::Resume {
+            index: Some(index),
+            all: false,
+        }
+    } else {
+        Command::Stop {
+            index: Some(index),
+            all: false,
+        }
+    })
+}
+
+fn parse_display_search(rest: &str) -> Result<Command, ParseError> {
+    let mut limit = None;
+    let mut sort = None;
+    let mut descending = false;
+
+    for token in rest.split_whitespace() {
+        match token.to_ascii_lowercase().as_str() {
+            "size" => sort = Some(SearchSort::Size),
+            "availability" => sort = Some(SearchSort::Availability),
+            "asc" => descending = false,
+            "desc" => descending = true,
+            other => {
+                if limit.is_none() {
+                    limit = Some(
+                        other
+                            .parse::<usize>()
+                            .map_err(|_| ParseError::InvalidSort(other.to_string()))?,
+                    );
+                } else {
+                    return Err(ParseError::InvalidSort(other.to_string()));
+                }
+            }
+        }
+    }
+
+    Ok(Command::DisplaySearch {
+        limit,
+        sort,
+        descending,
+    })
+}
+
+fn parse_priority(rest: &str) -> Result<Command, ParseError> {
+    let mut parts = rest.split_whitespace();
+    let target = parts
+        .next()
+        .ok_or(ParseError::MissingArgument("priority target"))?;
+    let target = match target.to_ascii_lowercase().as_str() {
+        "servers" => PriorityTarget::Servers,
+        "files" => PriorityTarget::Files,
+        "shared" => PriorityTarget::Shared,
+        other => return Err(ParseError::InvalidPriorityTarget(other.to_string())),
+    };
+    let priority = parts
+        .next()
+        .ok_or(ParseError::MissingArgument("priority value"))?
+        .parse::<u8>()
+        .map_err(|_| ParseError::InvalidPriority(rest.to_string()))?;
+    let index = parts
+        .next()
+        .ok_or(ParseError::MissingArgument("priority index"))?
+        .parse::<usize>()
+        .map_err(|_| ParseError::InvalidIndex(rest.to_string()))?;
+
+    Ok(Command::Priority {
+        target,
+        priority,
+        index,
+    })
+}
+
+pub fn help_text() -> &'static str {
+    "\
+lphant help
+
+cancel <n> : cancel a specific file, 'n' is the index
+config : display the current config
+connect [<n>] : connect to a server, 'n' is the index
+download <n> : download a file after a search, 'n' is the index
+displaysearch [<n>] [size|availability] [asc|desc]: display the search, 'n' results are displayed
+ed2k://|file|<name>|<size>|<hash>|/ : download an eLink
+exit or quit or bye or close : exit lphant
+fileinfo <n> : display file information, 'n' is the index
+filecomments <n> : display file comments, 'n' is the index
+filenames <n> : display file names, 'n' is the index
+files [/started] [/stopped] [/L] [/D]: display downloads
+help : this help
+priority <servers|files|shared> <0|1|2|3|4|5> <n> : set a new priority at index 'n'
+resume [<n>]|[/all] : resume a specific file, 'n' is the index, or resume all files
+servers [<n>] : display the servers list, 'n' results are displayed
+status : display lphant status (id, speed,...)
+search <file name> : search for a file
+setpass <password> : set a new password to remote
+setconfig <parameter> <value> : set a new parameter
+sources <n> [/D]: display sources for a specific file, 'n' is the index, /D show only downloading sources
+stop [<n>]|[/all] : stop a specific file, 'n' is the index, or stop all files
+uploads : display uploads
+shared : display your shared files
+"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simple_commands() {
+        assert_eq!(parse("status"), Ok(Command::Status));
+        assert_eq!(parse("exit"), Ok(Command::Exit));
+        assert_eq!(parse("quit"), Ok(Command::Exit));
+        assert_eq!(parse("help"), Ok(Command::Help));
+        assert_eq!(parse(""), Ok(Command::Empty));
+        assert_eq!(parse("   "), Ok(Command::Empty));
+    }
+
+    #[test]
+    fn ed2k_link_is_sent_alone() {
+        let link = "ed2k://|file|test.txt|100|0123456789ABCDEF0123456789ABCDEF|/";
+        assert_eq!(
+            parse(link),
+            Ok(Command::AddLink {
+                link: link.to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn credentials_and_config() {
+        assert_eq!(
+            parse("setpass my password"),
+            Ok(Command::SetPass {
+                password: "my password".to_string()
+            })
+        );
+        assert_eq!(
+            parse("setconfig WebInterfacePort 4711"),
+            Ok(Command::SetConfig {
+                key: "WebInterfacePort".to_string(),
+                value: "4711".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn search_and_download() {
+        assert_eq!(
+            parse("search ubuntu iso"),
+            Ok(Command::Search {
+                query: "ubuntu iso".to_string()
+            })
+        );
+        assert_eq!(parse("download 3"), Ok(Command::Download { index: 3 }));
+    }
+
+    #[test]
+    fn files_filters() {
+        assert_eq!(
+            parse("files /started /D"),
+            Ok(Command::Files(FilesFilter {
+                started_only: true,
+                downloading: true,
+                ..FilesFilter::default()
+            }))
+        );
+    }
+
+    #[test]
+    fn stop_and_resume() {
+        assert_eq!(
+            parse("stop /all"),
+            Ok(Command::Stop {
+                index: None,
+                all: true
+            })
+        );
+        assert_eq!(
+            parse("resume 2"),
+            Ok(Command::Resume {
+                index: Some(2),
+                all: false
+            })
+        );
+    }
+
+    #[test]
+    fn display_search() {
+        assert_eq!(
+            parse("displaysearch 20 size desc"),
+            Ok(Command::DisplaySearch {
+                limit: Some(20),
+                sort: Some(SearchSort::Size),
+                descending: true
+            })
+        );
+    }
+
+    #[test]
+    fn priority() {
+        assert_eq!(
+            parse("priority files 3 0"),
+            Ok(Command::Priority {
+                target: PriorityTarget::Files,
+                priority: 3,
+                index: 0
+            })
+        );
+    }
+
+    #[test]
+    fn unknown_and_errors() {
+        assert_eq!(
+            parse("nonsense"),
+            Ok(Command::Unknown("nonsense".to_string()))
+        );
+        assert_eq!(
+            parse("setpass"),
+            Err(ParseError::MissingArgument("password"))
+        );
+        assert!(matches!(
+            parse("download abc"),
+            Err(ParseError::InvalidIndex(_))
+        ));
+    }
+}
