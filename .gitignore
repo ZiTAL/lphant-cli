@@ -13,6 +13,9 @@
 # Generated locally
 /analysis/rea-session.json
 /analysis/eLePhant351.il
+/reference/build/
+/reference/Deobfuscate/bin/
+/reference/Deobfuscate/obj/
 
 __pycache__/
 *.pyc
