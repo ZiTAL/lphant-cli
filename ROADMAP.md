@@ -233,8 +233,8 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 
 - [x] Parser de comandos (gramática 1.09).
 - [x] `status`, `config` y `servers` conectados a `config.xml`/`server.met`.
-- [ ] `connect`/`search`/`download` (capa de red).
-- [ ] `files`/`uploads` (cola de descargas/subidas).
+- [x] `connect` (login + IDChange) y `search` (TCP bloqueante).
+- [ ] `download`/`files`/`uploads` (cola de descargas/subidas).
 - [ ] Foreground y daemon.
 
 ### M7 — Kad (DHT)

@@ -1,15 +1,20 @@
 //! CLI session state and command rendering.
 //!
-//! Wires the parsed commands to the pieces that already work (`config.xml` and
-//! `server.met`). Network commands are reported as not implemented until the
-//! connection layer is integrated.
+//! Wires the parsed commands to the working pieces: `config.xml`,
+//! `server.met`, server login and search (blocking TCP).
 
 use std::fmt::Write as _;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
+use std::time::Duration;
 
 use lphant_core::config::{Config, Value};
 use lphant_ed2k::download::DownloadQueue;
 use lphant_ed2k::servermet::{parse_server_met, ServerMetEntry};
+use lphant_ed2k::{
+    IdChange, LoginRequest, SearchResultItem, ServerCommand, ServerConnection, ServerIdent,
+};
 
 use crate::command::{help_text, Command};
 
@@ -17,6 +22,8 @@ pub struct Session {
     pub config: Config,
     pub servers: Vec<ServerMetEntry>,
     pub downloads: DownloadQueue,
+    connection: Option<ServerConnection>,
+    search_results: Vec<SearchResultItem>,
 }
 
 impl Session {
@@ -25,6 +32,8 @@ impl Session {
             config,
             servers,
             downloads: DownloadQueue::new(),
+            connection: None,
+            search_results: Vec::new(),
         }
     }
 
@@ -48,8 +57,94 @@ impl Session {
             Command::Config => self.render_config(),
             Command::Status => self.render_status(),
             Command::Servers { limit } => self.render_servers(limit),
+            Command::Connect { index } => match self.connect_to(index.unwrap_or(0)) {
+                Ok(message) => message,
+                Err(error) => format!("connect: {error}\n"),
+            },
+            Command::Search { query } => match self.search(&query) {
+                Ok(results) => self.render_results(&results),
+                Err(error) => format!("search: {error}\n"),
+            },
             other => format!("not implemented yet: {other:?}\n"),
         }
+    }
+
+    pub fn connect_to(&mut self, index: usize) -> Result<String, String> {
+        let server = self
+            .servers
+            .get(index)
+            .ok_or_else(|| "invalid server index".to_string())?;
+
+        let address = SocketAddrV4::new(Ipv4Addr::from(server.ip.to_le_bytes()), server.port);
+        let mut connection =
+            ServerConnection::connect(address).map_err(|error| error.to_string())?;
+        let _ = connection.set_read_timeout(Some(Duration::from_secs(5)));
+        connection
+            .login(&LoginRequest::new([0u8; 16], 0, 4662, "lphant-engine"))
+            .map_err(|error| error.to_string())?;
+
+        let mut id = None;
+        let mut name = None;
+        for _ in 0..8 {
+            let packet = connection.recv().map_err(|error| error.to_string())?;
+            if packet.command == ServerCommand::IDChange as u8 {
+                id = IdChange::parse(&packet.payload)
+                    .ok()
+                    .map(|change| change.id);
+                break;
+            }
+            if packet.command == ServerCommand::ServerIdent as u8 {
+                name = ServerIdent::parse(&packet.payload)
+                    .ok()
+                    .map(|ident| ident.name);
+            }
+        }
+
+        self.connection = Some(connection);
+        Ok(format!(
+            "Connected to {} (ID {:?})\n",
+            name.unwrap_or_else(|| "server".to_string()),
+            id
+        ))
+    }
+
+    pub fn search(&mut self, query: &str) -> Result<Vec<SearchResultItem>, String> {
+        let connection = self
+            .connection
+            .as_mut()
+            .ok_or_else(|| "not connected".to_string())?;
+
+        connection
+            .search(query)
+            .map_err(|error| error.to_string())?;
+
+        let mut results = Vec::new();
+        loop {
+            match connection.recv() {
+                Ok(packet) if packet.command == ServerCommand::SearchResult as u8 => {
+                    results.extend(
+                        SearchResultItem::parse_all(&packet.payload)
+                            .map_err(|error| error.to_string())?,
+                    );
+                }
+                Ok(_) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::ConnectionReset
+                    ) =>
+                {
+                    break;
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+
+        self.search_results = results.clone();
+        Ok(results)
     }
 
     pub fn render_config(&self) -> String {
@@ -101,6 +196,28 @@ impl Session {
         }
         out
     }
+
+    pub fn render_results(&self, results: &[SearchResultItem]) -> String {
+        if results.is_empty() {
+            return "no results\n".to_string();
+        }
+
+        let mut out = String::new();
+        for (index, item) in results.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "{index:>4}: {} ({} bytes) sources={}",
+                item.name().unwrap_or("(unnamed)"),
+                item.size().unwrap_or(0),
+                item.sources().unwrap_or(0)
+            );
+        }
+        out
+    }
+
+    pub fn last_search_results(&self) -> &[SearchResultItem] {
+        &self.search_results
+    }
 }
 
 fn format_value(value: &Value) -> String {
@@ -124,6 +241,9 @@ fn format_ip(ip: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lphant_ed2k::{Packet, Tag, TagId, TagValue};
+    use std::net::TcpListener;
+    use std::thread;
 
     #[test]
     fn renders_config_and_status() {
@@ -144,5 +264,58 @@ mod tests {
     #[test]
     fn formats_ip_little_endian() {
         assert_eq!(format_ip(0xC3F5_F4F3_u32.swap_bytes()), "195.245.244.243");
+    }
+
+    #[test]
+    fn connect_and_search_against_mock_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+
+            let _login = Packet::read(&mut stream).unwrap();
+            let payload = 0x1122_3344u32.to_le_bytes().to_vec();
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+
+            let search = Packet::read(&mut stream).unwrap();
+            assert_eq!(search.command, ServerCommand::SearchRequest as u8);
+
+            let mut payload = 1u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&[0xEE; 16]);
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            payload.extend_from_slice(&0u16.to_le_bytes());
+            payload.extend_from_slice(&2u32.to_le_bytes());
+            Tag::new(TagId::Id(1), TagValue::String("found.bin".into()))
+                .write(&mut payload)
+                .unwrap();
+            Tag::new(TagId::Id(2), TagValue::Uint32(500))
+                .write(&mut payload)
+                .unwrap();
+            Packet::new(ServerCommand::SearchResult as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            // Dropping the stream closes it; the client stops on EOF.
+        });
+
+        let entry = ServerMetEntry {
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: address.port(),
+            tags: Vec::new(),
+        };
+        let mut session = Session::new(Config::new("0.02"), vec![entry]);
+
+        let message = session.connect_to(0).unwrap();
+        assert!(message.contains("Connected"));
+
+        let results = session.search("found").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].name(), Some("found.bin"));
+        assert_eq!(results[0].size(), Some(500));
+        assert_eq!(session.last_search_results().len(), 1);
+
+        server.join().unwrap();
     }
 }

@@ -79,18 +79,19 @@ engine/
 - **`.met` de descarga**: gaps como tags `GapStart`/`GapEnd` (3.51 style),
   round-trip `.met`, verificación MD4 por chunk y `DownloadQueue`
   (añadir/buscar/quitar y progreso total).
-- **CLI local (M6)**: `Session` carga `config.xml` y `server.met`; el binario
-  `lphant-engine` responde a `help`, `status`, `config` y `servers`, con la
-  lista real de 118 servidores de 1.09.
+- **CLI local y de red (M6)**: `Session` carga `config.xml` y `server.met`; el
+  binario `lphant-engine` responde a `help`, `status`, `config`, `servers`,
+  `connect` (login + IDChange) y `search` (resultados parseados). Test de
+  `connect`+`search` con mock server.
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
 
 ```
 cargo test
-# cli:  11 passed
+# cli:  12 passed
 # core: 16 passed
-# ed2k: 31 passed   (58 en total)
+# ed2k: 31 passed   (59 en total)
 ```
 
 ## Siguiente sub-paso

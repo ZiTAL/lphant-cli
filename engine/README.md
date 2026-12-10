@@ -31,8 +31,8 @@ cargo run -p lphant-cli-engine --bin lphant-engine
 ```
 
 `lphant-engine` carga `config.xml`/`server.met` y ya responde a `help`,
-`status`, `config` y `servers`; el resto de comandos se reportan como
-pendientes hasta integrar la capa de red:
+`status`, `config`, `servers`, `connect` y `search`; el resto de comandos se
+reportan como pendientes hasta integrar la capa de red correspondiente:
 
 ```bash
 cargo run -p lphant-cli-engine --bin lphant-engine -- \
