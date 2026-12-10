@@ -4,6 +4,8 @@
 
 use std::io::{self, Cursor, Read};
 
+use lphant_core::md4::md4;
+
 use crate::packet::Packet;
 use crate::protocol::ClientCommand;
 use crate::tags::{read_u16, read_u32, read_u8, Tag, TagId, TagValue};
@@ -294,6 +296,156 @@ impl SendingPart {
     }
 }
 
+/// `HashSetRequest` (client command 0x51).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HashSetRequest {
+    pub file_hash: [u8; 16],
+}
+
+impl HashSetRequest {
+    pub fn to_packet(&self) -> Packet {
+        Packet::new(ClientCommand::HashSetRequest as u8, self.file_hash.to_vec())
+    }
+}
+
+/// `HashSetAnswer` (client command 0x52).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HashSetResponse {
+    pub file_hash: [u8; 16],
+    pub hashes: Vec<[u8; 16]>,
+}
+
+impl HashSetResponse {
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() < 18 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "HashSetResponse shorter than 18 bytes",
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(&payload[..16]);
+        let count = u16::from_le_bytes(payload[16..18].try_into().unwrap()) as usize;
+
+        let hashes = if count == 0 {
+            // Single-chunk file: the file hash is its chunk hash.
+            vec![file_hash]
+        } else {
+            if payload.len() < 18 + count * 16 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "short hashset"));
+            }
+            payload[18..18 + count * 16]
+                .chunks_exact(16)
+                .map(|chunk| {
+                    let mut hash = [0u8; 16];
+                    hash.copy_from_slice(chunk);
+                    hash
+                })
+                .collect()
+        };
+
+        Ok(Self { file_hash, hashes })
+    }
+
+    /// The hashset must hash back to the file hash.
+    pub fn verify(&self) -> bool {
+        if self.hashes.len() == 1 && self.hashes[0] == self.file_hash {
+            return true;
+        }
+        let mut joined = Vec::with_capacity(self.hashes.len() * 16);
+        for hash in &self.hashes {
+            joined.extend_from_slice(hash);
+        }
+        md4(&joined) == self.file_hash
+    }
+}
+
+/// UDP `ReaskFilePing` (0xC5 0x90) used to ask a peer for missing parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileReask {
+    pub file_hash: [u8; 16],
+    pub chunk_status: Option<Vec<bool>>,
+}
+
+impl FileReask {
+    pub fn to_udp_bytes(&self) -> Vec<u8> {
+        let mut out = vec![0xC5, 0x90];
+        out.extend_from_slice(&self.file_hash);
+        if let Some(chunks) = &self.chunk_status {
+            out.extend_from_slice(&encode_chunks(chunks));
+        }
+        out
+    }
+
+    pub fn parse_udp(bytes: &[u8]) -> io::Result<Self> {
+        if bytes.len() < 18 || bytes[0] != 0xC5 || bytes[1] != 0x90 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid reask packet",
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(&bytes[2..18]);
+        let chunk_status = if bytes.len() > 18 {
+            Some(decode_chunks(&mut Cursor::new(&bytes[18..]))?)
+        } else {
+            None
+        };
+        Ok(Self {
+            file_hash,
+            chunk_status,
+        })
+    }
+}
+
+/// `FoundSources` (server command 0x42).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Source {
+    pub ip: u32,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSources {
+    pub file_hash: [u8; 16],
+    pub sources: Vec<Source>,
+}
+
+pub fn parse_found_sources(payload: &[u8]) -> io::Result<Vec<FileSources>> {
+    let mut cursor = Cursor::new(payload);
+    let mut result = Vec::new();
+
+    loop {
+        if cursor.position() as usize >= payload.len() {
+            break;
+        }
+        let mut file_hash = [0u8; 16];
+        cursor.read_exact(&mut file_hash)?;
+        let count = read_u8(&mut cursor)?;
+
+        let mut sources = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            sources.push(Source {
+                ip: read_u32(&mut cursor)?,
+                port: read_u16(&mut cursor)?,
+            });
+        }
+        result.push(FileSources { file_hash, sources });
+
+        let position = cursor.position() as usize;
+        if position + 1 < payload.len()
+            && payload[position] == 0xE3
+            && payload[position + 1] == 0x9B
+        {
+            cursor.set_position((position + 2) as u64);
+        } else {
+            break;
+        }
+    }
+
+    Ok(result)
+}
+
 /// One bit per chunk, packed LSB-first, prefixed by the chunk count.
 fn encode_chunks(chunks: &[bool]) -> Vec<u8> {
     let mut out = (chunks.len() as u16).to_le_bytes().to_vec();
@@ -378,5 +530,40 @@ mod tests {
     #[test]
     fn hello_answer_round_trip() {
         round_trip(true);
+    }
+
+    #[test]
+    fn file_reask_round_trip() {
+        let reask = FileReask {
+            file_hash: [0x11; 16],
+            chunk_status: Some(vec![true, false, true]),
+        };
+        let bytes = reask.to_udp_bytes();
+        assert_eq!(&bytes[..2], &[0xC5, 0x90]);
+        assert_eq!(FileReask::parse_udp(&bytes).unwrap(), reask);
+    }
+
+    #[test]
+    fn found_sources_parse() {
+        let mut payload = [0xAA; 16].to_vec();
+        payload.push(2);
+        payload.extend_from_slice(&0x0102_0304u32.to_le_bytes());
+        payload.extend_from_slice(&5000u16.to_le_bytes());
+        payload.extend_from_slice(&0x0506_0708u32.to_le_bytes());
+        payload.extend_from_slice(&5001u16.to_le_bytes());
+
+        payload.extend_from_slice(&[0xE3, 0x9B]);
+        payload.extend_from_slice(&[0xBB; 16]);
+        payload.push(1);
+        payload.extend_from_slice(&0x0A0B_0C0Du32.to_le_bytes());
+        payload.extend_from_slice(&5002u16.to_le_bytes());
+
+        let result = super::parse_found_sources(&payload).unwrap();
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].file_hash, [0xAA; 16]);
+        assert_eq!(result[0].sources.len(), 2);
+        assert_eq!(result[0].sources[0].port, 5000);
+        assert_eq!(result[1].file_hash, [0xBB; 16]);
+        assert_eq!(result[1].sources[0].port, 5002);
     }
 }

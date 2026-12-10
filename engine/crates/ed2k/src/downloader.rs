@@ -4,7 +4,7 @@ use std::io;
 
 use lphant_core::partfile::PartFileStore;
 
-use crate::client::{BlockRequest, FileRequest, SendingPart};
+use crate::client::{BlockRequest, FileRequest, HashSetRequest, HashSetResponse, SendingPart};
 use crate::connection::Connection;
 use crate::download::Download;
 use crate::protocol::{ClientCommand, BLOCK_SIZE};
@@ -16,6 +16,13 @@ pub fn download_from_peer(
     download: &mut Download,
     store: &mut PartFileStore,
 ) -> io::Result<usize> {
+    if download.chunk_count() > 1 && download.chunk_hashes.len() != download.chunk_count() {
+        request_hashset(connection, download)?;
+    }
+    if download.chunk_count() == 1 && download.chunk_hashes.is_empty() {
+        download.chunk_hashes = vec![download.file_hash];
+    }
+
     connection.send(
         &FileRequest {
             file_hash: download.file_hash,
@@ -33,6 +40,41 @@ pub fn download_from_peer(
         fetched += 1;
     }
     Ok(fetched)
+}
+
+/// Requests and verifies the hashset for a multi-chunk download.
+pub fn request_hashset(connection: &mut Connection, download: &mut Download) -> io::Result<()> {
+    connection.send(
+        &HashSetRequest {
+            file_hash: download.file_hash,
+        }
+        .to_packet(),
+    )?;
+
+    loop {
+        let packet = connection.recv()?;
+        if packet.command != ClientCommand::HashSetAnswer as u8 {
+            continue;
+        }
+        let response = HashSetResponse::parse(&packet.payload)?;
+        if response.file_hash != download.file_hash {
+            continue;
+        }
+        if !response.verify() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "peer sent an invalid hashset",
+            ));
+        }
+        if response.hashes.len() != download.chunk_count() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "hashset size does not match the file",
+            ));
+        }
+        download.chunk_hashes = response.hashes;
+        return Ok(());
+    }
 }
 
 fn download_chunk(
@@ -163,6 +205,106 @@ mod tests {
         assert_eq!(fetched, 1);
         assert!(download.is_complete());
         assert_eq!(store.read_at(0, data.len()).unwrap(), data);
+
+        std::fs::remove_file(&path).ok();
+        drop(connection);
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn downloads_two_chunks_with_remote_hashset() {
+        use lphant_core::ed2k::PART_SIZE;
+
+        let size = PART_SIZE as usize + 1000;
+        let data: Vec<u8> = (0..size).map(|i| (i * 17 + 5) as u8).collect();
+        let chunk1 = md4(&data[..PART_SIZE as usize]);
+        let chunk2 = md4(&data[PART_SIZE as usize..]);
+        let mut joined = Vec::new();
+        joined.extend_from_slice(&chunk1);
+        joined.extend_from_slice(&chunk2);
+        let file_hash = md4(&joined);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer_data = data.clone();
+
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ClientCommand::HashSetRequest as u8);
+            let mut payload = file_hash.to_vec();
+            payload.extend_from_slice(&2u16.to_le_bytes());
+            payload.extend_from_slice(&chunk1);
+            payload.extend_from_slice(&chunk2);
+            Packet::new(ClientCommand::HashSetAnswer as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ClientCommand::FileRequest as u8);
+            FileStatus {
+                file_hash: Some(file_hash),
+                chunks: vec![true, true],
+            }
+            .to_packet(ClientCommand::FileState as u8)
+            .write(&mut stream)
+            .unwrap();
+
+            loop {
+                let request = match Packet::read(&mut stream) {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if request.command != ClientCommand::RequestParts as u8 {
+                    continue;
+                }
+                let request = BlockRequest::parse(&request.payload).unwrap();
+                for (start, end) in request.blocks {
+                    let mut cursor = start;
+                    while cursor < end {
+                        let next = (cursor + 10_000).min(end);
+                        SendingPart {
+                            file_hash,
+                            start: cursor,
+                            end: next,
+                            data: peer_data[cursor as usize..next as usize].to_vec(),
+                        }
+                        .to_packet()
+                        .write(&mut stream)
+                        .unwrap();
+                        cursor = next;
+                    }
+                }
+            }
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+
+        let path = std::env::temp_dir().join(format!(
+            "lphant-multichunk-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut store = PartFileStore::open(&path).unwrap();
+        let mut download = Download::new(file_hash, size as u64, Vec::new());
+
+        let fetched = download_from_peer(&mut connection, &mut download, &mut store).unwrap();
+        assert_eq!(fetched, 2);
+        assert!(download.is_complete());
+        assert_eq!(download.chunk_hashes, vec![chunk1, chunk2]);
+        assert_eq!(store.len(), size as u64);
+        assert_eq!(store.read_at(0, 100).unwrap(), data[..100].to_vec());
+        assert_eq!(
+            store.read_at(PART_SIZE - 50, 100).unwrap(),
+            data[(PART_SIZE as usize) - 50..(PART_SIZE as usize) + 50].to_vec()
+        );
 
         std::fs::remove_file(&path).ok();
         drop(connection);

@@ -79,6 +79,9 @@ engine/
 - **`.met` de descarga**: gaps como tags `GapStart`/`GapEnd` (3.51 style),
   round-trip `.met`, verificación MD4 por chunk y `DownloadQueue`
   (añadir/buscar/quitar y progreso total).
+- **Multi-chunk y fuentes**: `HashSetRequest`/`HashSetResponse` con
+  verificación del hashset, descarga de un fichero de 2 chunks contra un
+  mock peer, parser de `FoundSources` y paquete UDP de reask (`0xC5 0x90`).
 - **CLI local y de red (M6)**: `Session` carga `config.xml` y `server.met`; el
   binario `lphant-engine` responde a `help`, `status`, `config`, `servers`,
   `connect` (login + IDChange), `search` (resultados parseados), `download`

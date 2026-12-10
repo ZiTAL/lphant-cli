@@ -219,8 +219,9 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] cola de descargas (`DownloadQueue`).
 - [x] descarga end-to-end desde un peer (bloques + verificación) y comandos
   `download`/`files` en el CLI.
-- [ ] fuentes y reask UDP.
-- [ ] multi-chunk/multi-bloque y hashset remoto.
+- [x] fuentes (`FoundSources`) y reask UDP (modelo).
+- [x] multi-chunk con hashset remoto.
+- [ ] red UDP real y cola persistente en disco.
 
 ### M4 — Subidas y colas (modelo) ✅
 
