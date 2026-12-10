@@ -15,8 +15,8 @@ use lphant_ed2k::download::DownloadQueue;
 use lphant_ed2k::downloader::download_from_peer;
 use lphant_ed2k::servermet::{parse_server_met, ServerMetEntry};
 use lphant_ed2k::{
-    Download, IdChange, LoginRequest, SearchResultItem, ServerCommand, ServerConnection,
-    ServerIdent,
+    CreditLedger, Download, IdChange, LoginRequest, SearchResultItem, ServerCommand,
+    ServerConnection, ServerIdent, UploadQueue,
 };
 
 use crate::command::{help_text, Command, FilesFilter};
@@ -25,6 +25,8 @@ pub struct Session {
     pub config: Config,
     pub servers: Vec<ServerMetEntry>,
     pub downloads: DownloadQueue,
+    pub uploads: UploadQueue,
+    pub credits: CreditLedger,
     connection: Option<ServerConnection>,
     search_results: Vec<SearchResultItem>,
 }
@@ -35,6 +37,8 @@ impl Session {
             config,
             servers,
             downloads: DownloadQueue::new(),
+            uploads: UploadQueue::new(4),
+            credits: CreditLedger::default(),
             connection: None,
             search_results: Vec::new(),
         }
@@ -73,6 +77,7 @@ impl Session {
                 Err(error) => format!("download: {error}\n"),
             },
             Command::Files(filter) => self.render_files(filter),
+            Command::Uploads => self.render_uploads(),
             other => format!("not implemented yet: {other:?}\n"),
         }
     }
@@ -209,6 +214,32 @@ impl Session {
         out
     }
 
+    pub fn render_uploads(&self) -> String {
+        if self.uploads.is_empty() {
+            return "no uploads\n".to_string();
+        }
+
+        let mut out = String::new();
+        for (index, slot) in self.uploads.active().iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "{index:>4}: {} requested={} granted={} uploading",
+                slot.peer.user_name, slot.peer.requested, slot.granted
+            );
+        }
+        let active = self.uploads.active().len();
+        for (index, peer) in self.uploads.waiting().iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "{:>4}: {} requested={} granted=0 waiting",
+                active + index,
+                peer.user_name,
+                peer.requested
+            );
+        }
+        out
+    }
+
     pub fn render_config(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "lphant config");
@@ -223,12 +254,13 @@ impl Session {
             "Connected to: Not Connected (Files: {} Users: 0)\n\
              HighID: False\n\
              Downloaded:0(Webcache: 0)\n\
-             Uploaded:0\n\
+             Uploaded:{}\n\
              Avg. Down speed:0\n\
              Download Speed:0\n\
              Upload Speed:0\n\
              Connections:0\n",
-            self.downloads.len()
+            self.downloads.len(),
+            self.credits.uploaded
         )
     }
 
@@ -310,6 +342,7 @@ mod tests {
     use lphant_core::md4::md4;
     use lphant_ed2k::{
         BlockRequest, ClientCommand, FileStatus, Packet, SendingPart, Tag, TagId, TagValue,
+        UploadPeer,
     };
     use std::net::TcpListener;
     use std::thread;
@@ -328,6 +361,29 @@ mod tests {
         let status = session.render_status();
         assert!(status.contains("Connected to: Not Connected (Files: 0"));
         assert!(status.contains("HighID: False"));
+    }
+
+    #[test]
+    fn renders_uploads_queue() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        assert_eq!(session.handle(Command::Uploads), "no uploads\n");
+        assert_eq!(session.render_uploads(), "no uploads\n");
+
+        session
+            .uploads
+            .enqueue(UploadPeer::new([1; 16], "peer-1", 1_000));
+        session
+            .uploads
+            .enqueue(UploadPeer::new([2; 16], "peer-2", 5_000));
+        session.uploads.grant_next();
+        session.uploads.record_granted(&[1; 16], 250);
+        session.credits.record_upload(250);
+
+        let rendered = session.render_uploads();
+        assert!(rendered.contains("0: peer-1 requested=1000 granted=250 uploading"));
+        assert!(rendered.contains("1: peer-2 requested=5000 granted=0 waiting"));
+        assert_eq!(session.handle(Command::Uploads), rendered);
+        assert!(session.render_status().contains("Uploaded:250"));
     }
 
     #[test]

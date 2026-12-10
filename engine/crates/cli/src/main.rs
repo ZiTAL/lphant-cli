@@ -3,21 +3,41 @@
 //! Wires the 1.09 command grammar to the local session (`config.xml`,
 //! `server.met`, status). Network commands are reported as not implemented
 //! until the connection layer is integrated.
+//!
+//! Foreground (default) reads commands from stdin. `--daemon` detaches a
+//! child process that serves the same session over a Unix control socket
+//! (pid file + socket under `--daemon-dir`, see `daemon` module);
+//! `--stop` asks it to shut down.
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
-use lphant_cli_engine::{parse, Command, Session};
+use lphant_cli_engine::{
+    default_daemon_dir, parse, serve, spawn_daemon, stop_daemon, Command, DaemonPaths, Session,
+};
 
 fn main() {
     let mut config = None;
     let mut server_met = None;
+    let mut daemon_dir = None;
+    let mut pid_file = None;
+    let mut socket = None;
+    let mut daemon = false;
+    let mut daemon_serve = false;
+    let mut stop = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--config" => config = args.next().map(PathBuf::from),
             "--server-met" => server_met = args.next().map(PathBuf::from),
+            "--daemon-dir" => daemon_dir = args.next().map(PathBuf::from),
+            "--pid-file" => pid_file = args.next().map(PathBuf::from),
+            "--socket" => socket = args.next().map(PathBuf::from),
+            "--daemon" => daemon = true,
+            "--foreground" => {}
+            "--daemon-serve" => daemon_serve = true,
+            "--stop" => stop = true,
             "--version" => {
                 println!("lphant-engine {}", env!("CARGO_PKG_VERSION"));
                 return;
@@ -34,7 +54,66 @@ fn main() {
         }
     }
 
-    let mut session = Session::load(config.as_deref(), server_met.as_deref());
+    let paths = daemon_paths(daemon_dir, pid_file, socket);
+
+    if stop {
+        match stop_daemon(&paths.socket) {
+            Ok(_) => println!("daemon stopped"),
+            Err(error) => {
+                eprintln!("stop daemon: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    if daemon_serve {
+        let session = Session::load(config.as_deref(), server_met.as_deref());
+        if let Err(error) = serve(session, &paths) {
+            eprintln!("daemon: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if daemon {
+        match spawn_daemon(&paths, config.as_deref(), server_met.as_deref()) {
+            Ok(pid) => {
+                println!(
+                    "daemon started pid={pid} socket={} pid_file={}",
+                    paths.socket.display(),
+                    paths.pid_file.display()
+                );
+            }
+            Err(error) => {
+                eprintln!("start daemon: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    run_foreground(config.as_deref(), server_met.as_deref());
+}
+
+fn daemon_paths(
+    daemon_dir: Option<PathBuf>,
+    pid_file: Option<PathBuf>,
+    socket: Option<PathBuf>,
+) -> DaemonPaths {
+    let dir = daemon_dir.unwrap_or_else(default_daemon_dir);
+    let mut paths = DaemonPaths::in_dir(&dir);
+    if let Some(pid_file) = pid_file {
+        paths.pid_file = pid_file;
+    }
+    if let Some(socket) = socket {
+        paths.socket = socket;
+    }
+    paths
+}
+
+fn run_foreground(config: Option<&std::path::Path>, server_met: Option<&std::path::Path>) {
+    let mut session = Session::load(config, server_met);
     let stdin = io::stdin();
     let mut stdout = io::stdout();
 
@@ -64,10 +143,14 @@ fn main() {
 }
 
 fn print_usage() {
-    println!("usage: lphant-engine [--config PATH] [--server-met PATH]");
+    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
     println!();
     println!("  --config PATH      config.xml to load (optional)");
     println!("  --server-met PATH  server.met to load (optional)");
+    println!("  --foreground       read commands from stdin (default)");
+    println!("  --daemon           detach and serve the control socket");
+    println!("  --stop             ask the running daemon to shut down");
+    println!("  --daemon-dir PATH  pid file + socket directory (default: $XDG_RUNTIME_DIR/lphant-engine or temp dir)");
     println!();
-    println!("Type 'help' for the command list.");
+    println!("Type 'help' for the command list, or send it to the daemon socket.");
 }

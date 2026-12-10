@@ -4,7 +4,9 @@
 //! `reference/lphant-1.09/decompiled/eLePhant.TelnetInterface/CTelnetSession.cs`).
 
 pub mod command;
+pub mod daemon;
 pub mod session;
 
 pub use command::*;
+pub use daemon::*;
 pub use session::*;

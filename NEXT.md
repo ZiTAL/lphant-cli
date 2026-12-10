@@ -35,7 +35,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T6 — CLI: `uploads` y daemon/foreground
 
-- [ ] `uploads` en `Session` (cola de subidas) y modo `--daemon` con PID +
+- [x] `uploads` en `Session` (cola de subidas) y modo `--daemon` con PID +
   socket de control en `engine/crates/cli`.
 - Aceptación: `uploads` renderiza; daemon arranca/para en un test local.
 
