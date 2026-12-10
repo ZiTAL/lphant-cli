@@ -17,7 +17,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T3 — Web: config editable y uploads
 
-- [ ] `POST /config` para cambiar una clave y `/uploads` con estado de la
+- [x] `POST /config` para cambiar una clave y `/uploads` con estado de la
   cola de subidas.
 - Aceptación: test de POST + render.
 
