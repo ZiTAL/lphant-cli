@@ -11,6 +11,7 @@ nada en C#.
 | `crates/core` | MD4 (RFC 1320), hashing ed2k (partes y crumbs) | ✅ con tests |
 | `crates/ed2k` | Constantes del protocolo eDonkey/eMule | ✅ con tests |
 | `crates/ed2k` | `DonkeyHeader` + codec de tags (`Tag`/`TagValue`) | ✅ con tests |
+| `crates/ed2k` | `.part.met` eMule (lectura/escritura) | ✅ con tests |
 | `crates/kad` | DHT Kademlia | pendiente |
 | `crates/bittorrent` | bencode, trackers, piezas | pendiente |
 | `crates/web` | HTTP + plantillas | pendiente |
@@ -44,11 +45,20 @@ Los vectores de hash se generaron de forma independiente con
 | 2 partes | `599cfb2bbc0a6d2e84a11b0498291823` |
 | 3 partes | `f353970ac8013951efed6f0a029156e0` |
 
+El lector `.part.met` se validó contra un fichero **real** generado por el
+kernel 3.51 (`001.part.met`, 123 bytes) tras añadir
+`ed2k://|file|test.txt|100|0123456789ABCDEF0123456789ABCDEF|/`. El test
+`parses_real_lphant_351_part_met` fija esos bytes y comprueba nombre, tamaño,
+hash y tags.
+
+```bash
+cargo run -p lphant-ed2k --example dump_met -- archivo.part.met
+```
+
 ## Siguiente sub-paso
 
-- `core`: formato `.part.met` (magic `0xE0/0xE1/0xE2`, tags `FileTag`,
-  hashset y estado de chunks) desde `File.cs`. El codec de tags ya está en
-  `lphant-ed2k::tags`.
 - `core`: `config.xml` (claves y tipos) desde `Config.cs`.
+- `.part.met` eDonkeyOld `0xE1/0xE2` (el eMule `0xE0` ya está).
 - `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes, descarga de un fichero)
   contra el oráculo 3.51.
+- `kad`/`bittorrent`/`web`: dependen de la decompilación 3.51.

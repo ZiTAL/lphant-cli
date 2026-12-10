@@ -215,19 +215,19 @@ impl Tag {
     }
 }
 
-fn read_u8<R: Read>(reader: &mut R) -> io::Result<u8> {
+pub(crate) fn read_u8<R: Read>(reader: &mut R) -> io::Result<u8> {
     let mut byte = [0u8; 1];
     reader.read_exact(&mut byte)?;
     Ok(byte[0])
 }
 
-fn read_u16<R: Read>(reader: &mut R) -> io::Result<u16> {
+pub(crate) fn read_u16<R: Read>(reader: &mut R) -> io::Result<u16> {
     let mut buffer = [0u8; 2];
     reader.read_exact(&mut buffer)?;
     Ok(u16::from_le_bytes(buffer))
 }
 
-fn read_u32<R: Read>(reader: &mut R) -> io::Result<u32> {
+pub(crate) fn read_u32<R: Read>(reader: &mut R) -> io::Result<u32> {
     let mut buffer = [0u8; 4];
     reader.read_exact(&mut buffer)?;
     Ok(u32::from_le_bytes(buffer))
