@@ -7,7 +7,7 @@ use std::io::{self, Cursor, Read};
 use lphant_core::md4::md4;
 
 use crate::packet::Packet;
-use crate::protocol::ClientCommand;
+use crate::protocol::{ClientCommand, ClientCommandExtUdp, ProtocolType};
 use crate::tags::{read_u16, read_u32, read_u8, Tag, TagId, TagValue};
 
 const MAX_TAGS: usize = 1_000;
@@ -455,7 +455,10 @@ pub struct FileReask {
 
 impl FileReask {
     pub fn to_udp_bytes(&self) -> Vec<u8> {
-        let mut out = vec![0xC5, 0x90];
+        let mut out = vec![
+            ProtocolType::EMule as u8,
+            ClientCommandExtUdp::ReaskFilePing as u8,
+        ];
         out.extend_from_slice(&self.file_hash);
         if let Some(chunks) = &self.chunk_status {
             out.extend_from_slice(&encode_chunks(chunks));
@@ -464,7 +467,10 @@ impl FileReask {
     }
 
     pub fn parse_udp(bytes: &[u8]) -> io::Result<Self> {
-        if bytes.len() < 18 || bytes[0] != 0xC5 || bytes[1] != 0x90 {
+        if bytes.len() < 18
+            || bytes[0] != ProtocolType::EMule as u8
+            || bytes[1] != ClientCommandExtUdp::ReaskFilePing as u8
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid reask packet",
@@ -481,6 +487,109 @@ impl FileReask {
             file_hash,
             chunk_status,
         })
+    }
+}
+
+/// UDP `ReaskAck` (0xC5 0x91): the peer's answer to a [`FileReask`].
+///
+/// Ported from Lphant 1.01 `CQueuePositionUDP`: an optional chunk
+/// bitfield (written only for peers with UDP version > 3, the same
+/// self-describing `count + bits` encoding as [`FileReask`], with no
+/// file hash) followed by the caller's queue position as a little-endian
+/// `u16`. A payload of exactly two bytes is the queue position alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReaskAck {
+    pub queue_position: u16,
+    pub chunk_status: Option<Vec<bool>>,
+}
+
+impl ReaskAck {
+    pub fn to_udp_bytes(&self) -> Vec<u8> {
+        let mut out = vec![
+            ProtocolType::EMule as u8,
+            ClientCommandExtUdp::ReaskAck as u8,
+        ];
+        if let Some(chunks) = &self.chunk_status {
+            out.extend_from_slice(&encode_chunks(chunks));
+        }
+        out.extend_from_slice(&self.queue_position.to_le_bytes());
+        out
+    }
+
+    pub fn parse_udp(bytes: &[u8]) -> io::Result<Self> {
+        if bytes.len() < 4
+            || bytes[0] != ProtocolType::EMule as u8
+            || bytes[1] != ClientCommandExtUdp::ReaskAck as u8
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid reask ack packet",
+            ));
+        }
+        let payload = &bytes[2..];
+        if payload.len() == 2 {
+            return Ok(Self {
+                queue_position: u16::from_le_bytes(payload.try_into().unwrap()),
+                chunk_status: None,
+            });
+        }
+        let mut cursor = Cursor::new(payload);
+        let chunk_status = decode_chunks(&mut cursor)?;
+        let rest = &payload[cursor.position() as usize..];
+        if rest.len() != 2 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "reask ack must end with a 2-byte queue position",
+            ));
+        }
+        Ok(Self {
+            queue_position: u16::from_le_bytes(rest.try_into().unwrap()),
+            chunk_status: Some(chunk_status),
+        })
+    }
+}
+
+/// Any UDP answer a peer can give to a [`FileReask`]: the three
+/// `ClientCommandExtUDP` replies of Lphant 1.01 `CUDPListener`
+/// (`ReaskAck`, `QueueFull`, `FileNotFound`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileReaskResponse {
+    Ack(ReaskAck),
+    QueueFull,
+    FileNotFound,
+}
+
+impl FileReaskResponse {
+    pub fn to_udp_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Ack(ack) => ack.to_udp_bytes(),
+            Self::QueueFull => vec![
+                ProtocolType::EMule as u8,
+                ClientCommandExtUdp::QueueFull as u8,
+            ],
+            Self::FileNotFound => vec![
+                ProtocolType::EMule as u8,
+                ClientCommandExtUdp::FileNotFound as u8,
+            ],
+        }
+    }
+
+    pub fn parse_udp(bytes: &[u8]) -> io::Result<Self> {
+        if bytes.len() < 2 || bytes[0] != ProtocolType::EMule as u8 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid reask response packet",
+            ));
+        }
+        match ClientCommandExtUdp::from_u8(bytes[1]) {
+            Some(ClientCommandExtUdp::ReaskAck) => Ok(Self::Ack(ReaskAck::parse_udp(bytes)?)),
+            Some(ClientCommandExtUdp::QueueFull) if bytes.len() == 2 => Ok(Self::QueueFull),
+            Some(ClientCommandExtUdp::FileNotFound) if bytes.len() == 2 => Ok(Self::FileNotFound),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unexpected reask response opcode {:#04x}", bytes[1]),
+            )),
+        }
     }
 }
 
@@ -627,6 +736,78 @@ mod tests {
         let bytes = reask.to_udp_bytes();
         assert_eq!(&bytes[..2], &[0xC5, 0x90]);
         assert_eq!(FileReask::parse_udp(&bytes).unwrap(), reask);
+    }
+
+    #[test]
+    fn reask_ack_round_trip_with_chunks() {
+        let ack = ReaskAck {
+            queue_position: 42,
+            chunk_status: Some(vec![true, false, true, false, true]),
+        };
+        let bytes = ack.to_udp_bytes();
+        // C5 91 | count=5 | bits 10101 (LSB-first) | queue 42
+        assert_eq!(bytes, vec![0xC5, 0x91, 5, 0, 0b10101, 42, 0]);
+        assert_eq!(ReaskAck::parse_udp(&bytes).unwrap(), ack);
+    }
+
+    #[test]
+    fn reask_ack_round_trip_without_chunks() {
+        let ack = ReaskAck {
+            queue_position: 7,
+            chunk_status: None,
+        };
+        let bytes = ack.to_udp_bytes();
+        assert_eq!(bytes, vec![0xC5, 0x91, 7, 0]);
+        assert_eq!(ReaskAck::parse_udp(&bytes).unwrap(), ack);
+
+        // Zero chunks still round-trips as `Some(vec![])`.
+        let empty = ReaskAck {
+            queue_position: 1,
+            chunk_status: Some(Vec::new()),
+        };
+        assert_eq!(ReaskAck::parse_udp(&empty.to_udp_bytes()).unwrap(), empty);
+
+        // Truncated queue position, trailing bytes and bad header fail.
+        assert!(ReaskAck::parse_udp(&[0xC5, 0x91, 7]).is_err());
+        assert!(ReaskAck::parse_udp(&[0xC5, 0x91, 7, 0, 9]).is_err());
+        assert!(ReaskAck::parse_udp(&[0xC5, 0x90, 7, 0]).is_err());
+        assert!(ReaskAck::parse_udp(&[0xE3, 0x91, 7, 0]).is_err());
+    }
+
+    #[test]
+    fn file_reask_response_dispatch() {
+        let ack = FileReaskResponse::Ack(ReaskAck {
+            queue_position: 3,
+            chunk_status: Some(vec![true, true]),
+        });
+        assert_eq!(
+            FileReaskResponse::parse_udp(&ack.to_udp_bytes()).unwrap(),
+            ack
+        );
+
+        for response in [
+            FileReaskResponse::QueueFull,
+            FileReaskResponse::FileNotFound,
+        ] {
+            let bytes = response.to_udp_bytes();
+            assert_eq!(bytes.len(), 2);
+            assert_eq!(bytes[0], 0xC5);
+            assert_eq!(FileReaskResponse::parse_udp(&bytes).unwrap(), response);
+        }
+        assert_eq!(
+            FileReaskResponse::QueueFull.to_udp_bytes(),
+            vec![0xC5, 0x93]
+        );
+        assert_eq!(
+            FileReaskResponse::FileNotFound.to_udp_bytes(),
+            vec![0xC5, 0x92]
+        );
+
+        // Payload on the bare opcodes, a request opcode and garbage fail.
+        assert!(FileReaskResponse::parse_udp(&[0xC5, 0x93, 0]).is_err());
+        assert!(FileReaskResponse::parse_udp(&[0xC5, 0x90, 0]).is_err());
+        assert!(FileReaskResponse::parse_udp(&[0xC5]).is_err());
+        assert!(FileReaskResponse::parse_udp(&[]).is_err());
     }
 
     #[test]

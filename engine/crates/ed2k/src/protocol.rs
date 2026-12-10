@@ -179,6 +179,32 @@ impl ClientCommandExt {
     }
 }
 
+/// Extended (eMule) client commands (UDP).
+///
+/// Source: `Protocol.ClientCommandExtUDP` of Lphant 1.01. These ride on
+/// top of the `EMule` protocol marker (`0xC5`) without the TCP packet
+/// header.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientCommandExtUdp {
+    ReaskFilePing = 0x90,
+    ReaskAck = 0x91,
+    FileNotFound = 0x92,
+    QueueFull = 0x93,
+}
+
+impl ClientCommandExtUdp {
+    pub fn from_u8(value: u8) -> Option<Self> {
+        Some(match value {
+            0x90 => Self::ReaskFilePing,
+            0x91 => Self::ReaskAck,
+            0x92 => Self::FileNotFound,
+            0x93 => Self::QueueFull,
+            _ => return None,
+        })
+    }
+}
+
 /// Tags inside a `.part.met` file.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,6 +295,15 @@ mod tests {
         assert_eq!(ClientCommand::SendingPart as u8, 0x46);
         assert_eq!(FileTag::CorruptedPart as u8, 0x70);
         assert_eq!(PartMet::EDonkeyNew as u8, 0xE1);
+        for value in 0u8..=255 {
+            if let Some(cmd) = ClientCommandExtUdp::from_u8(value) {
+                assert_eq!(cmd as u8, value);
+            }
+        }
+        assert_eq!(ClientCommandExtUdp::ReaskFilePing as u8, 0x90);
+        assert_eq!(ClientCommandExtUdp::ReaskAck as u8, 0x91);
+        assert_eq!(ClientCommandExtUdp::FileNotFound as u8, 0x92);
+        assert_eq!(ClientCommandExtUdp::QueueFull as u8, 0x93);
     }
 
     #[test]

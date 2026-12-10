@@ -46,7 +46,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T8 — UDP real: reask/sources
 
-- [ ] Enviar `FileReask` (0xC5 0x90) por `UdpSocket` y parsear la respuesta;
+- [x] Enviar `FileReask` (0xC5 0x90) por `UdpSocket` y parsear la respuesta;
   test con socket UDP local.
 - Aceptación: petición/respuesta UDP contra un mock.
 
