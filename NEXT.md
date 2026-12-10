@@ -63,7 +63,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T11 — BitTorrent: tracker HTTP
 
-- [ ] `announce` HTTP (query URL-encoded) y parseo bencode de la respuesta.
+- [x] `announce` HTTP (query URL-encoded) y parseo bencode de la respuesta.
 - Aceptación: test contra un tracker HTTP mock.
 
 ## T12 — BitTorrent: peer wire y piezas
