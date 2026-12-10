@@ -13,6 +13,7 @@ use crate::tags::{Tag, TagId, TagValue};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Download {
+    pub name: String,
     pub file_hash: [u8; 16],
     pub size: u64,
     /// Per-part hashes once the hashset is known.
@@ -26,6 +27,7 @@ impl Download {
         let mut gaps = GapList::new();
         gaps.add(0, size);
         Self {
+            name: String::new(),
             file_hash,
             size,
             chunk_hashes,
@@ -35,7 +37,16 @@ impl Download {
 
     pub fn from_search(item: &SearchResultItem) -> Option<Self> {
         let size = item.size()? as u64;
-        Some(Self::new(item.hash, size, Vec::new()))
+        // A single-part file has the same hash as its only chunk. Larger files
+        // need the hashset from the peer.
+        let chunk_hashes = if size > 0 && size <= PART_SIZE {
+            vec![item.hash]
+        } else {
+            Vec::new()
+        };
+        let mut download = Self::new(item.hash, size, chunk_hashes);
+        download.name = item.name().unwrap_or("").to_string();
+        Some(download)
     }
 
     pub fn chunk_count(&self) -> usize {
@@ -89,6 +100,16 @@ impl Download {
     /// Serializes to an eMule `.part.met` structure, adding the size and the
     /// `GapStart`/`GapEnd` tags (3.51 writes two-character names, no padding).
     pub fn to_part_file(&self, date: u32, mut tags: Vec<Tag>) -> PartFile {
+        if !self.name.is_empty()
+            && !tags
+                .iter()
+                .any(|tag| tag.id == TagId::Id(FileTag::Name as u8))
+        {
+            tags.push(Tag::new(
+                TagId::Id(FileTag::Name as u8),
+                TagValue::String(self.name.clone()),
+            ));
+        }
         if !tags
             .iter()
             .any(|tag| tag.id == TagId::Id(FileTag::Size as u8))
@@ -150,6 +171,7 @@ impl Download {
         }
 
         Self {
+            name: part.file_name().unwrap_or("").to_string(),
             file_hash: part.file_hash,
             size,
             chunk_hashes: part.chunk_hashes.clone(),

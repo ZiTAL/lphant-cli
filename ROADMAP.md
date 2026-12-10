@@ -217,8 +217,10 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] hashset y `.met` de descarga con gaps (`GapStart`/`GapEnd`).
 - [x] verificación de hash de chunk (MD4).
 - [x] cola de descargas (`DownloadQueue`).
-- [ ] fuentes, reask UDP.
-- [ ] multi-bloque + transferencia completa end-to-end.
+- [x] descarga end-to-end desde un peer (bloques + verificación) y comandos
+  `download`/`files` en el CLI.
+- [ ] fuentes y reask UDP.
+- [ ] multi-chunk/multi-bloque y hashset remoto.
 
 ### M4 — Subidas y colas
 
@@ -234,7 +236,8 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Parser de comandos (gramática 1.09).
 - [x] `status`, `config` y `servers` conectados a `config.xml`/`server.met`.
 - [x] `connect` (login + IDChange) y `search` (TCP bloqueante).
-- [ ] `download`/`files`/`uploads` (cola de descargas/subidas).
+- [x] `download` (peer + bloques + verificación) y `files` (cola).
+- [ ] `uploads`.
 - [ ] Foreground y daemon.
 
 ### M7 — Kad (DHT)

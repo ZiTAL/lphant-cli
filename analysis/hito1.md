@@ -81,17 +81,18 @@ engine/
   (añadir/buscar/quitar y progreso total).
 - **CLI local y de red (M6)**: `Session` carga `config.xml` y `server.met`; el
   binario `lphant-engine` responde a `help`, `status`, `config`, `servers`,
-  `connect` (login + IDChange) y `search` (resultados parseados). Test de
-  `connect`+`search` con mock server.
+  `connect` (login + IDChange), `search` (resultados parseados), `download`
+  (peer + bloques + verificación) y `files` (cola). Tests de
+  `connect`+`search` y `download` con mock server/peer.
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
 
 ```
 cargo test
-# cli:  12 passed
+# cli:  13 passed
 # core: 16 passed
-# ed2k: 31 passed   (59 en total)
+# ed2k: 32 passed   (61 en total)
 ```
 
 ## Siguiente sub-paso

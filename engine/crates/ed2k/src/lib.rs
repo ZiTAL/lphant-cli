@@ -7,6 +7,7 @@
 pub mod client;
 pub mod connection;
 pub mod download;
+pub mod downloader;
 pub mod packet;
 pub mod part;
 pub mod protocol;
@@ -17,6 +18,7 @@ pub mod tags;
 pub use client::*;
 pub use connection::*;
 pub use download::*;
+pub use downloader::*;
 pub use packet::*;
 pub use part::*;
 pub use protocol::*;

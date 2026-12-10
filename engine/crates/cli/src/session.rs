@@ -10,13 +10,16 @@ use std::path::Path;
 use std::time::Duration;
 
 use lphant_core::config::{Config, Value};
+use lphant_core::partfile::PartFileStore;
 use lphant_ed2k::download::DownloadQueue;
+use lphant_ed2k::downloader::download_from_peer;
 use lphant_ed2k::servermet::{parse_server_met, ServerMetEntry};
 use lphant_ed2k::{
-    IdChange, LoginRequest, SearchResultItem, ServerCommand, ServerConnection, ServerIdent,
+    Download, IdChange, LoginRequest, SearchResultItem, ServerCommand, ServerConnection,
+    ServerIdent,
 };
 
-use crate::command::{help_text, Command};
+use crate::command::{help_text, Command, FilesFilter};
 
 pub struct Session {
     pub config: Config,
@@ -65,6 +68,11 @@ impl Session {
                 Ok(results) => self.render_results(&results),
                 Err(error) => format!("search: {error}\n"),
             },
+            Command::Download { index } => match self.download(index) {
+                Ok(message) => message,
+                Err(error) => format!("download: {error}\n"),
+            },
+            Command::Files(filter) => self.render_files(filter),
             other => format!("not implemented yet: {other:?}\n"),
         }
     }
@@ -147,6 +155,60 @@ impl Session {
         Ok(results)
     }
 
+    pub fn set_search_results(&mut self, results: Vec<SearchResultItem>) {
+        self.search_results = results;
+    }
+
+    pub fn download(&mut self, index: usize) -> Result<String, String> {
+        let item = self
+            .search_results
+            .get(index)
+            .cloned()
+            .ok_or_else(|| "invalid search result index".to_string())?;
+        let mut download =
+            Download::from_search(&item).ok_or_else(|| "search result has no size".to_string())?;
+
+        let address = SocketAddrV4::new(Ipv4Addr::from(item.ip.to_le_bytes()), item.port);
+        let mut connection =
+            ServerConnection::connect(address).map_err(|error| error.to_string())?;
+        let _ = connection.set_read_timeout(Some(Duration::from_secs(10)));
+
+        let path = std::env::temp_dir().join(format!("lphant-{}.part", hex(&download.file_hash)));
+        let mut store = PartFileStore::open(&path).map_err(|error| error.to_string())?;
+        let fetched = download_from_peer(&mut connection, &mut download, &mut store)
+            .map_err(|error| error.to_string())?;
+        let complete = download.is_complete();
+        self.downloads.add(download);
+
+        Ok(format!(
+            "downloaded {fetched} chunk(s) from {address} (complete: {complete})\n"
+        ))
+    }
+
+    pub fn render_files(&self, filter: FilesFilter) -> String {
+        if self.downloads.is_empty() {
+            return "no files\n".to_string();
+        }
+
+        let mut out = String::new();
+        for (index, download) in self.downloads.iter().enumerate() {
+            if filter.started_only && download.is_complete() {
+                continue;
+            }
+            if filter.stopped_only && !download.is_complete() {
+                continue;
+            }
+            let _ = writeln!(
+                out,
+                "{index:>4}: {} {}/{}",
+                download.name,
+                download.progress_bytes(),
+                download.size
+            );
+        }
+        out
+    }
+
     pub fn render_config(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "lphant config");
@@ -220,6 +282,10 @@ impl Session {
     }
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn format_value(value: &Value) -> String {
     match value {
         Value::Bool(value) => if *value { "True" } else { "False" }.to_string(),
@@ -241,7 +307,10 @@ fn format_ip(ip: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lphant_ed2k::{Packet, Tag, TagId, TagValue};
+    use lphant_core::md4::md4;
+    use lphant_ed2k::{
+        BlockRequest, ClientCommand, FileStatus, Packet, SendingPart, Tag, TagId, TagValue,
+    };
     use std::net::TcpListener;
     use std::thread;
 
@@ -317,5 +386,75 @@ mod tests {
         assert_eq!(session.last_search_results().len(), 1);
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn download_from_mock_peer() {
+        let data: Vec<u8> = (0..10_000).map(|i| (i * 13 + 3) as u8).collect();
+        let hash = md4(&data);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer_data = data.clone();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _request = Packet::read(&mut stream).unwrap();
+
+            FileStatus {
+                file_hash: Some(hash),
+                chunks: vec![true],
+            }
+            .to_packet(ClientCommand::FileState as u8)
+            .write(&mut stream)
+            .unwrap();
+
+            loop {
+                let request = match Packet::read(&mut stream) {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if request.command != ClientCommand::RequestParts as u8 {
+                    continue;
+                }
+                let request = BlockRequest::parse(&request.payload).unwrap();
+                for (start, end) in request.blocks {
+                    let mut cursor = start;
+                    while cursor < end {
+                        let next = (cursor + 4096).min(end);
+                        SendingPart {
+                            file_hash: hash,
+                            start: cursor,
+                            end: next,
+                            data: peer_data[cursor as usize..next as usize].to_vec(),
+                        }
+                        .to_packet()
+                        .write(&mut stream)
+                        .unwrap();
+                        cursor = next;
+                    }
+                }
+            }
+        });
+
+        let item = SearchResultItem {
+            hash,
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: address.port(),
+            tags: vec![
+                Tag::new(TagId::Id(1), TagValue::String("file.bin".into())),
+                Tag::new(TagId::Id(2), TagValue::Uint32(data.len() as u32)),
+            ],
+        };
+
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.set_search_results(vec![item]);
+
+        let message = session.download(0).unwrap();
+        assert!(message.contains("complete: true"));
+        assert_eq!(session.downloads.len(), 1);
+        assert!(session.downloads.get(0).unwrap().is_complete());
+        assert_eq!(session.downloads.get(0).unwrap().name, "file.bin");
+
+        peer.join().unwrap();
     }
 }
