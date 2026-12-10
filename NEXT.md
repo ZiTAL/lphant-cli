@@ -68,7 +68,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T12 — BitTorrent: peer wire y piezas
 
-- [ ] Handshake + mensajes (interested/choke/request/piece) y piece manager.
+- [x] Handshake + mensajes (interested/choke/request/piece) y piece manager.
 - Aceptación: test con peer mock que sirve una pieza y verifica SHA-1.
 
 ## T13 — Web: paridad amuleweb
