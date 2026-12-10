@@ -1,5 +1,7 @@
 //! Kademlia routing table (bucket list).
 
+use std::net::Ipv4Addr;
+
 use crate::id::NodeId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8,6 +10,15 @@ pub struct Node {
     pub address: String,
     /// Monotonic timestamp (seconds) of the last successful contact.
     pub last_seen: u64,
+    /// Wire contact data, when the node was learned from a
+    /// `KadContact` (see `messages::KadContact::to_node`). `None` for
+    /// nodes added by hand with only a string address; such nodes take
+    /// part in distance lookups but cannot be serialized back into a
+    /// contact entry (e.g. in a `GetPeersResponse`).
+    pub ip: Option<u32>,
+    pub udp_port: Option<u16>,
+    pub tcp_port: Option<u16>,
+    pub version: Option<u8>,
 }
 
 impl Node {
@@ -16,6 +27,32 @@ impl Node {
             id,
             address: address.into(),
             last_seen,
+            ip: None,
+            udp_port: None,
+            tcp_port: None,
+            version: None,
+        }
+    }
+
+    /// Node learned from wire contact fields; `address` is derived as
+    /// `ip:udp_port` with the same little-endian ip convention as
+    /// `KadContact::socket_addr`.
+    pub fn with_contact(
+        id: NodeId,
+        ip: u32,
+        udp_port: u16,
+        tcp_port: u16,
+        version: u8,
+        last_seen: u64,
+    ) -> Self {
+        Self {
+            id,
+            address: format!("{}:{udp_port}", Ipv4Addr::from(ip.to_le_bytes())),
+            last_seen,
+            ip: Some(ip),
+            udp_port: Some(udp_port),
+            tcp_port: Some(tcp_port),
+            version: Some(version),
         }
     }
 }
@@ -52,6 +89,10 @@ impl RoutingTable {
         if let Some(existing) = bucket.iter_mut().find(|known| known.id == node.id) {
             existing.address = node.address;
             existing.last_seen = node.last_seen;
+            existing.ip = node.ip;
+            existing.udp_port = node.udp_port;
+            existing.tcp_port = node.tcp_port;
+            existing.version = node.version;
             return;
         }
 
@@ -129,5 +170,30 @@ mod tests {
         table.add(Node::new(id2(0x01, 0x00), "a", 0));
         table.add(Node::new(id2(0x01, 0x01), "b", 0));
         assert_eq!(table.len(), 1);
+    }
+
+    #[test]
+    fn with_contact_stores_wire_fields_and_refresh_copies_them() {
+        let mut table = RoutingTable::new(NodeId::default(), 8);
+        let ip = u32::from_le_bytes([192, 168, 0, 7]);
+        table.add(Node::with_contact(id(0x01), ip, 4672, 4662, 9, 1));
+        let node = table.find(&id(0x01)).unwrap();
+        assert_eq!(node.address, "192.168.0.7:4672");
+        assert_eq!(node.ip, Some(ip));
+        assert_eq!(node.udp_port, Some(4672));
+        assert_eq!(node.tcp_port, Some(4662));
+        assert_eq!(node.version, Some(9));
+
+        // Refreshing updates the wire fields, not just the address.
+        table.add(Node::with_contact(id(0x01), ip, 4673, 4662, 10, 2));
+        let node = table.find(&id(0x01)).unwrap();
+        assert_eq!(table.len(), 1);
+        assert_eq!(node.udp_port, Some(4673));
+        assert_eq!(node.version, Some(10));
+        assert_eq!(node.last_seen, 2);
+
+        // Nodes added by hand carry no wire contact data.
+        let bare = Node::new(id(0x02), "b:1", 0);
+        assert_eq!(bare.ip, None);
     }
 }

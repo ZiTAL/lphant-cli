@@ -58,7 +58,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T10 — Kad: GET_PEERS/PUBLISH
 
-- [ ] Mensajes GET_PEERS/PUBLISH/STORE y modelo de valores.
+- [x] Mensajes GET_PEERS/PUBLISH/STORE y modelo de valores.
 - Aceptación: round-trip y lookup en la routing table.
 
 ## T11 — BitTorrent: tracker HTTP

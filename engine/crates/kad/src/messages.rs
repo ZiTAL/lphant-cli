@@ -1,4 +1,5 @@
-//! Kademlia UDP messages: `Ping`/`Pong`, `FindNode` and bootstrap.
+//! Kademlia UDP messages: `Ping`/`Pong`, `FindNode`, bootstrap, and
+//! (T10) `GetPeers`/`Publish`/`Store` with their stored values.
 //!
 //! Wire layout: `protocol:u8, opcode:u8, payload`, with no eDonkey packet
 //! header (Kad packets are protocol + opcode + data). The protocol byte is
@@ -6,6 +7,18 @@
 //! bootstrap opcodes keep their Kad2 values. Contact entries follow the
 //! Kad2 layout (`id, ip, udp_port, tcp_port, version`) with little-endian
 //! fields, as elsewhere in `engine/`.
+//!
+//! GetPeers is the Kad2 source search (`KADEMLIA2_SEARCH_SOURCE_REQ`
+//! 0x34, answered by `KADEMLIA2_SEARCH_RES` 0x3B): ask for the sources
+//! published under a file key, and also learn the closest contacts.
+//! Publish is `KADEMLIA2_PUBLISH_KEY_REQ` (0x43) or
+//! `KADEMLIA2_PUBLISH_SOURCE_REQ` (0x44) depending on the value kind,
+//! answered by `KADEMLIA2_PUBLISH_RES` (0x4B). Store is not a Kad2
+//! opcode of its own: it is request type `KADEMLIA_STORE` (0x04) inside
+//! the generic `KADEMLIA2_REQ` (0x21) packet, so [`KadMessage::Store`]
+//! rides on opcode 0x21 with the type byte first. The T9 `FindNode`
+//! model on the same opcode omits that type byte, so the parser
+//! disambiguates by length (FindNode payloads are exactly two ids).
 //!
 //! Model note: eMule Kad2 uses 128-bit node ids; this crate already models
 //! nodes with the 160-bit [`NodeId`], so ids serialize as 20 bytes here.
@@ -16,6 +29,7 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 
 use crate::id::NodeId;
 use crate::routing::{Node, RoutingTable};
+use crate::values::{KadSource, KadValue, ValueStore};
 
 /// Protocol byte of every (unpacked) Kad packet.
 pub const KAD_PROTOCOL: u8 = 0xE4;
@@ -25,6 +39,15 @@ const ID_SIZE: usize = 20;
 /// Serialized size of a [`KadContact`]: id + ip + udp + tcp + version.
 pub const CONTACT_SIZE: usize = ID_SIZE + 4 + 2 + 2 + 1;
 
+/// Request types inside the generic `KADEMLIA2_REQ` (0x21) packet
+/// (`KADEMLIA_FIND_VALUE` / `KADEMLIA_STORE` / `KADEMLIA_FIND_NODE`
+/// in eMule's `opcodes.h`).
+pub const KAD_REQUEST_FIND_VALUE: u8 = 0x02;
+/// Store a published value at the receiving node.
+pub const KAD_REQUEST_STORE: u8 = 0x04;
+/// Ask the receiving node for the nodes closest to the target.
+pub const KAD_REQUEST_FIND_NODE: u8 = 0x0B;
+
 /// Kad message opcodes (second byte of every packet).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +56,16 @@ pub enum KadOpcode {
     BootstrapResponse = 0x09,
     FindNodeRequest = 0x21,
     FindNodeResponse = 0x29,
+    /// `KADEMLIA2_SEARCH_SOURCE_REQ`: get the sources for a key.
+    SearchSourceRequest = 0x34,
+    /// `KADEMLIA2_SEARCH_RES`: answer to a source search.
+    SearchResponse = 0x3B,
+    /// `KADEMLIA2_PUBLISH_KEY_REQ`: publish a file under a keyword.
+    PublishKeyRequest = 0x43,
+    /// `KADEMLIA2_PUBLISH_SOURCE_REQ`: publish self as a source.
+    PublishSourceRequest = 0x44,
+    /// `KADEMLIA2_PUBLISH_RES`: value accepted under a key.
+    PublishResponse = 0x4B,
     Ping = 0x60,
     Pong = 0x61,
 }
@@ -44,6 +77,11 @@ impl KadOpcode {
             0x09 => Self::BootstrapResponse,
             0x21 => Self::FindNodeRequest,
             0x29 => Self::FindNodeResponse,
+            0x34 => Self::SearchSourceRequest,
+            0x3B => Self::SearchResponse,
+            0x43 => Self::PublishKeyRequest,
+            0x44 => Self::PublishSourceRequest,
+            0x4B => Self::PublishResponse,
             0x60 => Self::Ping,
             0x61 => Self::Pong,
             _ => return None,
@@ -82,7 +120,19 @@ impl KadContact {
     }
 
     pub fn to_node(&self, last_seen: u64) -> Node {
-        Node::new(self.id, self.socket_addr().to_string(), last_seen)
+        Node::with_contact(
+            self.id,
+            self.ip,
+            self.udp_port,
+            self.tcp_port,
+            self.version,
+            last_seen,
+        )
+    }
+
+    /// This contact as a published source value.
+    pub fn to_source(&self) -> KadSource {
+        KadSource::new(self.ip, self.udp_port, self.tcp_port)
     }
 
     fn write_to(&self, out: &mut Vec<u8>) {
@@ -129,9 +179,63 @@ pub enum KadMessage {
         sender: KadContact,
         contacts: Vec<KadContact>,
     },
+    /// Ask a node for the values published under `key` (the sources of
+    /// a file hash in Kad2 terms). The answer is
+    /// [`KadMessage::GetPeersResponse`].
+    GetPeers { sender: NodeId, key: NodeId },
+    /// Answer to [`KadMessage::GetPeers`]: the replier, the stored
+    /// values for `key`, and the contacts closest to `key` it knows.
+    GetPeersResponse {
+        sender: NodeId,
+        key: NodeId,
+        values: Vec<KadValue>,
+        contacts: Vec<KadContact>,
+    },
+    /// Publish `value` under `key` at the receiving node. The opcode
+    /// follows the value kind: source values use 0x44, keywords 0x43.
+    Publish {
+        sender: NodeId,
+        key: NodeId,
+        value: KadValue,
+    },
+    /// Answer to [`KadMessage::Publish`]: `sender` accepted a value
+    /// under `key`.
+    PublishResponse { sender: NodeId, key: NodeId },
+    /// Store `value` under `key` at the receiving node (generic
+    /// request type [`KAD_REQUEST_STORE`] on opcode 0x21).
+    Store {
+        sender: NodeId,
+        key: NodeId,
+        value: KadValue,
+    },
 }
 
 impl KadMessage {
+    /// Opcode byte this message is sent with. `Publish` follows its
+    /// value kind and `Store` shares the generic-request opcode with
+    /// `FindNode` (see the module note).
+    pub fn opcode(&self) -> KadOpcode {
+        match self {
+            Self::Ping { .. } => KadOpcode::Ping,
+            Self::Pong { .. } => KadOpcode::Pong,
+            Self::FindNode { .. } | Self::Store { .. } => KadOpcode::FindNodeRequest,
+            Self::FindNodeResponse { .. } => KadOpcode::FindNodeResponse,
+            Self::BootstrapRequest { .. } => KadOpcode::BootstrapRequest,
+            Self::BootstrapResponse { .. } => KadOpcode::BootstrapResponse,
+            Self::GetPeers { .. } => KadOpcode::SearchSourceRequest,
+            Self::GetPeersResponse { .. } => KadOpcode::SearchResponse,
+            Self::Publish {
+                value: KadValue::Source(_),
+                ..
+            } => KadOpcode::PublishSourceRequest,
+            Self::Publish {
+                value: KadValue::Keyword(_),
+                ..
+            } => KadOpcode::PublishKeyRequest,
+            Self::PublishResponse { .. } => KadOpcode::PublishResponse,
+        }
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = vec![KAD_PROTOCOL];
         match self {
@@ -174,6 +278,53 @@ impl KadMessage {
                     contact.write_to(&mut out);
                 }
             }
+            Self::GetPeers { sender, key } => {
+                out.push(KadOpcode::SearchSourceRequest as u8);
+                out.extend_from_slice(&sender.0);
+                out.extend_from_slice(&key.0);
+            }
+            Self::GetPeersResponse {
+                sender,
+                key,
+                values,
+                contacts,
+            } => {
+                out.push(KadOpcode::SearchResponse as u8);
+                out.extend_from_slice(&sender.0);
+                out.extend_from_slice(&key.0);
+                out.extend_from_slice(
+                    &u16::try_from(values.len())
+                        .expect("too many values in GetPeersResponse")
+                        .to_le_bytes(),
+                );
+                for value in values {
+                    value.write_to(&mut out);
+                }
+                out.push(
+                    u8::try_from(contacts.len()).expect("too many contacts in GetPeersResponse"),
+                );
+                for contact in contacts {
+                    contact.write_to(&mut out);
+                }
+            }
+            Self::Publish { sender, key, value } => {
+                out.push(self.opcode() as u8);
+                out.extend_from_slice(&sender.0);
+                out.extend_from_slice(&key.0);
+                value.write_to(&mut out);
+            }
+            Self::PublishResponse { sender, key } => {
+                out.push(KadOpcode::PublishResponse as u8);
+                out.extend_from_slice(&sender.0);
+                out.extend_from_slice(&key.0);
+            }
+            Self::Store { sender, key, value } => {
+                out.push(KadOpcode::FindNodeRequest as u8);
+                out.push(KAD_REQUEST_STORE);
+                out.extend_from_slice(&sender.0);
+                out.extend_from_slice(&key.0);
+                value.write_to(&mut out);
+            }
         }
         out
     }
@@ -203,16 +354,23 @@ impl KadMessage {
                 sender: read_id(payload)?,
             },
             KadOpcode::FindNodeRequest => {
-                if payload.len() != 2 * ID_SIZE {
+                // Opcode 0x21 is shared with Store (type byte 0x04
+                // first). The T9 FindNode layout is exactly two ids,
+                // which disambiguates the two (see module note).
+                if payload.len() == 2 * ID_SIZE {
+                    Self::FindNode {
+                        sender: NodeId(payload[..ID_SIZE].try_into().unwrap()),
+                        target: NodeId(payload[ID_SIZE..].try_into().unwrap()),
+                    }
+                } else if payload.first() == Some(&KAD_REQUEST_STORE) {
+                    let (sender, key, value) = read_sender_key_value(payload, 1)?;
+                    Self::Store { sender, key, value }
+                } else {
                     return Err(invalid(format!(
                         "FindNode payload must be {} bytes, got {}",
                         2 * ID_SIZE,
                         payload.len()
                     )));
-                }
-                Self::FindNode {
-                    sender: NodeId(payload[..ID_SIZE].try_into().unwrap()),
-                    target: NodeId(payload[ID_SIZE..].try_into().unwrap()),
                 }
             }
             KadOpcode::FindNodeResponse => {
@@ -235,6 +393,48 @@ impl KadMessage {
                 Self::BootstrapResponse {
                     sender: KadContact::read_from(&payload[..CONTACT_SIZE]),
                     contacts: parse_contacts(&payload[CONTACT_SIZE + 2..], count)?,
+                }
+            }
+            KadOpcode::SearchSourceRequest => {
+                if payload.len() != 2 * ID_SIZE {
+                    return Err(invalid(format!(
+                        "GetPeers payload must be {} bytes, got {}",
+                        2 * ID_SIZE,
+                        payload.len()
+                    )));
+                }
+                Self::GetPeers {
+                    sender: NodeId(payload[..ID_SIZE].try_into().unwrap()),
+                    key: NodeId(payload[ID_SIZE..].try_into().unwrap()),
+                }
+            }
+            KadOpcode::SearchResponse => parse_get_peers_response(payload)?,
+            KadOpcode::PublishKeyRequest | KadOpcode::PublishSourceRequest => {
+                let (sender, key, value) = read_sender_key_value(payload, 0)?;
+                let kind_matches = match opcode {
+                    KadOpcode::PublishSourceRequest => value.is_source(),
+                    _ => value.is_keyword(),
+                };
+                if !kind_matches {
+                    return Err(invalid(format!(
+                        "publish opcode {:#04x} carries mismatched value kind {:#04x}",
+                        opcode as u8,
+                        value.kind_byte()
+                    )));
+                }
+                Self::Publish { sender, key, value }
+            }
+            KadOpcode::PublishResponse => {
+                if payload.len() != 2 * ID_SIZE {
+                    return Err(invalid(format!(
+                        "PublishResponse payload must be {} bytes, got {}",
+                        2 * ID_SIZE,
+                        payload.len()
+                    )));
+                }
+                Self::PublishResponse {
+                    sender: NodeId(payload[..ID_SIZE].try_into().unwrap()),
+                    key: NodeId(payload[ID_SIZE..].try_into().unwrap()),
                 }
             }
         })
@@ -263,6 +463,64 @@ fn parse_contacts(bytes: &[u8], count: usize) -> io::Result<Vec<KadContact>> {
         .chunks_exact(CONTACT_SIZE)
         .map(KadContact::read_from)
         .collect())
+}
+
+/// Parses `sender:NodeId, key:NodeId, value` starting at `offset`
+/// (1 for Store, which carries the request-type byte first). The
+/// value must consume the rest of the payload exactly.
+fn read_sender_key_value(payload: &[u8], offset: usize) -> io::Result<(NodeId, NodeId, KadValue)> {
+    let header = offset + 2 * ID_SIZE;
+    if payload.len() < header + 1 {
+        return Err(invalid(format!(
+            "payload must hold sender + key + value, got {} bytes",
+            payload.len()
+        )));
+    }
+    let sender = NodeId(payload[offset..offset + ID_SIZE].try_into().unwrap());
+    let key = NodeId(payload[offset + ID_SIZE..header].try_into().unwrap());
+    let (value, consumed) = KadValue::read_from(&payload[header..])?;
+    if header + consumed != payload.len() {
+        return Err(invalid(format!(
+            "value must end the payload: expected {} bytes, got {}",
+            header + consumed,
+            payload.len()
+        )));
+    }
+    Ok((sender, key, value))
+}
+
+fn parse_get_peers_response(payload: &[u8]) -> io::Result<KadMessage> {
+    // sender | key | value_count u16 LE | values | contact_count u8 | contacts
+    let header = 2 * ID_SIZE + 2;
+    if payload.len() < header + 1 {
+        return Err(invalid(
+            "GetPeersResponse shorter than sender + key + value count + contact count",
+        ));
+    }
+    let sender = NodeId(payload[..ID_SIZE].try_into().unwrap());
+    let key = NodeId(payload[ID_SIZE..2 * ID_SIZE].try_into().unwrap());
+    let value_count = u16::from_le_bytes(payload[2 * ID_SIZE..header].try_into().unwrap()) as usize;
+
+    let mut values = Vec::with_capacity(value_count);
+    let mut cursor = header;
+    for _ in 0..value_count {
+        let (value, consumed) = KadValue::read_from(&payload[cursor..])?;
+        values.push(value);
+        cursor += consumed;
+    }
+    if cursor >= payload.len() {
+        return Err(invalid(
+            "GetPeersResponse missing contact count after values",
+        ));
+    }
+    let contact_count = payload[cursor] as usize;
+    let contacts = parse_contacts(&payload[cursor + 1..], contact_count)?;
+    Ok(KadMessage::GetPeersResponse {
+        sender,
+        key,
+        values,
+        contacts,
+    })
 }
 
 /// UDP targets to send [`KadMessage::BootstrapRequest`] datagrams to.
@@ -299,6 +557,105 @@ pub fn apply_bootstrap_response(
     }
 }
 
+fn contact_from_node(node: &Node) -> Option<KadContact> {
+    Some(KadContact::new(
+        node.id,
+        node.ip?,
+        node.udp_port?,
+        node.tcp_port?,
+        node.version?,
+    ))
+}
+
+/// Contacts in `table` closest to `target` (the iterative-lookup
+/// step: these are the nodes to send a `GetPeers`/`Publish` for
+/// `target` to). Nodes learned without wire contact data (see
+/// [`Node::new`]) cannot be serialized and are skipped.
+pub fn closest_contacts(table: &RoutingTable, target: &NodeId, count: usize) -> Vec<KadContact> {
+    // Filter before truncating: nodes without wire data are skipped,
+    // they must not eat a slot of the requested count.
+    table
+        .closest(target, usize::MAX)
+        .into_iter()
+        .filter_map(|node| contact_from_node(node))
+        .take(count)
+        .collect()
+}
+
+/// Answers a `GetPeers` for `key`: the values stored under it plus
+/// the `contact_count` routing-table contacts closest to `key`
+/// (looked up in `table`, so the answer also helps the asker route
+/// towards the key).
+pub fn handle_get_peers(
+    store: &ValueStore,
+    table: &RoutingTable,
+    sender: NodeId,
+    key: &NodeId,
+    contact_count: usize,
+) -> KadMessage {
+    KadMessage::GetPeersResponse {
+        sender,
+        key: *key,
+        values: store.get(key).to_vec(),
+        contacts: closest_contacts(table, key, contact_count),
+    }
+}
+
+/// Applies a [`KadMessage::GetPeersResponse`] on the asking side:
+/// stores every returned value under its key and seeds the returned
+/// contacts into `table`. Returns the store's total value count.
+pub fn apply_get_peers_response(
+    table: &mut RoutingTable,
+    store: &mut ValueStore,
+    message: &KadMessage,
+    now: u64,
+) -> io::Result<usize> {
+    match message {
+        KadMessage::GetPeersResponse {
+            key,
+            values,
+            contacts,
+            ..
+        } => {
+            for value in values {
+                store.store(*key, value.clone());
+            }
+            seed_routing_table(table, contacts, now);
+            Ok(store.value_count())
+        }
+        other => Err(invalid(format!(
+            "expected GetPeersResponse, got {}",
+            opcode_name(other)
+        ))),
+    }
+}
+
+/// Handles a [`KadMessage::Publish`] or [`KadMessage::Store`] on the
+/// receiving side: stores the value under its key in `store` and
+/// answers [`KadMessage::PublishResponse`] as `local_id`.
+pub fn handle_publish(
+    local_id: NodeId,
+    store: &mut ValueStore,
+    message: &KadMessage,
+) -> io::Result<KadMessage> {
+    let (key, value) = match message {
+        KadMessage::Publish { key, value, .. } | KadMessage::Store { key, value, .. } => {
+            (*key, value.clone())
+        }
+        other => {
+            return Err(invalid(format!(
+                "expected Publish or Store, got {}",
+                opcode_name(other)
+            )))
+        }
+    };
+    store.store(key, value);
+    Ok(KadMessage::PublishResponse {
+        sender: local_id,
+        key,
+    })
+}
+
 fn opcode_name(message: &KadMessage) -> &'static str {
     match message {
         KadMessage::Ping { .. } => "Ping",
@@ -307,10 +664,15 @@ fn opcode_name(message: &KadMessage) -> &'static str {
         KadMessage::FindNodeResponse { .. } => "FindNodeResponse",
         KadMessage::BootstrapRequest { .. } => "BootstrapRequest",
         KadMessage::BootstrapResponse { .. } => "BootstrapResponse",
+        KadMessage::GetPeers { .. } => "GetPeers",
+        KadMessage::GetPeersResponse { .. } => "GetPeersResponse",
+        KadMessage::Publish { .. } => "Publish",
+        KadMessage::PublishResponse { .. } => "PublishResponse",
+        KadMessage::Store { .. } => "Store",
     }
 }
 
-fn invalid(message: impl Into<String>) -> io::Error {
+pub(crate) fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
@@ -484,5 +846,290 @@ mod tests {
 
         let ping = KadMessage::Ping { sender: id(0xAA) };
         assert!(apply_bootstrap_response(&mut table, &ping, 7).is_err());
+    }
+
+    fn source_value() -> KadValue {
+        KadValue::Source(KadSource::new(
+            u32::from_le_bytes([10, 0, 0, 9]),
+            4672,
+            4662,
+        ))
+    }
+
+    fn keyword_value() -> KadValue {
+        KadValue::Keyword(crate::values::KadKeyword::new([0xAB; 16], "test.txt", 100))
+    }
+
+    #[test]
+    fn get_peers_round_trip_exact_bytes() {
+        let message = KadMessage::GetPeers {
+            sender: id(0xAA),
+            key: id(0xBB),
+        };
+        let mut expected = vec![0xE4, 0x34];
+        expected.extend_from_slice(&[0xAA; 20]);
+        expected.extend_from_slice(&[0xBB; 20]);
+        assert_eq!(message.opcode(), KadOpcode::SearchSourceRequest);
+        assert_eq!(message.to_bytes(), expected);
+        assert_eq!(KadMessage::parse(&expected).unwrap(), message);
+    }
+
+    #[test]
+    fn get_peers_response_round_trip() {
+        let message = KadMessage::GetPeersResponse {
+            sender: id(0xAA),
+            key: id(0xBB),
+            values: vec![source_value(), keyword_value()],
+            contacts: vec![
+                contact(0x01, [1, 2, 3, 4], 4672),
+                contact(0x02, [5, 6, 7, 8], 4673),
+            ],
+        };
+        let bytes = message.to_bytes();
+        // E4 3B | sender | key | value_count u16 LE = 2 | values | contacts
+        assert_eq!(&bytes[..2], &[0xE4, 0x3B]);
+        assert_eq!(&bytes[2..22], &[0xAA; 20]);
+        assert_eq!(&bytes[22..42], &[0xBB; 20]);
+        assert_eq!(&bytes[42..44], &[2, 0]);
+        assert_eq!(message.opcode(), KadOpcode::SearchResponse);
+        assert_eq!(KadMessage::parse(&bytes).unwrap(), message);
+
+        let empty = KadMessage::GetPeersResponse {
+            sender: id(0xAA),
+            key: id(0xBB),
+            values: Vec::new(),
+            contacts: Vec::new(),
+        };
+        assert_eq!(KadMessage::parse(&empty.to_bytes()).unwrap(), empty);
+    }
+
+    #[test]
+    fn publish_source_round_trip_exact_bytes() {
+        let message = KadMessage::Publish {
+            sender: id(0xAA),
+            key: id(0xBB),
+            value: source_value(),
+        };
+        let mut expected = vec![0xE4, 0x44];
+        expected.extend_from_slice(&[0xAA; 20]);
+        expected.extend_from_slice(&[0xBB; 20]);
+        expected.push(0x01); // source kind
+        expected.extend_from_slice(&[10, 0, 0, 9]);
+        expected.extend_from_slice(&4672u16.to_le_bytes());
+        expected.extend_from_slice(&4662u16.to_le_bytes());
+        assert_eq!(message.opcode(), KadOpcode::PublishSourceRequest);
+        assert_eq!(message.to_bytes(), expected);
+        assert_eq!(KadMessage::parse(&expected).unwrap(), message);
+    }
+
+    #[test]
+    fn publish_keyword_round_trip() {
+        let message = KadMessage::Publish {
+            sender: id(0xAA),
+            key: id(0xBB),
+            value: keyword_value(),
+        };
+        let bytes = message.to_bytes();
+        assert_eq!(&bytes[..2], &[0xE4, 0x43]);
+        assert_eq!(message.opcode(), KadOpcode::PublishKeyRequest);
+        assert_eq!(KadMessage::parse(&bytes).unwrap(), message);
+    }
+
+    #[test]
+    fn publish_response_round_trip_exact_bytes() {
+        let message = KadMessage::PublishResponse {
+            sender: id(0xAA),
+            key: id(0xBB),
+        };
+        let mut expected = vec![0xE4, 0x4B];
+        expected.extend_from_slice(&[0xAA; 20]);
+        expected.extend_from_slice(&[0xBB; 20]);
+        assert_eq!(message.to_bytes(), expected);
+        assert_eq!(KadMessage::parse(&expected).unwrap(), message);
+    }
+
+    #[test]
+    fn store_round_trip_exact_bytes() {
+        let message = KadMessage::Store {
+            sender: id(0xAA),
+            key: id(0xBB),
+            value: source_value(),
+        };
+        let mut expected = vec![0xE4, 0x21, 0x04];
+        expected.extend_from_slice(&[0xAA; 20]);
+        expected.extend_from_slice(&[0xBB; 20]);
+        expected.push(0x01);
+        expected.extend_from_slice(&[10, 0, 0, 9]);
+        expected.extend_from_slice(&4672u16.to_le_bytes());
+        expected.extend_from_slice(&4662u16.to_le_bytes());
+        assert_eq!(message.opcode(), KadOpcode::FindNodeRequest);
+        assert_eq!(message.to_bytes(), expected);
+        assert_eq!(KadMessage::parse(&expected).unwrap(), message);
+
+        // The shared opcode keeps parsing legacy FindNode payloads,
+        // even when the sender id starts with the STORE type byte:
+        // only the exact two-id length is treated as FindNode.
+        let find_node = KadMessage::FindNode {
+            sender: id(0x04),
+            target: id(0xBB),
+        };
+        assert_eq!(KadMessage::parse(&find_node.to_bytes()).unwrap(), find_node);
+    }
+
+    #[test]
+    fn parse_rejects_mismatched_and_truncated_value_messages() {
+        // A source value riding the keyword-publish opcode (0x44 -> 0x43).
+        let mut mismatched = KadMessage::Publish {
+            sender: id(0xAA),
+            key: id(0xBB),
+            value: source_value(),
+        }
+        .to_bytes();
+        mismatched[1] = 0x43;
+        assert!(KadMessage::parse(&mismatched).is_err());
+
+        // Truncated value, trailing byte after a Store value.
+        let mut truncated = KadMessage::Publish {
+            sender: id(0xAA),
+            key: id(0xBB),
+            value: keyword_value(),
+        }
+        .to_bytes();
+        truncated.truncate(truncated.len() - 1);
+        assert!(KadMessage::parse(&truncated).is_err());
+
+        let mut trailing = KadMessage::Store {
+            sender: id(0xAA),
+            key: id(0xBB),
+            value: source_value(),
+        }
+        .to_bytes();
+        trailing.push(0);
+        assert!(KadMessage::parse(&trailing).is_err());
+
+        // GetPeers with a short key; response missing its last contact byte.
+        assert!(KadMessage::parse(&[0xE4, 0x34, 0xAA]).is_err());
+        let response = KadMessage::GetPeersResponse {
+            sender: id(0xAA),
+            key: id(0xBB),
+            values: vec![source_value()],
+            contacts: vec![contact(0x01, [1, 1, 1, 1], 4672)],
+        }
+        .to_bytes();
+        assert!(KadMessage::parse(&response[..response.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn handle_get_peers_looks_up_values_and_closest_contacts() {
+        let key = id(0x10);
+        let close = contact(0x11, [10, 0, 0, 1], 4672); // distance 0x01..
+        let mid = contact(0x18, [10, 0, 0, 2], 4672); // distance 0x08..
+        let far = contact(0x90, [10, 0, 0, 3], 4672); // distance 0x80..
+
+        let mut table = RoutingTable::new(NodeId::default(), 8);
+        seed_routing_table(&mut table, &[close.clone(), mid.clone(), far.clone()], 10);
+        // Closer to the key than `mid`, but learned without wire
+        // contact data: skipped, without eating a requested slot.
+        table.add(Node::new(id(0x12), "bare:1", 10));
+
+        assert_eq!(
+            closest_contacts(&table, &key, 2),
+            vec![close.clone(), mid.clone()]
+        );
+
+        let mut store = ValueStore::new();
+        store.store(key, source_value());
+        let response = handle_get_peers(&store, &table, id(0xEE), &key, 2);
+        let KadMessage::GetPeersResponse {
+            sender,
+            key: answered_key,
+            values,
+            contacts,
+        } = response.clone()
+        else {
+            panic!("expected GetPeersResponse, got {response:?}");
+        };
+        assert_eq!(sender, id(0xEE));
+        assert_eq!(answered_key, key);
+        assert_eq!(values, vec![source_value()]);
+        assert_eq!(contacts, vec![close, mid]);
+        assert_eq!(KadMessage::parse(&response.to_bytes()).unwrap(), response);
+
+        // Unknown key: no values, still the closest contacts.
+        let missing = handle_get_peers(&store, &table, id(0xEE), &id(0x77), 1);
+        assert!(matches!(
+            &missing,
+            KadMessage::GetPeersResponse { values, .. } if values.is_empty()
+        ));
+    }
+
+    #[test]
+    fn publish_store_then_get_peers_end_to_end() {
+        let key = id(0x10);
+        let local = id(0x99);
+        let published_source = contact(0x42, [10, 0, 0, 9], 4672).to_source();
+        let close = contact(0x11, [10, 0, 0, 1], 4672);
+
+        // Receiving node.
+        let mut store = ValueStore::new();
+        let mut table = RoutingTable::new(local, 8);
+        seed_routing_table(&mut table, &[close.clone()], 10);
+
+        // Publish travels over the wire and is stored; the answer
+        // names the receiver and the key.
+        let publish = KadMessage::Publish {
+            sender: id(0x42),
+            key,
+            value: KadValue::Source(published_source),
+        };
+        let received = KadMessage::parse(&publish.to_bytes()).unwrap();
+        assert_eq!(received, publish);
+        let answer = handle_publish(local, &mut store, &received).unwrap();
+        assert_eq!(answer, KadMessage::PublishResponse { sender: local, key });
+        assert_eq!(
+            store.lookup(&key),
+            [KadValue::Source(published_source)].as_slice()
+        );
+
+        // Store variant lands in the same store (keyword value here).
+        let store_msg = KadMessage::Store {
+            sender: id(0x42),
+            key: id(0x20),
+            value: keyword_value(),
+        };
+        let received = KadMessage::parse(&store_msg.to_bytes()).unwrap();
+        assert!(handle_publish(local, &mut store, &received).is_ok());
+        assert_eq!(store.lookup(&id(0x20)), [keyword_value()].as_slice());
+
+        // Asking side: GetPeers -> response -> local store + table.
+        let request = KadMessage::GetPeers {
+            sender: id(0x77),
+            key,
+        };
+        let KadMessage::GetPeers { sender, key: asked } =
+            KadMessage::parse(&request.to_bytes()).unwrap()
+        else {
+            panic!("expected GetPeers");
+        };
+        let response = handle_get_peers(&store, &table, sender, &asked, 4);
+        let response = KadMessage::parse(&response.to_bytes()).unwrap();
+
+        let mut asker_table = RoutingTable::new(id(0x77), 8);
+        let mut asker_store = ValueStore::new();
+        assert_eq!(
+            apply_get_peers_response(&mut asker_table, &mut asker_store, &response, 50).unwrap(),
+            1
+        );
+        assert_eq!(
+            asker_store.lookup(&key),
+            [KadValue::Source(published_source)].as_slice()
+        );
+        assert!(asker_table.find(&close.id).is_some());
+        assert_eq!(asker_table.find(&close.id).unwrap().last_seen, 50);
+
+        // Wrong message kinds are rejected by both handlers.
+        let ping = KadMessage::Ping { sender: id(0xAA) };
+        assert!(handle_publish(local, &mut store, &ping).is_err());
+        assert!(apply_get_peers_response(&mut asker_table, &mut asker_store, &ping, 50).is_err());
     }
 }
