@@ -17,6 +17,7 @@
 /reference/Deobfuscate/bin/
 /reference/Deobfuscate/obj/
 /engine/target/
+/engine/dist/
 
 __pycache__/
 *.pyc

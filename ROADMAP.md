@@ -243,14 +243,20 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [ ] `uploads`.
 - [ ] Foreground y daemon.
 
-### M7 — Kad (DHT)
+### M7 — Kad (modelo) ✅
 
-- [ ] Routing table, bootstrap, search/publish.
+- [x] `NodeId` de 160 bits, distancia XOR e índice de bucket.
+- [x] Routing table con buckets, refresh y `closest(k)`.
+- [ ] Bootstrap, mensajes de red, search/publish.
 
-### M8 — BitTorrent
+### M8 — BitTorrent (modelo) ✅
 
-- [ ] bencode, trackers, peers, piezas.
+- [x] bencode (decode/encode, enteros, bytes, listas, dicts).
+- [x] Metadatos `.torrent` (single/multi-file, piece length, hashes).
+- [ ] Trackers HTTP/UDP, peers, piece manager y descarga.
 
-### M9 — Empaquetado y retirada de Mono
+### M9 — Empaquetado (inicio) 🚧
 
-- [ ] Binario reproducible, tests de integración y paquete sin Mono.
+- [x] `engine/scripts/package.sh` (release + tarball).
+- [ ] Paquete sin Mono: requiere paridad funcional con 3.51 (M7/M8/web
+  completos) antes de retirar el host Mono.

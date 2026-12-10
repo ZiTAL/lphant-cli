@@ -22,6 +22,8 @@ nada en C#.
 | `crates/ed2k` | Descargador de bloques desde peer (end-to-end) | ✅ con tests |
 | `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
 | `crates/web` | HTTP mínimo (`/status`, `/downloads`, `/servers`, `/api/status`) | ✅ con tests |
+| `crates/kad` | `NodeId`, distancia XOR y routing table (modelo) | ✅ con tests |
+| `crates/bittorrent` | bencode y metadatos `.torrent` (modelo) | ✅ con tests |
 | `crates/cli` | Parser de comandos del CLI (gramática 1.09) | ✅ con tests |
 | `crates/kad` | DHT Kademlia | pendiente |
 | `crates/bittorrent` | bencode, trackers, piezas | pendiente |
@@ -85,6 +87,16 @@ propiedades con tipos `bool`, `int`, `uint`, `short`, `ushort`, `float`,
 ```bash
 cargo run -p lphant-ed2k --example dump_met -- archivo.part.met
 ```
+
+## Build y paquete
+
+```bash
+cargo build --release --workspace
+./scripts/package.sh   # dist/lphant-engine-YYYYMMDD.tar.gz
+```
+
+El motor aún **no sustituye** al host Mono 3.51: faltan los protocolos de red
+de Kad/BitTorrent y la paridad completa de la web/subidas. Ver el roadmap.
 
 ## Siguiente sub-paso
 

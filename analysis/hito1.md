@@ -88,16 +88,24 @@ engine/
   `CreditLedger` (balance/ratio).
 - **Web (M5, inicio)**: `lphant-web` sirve `/`, `/status`, `/downloads`,
   `/servers` y `/api/status` con un HTTP mínimo y tests de 200/404.
+- **Kad (M7, modelo)**: `NodeId`, distancia XOR, índice de bucket y routing
+  table con `closest(k)`.
+- **BitTorrent (M8, modelo)**: bencode y metadatos `.torrent`
+  (single/multi-file, piece length y hashes).
+- **Empaquetado (M9, inicio)**: `cargo build --release --workspace` y
+  `engine/scripts/package.sh`.
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
 
 ```
 cargo test
-# cli:  13 passed
-# core: 16 passed
-# ed2k: 35 passed
-# web:   2 passed   (66 en total)
+# cli:        13 passed
+# core:       16 passed
+# ed2k:       35 passed
+# web:         2 passed
+# kad:         4 passed
+# bittorrent:  6 passed   (76 en total)
 ```
 
 ## Siguiente sub-paso

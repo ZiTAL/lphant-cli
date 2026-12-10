@@ -1,0 +1,6 @@
+[package]
+name = "lphant-bittorrent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "bencode and torrent metadata for the Lphant Rust engine"

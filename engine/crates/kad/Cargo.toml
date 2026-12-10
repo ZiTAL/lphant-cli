@@ -1,0 +1,6 @@
+[package]
+name = "lphant-kad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Kademlia DHT model for the Lphant Rust engine"

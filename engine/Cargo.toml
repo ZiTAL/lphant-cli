@@ -5,6 +5,8 @@ members = [
     "crates/ed2k",
     "crates/cli",
     "crates/web",
+    "crates/bittorrent",
+    "crates/kad",
 ]
 
 [workspace.package]

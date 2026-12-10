@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "lphant-bittorrent"
+version = "0.1.0"
+
+[[package]]
 name = "lphant-cli-engine"
 version = "0.1.0"
 dependencies = [
@@ -23,6 +27,10 @@ version = "0.1.0"
 dependencies = [
  "lphant-core",
 ]
+
+[[package]]
+name = "lphant-kad"
+version = "0.1.0"
 
 [[package]]
 name = "lphant-web"
