@@ -1,0 +1,85 @@
+# NEXT — cola atómica del autoloop R3
+
+El agente build completa **una tarea por iteración**, marca `[x]` y hace commit.
+Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
+
+## T1 — `.part.met` eDonkeyOld (0xE1/0xE2)
+
+- [ ] Leer/escribir los formatos antiguos (`0xE0 0x02` y `0xE1`) en
+  `engine/crates/ed2k/src/part.rs`.
+- Aceptación: test de parseo/round-trip con bytes sintéticos de ambos formatos.
+
+## T2 — Web: página de descargas con formulario
+
+- [ ] Mejorar `/downloads` en `engine/crates/web/src/server.rs`: tabla con
+  nombre/tamaño/progreso y formulario `addlink` integrado.
+- Aceptación: test HTTP que vea el formulario y el listado.
+
+## T3 — Web: config editable y uploads
+
+- [ ] `POST /config` para cambiar una clave y `/uploads` con estado de la
+  cola de subidas.
+- Aceptación: test de POST + render.
+
+## T4 — Protocolo de subida: peticiones
+
+- [ ] `StartUploadRequest` (0x54), `AcceptUploadRequest` (0x55) y
+  `CancelTransfer` (0x56) en `engine/crates/ed2k/src/client.rs`.
+- Aceptación: round-trip de bytes para cada comando.
+
+## T5 — Subida: `SendingPart` y créditos
+
+- [ ] Conectar `UploadQueue` con el envío de `SendingPart` (0x46) y registrar
+  bytes en `CreditLedger`.
+- Aceptación: test con peer mock que recibe un bloque y actualiza créditos.
+
+## T6 — CLI: `uploads` y daemon/foreground
+
+- [ ] `uploads` en `Session` (cola de subidas) y modo `--daemon` con PID +
+  socket de control en `engine/crates/cli`.
+- Aceptación: `uploads` renderiza; daemon arranca/para en un test local.
+
+## T7 — Persistencia de la cola de descargas
+
+- [ ] Guardar/cargar `DownloadQueue` en `.met` + `.part` al arrancar/parar.
+- Aceptación: round-trip de cola con gaps y hashes.
+
+## T8 — UDP real: reask/sources
+
+- [ ] Enviar `FileReask` (0xC5 0x90) por `UdpSocket` y parsear la respuesta;
+  test con socket UDP local.
+- Aceptación: petición/respuesta UDP contra un mock.
+
+## T9 — Kad: mensajes y bootstrap
+
+- [ ] Codificar/decodificar PING/PONG/FIND_NODE y bootstrap desde una lista
+  de nodos; test de bytes.
+- Aceptación: round-trip de los mensajes.
+
+## T10 — Kad: GET_PEERS/PUBLISH
+
+- [ ] Mensajes GET_PEERS/PUBLISH/STORE y modelo de valores.
+- Aceptación: round-trip y lookup en la routing table.
+
+## T11 — BitTorrent: tracker HTTP
+
+- [ ] `announce` HTTP (query URL-encoded) y parseo bencode de la respuesta.
+- Aceptación: test contra un tracker HTTP mock.
+
+## T12 — BitTorrent: peer wire y piezas
+
+- [ ] Handshake + mensajes (interested/choke/request/piece) y piece manager.
+- Aceptación: test con peer mock que sirve una pieza y verifica SHA-1.
+
+## T13 — Web: paridad amuleweb
+
+- [ ] Plantillas equivalentes a 1.09/3.51 (`login`, `welcome`, `downloads`,
+  `servers`, `uploads`, `config`) con el estado real.
+- Aceptación: tests de las páginas y del login.
+
+## T14 — M9: retirada de Mono
+
+- [ ] Solo si T1–T13 están completas y los tests diferenciales pasan:
+  documentar/ejecutar la retirada del host Mono.
+- Aceptación: build y tests sin Mono; si no hay paridad, marcar `TASK_BLOCKED`
+  con el motivo.
