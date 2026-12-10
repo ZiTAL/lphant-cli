@@ -214,10 +214,11 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   `RequestParts`, `SendingPart` (bitfield de chunks).
 - [x] corte vertical con mock peer: petición → estado → bloque → `.part` →
   descarga completa.
-- [ ] hashset completo y `.met` de descarga (gaps como tags).
+- [x] hashset y `.met` de descarga con gaps (`GapStart`/`GapEnd`).
+- [x] verificación de hash de chunk (MD4).
+- [x] cola de descargas (`DownloadQueue`).
 - [ ] fuentes, reask UDP.
-- [ ] cola de descarga.
-- [ ] multi-bloque + verificación de hash de chunk.
+- [ ] multi-bloque + transferencia completa end-to-end.
 
 ### M4 — Subidas y colas
 

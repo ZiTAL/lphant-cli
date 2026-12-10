@@ -76,6 +76,9 @@ engine/
 - **Transferencia de bloques (M3)**: `FileRequest`, `FileState`,
   `RequestParts`, `SendingPart` y bitfield de chunks. Test con mock peer:
   petición → estado → bloque → escritura en `.part` → descarga completa.
+- **`.met` de descarga**: gaps como tags `GapStart`/`GapEnd` (3.51 style),
+  round-trip `.met`, verificación MD4 por chunk y `DownloadQueue`
+  (añadir/buscar/quitar y progreso total).
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
@@ -84,7 +87,7 @@ engine/
 cargo test
 # cli:  9 passed
 # core: 16 passed
-# ed2k: 28 passed   (53 en total)
+# ed2k: 31 passed   (56 en total)
 ```
 
 ## Siguiente sub-paso
