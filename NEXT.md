@@ -29,7 +29,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T5 — Subida: `SendingPart` y créditos
 
-- [ ] Conectar `UploadQueue` con el envío de `SendingPart` (0x46) y registrar
+- [x] Conectar `UploadQueue` con el envío de `SendingPart` (0x46) y registrar
   bytes en `CreditLedger`.
 - Aceptación: test con peer mock que recibe un bloque y actualiza créditos.
 

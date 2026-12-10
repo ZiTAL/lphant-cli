@@ -1,0 +1,294 @@
+//! Sequential block uploader for a single peer.
+//!
+//! Mirror of [`crate::downloader`]: where the downloader drives a
+//! `RequestParts` exchange to fill a `.part` store, the uploader serves one
+//! `RequestParts` (0x47) from an in-memory file image as `SendingPart`
+//! (0x46) packets and records every byte sent both in the uploading peer's
+//! slot ([`UploadQueue::record_granted`]) and in the global
+//! [`CreditLedger`](crate::upload::CreditLedger).
+
+use std::io;
+
+use crate::client::{
+    AcceptUploadRequest, BlockRequest, CancelTransfer, SendingPart, StartUploadRequest,
+};
+use crate::connection::Connection;
+use crate::protocol::{ClientCommand, BLOCK_SIZE};
+use crate::upload::{CreditLedger, UploadQueue};
+
+/// Serves a single block request from `data` to the peer identified by
+/// `user_hash`.
+///
+/// The peer must already hold an active upload slot in `queue` (see
+/// [`UploadQueue::grant_next`]); this keeps slot policy with the caller and
+/// makes the transport step fail before touching the wire for unknown peers.
+///
+/// Wire flow:
+/// 1. Optionally consume a `StartUploadRequest` (0x54) for `file_hash` and
+///    answer `AcceptUploadRequest` (0x55). A `CancelTransfer` (0x56) at
+///    this point aborts the exchange with zero bytes sent.
+/// 2. Consume one `RequestParts` (0x47). Every requested range is validated
+///    against `data` before anything is sent.
+/// 3. Send the ranges back as `SendingPart` (0x46) packets, split at
+///    [`BLOCK_SIZE`], recording each successfully sent block in the queue
+///    slot and in `ledger`.
+///
+/// Returns the total number of payload bytes sent. Completing/removing the
+/// slot once the peer has what it asked for stays with the caller
+/// ([`UploadQueue::complete`]).
+pub fn upload_to_peer(
+    connection: &mut Connection,
+    queue: &mut UploadQueue,
+    ledger: &mut CreditLedger,
+    user_hash: &[u8; 16],
+    file_hash: [u8; 16],
+    data: &[u8],
+) -> io::Result<u64> {
+    if !queue.is_active(user_hash) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "peer has no active upload slot",
+        ));
+    }
+
+    let request = loop {
+        let packet = connection.recv()?;
+        if packet.command == ClientCommand::StartUploadRequest as u8 {
+            let start = StartUploadRequest::parse(&packet.payload)?;
+            if start.file_hash != file_hash {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "StartUploadRequest for a different file",
+                ));
+            }
+            connection.send(&AcceptUploadRequest.to_packet())?;
+        } else if packet.command == ClientCommand::CancelTransfer as u8 {
+            CancelTransfer::parse(&packet.payload)?;
+            return Ok(0);
+        } else if packet.command == ClientCommand::RequestParts as u8 {
+            break BlockRequest::parse(&packet.payload)?;
+        }
+        // Any other packet is ignored while waiting for the request.
+    };
+
+    if request.file_hash != file_hash {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "RequestParts for a different file",
+        ));
+    }
+    // Validate every range up front so a bad block cannot leave a partial
+    // transfer (and partial credits) behind.
+    for &(start, end) in &request.blocks {
+        if end < start || end as usize > data.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "requested block [{start}, {end}) outside {} bytes of data",
+                    data.len()
+                ),
+            ));
+        }
+    }
+
+    let mut sent = 0u64;
+    for (start, end) in request.blocks {
+        let mut cursor = start;
+        while cursor < end {
+            let next = (cursor as u64 + BLOCK_SIZE).min(end as u64) as u32;
+            let part = SendingPart {
+                file_hash,
+                start: cursor,
+                end: next,
+                data: data[cursor as usize..next as usize].to_vec(),
+            };
+            connection.send(&part.to_packet())?;
+            let bytes = (next - cursor) as u64;
+            queue.record_granted(user_hash, bytes);
+            ledger.record_upload(bytes);
+            sent += bytes;
+            cursor = next;
+        }
+    }
+    Ok(sent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packet::Packet;
+    use crate::upload::UploadPeer;
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::Duration;
+
+    fn granted_queue(user_hash: [u8; 16], requested: u64) -> UploadQueue {
+        let mut queue = UploadQueue::new(2);
+        queue.enqueue(UploadPeer::new(user_hash, "peer-1", requested));
+        queue.grant_next().unwrap();
+        queue
+    }
+
+    #[test]
+    fn uploads_blocks_to_mock_peer_and_records_credits() {
+        let file_hash = [0x42; 16];
+        let user_hash = [1; 16];
+        // Larger than one BLOCK_SIZE so the block is split into two parts.
+        let data: Vec<u8> = (0..250_000u32).map(|i| (i * 31 + 7) as u8).collect();
+        let requested_end = 200_000u32;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer_data = data.clone();
+
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            StartUploadRequest { file_hash }
+                .to_packet()
+                .write(&mut stream)
+                .unwrap();
+            let accept = Packet::read(&mut stream).unwrap();
+            assert_eq!(accept.command, ClientCommand::AcceptUploadRequest as u8);
+
+            BlockRequest {
+                file_hash,
+                blocks: vec![(0, requested_end)],
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+
+            let mut received = Vec::new();
+            let mut parts = 0;
+            while (received.len() as u32) < requested_end {
+                let packet = Packet::read(&mut stream).unwrap();
+                assert_eq!(packet.command, ClientCommand::SendingPart as u8);
+                let part = SendingPart::parse(&packet.payload).unwrap();
+                assert_eq!(part.file_hash, file_hash);
+                assert_eq!(part.data.len() as u32, part.end - part.start);
+                parts += 1;
+                received.extend_from_slice(&part.data);
+            }
+            assert_eq!(parts, 2); // BLOCK_SIZE + remainder
+            assert_eq!(received.as_slice(), &peer_data[..requested_end as usize]);
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+
+        let mut queue = granted_queue(user_hash, requested_end as u64);
+        let mut ledger = CreditLedger::default();
+        ledger.record_download(50_000);
+
+        let sent = upload_to_peer(
+            &mut connection,
+            &mut queue,
+            &mut ledger,
+            &user_hash,
+            file_hash,
+            &data,
+        )
+        .unwrap();
+
+        assert_eq!(sent, requested_end as u64);
+        assert_eq!(queue.active().len(), 1);
+        assert_eq!(queue.active()[0].granted, requested_end as u64);
+        assert_eq!(ledger.uploaded, requested_end as u64);
+        assert_eq!(ledger.downloaded, 50_000);
+        assert_eq!(ledger.balance(), 150_000);
+        assert_eq!(ledger.ratio(), 4.0);
+
+        drop(connection);
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_peer_without_active_slot_before_any_io() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            // The uploader must fail before sending anything; just observe EOF.
+            let mut buffer = [0u8; 1];
+            use std::io::Read as _;
+            let _ = stream.read(&mut buffer);
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        let queue = UploadQueue::new(2);
+        let mut queue = queue;
+        let mut ledger = CreditLedger::default();
+
+        let result = upload_to_peer(
+            &mut connection,
+            &mut queue,
+            &mut ledger,
+            &[9; 16],
+            [0x42; 16],
+            b"data",
+        );
+
+        assert!(result.is_err());
+        assert_eq!(ledger.uploaded, 0);
+        drop(connection);
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_block_outside_data_without_sending_or_crediting() {
+        let file_hash = [0x43; 16];
+        let user_hash = [2; 16];
+        let data = vec![0xABu8; 1_000];
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            BlockRequest {
+                file_hash,
+                blocks: vec![(0, 2_000)],
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+
+            // Nothing may be sent back for an out-of-range block.
+            assert!(Packet::read(&mut stream).is_err());
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+
+        let mut queue = granted_queue(user_hash, 2_000);
+        let mut ledger = CreditLedger::default();
+
+        let result = upload_to_peer(
+            &mut connection,
+            &mut queue,
+            &mut ledger,
+            &user_hash,
+            file_hash,
+            &data,
+        );
+
+        assert!(result.is_err());
+        assert_eq!(ledger.uploaded, 0);
+        assert_eq!(queue.active()[0].granted, 0);
+
+        drop(connection);
+        peer.join().unwrap();
+    }
+}

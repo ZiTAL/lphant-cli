@@ -88,6 +88,12 @@ impl UploadQueue {
         }
     }
 
+    pub fn is_active(&self, user_hash: &[u8; 16]) -> bool {
+        self.active
+            .iter()
+            .any(|slot| slot.peer.user_hash == *user_hash)
+    }
+
     pub fn complete(&mut self, user_hash: &[u8; 16]) -> Option<UploadSlot> {
         let index = self
             .active
