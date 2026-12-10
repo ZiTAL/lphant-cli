@@ -5,7 +5,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T1 — `.part.met` eDonkeyOld (0xE1/0xE2)
 
-- [ ] Leer/escribir los formatos antiguos (`0xE0 0x02` y `0xE1`) en
+- [x] Leer/escribir los formatos antiguos (`0xE0 0x02` y `0xE1`) en
   `engine/crates/ed2k/src/part.rs`.
 - Aceptación: test de parseo/round-trip con bytes sintéticos de ambos formatos.
 

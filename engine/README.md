@@ -13,7 +13,7 @@ nada en C#.
 | `crates/core` | `GapList` y `.part` store posicional | ✅ con tests |
 | `crates/ed2k` | Constantes del protocolo eDonkey/eMule | ✅ con tests |
 | `crates/ed2k` | `DonkeyHeader` + codec de tags (`Tag`/`TagValue`) | ✅ con tests |
-| `crates/ed2k` | `.part.met` eMule (lectura/escritura) | ✅ con tests |
+| `crates/ed2k` | `.part.met` eMule + eDonkeyOld (`0xE0 0x02`) / eDonkeyNew (`0xE1`) | ✅ con tests |
 | `crates/ed2k` | `Packet`, login/ident/IDChange, búsqueda y `server.met` | ✅ con tests |
 | `crates/ed2k` | `ServerConnection` TCP + mock server | ✅ con tests |
 | `crates/ed2k` | Hello cliente/cliente y modelo de descarga/progreso | ✅ con tests |
@@ -100,7 +100,6 @@ de Kad/BitTorrent y la paridad completa de la web/subidas. Ver el roadmap.
 
 ## Siguiente sub-paso
 
-- `.part.met` eDonkeyOld `0xE1/0xE2` (el eMule `0xE0` ya está).
 - `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes, descarga de un fichero)
   contra el oráculo 3.51.
 - `kad`/`bittorrent`/`web`: dependen de la decompilación 3.51.

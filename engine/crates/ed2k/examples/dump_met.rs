@@ -15,11 +15,13 @@ fn main() {
     let mut reader = BufReader::new(file);
     let part = PartFile::read(&mut reader).expect("parse .met");
 
+    println!("format      : {:?}", part.format);
     println!("date        : {}", part.date);
     println!("name        : {:?}", part.file_name());
     println!("size        : {:?}", part.file_size());
     println!("transferred : {:?}", part.transferred());
     println!("chunks      : {}", part.chunk_count());
+    println!("crumbs      : {}", part.crumb_hashes.len());
     println!("file hash   : {}", hex(&part.file_hash));
     for (index, hash) in part.chunk_hashes.iter().enumerate() {
         println!("chunk {index:>4}   : {}", hex(hash));

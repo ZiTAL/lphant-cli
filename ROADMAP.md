@@ -189,7 +189,7 @@ Estado: **en curso**. Ver `analysis/hito1.md` y `engine/README.md`.
 - [x] `.part.met` eMule (0xE0) validado con un `.met` real de 3.51.
 - [x] `config.xml` (tipos y entidades) validado con el config real de 3.51.
 - [x] Codec de tags y cabecera `DonkeyHeader`.
-- [ ] `.part.met` eDonkeyOld 0xE1/0xE2.
+- [x] `.part.met` eDonkeyOld 0xE1/0xE2 (en disco `0xE0 0x02`/`0xE1`).
 
 ### M2 — Protocolo eDonkey TCP ✅
 

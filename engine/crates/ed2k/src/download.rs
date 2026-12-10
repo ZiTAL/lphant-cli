@@ -131,12 +131,7 @@ impl Download {
             ));
         }
 
-        PartFile {
-            date,
-            file_hash: self.file_hash,
-            chunk_hashes: self.chunk_hashes.clone(),
-            tags,
-        }
+        PartFile::new(date, self.file_hash, self.chunk_hashes.clone(), tags)
     }
 
     /// Rebuilds the download from a `.part.met` structure.
