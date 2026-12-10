@@ -10,6 +10,7 @@ nada en C#.
 |---|---|---|
 | `crates/core` | MD4 (RFC 1320), hashing ed2k (partes y crumbs) | ✅ con tests |
 | `crates/ed2k` | Constantes del protocolo eDonkey/eMule | ✅ con tests |
+| `crates/ed2k` | `DonkeyHeader` + codec de tags (`Tag`/`TagValue`) | ✅ con tests |
 | `crates/kad` | DHT Kademlia | pendiente |
 | `crates/bittorrent` | bencode, trackers, piezas | pendiente |
 | `crates/web` | HTTP + plantillas | pendiente |
@@ -46,7 +47,8 @@ Los vectores de hash se generaron de forma independiente con
 ## Siguiente sub-paso
 
 - `core`: formato `.part.met` (magic `0xE0/0xE1/0xE2`, tags `FileTag`,
-  hashset y estado de chunks) desde `File.cs`.
+  hashset y estado de chunks) desde `File.cs`. El codec de tags ya está en
+  `lphant-ed2k::tags`.
 - `core`: `config.xml` (claves y tipos) desde `Config.cs`.
 - `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes, descarga de un fichero)
   contra el oráculo 3.51.

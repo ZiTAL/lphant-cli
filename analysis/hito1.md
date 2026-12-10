@@ -44,6 +44,10 @@ engine/
     `hash_crumbs`, `chunk_count`, `crumb_count`.
 - **Protocolo**: `ProtocolType`, `ServerCommand`, `ClientCommand`,
   `ClientCommandExt`, `FileTag`, `PartMet`, versiones y límites.
+- **Codec de tags/parámetros** (`DonkeyHeader`, `TagId`, `TagValue`, `Tag`)
+  portado de `CParameterReader`/`ParameterWriter`: ids numéricos y con nombre,
+  tipos 1–9 (hash, string, u32, f32, bool, bool array, blob, u16, u8), con
+  round-trip y vector de bytes para el tag `u32`.
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
@@ -51,7 +55,7 @@ engine/
 ```
 cargo test
 # core: 9 passed
-# ed2k: 2 passed
+# ed2k: 7 passed
 ```
 
 ## Siguiente sub-paso

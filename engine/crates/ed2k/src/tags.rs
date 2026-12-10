@@ -1,0 +1,323 @@
+//! eDonkey tag/parameter encoding and the 6-byte packet header.
+//!
+//! Ported from `DonkeyHeader` and `CParameterReader`/`ParameterWriter` in
+//! `Source/Kernel/eDonkey/Commands.cs` (Lphant 1.01, GPLv2).
+//!
+//! A tag is `type:u8`, `id_len:u16`, then either `id:u8` (when `id_len == 1`)
+//! or `id_len` UTF-8 characters (named tag), followed by the typed value.
+
+use std::io::{self, Read, Write};
+
+use crate::protocol::ProtocolType;
+
+pub const TAG_HASH: u8 = 0x01;
+pub const TAG_STRING: u8 = 0x02;
+pub const TAG_UINT32: u8 = 0x03;
+pub const TAG_FLOAT32: u8 = 0x04;
+pub const TAG_BOOL: u8 = 0x05;
+pub const TAG_BOOLARRAY: u8 = 0x06;
+pub const TAG_BLOB: u8 = 0x07;
+pub const TAG_UINT16: u8 = 0x08;
+pub const TAG_UINT8: u8 = 0x09;
+
+/// The 6-byte eDonkey packet header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DonkeyHeader {
+    pub protocol: ProtocolType,
+    /// Total packet length, including these 6 header bytes.
+    pub length: u32,
+    pub command: u8,
+}
+
+impl DonkeyHeader {
+    pub fn new(command: u8) -> Self {
+        Self {
+            protocol: ProtocolType::EDonkey,
+            length: 6,
+            command,
+        }
+    }
+
+    pub fn with_protocol(command: u8, protocol: ProtocolType) -> Self {
+        Self {
+            protocol,
+            length: 6,
+            command,
+        }
+    }
+
+    pub fn read<R: Read>(reader: &mut R) -> io::Result<Self> {
+        let protocol_byte = read_u8(reader)?;
+        let protocol = ProtocolType::from_u8(protocol_byte).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unknown protocol byte 0x{protocol_byte:02x}"),
+            )
+        })?;
+
+        Ok(Self {
+            protocol,
+            length: read_u32(reader)?,
+            command: read_u8(reader)?,
+        })
+    }
+
+    pub fn write<W: Write>(&self, writer: &mut W) -> io::Result<()> {
+        writer.write_all(&[self.protocol as u8])?;
+        writer.write_all(&self.length.to_le_bytes())?;
+        writer.write_all(&[self.command])?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TagId {
+    None,
+    Id(u8),
+    Name(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TagValue {
+    Hash([u8; 16]),
+    String(String),
+    Uint32(u32),
+    Float32(f32),
+    Bool(bool),
+    BoolArray(Vec<bool>),
+    Blob(Vec<u8>),
+    Uint16(u16),
+    Uint8(u8),
+}
+
+impl TagValue {
+    pub fn type_code(&self) -> u8 {
+        match self {
+            Self::Hash(_) => TAG_HASH,
+            Self::String(_) => TAG_STRING,
+            Self::Uint32(_) => TAG_UINT32,
+            Self::Float32(_) => TAG_FLOAT32,
+            Self::Bool(_) => TAG_BOOL,
+            Self::BoolArray(_) => TAG_BOOLARRAY,
+            Self::Blob(_) => TAG_BLOB,
+            Self::Uint16(_) => TAG_UINT16,
+            Self::Uint8(_) => TAG_UINT8,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tag {
+    pub id: TagId,
+    pub value: TagValue,
+}
+
+impl Tag {
+    pub fn new(id: TagId, value: TagValue) -> Self {
+        Self { id, value }
+    }
+
+    pub fn read<R: Read>(reader: &mut R) -> io::Result<Self> {
+        let type_code = read_u8(reader)?;
+        let id_len = read_u16(reader)?;
+
+        let id = match id_len {
+            0 => TagId::None,
+            1 => TagId::Id(read_u8(reader)?),
+            count => TagId::Name(read_chars(reader, count as usize)?),
+        };
+
+        let value = match type_code {
+            TAG_HASH => {
+                let mut hash = [0u8; 16];
+                reader.read_exact(&mut hash)?;
+                TagValue::Hash(hash)
+            }
+            TAG_STRING => {
+                let len = read_u16(reader)? as usize;
+                let mut bytes = vec![0u8; len];
+                reader.read_exact(&mut bytes)?;
+                TagValue::String(String::from_utf8_lossy(&bytes).into_owned())
+            }
+            TAG_UINT32 => TagValue::Uint32(read_u32(reader)?),
+            TAG_FLOAT32 => {
+                let mut buffer = [0u8; 4];
+                reader.read_exact(&mut buffer)?;
+                TagValue::Float32(f32::from_le_bytes(buffer))
+            }
+            TAG_BOOL => TagValue::Bool(read_u8(reader)? != 0),
+            TAG_BOOLARRAY => {
+                let len = read_u16(reader)? as usize;
+                let mut bytes = vec![0u8; len];
+                reader.read_exact(&mut bytes)?;
+                TagValue::BoolArray(bytes.into_iter().map(|b| b != 0).collect())
+            }
+            TAG_BLOB => {
+                let len = read_u32(reader)? as usize;
+                let mut bytes = vec![0u8; len];
+                reader.read_exact(&mut bytes)?;
+                TagValue::Blob(bytes)
+            }
+            TAG_UINT16 => TagValue::Uint16(read_u16(reader)?),
+            TAG_UINT8 => TagValue::Uint8(read_u8(reader)?),
+            other => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("unknown tag type 0x{other:02x}"),
+                ))
+            }
+        };
+
+        Ok(Self { id, value })
+    }
+
+    pub fn write<W: Write>(&self, writer: &mut W) -> io::Result<()> {
+        writer.write_all(&[self.value.type_code()])?;
+
+        match &self.id {
+            TagId::None => writer.write_all(&0u16.to_le_bytes())?,
+            TagId::Id(id) => {
+                writer.write_all(&1u16.to_le_bytes())?;
+                writer.write_all(&[*id])?;
+            }
+            TagId::Name(name) => {
+                let chars = name.chars().count() as u16;
+                writer.write_all(&chars.to_le_bytes())?;
+                writer.write_all(name.as_bytes())?;
+            }
+        }
+
+        match &self.value {
+            TagValue::Hash(hash) => writer.write_all(hash)?,
+            TagValue::String(value) => {
+                let bytes = value.as_bytes();
+                writer.write_all(&(bytes.len() as u16).to_le_bytes())?;
+                writer.write_all(bytes)?;
+            }
+            TagValue::Uint32(value) => writer.write_all(&value.to_le_bytes())?,
+            TagValue::Float32(value) => writer.write_all(&value.to_le_bytes())?,
+            TagValue::Bool(value) => writer.write_all(&[u8::from(*value)])?,
+            TagValue::BoolArray(values) => {
+                writer.write_all(&(values.len() as u16).to_le_bytes())?;
+                for value in values {
+                    writer.write_all(&[u8::from(*value)])?;
+                }
+            }
+            TagValue::Blob(bytes) => {
+                writer.write_all(&(bytes.len() as u32).to_le_bytes())?;
+                writer.write_all(bytes)?;
+            }
+            TagValue::Uint16(value) => writer.write_all(&value.to_le_bytes())?,
+            TagValue::Uint8(value) => writer.write_all(&[*value])?,
+        }
+
+        Ok(())
+    }
+}
+
+fn read_u8<R: Read>(reader: &mut R) -> io::Result<u8> {
+    let mut byte = [0u8; 1];
+    reader.read_exact(&mut byte)?;
+    Ok(byte[0])
+}
+
+fn read_u16<R: Read>(reader: &mut R) -> io::Result<u16> {
+    let mut buffer = [0u8; 2];
+    reader.read_exact(&mut buffer)?;
+    Ok(u16::from_le_bytes(buffer))
+}
+
+fn read_u32<R: Read>(reader: &mut R) -> io::Result<u32> {
+    let mut buffer = [0u8; 4];
+    reader.read_exact(&mut buffer)?;
+    Ok(u32::from_le_bytes(buffer))
+}
+
+/// Read `count` UTF-8 characters without a byte-length prefix (BinaryWriter
+/// writes `char[]`, and `ReadChars(count)` stops after `count` characters).
+fn read_chars<R: Read>(reader: &mut R, count: usize) -> io::Result<String> {
+    let mut bytes = Vec::with_capacity(count);
+    let max_bytes = count.saturating_mul(4);
+    while bytes.len() < max_bytes {
+        let mut byte = [0u8; 1];
+        reader.read_exact(&mut byte)?;
+        bytes.push(byte[0]);
+
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            match text.chars().count() {
+                n if n == count => return Ok(text.to_string()),
+                n if n > count => break,
+                _ => {}
+            }
+        }
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("invalid UTF-8 tag name ({count} chars)"),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn round_trip(tag: &Tag) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        tag.write(&mut bytes).unwrap();
+        let mut cursor = std::io::Cursor::new(&bytes);
+        let read = Tag::read(&mut cursor).unwrap();
+        assert_eq!(read, *tag);
+        bytes
+    }
+
+    #[test]
+    fn numeric_uint32_tag_layout() {
+        let bytes = round_trip(&Tag::new(TagId::Id(0x01), TagValue::Uint32(1234)));
+        assert_eq!(bytes, vec![0x03, 0x01, 0x00, 0x01, 0xd2, 0x04, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn numeric_string_tag() {
+        round_trip(&Tag::new(
+            TagId::Id(0x02),
+            TagValue::String("hello".to_string()),
+        ));
+    }
+
+    #[test]
+    fn named_tag() {
+        round_trip(&Tag::new(
+            TagId::Name("lphantMaxSources".to_string()),
+            TagValue::Uint32(50),
+        ));
+    }
+
+    #[test]
+    fn all_value_types_round_trip() {
+        let values = [
+            TagValue::Hash([7u8; 16]),
+            TagValue::String("ñandú".to_string()),
+            TagValue::Uint32(u32::MAX),
+            TagValue::Float32(1.5),
+            TagValue::Bool(true),
+            TagValue::BoolArray(vec![true, false, true]),
+            TagValue::Blob(vec![1, 2, 3, 4]),
+            TagValue::Uint16(0xBEEF),
+            TagValue::Uint8(0x7F),
+        ];
+        for value in values {
+            round_trip(&Tag::new(TagId::Id(0x10), value));
+        }
+    }
+
+    #[test]
+    fn header_round_trip() {
+        let header = DonkeyHeader::with_protocol(0xE3, ProtocolType::EMule);
+        let mut bytes = Vec::new();
+        header.write(&mut bytes).unwrap();
+        assert_eq!(bytes, vec![0xC5, 0x06, 0x00, 0x00, 0x00, 0xE3]);
+        let read = DonkeyHeader::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(read, header);
+    }
+}

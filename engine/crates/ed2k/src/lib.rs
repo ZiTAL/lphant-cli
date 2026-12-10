@@ -5,5 +5,7 @@
 //! testing against the 3.51 kernel oracle.
 
 pub mod protocol;
+pub mod tags;
 
 pub use protocol::*;
+pub use tags::*;
