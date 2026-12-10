@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>eLePhant</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <TargetFramework>net10</TargetFramework>
+  </PropertyGroup>
+  <PropertyGroup>
+    <LangVersion>11.0</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <PropertyGroup>
+    <RootNamespace />
+  </PropertyGroup>
+  <ItemGroup>
+    <None Remove="eLePhant.WebInterface.Templates.Default.servers.asp" />
+    <None Remove="eLePhant.WebInterface.Templates.Default.list.xsl" />
+    <None Remove="eLePhant.WebInterface.Templates.Default.uploads.asp" />
+    <None Remove="eLePhant.WebInterface.Templates.Default.status.asp" />
+    <None Remove="eLePhant.WebInterface.Templates.Default.addlink.asp" />
+    <None Remove="eLePhant.WebInterface.Templates.Default.main.asp" />
+    <None Remove="eLePhant.WebInterface.Templates.Default.list.xml" />
+    <None Remove="eLePhant.WebInterface.Templates.Default.preferences.asp" />
+    <None Remove="eLePhant.WebInterface.Templates.Default.logon.asp" />
+    <None Remove="eLePhant.WebInterface.Templates.Default.style.xsl" />
+    <EmbeddedResource Include="eLePhant.WebInterface.Templates.Default.servers.asp" LogicalName="eLePhant.WebInterface.Templates.Default.servers.asp" />
+    <EmbeddedResource Include="eLePhant.WebInterface.Templates.Default.list.xsl" LogicalName="eLePhant.WebInterface.Templates.Default.list.xsl" />
+    <EmbeddedResource Include="eLePhant.WebInterface.Templates.Default.uploads.asp" LogicalName="eLePhant.WebInterface.Templates.Default.uploads.asp" />
+    <EmbeddedResource Include="eLePhant.WebInterface.Templates.Default.status.asp" LogicalName="eLePhant.WebInterface.Templates.Default.status.asp" />
+    <EmbeddedResource Include="eLePhant.WebInterface.Templates.Default.addlink.asp" LogicalName="eLePhant.WebInterface.Templates.Default.addlink.asp" />
+    <EmbeddedResource Include="eLePhant.WebInterface.Templates.Default.main.asp" LogicalName="eLePhant.WebInterface.Templates.Default.main.asp" />
+    <EmbeddedResource Include="eLePhant.WebInterface.Templates.Default.list.xml" LogicalName="eLePhant.WebInterface.Templates.Default.list.xml" />
+    <EmbeddedResource Include="eLePhant.WebInterface.Templates.Default.preferences.asp" LogicalName="eLePhant.WebInterface.Templates.Default.preferences.asp" />
+    <EmbeddedResource Include="eLePhant.WebInterface.Templates.Default.logon.asp" LogicalName="eLePhant.WebInterface.Templates.Default.logon.asp" />
+    <EmbeddedResource Include="eLePhant.WebInterface.Templates.Default.style.xsl" LogicalName="eLePhant.WebInterface.Templates.Default.style.xsl" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.Xml">
+      <HintPath>../../../../../../usr/lib/dotnet/shared/Microsoft.NETCore.App/8.0.34/System.Xml.dll</HintPath>
+    </Reference>
+    <Reference Include="System.Runtime.Remoting" />
+    <Reference Include="ICSharpCode.SharpZipLib">
+      <HintPath>vendor/lphant-1.09/ICSharpCode.SharpZipLib.dll</HintPath>
+    </Reference>
+    <Reference Include="eLePhantRes">
+      <HintPath>vendor/lphant-1.09/eLePhantRes.dll</HintPath>
+    </Reference>
+    <Reference Include="System.Web">
+      <HintPath>../../../../../../usr/lib/dotnet/shared/Microsoft.NETCore.App/8.0.34/System.Web.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

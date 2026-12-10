@@ -27,10 +27,15 @@ cargo test
 - `../reference/lphant-1.01/`: fuente C# **sin ofuscar** de Lphant 1.01
   (GPLv2). Spec nombrada del núcleo eDonkey: `Hash.cs`, `Protocol.cs`,
   `File.cs`, `Config.cs`, `Client.cs`, `Server.cs`…
+- `../reference/lphant-1.09/`: decompilación ILSpy de la 1.09 (2005, sin
+  ofuscar). Incluye `CTelnetSession`, `CWebServer`/`CWebServerSession` con
+  plantillas, y el núcleo con nombres reales.
 - `../vendor/lphant-3.51/app/eLePhant.dll`: kernel 3.51 verificado
   (SHA-256 `20fb2ff1…d10a8b`), usado como **oráculo**.
 - `../analysis/hito0.md`: por qué no se recompiló la decompilación de 3.51.
 - `../analysis/hito1.md`: estado y siguientes pasos del port.
+- `../analysis/lphant-1.09-mapping.md`: mapeo 1.09 → 3.51 y superficie del
+  CLI/web.
 
 ## Validación
 

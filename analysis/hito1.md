@@ -14,6 +14,12 @@ Lphant 1.01 y como oráculo el kernel 3.51 verificado.
 (la última versión GPL). Es el motor **solo eDonkey/eMule**: no tiene Kad,
 BitTorrent ni web (eso llegó en 3.x). Aporta nombres y algoritmos reales:
 
+Además, `reference/lphant-1.09/` es la decompilación con ILSpy de la 1.09
+(2005, **sin ofuscar**): incluye `CTelnetSession` (CLI), `CWebServer`/
+`CWebServerSession` (web + plantillas) y el núcleo `CClient`/`CFile`/`CHash`.
+Es la referencia nombrada más cercana a 3.51. Ver
+`analysis/lphant-1.09-mapping.md`.
+
 | 1.01 | 3.51 |
 |---|---|
 | `CKernel` (`Kernel.cs`) | `l7` |
