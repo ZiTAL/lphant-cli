@@ -4,5 +4,6 @@
 //! validated against the verified 3.51 kernel oracle
 //! (SHA-256 `20fb2ff1…d10a8b`).
 
+pub mod config;
 pub mod ed2k;
 pub mod md4;

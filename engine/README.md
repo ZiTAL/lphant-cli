@@ -9,6 +9,7 @@ nada en C#.
 | Crate | Contenido | Estado |
 |---|---|---|
 | `crates/core` | MD4 (RFC 1320), hashing ed2k (partes y crumbs) | ✅ con tests |
+| `crates/core` | `config.xml` (lectura/escritura, tipos 1.01/3.51) | ✅ con tests |
 | `crates/ed2k` | Constantes del protocolo eDonkey/eMule | ✅ con tests |
 | `crates/ed2k` | `DonkeyHeader` + codec de tags (`Tag`/`TagValue`) | ✅ con tests |
 | `crates/ed2k` | `.part.met` eMule (lectura/escritura) | ✅ con tests |
@@ -51,13 +52,17 @@ kernel 3.51 (`001.part.met`, 123 bytes) tras añadir
 `parses_real_lphant_351_part_met` fija esos bytes y comprueba nombre, tamaño,
 hash y tags.
 
+El parser de `config.xml` se validó con el `config.xml` real generado por el
+kernel 3.51 (`crates/core/tests/fixtures/lphant351-config.xml`): 55
+propiedades con tipos `bool`, `int`, `uint`, `short`, `ushort`, `float`,
+`string`, `enum` y `string[]`, incluidas entidades XML.
+
 ```bash
 cargo run -p lphant-ed2k --example dump_met -- archivo.part.met
 ```
 
 ## Siguiente sub-paso
 
-- `core`: `config.xml` (claves y tipos) desde `Config.cs`.
 - `.part.met` eDonkeyOld `0xE1/0xE2` (el eMule `0xE0` ya está).
 - `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes, descarga de un fichero)
   contra el oráculo 3.51.

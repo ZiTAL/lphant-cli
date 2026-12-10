@@ -1,0 +1,64 @@
+<?xml version="1.0"?>
+<lphantKernel version="0.02">
+  <properties>
+    <property key="RemoteControlEnabled" value="False" type="bool" />
+    <property key="MaxSourcesPerFile" value="900" type="int" />
+    <property key="ClientObfuscationEnabled" value="True" type="bool" />
+    <property key="OSigEnabled" value="False" type="bool" />
+    <property key="MaxDownloadRate" value="55" type="float" />
+    <property key="WebInterfaceUseNew" value="True" type="bool" />
+    <property key="UserName" value="http://www.lphant.com" type="string" />
+    <property key="UseEmuleProtocol" value="True" type="bool" />
+    <property key="ServerMetUri" value="" type="string" />
+    <property key="BTMaxConnectionsTotal" value="45" type="int" />
+    <property key="AutoReconnectKad" value="False" type="bool" />
+    <property key="WebInterfaceEnabled" value="False" type="bool" />
+    <property key="BTAutoaddTorrents" value="True" type="bool" />
+    <property key="CompressionMethod" value="Zip" type="enum" />
+    <property key="TempFolders" type="string[]">
+      <entry>/tmp/lphant-met2.jDtyCs/Lphant/Temp</entry>
+    </property>
+    <property key="MaxConnections" value="140" type="int" />
+    <property key="BTAutostartTorrents" value="True" type="bool" />
+    <property key="AutoReconnect" value="False" type="bool" />
+    <property key="Language" value="en-US" type="string" />
+    <property key="BTCopyToIncoming" value="False" type="bool" />
+    <property key="AllowViewShared" value="Nobody" type="enum" />
+    <property key="SocketsMode" value="0" type="uint" />
+    <property key="KadID" value="l2A0/L7jAkaTO4PJ61YZ7g==" type="string" />
+    <property key="MaxUploadRate" value="10" type="float" />
+    <property key="MaxServerFails" value="2" type="short" />
+    <property key="ReceiveMessageFromFriendOnly" value="False" type="bool" />
+    <property key="BTUpSpeedBalance" value="0.5" type="float" />
+    <property key="BTMaxConnectionsPerFile" value="35" type="int" />
+    <property key="StartNextStoppedFile" value="False" type="bool" />
+    <property key="TCPPort" value="4662" type="ushort" />
+    <property key="BTFixedSpeedBalance" value="True" type="bool" />
+    <property key="ICHEnabled" value="True" type="bool" />
+    <property key="WebCacheProxy" value="" type="string" />
+    <property key="DownloadServerMet" value="False" type="bool" />
+    <property key="QueueLength" value="200" type="int" />
+    <property key="RemoteControlPort" value="7086" type="int" />
+    <property key="ID" value="0" type="uint" />
+    <property key="IPFilterEnabled" value="False" type="bool" />
+    <property key="SharedFolders" type="string[]">
+      <entry>/tmp/lphant-met2.jDtyCs/Lphant/Downloads</entry>
+    </property>
+    <property key="AutoExtendSearch" value="True" type="bool" />
+    <property key="KadIP" value="0" type="int" />
+    <property key="ClientObfuscationRequested" value="False" type="bool" />
+    <property key="UDPPort" value="4672" type="ushort" />
+    <property key="BTSeedRatio" value="130" type="int" />
+    <property key="UseSyncSockets" value="False" type="bool" />
+    <property key="BTSeedTime" value="0" type="int" />
+    <property key="MessageFilter" type="string[]" />
+    <property key="WebCacheEnabled" value="False" type="bool" />
+    <property key="WebCacheProxyPort" value="3128" type="ushort" />
+    <property key="UPNPEnabled" value="True" type="bool" />
+    <property key="WebInterfacePort" value="0" type="ushort" />
+    <property key="TelnetInterfacePort" value="2003" type="ushort" />
+    <property key="TelnetInterfaceEnabled" value="False" type="bool" />
+    <property key="ServerObfuscationEnabled" value="True" type="bool" />
+    <property key="UpdateServerListFromServer" value="True" type="bool" />
+  </properties>
+</lphantKernel>

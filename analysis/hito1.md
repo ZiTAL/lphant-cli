@@ -51,21 +51,24 @@ engine/
 - **`.part.met` eMule** (`PartFile`): magic `0xE0`, fecha, hash del fichero,
   hashes de chunks y tags. Validado con un `.met` **real** generado por el
   kernel 3.51 (`001.part.met`, 123 bytes) además de round-trip sintético.
+- **`config.xml`** (`Config`, `Property`, `Value`): lectura/escritura de
+  `lphantKernel/properties/property` con los tipos `bool`, `int`, `uint`,
+  `short`, `ushort`, `float`, `string`, `enum` y `string[]`, entidades XML y
+  `quick-xml`. Validado con el `config.xml` real de 3.51 (55 propiedades).
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
 
 ```
 cargo test
-# core: 9 passed
+# core: 12 passed
 # ed2k: 12 passed
 ```
 
 ## Siguiente sub-paso
 
-1. `core`: `config.xml` (claves/tipos) portado de `Config.cs`.
-2. `.part.met` eDonkeyOld `0xE1/0xE2` (el eMule `0xE0` ya está).
-3. `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes) y descarga de un
+1. `.part.met` eDonkeyOld `0xE1/0xE2` (el eMule `0xE0` ya está).
+2. `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes) y descarga de un
    fichero de punta a punta, con test diferencial contra el oráculo 3.51.
-4. `kad`/`bittorrent`/`web`: siguen dependiendo de la decompilación 3.51
+3. `kad`/`bittorrent`/`web`: siguen dependiendo de la decompilación 3.51
    (no están en 1.01).
