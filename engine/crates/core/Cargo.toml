@@ -1,0 +1,6 @@
+[package]
+name = "lphant-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core primitives for the Lphant Rust engine (MD4, ed2k hashing)"

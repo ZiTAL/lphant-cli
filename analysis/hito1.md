@@ -1,0 +1,65 @@
+# Hito 1 — Base Rust: `core` + `ed2k`
+
+Fecha: 2026-12-10
+Estado: **en curso** (primer corte vertical completado).
+
+## Objetivo
+
+Arrancar el motor Rust (R3) sin Mono, usando como spec el fuente GPL de
+Lphant 1.01 y como oráculo el kernel 3.51 verificado.
+
+## Referencia nueva: Lphant 1.01 (GPLv2)
+
+`reference/lphant-1.01/` contiene el fuente C# **sin ofuscar** de Lphant 1.01
+(la última versión GPL). Es el motor **solo eDonkey/eMule**: no tiene Kad,
+BitTorrent ni web (eso llegó en 3.x). Aporta nombres y algoritmos reales:
+
+| 1.01 | 3.51 |
+|---|---|
+| `CKernel` (`Kernel.cs`) | `l7` |
+| `CInterfaceGateway` (`InterfaceGateway.cs`) | `ff` |
+| `Config` (`Classes/Config.cs`) | `ah` |
+| `Constants` (`Types/Types.cs`) | `d0` |
+| `MD4` (`eDonkey/Hash.cs`) | `dy` |
+| `Protocol` (`eDonkey/Protocol.cs`) | constantes del kernel |
+
+## Workspace Rust
+
+```
+engine/
+  Cargo.toml                 workspace
+  crates/core/               lphant-core
+    src/md4.rs               MD4 RFC 1320
+    src/ed2k.rs              hashing ed2k (partes y crumbs)
+  crates/ed2k/               lphant-ed2k
+    src/protocol.rs          constantes eDonkey/eMule
+```
+
+## Implementado y validado
+
+- **MD4** completo (incremental y one-shot) con los 7 vectores de RFC 1320.
+- **Hashing ed2k** idéntico a `CHash` de 1.01:
+  - `PART_SIZE = 9.728.000`, `CRUMB_SIZE = 486.400`, `BLOCK_SIZE = 184.320`.
+  - `hash`, `hash_file` (streaming), `hash_chunk`, `hash_from_chunks`,
+    `hash_crumbs`, `chunk_count`, `crumb_count`.
+- **Protocolo**: `ProtocolType`, `ServerCommand`, `ClientCommand`,
+  `ClientCommandExt`, `FileTag`, `PartMet`, versiones y límites.
+- Vectores de hash generados **independientemente** con
+  `openssl dgst -md4 -provider legacy` y contrastados con la implementación
+  C# de 1.01.
+
+```
+cargo test
+# core: 9 passed
+# ed2k: 2 passed
+```
+
+## Siguiente sub-paso
+
+1. `core`: formato `.part.met` (magic `0xE0/0xE1/0xE2`, tags `FileTag`,
+   hashset y estado de chunks) portado de `File.cs`.
+2. `core`: `config.xml` (claves/tipos) portado de `Config.cs`.
+3. `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes) y descarga de un
+   fichero de punta a punta, con test diferencial contra el oráculo 3.51.
+4. `kad`/`bittorrent`/`web`: siguen dependiendo de la decompilación 3.51
+   (no están en 1.01).
