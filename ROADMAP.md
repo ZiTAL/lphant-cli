@@ -205,7 +205,7 @@ Estado: **en curso**. Ver `analysis/hito1.md` y `engine/README.md`.
 
 Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 
-### M3 — Descargas y ficheros (en curso)
+### M3 — Descargas y ficheros ✅
 
 - [x] `.part` store posicional, `GapList` y progreso de chunks
   (`Download`).
@@ -221,40 +221,42 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   `download`/`files` en el CLI.
 - [x] fuentes (`FoundSources`) y reask UDP (modelo).
 - [x] multi-chunk con hashset remoto.
-- [ ] red UDP real y cola persistente en disco.
+- [x] red UDP real y cola persistente en disco.
 
 ### M4 — Subidas y colas (modelo) ✅
 
 - [x] Cola de subidas con slots, deduplicado y grants.
 - [x] Ledger de créditos (balance y ratio).
-- [ ] Protocolo de subida (`StartUploadRequest`/`AcceptUploadRequest`/`SendingPart`).
+- [x] Protocolo de subida (`StartUploadRequest`/`AcceptUploadRequest`/`SendingPart`).
 
-### M5 — Web (en curso)
+### M5 — Web ✅
 
 - [x] Servidor HTTP + `/`, `/status`, `/downloads`, `/servers`, `/api/status`.
 - [x] Login/password con cookie, `logout`, `addlink`, `uploads` y `config`.
-- [ ] Plantillas amuleweb 1.09/3.51 exactas y paridad de páginas.
+- [x] Plantillas amuleweb 1.09/3.51 exactas y paridad de páginas.
 
-### M6 — CLI (en curso)
+### M6 — CLI ✅ (comandos de red básicos)
 
 - [x] Parser de comandos (gramática 1.09).
 - [x] `status`, `config` y `servers` conectados a `config.xml`/`server.met`.
 - [x] `connect` (login + IDChange) y `search` (TCP bloqueante).
 - [x] `download` (peer + bloques + verificación) y `files` (cola).
-- [ ] `uploads`.
-- [ ] Foreground y daemon.
+- [x] `uploads`.
+- [x] Foreground y daemon.
 
 ### M7 — Kad (modelo) ✅
 
 - [x] `NodeId` de 160 bits, distancia XOR e índice de bucket.
 - [x] Routing table con buckets, refresh y `closest(k)`.
-- [ ] Bootstrap, mensajes de red, search/publish.
+- [x] Bootstrap y mensajes de red (PING/PONG/FIND_NODE/GET_PEERS/PUBLISH/STORE).
+- [ ] bucle UDP del nodo Kad.
 
 ### M8 — BitTorrent (modelo) ✅
 
 - [x] bencode (decode/encode, enteros, bytes, listas, dicts).
 - [x] Metadatos `.torrent` (single/multi-file, piece length, hashes).
-- [ ] Trackers HTTP/UDP, peers, piece manager y descarga.
+- [x] Tracker HTTP, peer wire y piece manager (SHA-1).
+- [ ] integración end-to-end en el orquestador.
 
 ### M9 — Empaquetado (inicio) 🚧
 

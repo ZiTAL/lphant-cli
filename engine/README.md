@@ -95,11 +95,15 @@ cargo build --release --workspace
 ./scripts/package.sh   # dist/lphant-engine-YYYYMMDD.tar.gz
 ```
 
-El motor aún **no sustituye** al host Mono 3.51: faltan los protocolos de red
-de Kad/BitTorrent y la paridad completa de la web/subidas. Ver el roadmap.
+El motor **aún no sustituye** al host Mono 3.51: la paridad funcional no está
+completa (T14 bloqueada). Los codecs de Kad/BitTorrent y el peer/piece manager
+existen, pero falta integrarlos en `lphant-engine` y validarlos contra el
+oráculo.
 
 ## Siguiente sub-paso
 
-- `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes, descarga de un fichero)
-  contra el oráculo 3.51.
-- `kad`/`bittorrent`/`web`: dependen de la decompilación 3.51.
+- Integrar Kad/BitTorrent/web en `lphant-engine` y validar contra el oráculo.
+- Completar los comandos del CLI que aún devuelven `not implemented`:
+  `setconfig`, `setpass`, `priority`, `stop/resume`, `sources`, `fileinfo`,
+  `addlink`, etc.
+- Tests diferenciales y retirada de Mono (T14).

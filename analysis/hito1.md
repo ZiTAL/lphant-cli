@@ -104,13 +104,32 @@ engine/
 
 ```
 cargo test
-# cli:        13 passed
+# bittorrent: 25 passed
+# cli:        18 passed (17 unit + 1 daemon integration)
 # core:       16 passed
-# ed2k:       35 passed
-# web:         3 passed
-# kad:         4 passed
-# bittorrent:  6 passed   (80 en total)
+# ed2k:       60 passed
+# kad:        29 passed
+# web:        12 passed   (160 en total)
 ```
+
+## Autoloop T1–T13
+
+El bucle autónomo completó T1–T13:
+
+- T1 `.part.met` eDonkeyOld.
+- T2/T3 web: downloads con formulario, config POST y uploads.
+- T4/T5 protocolo de subida y `SendingPart` con créditos.
+- T6 CLI `uploads` + daemon con PID/socket.
+- T7 persistencia de la cola de descargas.
+- T8 reask UDP real sobre `UdpSocket`.
+- T9/T10 Kad: mensajes, bootstrap, GET_PEERS/PUBLISH/STORE.
+- T11 tracker HTTP de BitTorrent.
+- T12 peer wire + piece manager con SHA-1.
+- T13 paridad de plantillas amuleweb.
+
+T14 (retirada de Mono) quedó **bloqueada**: faltan comandos del CLI
+(`setconfig`, `setpass`, `priority`, `stop/resume`, `sources`, `fileinfo`,
+`addlink`, etc.) y la integración de Kad/BitTorrent/web en `lphant-engine`.
 
 ## Siguiente sub-paso
 
