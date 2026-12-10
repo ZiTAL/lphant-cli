@@ -52,7 +52,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T9 — Kad: mensajes y bootstrap
 
-- [ ] Codificar/decodificar PING/PONG/FIND_NODE y bootstrap desde una lista
+- [x] Codificar/decodificar PING/PONG/FIND_NODE y bootstrap desde una lista
   de nodos; test de bytes.
 - Aceptación: round-trip de los mensajes.
 
