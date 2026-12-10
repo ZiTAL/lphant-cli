@@ -20,6 +20,8 @@ nada en C#.
 | `crates/ed2k` | Transferencia de bloques (mock peer end-to-end) | ✅ con tests |
 | `crates/ed2k` | `.met` con gaps, verificación MD4 y cola de descargas | ✅ con tests |
 | `crates/ed2k` | Descargador de bloques desde peer (end-to-end) | ✅ con tests |
+| `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
+| `crates/web` | HTTP mínimo (`/status`, `/downloads`, `/servers`, `/api/status`) | ✅ con tests |
 | `crates/cli` | Parser de comandos del CLI (gramática 1.09) | ✅ con tests |
 | `crates/kad` | DHT Kademlia | pendiente |
 | `crates/bittorrent` | bencode, trackers, piezas | pendiente |

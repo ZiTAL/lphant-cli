@@ -84,6 +84,10 @@ engine/
   `connect` (login + IDChange), `search` (resultados parseados), `download`
   (peer + bloques + verificación) y `files` (cola). Tests de
   `connect`+`search` y `download` con mock server/peer.
+- **Subidas (M4, modelo)**: `UploadQueue` (slots, deduplicado, grants) y
+  `CreditLedger` (balance/ratio).
+- **Web (M5, inicio)**: `lphant-web` sirve `/`, `/status`, `/downloads`,
+  `/servers` y `/api/status` con un HTTP mínimo y tests de 200/404.
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
@@ -92,7 +96,8 @@ engine/
 cargo test
 # cli:  13 passed
 # core: 16 passed
-# ed2k: 32 passed   (61 en total)
+# ed2k: 35 passed
+# web:   2 passed   (66 en total)
 ```
 
 ## Siguiente sub-paso

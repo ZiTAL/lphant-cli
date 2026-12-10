@@ -1,0 +1,6 @@
+[package]
+name = "lphant-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minimal web front-end for the Lphant Rust engine"

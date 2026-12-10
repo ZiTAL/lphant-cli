@@ -14,6 +14,7 @@ pub mod protocol;
 pub mod server;
 pub mod servermet;
 pub mod tags;
+pub mod upload;
 
 pub use client::*;
 pub use connection::*;
@@ -25,3 +26,4 @@ pub use protocol::*;
 pub use server::*;
 pub use servermet::*;
 pub use tags::*;
+pub use upload::*;

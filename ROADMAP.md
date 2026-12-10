@@ -222,14 +222,17 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [ ] fuentes y reask UDP.
 - [ ] multi-chunk/multi-bloque y hashset remoto.
 
-### M4 — Subidas y colas
+### M4 — Subidas y colas (modelo) ✅
 
-- [ ] Cola de subida, créditos y slots.
+- [x] Cola de subidas con slots, deduplicado y grants.
+- [x] Ledger de créditos (balance y ratio).
+- [ ] Protocolo de subida (`StartUploadRequest`/`AcceptUploadRequest`/`SendingPart`).
 
-### M5 — Web
+### M5 — Web (en curso)
 
-- [ ] Servidor HTTP + plantillas (1.09/3.51), login/password y páginas
-  (`status`, `downloads`, `servers`, `uploads`, `config`, `addlink`).
+- [x] Servidor HTTP + `/`, `/status`, `/downloads`, `/servers`, `/api/status`.
+- [ ] Login/password y plantillas amuleweb (1.09/3.51).
+- [ ] `uploads`, `config` y `addlink` en la web.
 
 ### M6 — CLI (en curso)
 
