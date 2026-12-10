@@ -97,9 +97,15 @@ pub fn serve(mut session: Session, paths: &DaemonPaths) -> io::Result<()> {
 
     let result = run_loop(&listener, &mut session);
 
+    // Persist the download queue while stopping, before dropping the
+    // pid/socket files; a no-op when the session has no download dir.
+    let persist_result = session
+        .persist_downloads()
+        .map_err(|error| io::Error::new(io::ErrorKind::Other, error));
+
     let _ = fs::remove_file(&paths.socket);
     let _ = fs::remove_file(&paths.pid_file);
-    result
+    result.and(persist_result)
 }
 
 fn run_loop(listener: &UnixListener, session: &mut Session) -> io::Result<()> {
@@ -180,6 +186,17 @@ pub fn spawn_daemon(
     config: Option<&Path>,
     server_met: Option<&Path>,
 ) -> io::Result<u32> {
+    spawn_daemon_with_download_dir(paths, config, server_met, None)
+}
+
+/// Like [`spawn_daemon`], forwarding `--download-dir` to the child so it
+/// restores and persists the download queue there.
+pub fn spawn_daemon_with_download_dir(
+    paths: &DaemonPaths,
+    config: Option<&Path>,
+    server_met: Option<&Path>,
+    download_dir: Option<&Path>,
+) -> io::Result<u32> {
     let dir = paths
         .dir()
         .map(Path::to_path_buf)
@@ -211,6 +228,9 @@ pub fn spawn_daemon(
     }
     if let Some(server_met) = server_met {
         command.arg("--server-met").arg(server_met);
+    }
+    if let Some(download_dir) = download_dir {
+        command.arg("--download-dir").arg(download_dir);
     }
 
     let mut child = command.spawn()?;

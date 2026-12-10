@@ -6,8 +6,8 @@
 use std::fmt::Write as _;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lphant_core::config::{Config, Value};
 use lphant_core::partfile::PartFileStore;
@@ -27,6 +27,9 @@ pub struct Session {
     pub downloads: DownloadQueue,
     pub uploads: UploadQueue,
     pub credits: CreditLedger,
+    /// Directory holding the persisted download queue (`NNN.part` +
+    /// `NNN.part.met` pairs); `None` disables queue persistence.
+    pub download_dir: Option<PathBuf>,
     connection: Option<ServerConnection>,
     search_results: Vec<SearchResultItem>,
 }
@@ -39,12 +42,24 @@ impl Session {
             downloads: DownloadQueue::new(),
             uploads: UploadQueue::new(4),
             credits: CreditLedger::default(),
+            download_dir: None,
             connection: None,
             search_results: Vec::new(),
         }
     }
 
     pub fn load(config_path: Option<&Path>, server_met_path: Option<&Path>) -> Self {
+        Self::load_with_download_dir(config_path, server_met_path, None)
+    }
+
+    /// Like [`Self::load`], but also restores the download queue persisted
+    /// in `download_dir` (if any) so [`Self::persist_downloads`] can save
+    /// it back there on shutdown.
+    pub fn load_with_download_dir(
+        config_path: Option<&Path>,
+        server_met_path: Option<&Path>,
+        download_dir: Option<&Path>,
+    ) -> Self {
         let config = config_path
             .and_then(|path| Config::parse_file(path).ok())
             .unwrap_or_else(|| Config::new("0.02"));
@@ -54,7 +69,26 @@ impl Session {
             .and_then(|bytes| parse_server_met(&bytes).ok())
             .unwrap_or_default();
 
-        Self::new(config, servers)
+        let mut session = Self::new(config, servers);
+        if let Some(dir) = download_dir {
+            session.download_dir = Some(dir.to_path_buf());
+            if let Ok(queue) = DownloadQueue::load_from_dir(dir) {
+                session.downloads = queue;
+            }
+        }
+        session
+    }
+
+    /// Saves the download queue (`.met` + `.part`) into `download_dir`,
+    /// if one was configured. A no-op otherwise.
+    pub fn persist_downloads(&self) -> Result<(), String> {
+        match &self.download_dir {
+            None => Ok(()),
+            Some(dir) => self
+                .downloads
+                .save_to_dir(dir, now_secs())
+                .map_err(|error| error.to_string()),
+        }
     }
 
     pub fn handle(&mut self, command: Command) -> String {
@@ -178,12 +212,19 @@ impl Session {
             ServerConnection::connect(address).map_err(|error| error.to_string())?;
         let _ = connection.set_read_timeout(Some(Duration::from_secs(10)));
 
-        let path = std::env::temp_dir().join(format!("lphant-{}.part", hex(&download.file_hash)));
+        let path = match &self.download_dir {
+            Some(dir) => self
+                .downloads
+                .store_path_for(dir, &download)
+                .map_err(|error| error.to_string())?,
+            None => std::env::temp_dir().join(format!("lphant-{}.part", hex(&download.file_hash))),
+        };
         let mut store = PartFileStore::open(&path).map_err(|error| error.to_string())?;
         let fetched = download_from_peer(&mut connection, &mut download, &mut store)
             .map_err(|error| error.to_string())?;
         let complete = download.is_complete();
         self.downloads.add(download);
+        self.persist_downloads()?;
 
         Ok(format!(
             "downloaded {fetched} chunk(s) from {address} (complete: {complete})\n"
@@ -316,6 +357,13 @@ impl Session {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn now_secs() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs().min(u32::MAX as u64) as u32)
+        .unwrap_or(0)
 }
 
 fn format_value(value: &Value) -> String {
@@ -512,5 +560,47 @@ mod tests {
         assert_eq!(session.downloads.get(0).unwrap().name, "file.bin");
 
         peer.join().unwrap();
+    }
+
+    #[test]
+    fn persists_and_restores_download_queue() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "lphant-session-queue-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+
+        let mut download = Download::new([0xAB; 16], 1_000, vec![[0xCD; 16]]);
+        download.name = "saved.bin".to_string();
+        download.receive(100, 200);
+
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.download_dir = Some(dir.clone());
+        session.downloads.add(download);
+        session.persist_downloads().unwrap();
+
+        assert!(dir.join("001.part").exists());
+        assert!(dir.join("001.part.met").exists());
+
+        // A fresh session loading the same directory restores the queue
+        // with gaps and hashes intact.
+        let restored = Session::load_with_download_dir(None, None, Some(&dir));
+        assert_eq!(restored.download_dir.as_deref(), Some(dir.as_path()));
+        assert_eq!(restored.downloads.len(), 1);
+        let restored_download = restored.downloads.get(0).unwrap();
+        assert_eq!(restored_download.name, "saved.bin");
+        assert_eq!(restored_download.chunk_hashes, vec![[0xCD; 16]]);
+        assert_eq!(restored_download.gaps.ranges(), &[(0, 100), (200, 1_000)]);
+        assert!(restored
+            .render_files(FilesFilter::default())
+            .contains("saved.bin"));
+
+        // Without a download directory, persisting is a no-op.
+        let ephemeral = Session::new(Config::new("0.02"), Vec::new());
+        assert!(ephemeral.persist_downloads().is_ok());
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -41,7 +41,7 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T7 — Persistencia de la cola de descargas
 
-- [ ] Guardar/cargar `DownloadQueue` en `.met` + `.part` al arrancar/parar.
+- [x] Guardar/cargar `DownloadQueue` en `.met` + `.part` al arrancar/parar.
 - Aceptación: round-trip de cola con gaps y hashes.
 
 ## T8 — UDP real: reask/sources

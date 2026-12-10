@@ -13,12 +13,14 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use lphant_cli_engine::{
-    default_daemon_dir, parse, serve, spawn_daemon, stop_daemon, Command, DaemonPaths, Session,
+    default_daemon_dir, parse, serve, spawn_daemon_with_download_dir, stop_daemon, Command,
+    DaemonPaths, Session,
 };
 
 fn main() {
     let mut config = None;
     let mut server_met = None;
+    let mut download_dir = None;
     let mut daemon_dir = None;
     let mut pid_file = None;
     let mut socket = None;
@@ -31,6 +33,7 @@ fn main() {
         match arg.as_str() {
             "--config" => config = args.next().map(PathBuf::from),
             "--server-met" => server_met = args.next().map(PathBuf::from),
+            "--download-dir" => download_dir = args.next().map(PathBuf::from),
             "--daemon-dir" => daemon_dir = args.next().map(PathBuf::from),
             "--pid-file" => pid_file = args.next().map(PathBuf::from),
             "--socket" => socket = args.next().map(PathBuf::from),
@@ -68,7 +71,11 @@ fn main() {
     }
 
     if daemon_serve {
-        let session = Session::load(config.as_deref(), server_met.as_deref());
+        let session = Session::load_with_download_dir(
+            config.as_deref(),
+            server_met.as_deref(),
+            download_dir.as_deref(),
+        );
         if let Err(error) = serve(session, &paths) {
             eprintln!("daemon: {error}");
             std::process::exit(1);
@@ -77,7 +84,12 @@ fn main() {
     }
 
     if daemon {
-        match spawn_daemon(&paths, config.as_deref(), server_met.as_deref()) {
+        match spawn_daemon_with_download_dir(
+            &paths,
+            config.as_deref(),
+            server_met.as_deref(),
+            download_dir.as_deref(),
+        ) {
             Ok(pid) => {
                 println!(
                     "daemon started pid={pid} socket={} pid_file={}",
@@ -93,7 +105,11 @@ fn main() {
         return;
     }
 
-    run_foreground(config.as_deref(), server_met.as_deref());
+    run_foreground(
+        config.as_deref(),
+        server_met.as_deref(),
+        download_dir.as_deref(),
+    );
 }
 
 fn daemon_paths(
@@ -112,8 +128,12 @@ fn daemon_paths(
     paths
 }
 
-fn run_foreground(config: Option<&std::path::Path>, server_met: Option<&std::path::Path>) {
-    let mut session = Session::load(config, server_met);
+fn run_foreground(
+    config: Option<&std::path::Path>,
+    server_met: Option<&std::path::Path>,
+    download_dir: Option<&std::path::Path>,
+) {
+    let mut session = Session::load_with_download_dir(config, server_met, download_dir);
     let stdin = io::stdin();
     let mut stdout = io::stdout();
 
@@ -140,13 +160,18 @@ fn run_foreground(config: Option<&std::path::Path>, server_met: Option<&std::pat
         let _ = stdout.write_all(output.as_bytes());
         let _ = stdout.flush();
     }
+
+    if let Err(error) = session.persist_downloads() {
+        eprintln!("save downloads: {error}");
+    }
 }
 
 fn print_usage() {
-    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
+    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--download-dir PATH] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
     println!();
     println!("  --config PATH      config.xml to load (optional)");
     println!("  --server-met PATH  server.met to load (optional)");
+    println!("  --download-dir PATH  restore/persist the download queue (.part + .part.met) here (optional)");
     println!("  --foreground       read commands from stdin (default)");
     println!("  --daemon           detach and serve the control socket");
     println!("  --stop             ask the running daemon to shut down");
