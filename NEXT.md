@@ -44,6 +44,6 @@ verde. No se tocan las tareas G1–G5.
 
 ## T25 — Prioridad de subida y slots
 
-- [ ] `SharedFile.priority` (desde `Download.up_priority`); `UploadQueue`
+- [x] `SharedFile.priority` (desde `Download.up_priority`); `UploadQueue`
   encola con prioridad y `grant_next` elige la mayor (FIFO en empate).
 - Aceptación: test de orden de concesión y compatibilidad con la API actual.

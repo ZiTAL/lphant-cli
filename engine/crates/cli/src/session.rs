@@ -1007,6 +1007,9 @@ impl Session {
                 download.up_priority = priority;
                 let name = download.name.clone();
                 let _ = self.persist_downloads();
+                if let Some(service) = &self.ed2k {
+                    service.set_shared_priority(&hash, priority);
+                }
                 format!("{name}: upload priority = {}\n", priority_name(priority))
             }
         }
@@ -1311,12 +1314,7 @@ impl Session {
             return;
         };
         if path.exists() {
-            let _ = service.share_file(
-                download.file_hash,
-                download.name.clone(),
-                download.size,
-                path,
-            );
+            let _ = service.share_download(download, path);
         }
     }
 
@@ -1822,12 +1820,7 @@ fn register_completed_files(
             continue;
         };
         if path.exists() {
-            let _ = service.share_file(
-                download.file_hash,
-                download.name.clone(),
-                download.size,
-                path,
-            );
+            let _ = service.share_download(download, path);
         }
     }
 }

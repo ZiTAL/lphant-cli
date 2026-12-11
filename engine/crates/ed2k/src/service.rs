@@ -23,7 +23,7 @@ use crate::client::{
     StartUploadRequest,
 };
 use crate::connection::{Connection, ServerConnection};
-use crate::download::Download;
+use crate::download::{Download, PRIORITY_NORMAL};
 use crate::downloader::download_from_peer_cancellable;
 use crate::protocol::{ClientCommand, ServerCommand};
 use crate::server::{
@@ -73,6 +73,34 @@ pub struct SharedFile {
     pub name: String,
     pub size: u64,
     pub path: PathBuf,
+    /// Upload priority (`Constants.Priority` value) used to order upload
+    /// slots for peers requesting this file. Inherited from
+    /// `Download.up_priority` when the file is shared from a download.
+    pub priority: u8,
+}
+
+impl SharedFile {
+    pub fn new(file_hash: [u8; 16], name: impl Into<String>, size: u64, path: PathBuf) -> Self {
+        Self {
+            file_hash,
+            name: name.into(),
+            size,
+            path,
+            priority: PRIORITY_NORMAL,
+        }
+    }
+
+    /// Builds the shared entry for a completed download, inheriting its
+    /// `up_priority` as the upload priority.
+    pub fn from_download(download: &Download, path: PathBuf) -> Self {
+        Self {
+            file_hash: download.file_hash,
+            name: download.name.clone(),
+            size: download.size,
+            path,
+            priority: download.up_priority,
+        }
+    }
 }
 
 /// Progress published by the background transfer workers.
@@ -264,7 +292,7 @@ impl Ed2kService {
         self.listen_addr
     }
 
-    /// Registers a completed file for uploads.
+    /// Registers a completed file for uploads (at `PRIORITY_NORMAL`).
     pub fn share_file(
         &self,
         file_hash: [u8; 16],
@@ -272,17 +300,53 @@ impl Ed2kService {
         size: u64,
         path: PathBuf,
     ) -> io::Result<()> {
+        self.share_file_with_priority(file_hash, name, size, path, PRIORITY_NORMAL)
+    }
+
+    /// Registers a completed file for uploads with an explicit upload
+    /// priority (`Constants.Priority` value, see [`SharedFile::priority`]).
+    pub fn share_file_with_priority(
+        &self,
+        file_hash: [u8; 16],
+        name: impl Into<String>,
+        size: u64,
+        path: PathBuf,
+        priority: u8,
+    ) -> io::Result<()> {
         let metadata = std::fs::metadata(&path)?;
-        lock(&self.shared).insert(
+        let mut shared = SharedFile::new(
             file_hash,
-            SharedFile {
-                file_hash,
-                name: name.into(),
-                size: if size == 0 { metadata.len() } else { size },
-                path,
-            },
+            name,
+            if size == 0 { metadata.len() } else { size },
+            path,
         );
+        shared.priority = priority;
+        lock(&self.shared).insert(file_hash, shared);
         Ok(())
+    }
+
+    /// Registers a completed download for uploads, inheriting its
+    /// `up_priority` as the shared file's upload priority.
+    pub fn share_download(&self, download: &Download, path: PathBuf) -> io::Result<()> {
+        let metadata = std::fs::metadata(&path)?;
+        let mut shared = SharedFile::from_download(download, path);
+        if shared.size == 0 {
+            shared.size = metadata.len();
+        }
+        lock(&self.shared).insert(shared.file_hash, shared);
+        Ok(())
+    }
+
+    /// Updates the upload priority of a shared file. Returns whether the
+    /// file was being shared.
+    pub fn set_shared_priority(&self, file_hash: &[u8; 16], priority: u8) -> bool {
+        match lock(&self.shared).get_mut(file_hash) {
+            Some(shared) => {
+                shared.priority = priority;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Stops sharing `file_hash`.
@@ -524,11 +588,10 @@ fn handle_upload_peer(
                     break;
                 };
                 let mut uploads = lock(uploads);
-                uploads.enqueue(UploadPeer::new(
-                    user_hash,
-                    user_name.clone(),
-                    shared_file.size,
-                ));
+                uploads.enqueue_with_priority(
+                    UploadPeer::new(user_hash, user_name.clone(), shared_file.size),
+                    shared_file.priority,
+                );
                 uploads.grant_next();
                 let mut credits = lock(credits);
                 if upload_file_to_peer(
@@ -1508,6 +1571,8 @@ mod tests {
             .unwrap();
         assert_eq!(service.shared_files().len(), 1);
         assert_eq!(service.shared_files()[0].name, "shared.bin");
+        // The historical `share_file` API defaults to normal priority.
+        assert_eq!(service.shared_files()[0].priority, PRIORITY_NORMAL);
 
         let expected = data.clone();
         let peer = thread::spawn(move || {
@@ -1561,6 +1626,53 @@ mod tests {
         assert!(wait_for(|| service.uploaded_bytes() >= data.len() as u64));
         service.unshare_file(&hash);
         assert!(service.shared_files().is_empty());
+        drop(service);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn shared_file_inherits_upload_priority_from_download() {
+        use crate::download::PRIORITY_HIGH;
+
+        let path = std::env::temp_dir().join(format!(
+            "lphant-shared-priority-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, b"data").unwrap();
+
+        let service = Ed2kService::start(Ed2kConfig::new("127.0.0.1:1".parse().unwrap())).unwrap();
+
+        let mut download = Download::new([0x77; 16], 4, Vec::new());
+        download.name = "prioritised.bin".to_string();
+        download.up_priority = PRIORITY_HIGH;
+        service.share_download(&download, path.clone()).unwrap();
+
+        let shared = service.shared_files();
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared[0].priority, PRIORITY_HIGH);
+        assert_eq!(shared[0].name, "prioritised.bin");
+
+        assert!(service.set_shared_priority(&[0x77; 16], crate::download::PRIORITY_LOW));
+        assert_eq!(
+            service.shared_files()[0].priority,
+            crate::download::PRIORITY_LOW
+        );
+        assert!(!service.set_shared_priority(&[0x78; 16], PRIORITY_HIGH));
+
+        // And the priority travels to peers enqueued for this file.
+        let mut queue = UploadQueue::new(1);
+        queue.enqueue(UploadPeer::new([1; 16], "peer-1", 4));
+        queue.enqueue_with_priority(
+            UploadPeer::new([2; 16], "peer-2", 4),
+            service.shared_files()[0].priority,
+        );
+        queue.enqueue_with_priority(UploadPeer::new([3; 16], "peer-3", 4), PRIORITY_HIGH);
+        assert_eq!(queue.grant_next().unwrap().peer.user_hash, [3; 16]);
+
         drop(service);
         let _ = std::fs::remove_file(path);
     }

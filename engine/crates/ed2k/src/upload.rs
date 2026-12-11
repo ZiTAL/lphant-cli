@@ -1,11 +1,38 @@
 //! Upload queue and credits model (M4).
 
+use crate::download::{
+    PRIORITY_AUTO, PRIORITY_HIGH, PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_VERY_HIGH,
+    PRIORITY_VERY_LOW,
+};
+
+/// Semantic rank of a `Constants.Priority` value for upload-slot order.
+///
+/// The stored values do not order numerically (`VeryLow = 4`, `Auto = 5`),
+/// so slot selection must compare this rank instead of the raw byte:
+/// `VeryLow < Low < Normal <= Auto < High < VeryHigh`. `Auto` has no fixed
+/// weight for uploads and falls back to `Normal`. Unknown values rank
+/// above every named priority, ordered by their raw value.
+pub fn priority_rank(priority: u8) -> u16 {
+    match priority {
+        PRIORITY_VERY_LOW => 0,
+        PRIORITY_LOW => 10,
+        PRIORITY_NORMAL | PRIORITY_AUTO => 20,
+        PRIORITY_HIGH => 30,
+        PRIORITY_VERY_HIGH => 40,
+        other => 50 + other as u16,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadPeer {
     pub user_hash: [u8; 16],
     pub user_name: String,
     /// Bytes the peer wants to download.
     pub requested: u64,
+    /// Upload priority of the requested file (`Constants.Priority` value,
+    /// usually inherited from `SharedFile.priority`). Defaults to
+    /// `PRIORITY_NORMAL` for peers built with [`UploadPeer::new`].
+    pub priority: u8,
 }
 
 impl UploadPeer {
@@ -14,7 +41,28 @@ impl UploadPeer {
             user_hash,
             user_name: user_name.into(),
             requested,
+            priority: PRIORITY_NORMAL,
         }
+    }
+
+    pub fn new_with_priority(
+        user_hash: [u8; 16],
+        user_name: impl Into<String>,
+        requested: u64,
+        priority: u8,
+    ) -> Self {
+        Self {
+            user_hash,
+            user_name: user_name.into(),
+            requested,
+            priority,
+        }
+    }
+
+    /// Sets the upload priority of the requested file.
+    pub fn with_priority(mut self, priority: u8) -> Self {
+        self.priority = priority;
+        self
     }
 }
 
@@ -52,6 +100,14 @@ impl UploadQueue {
         }
     }
 
+    /// Enqueues `peer` with the upload priority of the file it requests
+    /// (see [`UploadPeer::priority`]), overriding any priority already set
+    /// on the peer.
+    pub fn enqueue_with_priority(&mut self, mut peer: UploadPeer, priority: u8) {
+        peer.priority = priority;
+        self.enqueue(peer);
+    }
+
     pub fn waiting(&self) -> &[UploadPeer] {
         &self.waiting
     }
@@ -69,11 +125,24 @@ impl UploadQueue {
     }
 
     /// Moves the next waiting peer into an upload slot, if one is free.
+    ///
+    /// The waiting peer with the highest semantic upload priority (see
+    /// [`priority_rank`]) is granted first; ties keep enqueue order (FIFO).
+    /// Peers enqueued through [`UploadPeer::new`] all carry
+    /// `PRIORITY_NORMAL`, so the historical FIFO behaviour is preserved.
     pub fn grant_next(&mut self) -> Option<&UploadSlot> {
         if self.active.len() >= self.max_slots || self.waiting.is_empty() {
             return None;
         }
-        let peer = self.waiting.remove(0);
+        let mut best = 0;
+        for index in 1..self.waiting.len() {
+            if priority_rank(self.waiting[index].priority)
+                > priority_rank(self.waiting[best].priority)
+            {
+                best = index;
+            }
+        }
+        let peer = self.waiting.remove(best);
         self.active.push(UploadSlot { peer, granted: 0 });
         self.active.last()
     }
@@ -166,6 +235,71 @@ mod tests {
         queue.enqueue(peer(1));
         queue.enqueue(peer(1));
         assert_eq!(queue.len(), 1);
+    }
+
+    fn peer_with_priority(id: u8, priority: u8) -> UploadPeer {
+        UploadPeer::new_with_priority([id; 16], format!("peer-{id}"), 1_000, priority)
+    }
+
+    #[test]
+    fn grants_highest_priority_first_regardless_of_enqueue_order() {
+        let mut queue = UploadQueue::new(1);
+        // Two peers/files: the low-priority file is requested first, the
+        // high-priority one second; the slot must still go to the latter.
+        queue.enqueue_with_priority(peer(1), PRIORITY_LOW);
+        queue.enqueue_with_priority(peer(2), PRIORITY_VERY_HIGH);
+        queue.enqueue_with_priority(peer(3), PRIORITY_NORMAL);
+        assert_eq!(queue.waiting()[0].priority, PRIORITY_LOW);
+        assert_eq!(queue.waiting()[1].priority, PRIORITY_VERY_HIGH);
+
+        assert_eq!(queue.grant_next().unwrap().peer.user_hash, [2; 16]);
+        queue.complete(&[2; 16]).unwrap();
+        assert_eq!(queue.grant_next().unwrap().peer.user_hash, [3; 16]);
+        queue.complete(&[3; 16]).unwrap();
+        assert_eq!(queue.grant_next().unwrap().peer.user_hash, [1; 16]);
+    }
+
+    #[test]
+    fn very_low_loses_to_normal_despite_larger_raw_value() {
+        // `PRIORITY_VERY_LOW = 4` numerically exceeds `PRIORITY_NORMAL = 1`,
+        // but semantically it is the lowest priority.
+        assert!(priority_rank(PRIORITY_VERY_LOW) < priority_rank(PRIORITY_LOW));
+        assert!(priority_rank(PRIORITY_LOW) < priority_rank(PRIORITY_NORMAL));
+        assert!(priority_rank(PRIORITY_NORMAL) < priority_rank(PRIORITY_HIGH));
+        assert!(priority_rank(PRIORITY_HIGH) < priority_rank(PRIORITY_VERY_HIGH));
+
+        let mut queue = UploadQueue::new(1);
+        queue.enqueue(peer_with_priority(1, PRIORITY_VERY_LOW));
+        queue.enqueue(peer_with_priority(2, PRIORITY_NORMAL));
+        assert_eq!(queue.grant_next().unwrap().peer.user_hash, [2; 16]);
+    }
+
+    #[test]
+    fn fifo_within_the_same_priority_and_old_api_still_fifo() {
+        // Old API: `UploadPeer::new` peers all default to `PRIORITY_NORMAL`
+        // and are granted in enqueue order.
+        let mut queue = UploadQueue::new(1);
+        queue.enqueue(peer(1));
+        queue.enqueue(peer(2));
+        queue.enqueue(peer(3));
+        assert!(queue
+            .waiting()
+            .iter()
+            .all(|peer| peer.priority == PRIORITY_NORMAL));
+        assert_eq!(queue.grant_next().unwrap().peer.user_hash, [1; 16]);
+        queue.complete(&[1; 16]).unwrap();
+        assert_eq!(queue.grant_next().unwrap().peer.user_hash, [2; 16]);
+
+        // Same explicit priority: FIFO order is kept (via both builders).
+        let mut queue = UploadQueue::new(1);
+        queue.enqueue(peer_with_priority(1, PRIORITY_HIGH));
+        queue.enqueue(peer(2).with_priority(PRIORITY_HIGH));
+        queue.enqueue_with_priority(peer(3), PRIORITY_HIGH);
+        assert_eq!(queue.grant_next().unwrap().peer.user_hash, [1; 16]);
+        queue.complete(&[1; 16]).unwrap();
+        assert_eq!(queue.grant_next().unwrap().peer.user_hash, [2; 16]);
+        queue.complete(&[2; 16]).unwrap();
+        assert_eq!(queue.grant_next().unwrap().peer.user_hash, [3; 16]);
     }
 
     #[test]
