@@ -23,7 +23,7 @@ verde. No se tocan las tareas G1–G5.
 
 ## T22 — Paridad de tablas del CLI
 
-- [ ] Formato ASCII de 3.51 para `files`, `servers` y `uploads` (bordes,
+- [x] Formato ASCII de 3.51 para `files`, `servers` y `uploads` (bordes,
   cabeceras y columnas), manteniendo los mensajes vacíos actuales.
 - Aceptación: tests de render y comparación de cabeceras/columnas con el
   oráculo.

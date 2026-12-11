@@ -351,7 +351,12 @@ mod tests {
         assert!(second.is_err());
 
         let uploads = request(&socket, "uploads").unwrap();
-        assert!(uploads.contains("peer-1 requested=1000 granted=250 uploading"));
+        assert!(
+            uploads.contains(
+                "|peer-1            |                                 |      250 B |      0KB/s|"
+            ),
+            "{uploads}"
+        );
 
         let status = request(&socket, "status").unwrap();
         assert!(status.contains("Connected to: Not Connected"));

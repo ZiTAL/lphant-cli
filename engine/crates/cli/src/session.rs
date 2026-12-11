@@ -33,6 +33,21 @@ use crate::command::{
     help_text, BtAction, Command, FilesFilter, KadAction, PriorityTarget, SearchSort,
 };
 
+/// 3.51 `CTelnetSession` table borders/headers for `files`, `servers` and
+/// `uploads` (all 79 columns wide); rows are built to the same width.
+const FILES_TABLE_BORDER: &str =
+    "+----------------------------------+----------+------+------------+-----------+";
+const FILES_TABLE_HEADER: &str =
+    "| n - File Name                    |      size|    % |    Sources |     Speed |";
+const SERVERS_TABLE_BORDER: &str =
+    "+------------------------------------+------------+----------------+----------+";
+const SERVERS_TABLE_HEADER: &str =
+    "| n - Server Name                    | Users      | Files          | Priority |";
+const UPLOADS_TABLE_BORDER: &str =
+    "+------------------+---------------------------------+------------+-----------+";
+const UPLOADS_TABLE_HEADER: &str =
+    "| User name        | File Name                       |   uploaded |     Speed |";
+
 /// Network services started by the engine.
 #[derive(Debug, Clone, Default)]
 pub struct ServiceConfig {
@@ -725,7 +740,17 @@ impl Session {
             return "No files to download yet.\n".to_string();
         }
 
+        // 3.51 `CTelnetSession` files table: flags are the eDonkey (`E`, or
+        // `#` when paused/stopped) and BitTorrent (`!` here, as downloads in
+        // this queue are eDonkey-only) indicators, followed by the name
+        // truncated to 28 chars.
         let mut out = String::new();
+        out.push_str(FILES_TABLE_BORDER);
+        out.push('\n');
+        out.push_str(FILES_TABLE_HEADER);
+        out.push('\n');
+        out.push_str(FILES_TABLE_BORDER);
+        out.push('\n');
         for (index, download) in self.downloads.iter().enumerate() {
             if filter.started_only && download.is_stopped() {
                 continue;
@@ -736,64 +761,81 @@ impl Session {
             if filter.downloading && (download.is_complete() || download.is_stopped()) {
                 continue;
             }
+            let ed_flag = if matches!(
+                download.state,
+                lphant_ed2k::download::STATE_PAUSE | lphant_ed2k::download::STATE_STOPPED
+            ) {
+                '#'
+            } else {
+                'E'
+            };
+            let percent = if download.size == 0 {
+                100
+            } else {
+                (download.progress_bytes().saturating_mul(100) / download.size) as u8
+            };
             let _ = writeln!(
                 out,
-                "{index:>4}: {} {}/{} {}",
-                download.name,
-                download.progress_bytes(),
-                download.size,
-                state_name(download.state)
+                "|{}{}{} {}| {}| {} |{} |{}|",
+                files_table_index(index),
+                ed_flag,
+                '!',
+                pad_right(&truncate_chars(&download.name, 28), 28),
+                pad_left(&size_to_string(download.size), 9),
+                pad_left(&format!("{percent}%"), 4),
+                pad_left("0/0/0", 11),
+                pad_left("0KB/s", 11),
             );
         }
         out
     }
 
     pub fn render_uploads(&self) -> String {
+        // (user name, bytes granted) for active slots first, then waiting
+        // peers with nothing granted yet. `UploadPeer` carries no file name
+        // or speed, so those 3.51 columns render blank / `0KB/s`.
+        let mut rows: Vec<(String, u64)> = Vec::new();
         if let Some(service) = &self.ed2k {
             let (waiting, active) = service.uploads();
-            if waiting.is_empty() && active.is_empty() {
-                return "No uploads right now.\n".to_string();
-            }
-            let mut out = String::new();
-            for (index, slot) in active.iter().enumerate() {
-                let _ = writeln!(
-                    out,
-                    "{index:>4}: {} requested={} granted={} uploading",
-                    slot.peer.user_name, slot.peer.requested, slot.granted
-                );
-            }
-            for (index, peer) in waiting.iter().enumerate() {
-                let _ = writeln!(
-                    out,
-                    "{:>4}: {} requested={} granted=0 waiting",
-                    active.len() + index,
-                    peer.user_name,
-                    peer.requested
-                );
-            }
-            return out;
+            rows.extend(
+                active
+                    .iter()
+                    .map(|slot| (slot.peer.user_name.clone(), slot.granted)),
+            );
+            rows.extend(waiting.iter().map(|peer| (peer.user_name.clone(), 0)));
+        } else {
+            rows.extend(
+                self.uploads
+                    .active()
+                    .iter()
+                    .map(|slot| (slot.peer.user_name.clone(), slot.granted)),
+            );
+            rows.extend(
+                self.uploads
+                    .waiting()
+                    .iter()
+                    .map(|peer| (peer.user_name.clone(), 0)),
+            );
         }
-
-        if self.uploads.is_empty() {
+        if rows.is_empty() {
             return "No uploads right now.\n".to_string();
         }
 
         let mut out = String::new();
-        for (index, slot) in self.uploads.active().iter().enumerate() {
+        out.push_str(UPLOADS_TABLE_BORDER);
+        out.push('\n');
+        out.push_str(UPLOADS_TABLE_HEADER);
+        out.push('\n');
+        out.push_str(UPLOADS_TABLE_BORDER);
+        out.push('\n');
+        for (user_name, granted) in &rows {
             let _ = writeln!(
                 out,
-                "{index:>4}: {} requested={} granted={} uploading",
-                slot.peer.user_name, slot.peer.requested, slot.granted
-            );
-        }
-        let active = self.uploads.active().len();
-        for (index, peer) in self.uploads.waiting().iter().enumerate() {
-            let _ = writeln!(
-                out,
-                "{:>4}: {} requested={} granted=0 waiting",
-                active + index,
-                peer.user_name,
-                peer.requested
+                "|{}| {}| {} |{}|",
+                pad_right(&truncate_chars(user_name, 18), 18),
+                pad_right("", 32),
+                pad_left(&size_to_string(*granted), 10),
+                pad_left("0KB/s", 11),
             );
         }
         out
@@ -1553,21 +1595,28 @@ impl Session {
 
         let limit = limit.unwrap_or(20).min(self.servers.len());
         let mut out = String::new();
+        out.push_str(SERVERS_TABLE_BORDER);
+        out.push('\n');
+        out.push_str(SERVERS_TABLE_HEADER);
+        out.push('\n');
+        out.push_str(SERVERS_TABLE_BORDER);
+        out.push('\n');
         for (index, server) in self.servers.iter().take(limit).enumerate() {
             let name = server.name().unwrap_or("(unnamed)");
-            let users = server
-                .users()
-                .map(|value| value.to_string())
-                .unwrap_or_default();
-            let files = server
-                .files()
-                .map(|value| value.to_string())
-                .unwrap_or_default();
+            let first = truncate_chars(&format!("{index} {name}:{}", server.port), 34);
+            let users = truncate_chars(&server.users().unwrap_or(0).to_string(), 10);
+            let files = truncate_chars(&server.files().unwrap_or(0).to_string(), 14);
+            let priority = truncate_chars(
+                priority_name(self.server_priorities.get(index).copied().unwrap_or(1)),
+                8,
+            );
             let _ = writeln!(
                 out,
-                "{index:>4}: {name} ({ip}:{port}) users={users} files={files}",
-                ip = format_ip(server.ip),
-                port = server.port
+                "| {} | {} | {} | {} |",
+                pad_right(&first, 34),
+                pad_left(&users, 10),
+                pad_left(&files, 14),
+                pad_right(&priority, 8),
             );
         }
         out
@@ -1656,6 +1705,64 @@ fn parse_config_value(ty: &str, raw: &str) -> Result<Value, String> {
         )),
         // `enum` is rendered as its name; everything else is a string.
         _ => Ok(Value::String(raw.to_string())),
+    }
+}
+
+/// 3.51 `CTelnetSession.SizeToString`: `0`, `N B`, `N KB` (integer), or a
+/// `###0.##`-style value in MB/GB (two decimals, trailing zeros trimmed).
+fn size_to_string(size: u64) -> String {
+    if size == 0 {
+        "0".to_string()
+    } else if size < 1024 {
+        format!("{size} B")
+    } else if size < 1024 * 1024 {
+        format!("{} KB", size / 1024)
+    } else if size < 1024 * 1024 * 1024 {
+        format!("{} MB", format_oracle_decimal(size as f32 / 1048576f32))
+    } else {
+        format!("{} GB", format_oracle_decimal(size as f32 / 1.0737418e9f32))
+    }
+}
+
+fn format_oracle_decimal(value: f32) -> String {
+    let text = format!("{value:.2}");
+    let text = text.trim_end_matches('0');
+    text.trim_end_matches('.').to_string()
+}
+
+/// First `max` chars of `text` (the 3.51 code truncates by substring length).
+fn truncate_chars(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+fn pad_right(text: &str, width: usize) -> String {
+    let len = text.chars().count();
+    if len < width {
+        format!("{text}{}", " ".repeat(width - len))
+    } else {
+        text.to_string()
+    }
+}
+
+fn pad_left(text: &str, width: usize) -> String {
+    let len = text.chars().count();
+    if len < width {
+        format!("{}{text}", " ".repeat(width - len))
+    } else {
+        text.to_string()
+    }
+}
+
+/// Index field of a files-table row: `" n "` under 10, `"nn "` under 100,
+/// plain decimal from 100 on (3.51 `m_DisplayFilesList`).
+fn files_table_index(index: usize) -> String {
+    let text = index.to_string();
+    if text.len() < 2 {
+        format!(" {text} ")
+    } else if text.len() < 3 {
+        format!("{text} ")
+    } else {
+        text
     }
 }
 
@@ -2103,7 +2210,7 @@ mod tests {
         assert!(session.transfer_errors.is_empty());
         assert!(session
             .render_files(FilesFilter::default())
-            .contains("Complete"));
+            .contains("| 0 E! demo.bin"));
 
         drop(session);
         peer.join().unwrap();
@@ -2216,8 +2323,18 @@ mod tests {
         session.credits.record_upload(250);
 
         let rendered = session.render_uploads();
-        assert!(rendered.contains("0: peer-1 requested=1000 granted=250 uploading"));
-        assert!(rendered.contains("1: peer-2 requested=5000 granted=0 waiting"));
+        assert!(
+            rendered.contains(
+                "|peer-1            |                                 |      250 B |      0KB/s|"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(
+                "|peer-2            |                                 |          0 |      0KB/s|"
+            ),
+            "{rendered}"
+        );
         assert_eq!(session.handle(Command::Uploads), rendered);
         assert!(session.render_status().contains("Uploaded:250"));
     }
@@ -2225,6 +2342,138 @@ mod tests {
     #[test]
     fn formats_ip_little_endian() {
         assert_eq!(format_ip(0xC3F5_F4F3_u32.swap_bytes()), "195.245.244.243");
+    }
+
+    #[test]
+    fn size_to_string_matches_the_oracle() {
+        assert_eq!(size_to_string(0), "0");
+        assert_eq!(size_to_string(999), "999 B");
+        assert_eq!(size_to_string(1024), "1 KB");
+        assert_eq!(size_to_string(2047), "1 KB");
+        assert_eq!(size_to_string(1024 * 1024), "1 MB");
+        assert_eq!(size_to_string(10 * 1024 * 1024), "10 MB");
+        assert_eq!(size_to_string(3 * 1024 * 1024 / 2), "1.5 MB");
+        assert_eq!(size_to_string(1024 * 1024 * 1024), "1 GB");
+    }
+
+    #[test]
+    fn files_table_matches_3_51_oracle() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        assert_eq!(
+            session.render_files(FilesFilter::default()),
+            "No files to download yet.\n"
+        );
+
+        let mut download = Download::new([0xAB; 16], 10 * 1024 * 1024, vec![]);
+        download.name = "movie.bin".to_string();
+        download.receive(0, 5 * 1024 * 1024);
+        session.downloads.add(download);
+
+        let rendered = session.render_files(FilesFilter::default());
+        assert_eq!(
+            rendered,
+            concat!(
+                "+----------------------------------+----------+------+------------+-----------+\n",
+                "| n - File Name                    |      size|    % |    Sources |     Speed |\n",
+                "+----------------------------------+----------+------+------------+-----------+\n",
+                "| 0 E! movie.bin                   |     10 MB|  50% |      0/0/0 |      0KB/s|\n",
+            )
+        );
+        assert!(
+            rendered.lines().all(|line| line.chars().count() == 79),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn files_table_truncates_long_names_to_28_chars() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        let mut download = Download::new([0xAB; 16], 0, vec![]);
+        download.name = "a-very-long-file-name-exceeding.bin".to_string();
+        download.receive(0, 0);
+        session.downloads.add(download);
+
+        let rendered = session.render_files(FilesFilter::default());
+        assert!(
+            rendered.contains("| 0 E! a-very-long-file-name-exceed|         0| 100% |"),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains("a-very-long-file-name-exceeding"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn servers_table_matches_3_51_oracle() {
+        let named = ServerMetEntry {
+            ip: u32::from_le_bytes([195, 245, 244, 243]),
+            port: 4661,
+            tags: vec![
+                Tag::new(TagId::Id(1), TagValue::String("Razorback 2.0".to_string())),
+                Tag::new(TagId::Name("users".to_string()), TagValue::Uint32(1234)),
+                Tag::new(TagId::Name("files".to_string()), TagValue::Uint32(5678)),
+            ],
+        };
+        let unnamed = ServerMetEntry {
+            ip: u32::from_le_bytes([10, 0, 0, 2]),
+            port: 4662,
+            tags: Vec::new(),
+        };
+        let session = Session::new(Config::new("0.02"), vec![named, unnamed]);
+        let rendered = session.render_servers(None);
+        assert_eq!(
+            rendered,
+            concat!(
+                "+------------------------------------+------------+----------------+----------+\n",
+                "| n - Server Name                    | Users      | Files          | Priority |\n",
+                "+------------------------------------+------------+----------------+----------+\n",
+                "| 0 Razorback 2.0:4661               |       1234 |           5678 | Normal   |\n",
+                "| 1 (unnamed):4662                   |          0 |              0 | Normal   |\n",
+            )
+        );
+        assert!(
+            rendered.lines().all(|line| line.chars().count() == 79),
+            "{rendered}"
+        );
+
+        // The limit still applies, and the empty message is unchanged.
+        assert_eq!(session.render_servers(Some(1)).lines().count(), 4);
+        let empty = Session::new(Config::new("0.02"), Vec::new());
+        assert_eq!(
+            empty.render_servers(None),
+            "No servers loaded (pass --server-met PATH)\n"
+        );
+    }
+
+    #[test]
+    fn uploads_table_matches_3_51_oracle() {
+        let rendered = {
+            let mut session = Session::new(Config::new("0.02"), Vec::new());
+            session
+                .uploads
+                .enqueue(UploadPeer::new([1; 16], "peer-1", 1_000));
+            session
+                .uploads
+                .enqueue(UploadPeer::new([2; 16], "peer-2", 5_000));
+            session.uploads.grant_next();
+            session.uploads.record_granted(&[1; 16], 250);
+            session.render_uploads()
+        };
+        assert_eq!(
+            rendered,
+            concat!(
+                "+------------------+---------------------------------+------------+-----------+\n",
+                "| User name        | File Name                       |   uploaded |     Speed |\n",
+                "+------------------+---------------------------------+------------+-----------+\n",
+                "|peer-1            |                                 |      250 B |      0KB/s|\n",
+                "|peer-2            |                                 |          0 |      0KB/s|\n",
+            )
+        );
+        assert!(
+            rendered.lines().all(|line| line.chars().count() == 79),
+            "{rendered}"
+        );
     }
 
     #[test]
@@ -2532,7 +2781,7 @@ mod tests {
         assert!(session.downloads.get(0).unwrap().is_stopped());
         assert!(session
             .render_files(FilesFilter::default())
-            .contains("Stopped"));
+            .contains("| 0 #! movie.avi"));
 
         let output = session.handle(Command::Resume {
             index: None,
