@@ -32,6 +32,12 @@ impl KadNode {
         })
     }
 
+    /// Switches the socket between blocking (with the 200 ms read timeout
+    /// used by [`KadNode::receive`]) and non-blocking mode.
+    pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        self.socket.set_nonblocking(nonblocking)
+    }
+
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.socket.local_addr()
     }
@@ -51,6 +57,32 @@ impl KadNode {
     pub fn send(&self, message: &KadMessage, to: SocketAddr) -> io::Result<()> {
         self.socket.send_to(&message.to_bytes(), to)?;
         Ok(())
+    }
+
+    /// Sends a bootstrap request straight to `addr` (no prior contact id
+    /// needed, which is what the CLI needs for a seed node).
+    pub fn bootstrap_addr(&self, addr: SocketAddr) -> io::Result<()> {
+        self.send(
+            &KadMessage::BootstrapRequest {
+                sender: self.local_id,
+            },
+            addr,
+        )
+    }
+
+    /// Contacts from the routing table closest to `target`.
+    pub fn closest(&self, target: &NodeId, count: usize) -> Vec<KadContact> {
+        self.closest_contacts(target, count)
+    }
+
+    /// Number of nodes currently in the routing table.
+    pub fn node_count(&self) -> usize {
+        self.table.len()
+    }
+
+    /// Number of keys with at least one stored value.
+    pub fn value_key_count(&self) -> usize {
+        self.store.len()
     }
 
     pub fn bootstrap(&self, contacts: &[KadContact]) -> io::Result<usize> {
