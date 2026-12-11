@@ -83,3 +83,25 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
   documentar/ejecutar la retirada del host Mono.
 - Aceptación: build y tests sin Mono; si no hay paridad, marcar `TASK_BLOCKED`
   con el motivo.
+- Estado tras el hito 2: Kad/BitTorrent/web ya arrancan desde `lphant-engine`
+  (ver `analysis/hito2.md`). Sigue bloqueada por los comandos de sesión y los
+  tests diferenciales.
+
+## T15 — CLI: comandos de sesión reales
+
+- [ ] `setconfig`, `setpass`, `priority`, `stop`/`resume`, `cancel`, `sources`,
+  `fileinfo`, `filenames`, `filecomments`, `shared`, `threads`, `memory` y
+  `addlink` sobre `Session` (descargas/subidas/config), con respuestas reales.
+- Aceptación: tests de cada comando y `status` con datos reales.
+
+## T16 — Kad: búsqueda iterativa y firewall
+
+- [ ] Portar de aMule la búsqueda de fuentes/keywords (lookup iterativo,
+  `KADEMLIA2_SEARCH_*`), refresco de buckets y firewall de Kad.
+- Aceptación: test con dos nodos locales que publican y encuentran una fuente.
+
+## T17 — Tests diferenciales contra el oráculo 3.51
+
+- [ ] Comparar config, `.part.met`, login/búsqueda y, cuando sea posible,
+  mensajes Kad/BT con el kernel verificado.
+- Aceptación: suite diferencial reproducible y documentada.

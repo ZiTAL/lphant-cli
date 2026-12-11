@@ -244,19 +244,23 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] `uploads`.
 - [x] Foreground y daemon.
 
-### M7 — Kad (modelo) ✅
+### M7 — Kad (nodo UDP) 🚧
 
-- [x] `NodeId` de 160 bits, distancia XOR e índice de bucket.
+- [x] `NodeId` de 128 bits (Kad2 de eDonkey/eMule), distancia XOR e índice de bucket.
 - [x] Routing table con buckets, refresh y `closest(k)`.
 - [x] Bootstrap y mensajes de red (PING/PONG/FIND_NODE/GET_PEERS/PUBLISH/STORE).
-- [ ] bucle UDP del nodo Kad.
+- [x] Bucle UDP del nodo Kad (`KadService`: hilo receptor + dispatch).
+- [x] Port del modelo de aMule (`CUInt128`, contactos, valores) con licencia GPL-3.0-or-later.
+- [ ] Búsqueda iterativa de fuentes/keywords y firewall de Kad (resto de `CKademlia`).
 
-### M8 — BitTorrent (modelo) ✅
+### M8 — BitTorrent (integración) 🚧
 
 - [x] bencode (decode/encode, enteros, bytes, listas, dicts).
 - [x] Metadatos `.torrent` (single/multi-file, piece length, hashes).
 - [x] Tracker HTTP, peer wire y piece manager (SHA-1).
-- [ ] integración end-to-end en el orquestador.
+- [x] Fachada bloqueante sobre `librqbit` (add/list/pause/resume/remove).
+- [x] Integración en el orquestador (`bt ...` en el CLI y estado en la web).
+- [ ] Validación real de magnet/DHT/seeding y tests diferenciales.
 
 ### M9 — Empaquetado (inicio) 🚧
 

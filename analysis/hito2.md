@@ -1,0 +1,68 @@
+# Hito 2 — Kad 128-bit, BitTorrent (librqbit) y web en el motor
+
+Fecha: 2026-12-11
+Estado: **en curso**.
+
+## Decisiones
+
+- **Licencia del binario combinado: GPL-3.0-or-later**. Lphant es
+  GPL-2.0-or-later, aMule GPL-2.0-or-later y librqbit Apache-2.0; el salto a
+  GPLv3 es válido y Apache-2.0 es compatible con GPLv3. Queda registrado en
+  `engine/LICENSE` y `engine/NOTICE`.
+- **Kad se porta a Rust** siguiendo `aMule/src/kademlia` (`CUInt128`,
+  `CRoutingZone`/`CRoutingBin`, `CContact`, `CKadPacket`), **sin FFI C++**.
+- **BitTorrent se delega en `librqbit`** mediante una fachada bloqueante;
+  nuestro `bencode`/`.torrent`/tracker/peer siguen como modelo y tests.
+
+## Cambios
+
+| Área | Antes | Ahora |
+|---|---|---|
+| `NodeId` Kad | 160 bits (modelo genérico) | **128 bits** (Kad2 eDonkey/eMule) |
+| Nodo Kad | sin bucle UDP | `KadService`: hilo receptor, bootstrap, ping, find_node, get_peers, publish/store |
+| BitTorrent | esqueleto propio | `BtSession` sobre librqbit: add/list/pause/resume/remove |
+| CLI | solo core/ed2k | flags `--kad-port`, `--bt-port`, `--bt-dir`, `--web-port`, `--web-password`; comandos `kad ...` y `bt ...` |
+| Web | páginas amuleweb eDonkey | + `/KadPage.asp`, `/BittorrentPage.asp` y estado Kad/BT en `/api/status` |
+| Servicios | ninguno | `lphant-engine` arranca Kad/BT/web y los reenvía al daemon |
+
+## Detalles de integración
+
+- `Session::start_services` enciende Kad si `--kad-port` o si el
+  `config.xml` trae `KadID`/`AutoReconnectKad`; BitTorrent si `--bt-port`,
+  `--bt-dir` o `BitTorrentEnabled=true`; web si `--web-port` o
+  `WebInterfaceEnabled=true` + `WebInterfacePort`.
+- El `KadID` del `config.xml` (base64, 16 bytes) se usa como ID local; si
+  falta se deriva con MD4 de host+pid+tiempo.
+- La web comparte `Arc<RwLock<WebState>>`: el CLI refresca la instantánea tras
+  cada comando y un hilo actualiza Kad/BitTorrent cada segundo.
+- `librqbit` necesita un runtime Tokio; `BtSession` lo posee y expone una API
+  bloqueante para que el resto del motor siga siendo síncrono.
+
+## Limitaciones conocidas
+
+- Pausar un torrent **durante el chequeo inicial** en librqbit 9.1.0 deja el
+  estado atascado en `initializing`; la fachada espera a que termine el
+  chequeo antes de pausar (documentado en `BtSession::pause`).
+- La búsqueda iterativa de fuentes/keywords de Kad y el firewall de aMule aún
+  no están portados: hoy hay bootstrap, get_peers y publish directos a los
+  contactos más cercanos de la tabla.
+- Sin tests contra la red real (Kad/BT/trackers/DHT); los tests usan sockets
+  locales y torrents sintéticos.
+- Los comandos de sesión de 1.09 (`setconfig`, `setpass`, `priority`,
+  `stop/resume`, `sources`, `fileinfo`, `addlink`…) siguen sin conectar al
+  estado real, así que T14 continúa bloqueada.
+
+## Validación
+
+- `cargo fmt --all` limpio.
+- `cargo test --workspace`: **173 tests** (bittorrent 27, cli 23+1, core 16,
+  ed2k 60, kad 33, web 13).
+- Smoke manual: `lphant-engine --kad-port 0 --bt-port 0 --web-port 18081`
+  responde en `/api/status`, `/KadPage.asp` y `/BittorrentPage.asp`; `bt add`
+  con un `.torrent` sintético lista, pausa, reanuda y elimina.
+
+## Siguiente
+
+1. Portar la búsqueda iterativa de Kad y el firewall desde aMule.
+2. Conectar los comandos de sesión del CLI al estado real (desbloquea T14).
+3. Tests diferenciales contra el oráculo 3.51 y validación en red real.

@@ -22,27 +22,45 @@ nada en C#.
 | `crates/ed2k` | Descargador de bloques desde peer (end-to-end) | ✅ con tests |
 | `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
 | `crates/web` | HTTP + login/cookie, `addlink`, `config`/`uploads` | ✅ con tests |
-| `crates/kad` | `NodeId`, distancia XOR y routing table (modelo) | ✅ con tests |
-| `crates/bittorrent` | bencode y metadatos `.torrent` (modelo) | ✅ con tests |
-| `crates/cli` | Parser de comandos del CLI (gramática 1.09) | ✅ con tests |
-| `crates/kad` | DHT Kademlia | pendiente |
-| `crates/bittorrent` | bencode, trackers, piezas | pendiente |
-| `crates/web` | HTTP + plantillas | pendiente |
-| `crates/cli` | CLI + daemon | pendiente |
+| `crates/kad` | `NodeId` 128-bit, routing, mensajes Kad2 y nodo UDP | ✅ con tests |
+| `crates/kad` | `KadService` (hilo receptor, bootstrap/get_peers/publish) | ✅ con tests |
+| `crates/bittorrent` | bencode, `.torrent`, tracker, peer wire y SHA-1 | ✅ con tests |
+| `crates/bittorrent` | fachada bloqueante sobre `librqbit` | ✅ con tests |
+| `crates/web` | HTTP, login, páginas Kad/BitTorrent y JSON | ✅ con tests |
+| `crates/cli` | CLI + daemon + servicios Kad/BT/web | ✅ con tests |
 
 ```bash
 cargo test
 cargo run -p lphant-cli-engine --bin lphant-engine
 ```
 
-`lphant-engine` carga `config.xml`/`server.met` y ya responde a `help`,
-`status`, `config`, `servers`, `connect` y `search`; el resto de comandos se
-reportan como pendientes hasta integrar la capa de red correspondiente:
+`lphant-engine` carga `config.xml`/`server.met`, arranca los servicios de red
+que se le pidan y responde a `help`, `status`, `config`, `servers`,
+`connect`, `search`, `download`, `files`, `uploads`, `kad` y `bt`:
 
 ```bash
+# Kad + BitTorrent + web, en primer plano
 cargo run -p lphant-cli-engine --bin lphant-engine -- \
-  --config /path/config.xml --server-met /path/server.met
+  --config /path/config.xml --server-met /path/server.met \
+  --kad-port 4672 --bt-port 6881 --bt-dir /path/downloads \
+  --web-port 8080 --web-password secret
+
+# Comandos nuevos
+kad status
+kad bootstrap 1.2.3.4:4672
+kad getpeers <32-hex>
+bt add /path/file.torrent
+bt add "magnet:?xt=urn:btih:..."
+bt
+bt pause 0
 ```
+
+La web sirve `/KadPage.asp` y `/BittorrentPage.asp` (además de las páginas
+amuleweb existentes) y expone el estado en `/api/status`. Con
+`--daemon`, los mismos flags se reenvían al proceso hijo.
+
+Licencia: **GPL-3.0-or-later** (ver `engine/LICENSE` y `engine/NOTICE`), con
+atribución a Lphant, aMule (Kad) y librqbit (BitTorrent).
 
 ## Referencias
 
@@ -96,9 +114,10 @@ cargo build --release --workspace
 ```
 
 El motor **aún no sustituye** al host Mono 3.51: la paridad funcional no está
-completa (T14 bloqueada). Los codecs de Kad/BitTorrent y el peer/piece manager
-existen, pero falta integrarlos en `lphant-engine` y validarlos contra el
-oráculo.
+completa (T14 bloqueada). Kad/BitTorrent/web ya se arrancan desde
+`lphant-engine`, pero faltan los comandos de sesión (`setconfig`, `setpass`,
+`priority`, `stop/resume`, `sources`, `fileinfo`, `addlink`…) y los tests
+diferenciales contra el oráculo.
 
 ## Siguiente sub-paso
 
