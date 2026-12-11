@@ -12,6 +12,15 @@ use crate::tags::{read_u16, read_u32, Tag, TagId, TagValue};
 const MAX_ITEMS: usize = 10_000;
 const MAX_TEXT: usize = 65_536;
 
+/// `LoginRequest` tag 32 (capabilities) as written by the 3.51 kernel
+/// (`jx`): base flags `0x119` plus the protocol-obfuscation bits (0x200
+/// client, 0x400 server) that the default 3.51 config enables.
+const LOGIN_CAPABILITIES_TAG: u32 = 0x119 | 0x200 | 0x400;
+
+/// `LoginRequest` tag 251 (eMule version) as written by the 3.51 kernel
+/// (`jx`).
+const LOGIN_VERSION_TAG: u32 = 336_120_832;
+
 /// `LoginRequest` (server command 0x01).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginRequest {
@@ -47,8 +56,8 @@ impl LoginRequest {
             Tag::new(TagId::Id(1), TagValue::String(self.user_name.clone())),
             Tag::new(TagId::Id(17), TagValue::Uint32(60)),
             Tag::new(TagId::Id(15), TagValue::Uint32(self.tcp_port as u32)),
-            Tag::new(TagId::Id(32), TagValue::Uint32(5)),
-            Tag::new(TagId::Id(251), TagValue::Uint32(335_815_680)),
+            Tag::new(TagId::Id(32), TagValue::Uint32(LOGIN_CAPABILITIES_TAG)),
+            Tag::new(TagId::Id(251), TagValue::Uint32(LOGIN_VERSION_TAG)),
         ];
         for tag in &tags {
             tag.write(&mut payload).expect("in-memory write");
@@ -336,6 +345,45 @@ mod tests {
         assert_eq!(&packet.payload[20..22], &4662u16.to_le_bytes());
         assert_eq!(&packet.payload[22..26], &5u32.to_le_bytes());
         assert!(packet.payload.len() > 26);
+    }
+
+    #[test]
+    fn login_tags_match_351_oracle() {
+        // Tags captured from the 3.51 kernel (`jx`) against a local mock
+        // server (see tests/differential.sh, T23): same ids, types and
+        // values except the volatile user hash and user name (tag 1),
+        // which the differential comparator normalizes.
+        let request = LoginRequest::new([0xAA; 16], 0, 4662, "lphant");
+        let packet = request.to_packet();
+
+        let mut cursor = Cursor::new(&packet.payload[26..]);
+        let mut tags = Vec::new();
+        for _ in 0..5 {
+            tags.push(Tag::read(&mut cursor).unwrap());
+        }
+        assert_eq!(cursor.position() as usize, packet.payload.len() - 26);
+        assert_eq!(
+            tags,
+            vec![
+                Tag::new(TagId::Id(1), TagValue::String("lphant".into())),
+                Tag::new(TagId::Id(17), TagValue::Uint32(60)),
+                Tag::new(TagId::Id(15), TagValue::Uint32(4662)),
+                // 0x119 | client obfuscation (0x200) | server (0x400).
+                Tag::new(TagId::Id(32), TagValue::Uint32(1817)),
+                Tag::new(TagId::Id(251), TagValue::Uint32(336_120_832)),
+            ]
+        );
+    }
+
+    #[test]
+    fn search_request_wire_bytes_match_351_oracle() {
+        // Captured from the 3.51 kernel for `search testquery`: the
+        // payload must match byte for byte (T23).
+        let packet = SearchRequest::new("testquery").to_packet();
+        assert_eq!(packet.command, ServerCommand::SearchRequest as u8);
+        let mut payload = vec![0x01u8, 0x09, 0x00];
+        payload.extend_from_slice(b"testquery");
+        assert_eq!(packet.payload, payload);
     }
 
     #[test]

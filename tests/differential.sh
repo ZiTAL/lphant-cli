@@ -7,8 +7,12 @@
 #   - `setpass` -> RemotePassword MD5 in config.xml
 #   - `ed2k://` -> 001.part.met bytes (date field excluded)
 #   - empty `files`/`uploads`/`shared` messages
+#   - network login/search wire against a local mock server (T23):
+#     search compared byte for byte, login by tags with the volatile
+#     user hash / user name / version fields normalized
 #
-# Requires Mono and the vendor kernel (same prerequisites as smoke.sh).
+# Requires Mono and the vendor kernel (same prerequisites as smoke.sh);
+# the network section also needs python3 and is skipped without it.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,7 +31,15 @@ fi
 cargo build --quiet --manifest-path "$ROOT/engine/Cargo.toml" -p lphant-cli-engine --bin lphant-engine
 
 TMP=$(mktemp -d /tmp/lphant-differential.XXXXXX)
-trap 'rm -rf "$TMP"' EXIT
+MOCK_PID=""
+cleanup_mock() {
+    if [ -n "$MOCK_PID" ]; then
+        kill "$MOCK_PID" 2>/dev/null || true
+        wait "$MOCK_PID" 2>/dev/null || true
+        MOCK_PID=""
+    fi
+}
+trap 'cleanup_mock; rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/rust-downloads"
 
 run_oracle() {
@@ -118,5 +130,73 @@ if [ "$ORACLE_EMPTY" != "$RUST_EMPTY" ]; then
     fail "empty queue messages differ (oracle='$ORACLE_EMPTY' rust='$RUST_EMPTY')"
 fi
 echo "differential: empty messages ok"
+
+# 6. Network login/search against a local mock eDonkey server (T23).
+#    Each client gets a temporal one-server `server.met` on loopback:
+#    the Rust engine via --server-met, the oracle via a private copy of
+#    the kernel tree (the 3.51 kernel loads server.met next to its own
+#    assembly when one exists there, so pointing HOME elsewhere is not
+#    enough and the vendor tree must stay untouched).
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "differential: network login/search skip (python3 not installed)"
+else
+    run_network_capture() {
+        local kind=$1 home=$2 capture=$3 log=$4
+        mkdir -p "$home"
+        python3 "$ROOT/tests/mock_ed2k_server.py" "$capture" 60 >"$log" 2>&1 &
+        MOCK_PID=$!
+        local port="" _try
+        for _try in $(seq 1 100); do
+            grep -q '^PORT ' "$log" 2>/dev/null && break
+            sleep 0.1
+        done
+        port=$(sed -n 's/^PORT //p' "$log" | head -1)
+        [ -n "$port" ] || fail "mock server did not start ($kind): $(cat "$log")"
+        if [ "$kind" = oracle ]; then
+            mkdir -p "$TMP/oracle-kernel"
+            cp -r "$KERNEL"/. "$TMP/oracle-kernel/"
+            python3 "$ROOT/tests/mock_ed2k_server.py" \
+                --write-server-met "$TMP/oracle-kernel/server.met" "$port"
+            {
+                printf 'servers\n'; sleep 1
+                printf 'connect 0\n'; sleep 3
+                printf 'search testquery\n'; sleep 3
+                printf 'exit\n'
+            } | HOME="$home" timeout 60 \
+                "$ROOT/run.sh" --kernel "$TMP/oracle-kernel" \
+                >"$TMP/oracle-network.log" 2>&1 || true
+        else
+            python3 "$ROOT/tests/mock_ed2k_server.py" \
+                --write-server-met "$TMP/rust-server.met" "$port"
+            {
+                printf 'connect 0\n'; sleep 1
+                printf 'search testquery\n'; sleep 4
+                printf 'exit\n'
+            } | HOME="$home" timeout 30 "$ENGINE" \
+                --config "$TMP/rust-network-config.xml" \
+                --server-met "$TMP/rust-server.met" \
+                --download-dir "$TMP/rust-downloads" \
+                >"$TMP/rust-network.log" 2>&1 || true
+        fi
+        # Let the mock flush the last capture, then stop it.
+        sleep 1
+        cleanup_mock
+        [ -s "$capture" ] || fail "mock capture missing ($kind)"
+    }
+
+    run_network_capture oracle "$TMP/oracle-net-home" \
+        "$TMP/oracle-capture.json" "$TMP/oracle-mock.log"
+    run_network_capture rust "$TMP/rust-net-home" \
+        "$TMP/rust-capture.json" "$TMP/rust-mock.log"
+    if ! python3 "$ROOT/tests/compare_wire.py" \
+        "$TMP/oracle-capture.json" "$TMP/rust-capture.json"; then
+        echo "--- oracle network log ---" >&2
+        cat "$TMP/oracle-network.log" >&2 || true
+        echo "--- rust network log ---" >&2
+        cat "$TMP/rust-network.log" >&2 || true
+        fail "network login/search differs"
+    fi
+    echo "differential: network login/search ok"
+fi
 
 echo "differential: ok"

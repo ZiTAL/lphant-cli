@@ -30,7 +30,7 @@ verde. No se tocan las tareas G1–G5.
 
 ## T23 — Diferencial de red login/search
 
-- [ ] Mock server local + `server.met` temporal; ejecutar oráculo 3.51 y
+- [x] Mock server local + `server.met` temporal; ejecutar oráculo 3.51 y
   motor Rust, capturar login/búsqueda, comparar búsqueda byte a byte y login
   por tags normalizando campos volátiles.
 - Aceptación: `tests/differential.sh` ampliado, reproducible, skip sin Mono.
