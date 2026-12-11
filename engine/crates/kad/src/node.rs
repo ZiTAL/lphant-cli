@@ -1,0 +1,323 @@
+//! Blocking Kad2 UDP node: bootstrap, ping, find_node, get_peers and
+//! publish/store. The packet model follows eMule/aMule Kad2; the routing
+//! behaviour is a small, testable slice of aMule's `CKademlia`.
+
+use std::io;
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::time::Duration;
+
+use crate::id::NodeId;
+use crate::messages::{KadContact, KadMessage};
+use crate::routing::{Node, RoutingTable};
+use crate::values::{KadValue, ValueStore};
+
+pub struct KadNode {
+    socket: UdpSocket,
+    local_id: NodeId,
+    table: RoutingTable,
+    store: ValueStore,
+    next_seen: u64,
+}
+
+impl KadNode {
+    pub fn bind(local_id: NodeId, addr: impl ToSocketAddrs) -> io::Result<Self> {
+        let socket = UdpSocket::bind(addr)?;
+        socket.set_read_timeout(Some(Duration::from_millis(200)))?;
+        Ok(Self {
+            socket,
+            local_id,
+            table: RoutingTable::new(local_id, 10),
+            store: ValueStore::new(),
+            next_seen: 1,
+        })
+    }
+
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.socket.local_addr()
+    }
+
+    pub fn local_id(&self) -> NodeId {
+        self.local_id
+    }
+
+    pub fn table(&self) -> &RoutingTable {
+        &self.table
+    }
+
+    pub fn store(&self) -> &ValueStore {
+        &self.store
+    }
+
+    pub fn send(&self, message: &KadMessage, to: SocketAddr) -> io::Result<()> {
+        self.socket.send_to(&message.to_bytes(), to)?;
+        Ok(())
+    }
+
+    pub fn bootstrap(&self, contacts: &[KadContact]) -> io::Result<usize> {
+        let mut sent = 0;
+        for contact in contacts {
+            self.send(
+                &KadMessage::BootstrapRequest {
+                    sender: self.local_id,
+                },
+                contact.socket_addr(),
+            )?;
+            sent += 1;
+        }
+        Ok(sent)
+    }
+
+    pub fn ping(&self, contact: &KadContact) -> io::Result<()> {
+        self.send(
+            &KadMessage::Ping {
+                sender: self.local_id,
+            },
+            contact.socket_addr(),
+        )
+    }
+
+    pub fn find_node(&self, target: &NodeId, contact: &KadContact) -> io::Result<()> {
+        self.send(
+            &KadMessage::FindNode {
+                sender: self.local_id,
+                target: *target,
+            },
+            contact.socket_addr(),
+        )
+    }
+
+    pub fn get_peers(&self, key: &NodeId, contact: &KadContact) -> io::Result<()> {
+        self.send(
+            &KadMessage::GetPeers {
+                sender: self.local_id,
+                key: *key,
+            },
+            contact.socket_addr(),
+        )
+    }
+
+    pub fn publish(&self, key: &NodeId, value: KadValue, contact: &KadContact) -> io::Result<()> {
+        self.send(
+            &KadMessage::Publish {
+                sender: self.local_id,
+                key: *key,
+                value,
+            },
+            contact.socket_addr(),
+        )
+    }
+
+    /// Receives one datagram. `Ok(None)` means timeout or an unparseable
+    /// packet.
+    pub fn receive(&self) -> io::Result<Option<(KadMessage, SocketAddr)>> {
+        let mut buffer = [0u8; 4096];
+        match self.socket.recv_from(&mut buffer) {
+            Ok((length, from)) => match KadMessage::parse(&buffer[..length]) {
+                Ok(message) => Ok(Some((message, from))),
+                Err(_) => Ok(None),
+            },
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Dispatches a received message, updates the routing table/value
+    /// store and returns/sends the matching reply.
+    pub fn handle(
+        &mut self,
+        message: KadMessage,
+        from: SocketAddr,
+    ) -> io::Result<Option<KadMessage>> {
+        let reply = match message {
+            KadMessage::Ping { .. } => Some(KadMessage::Pong {
+                sender: self.local_id,
+            }),
+            KadMessage::Pong { sender } => {
+                self.learn_id(sender, from);
+                None
+            }
+            KadMessage::FindNode { sender, target } => {
+                self.learn_id(sender, from);
+                Some(KadMessage::FindNodeResponse {
+                    target,
+                    contacts: self.closest_contacts(&target, 20),
+                })
+            }
+            KadMessage::BootstrapRequest { sender } => {
+                self.learn_id(sender, from);
+                Some(KadMessage::BootstrapResponse {
+                    sender: self.self_contact()?,
+                    contacts: self.closest_contacts(&sender, 20),
+                })
+            }
+            KadMessage::GetPeers { sender, key } => {
+                self.learn_id(sender, from);
+                Some(KadMessage::GetPeersResponse {
+                    sender: self.local_id,
+                    key,
+                    values: self.store.get(&key).to_vec(),
+                    contacts: self.closest_contacts(&key, 20),
+                })
+            }
+            KadMessage::Publish { sender, key, value }
+            | KadMessage::Store { sender, key, value } => {
+                self.learn_id(sender, from);
+                self.store.store(key, value);
+                Some(KadMessage::PublishResponse {
+                    sender: self.local_id,
+                    key,
+                })
+            }
+            KadMessage::BootstrapResponse { sender, contacts } => {
+                self.learn_contact(sender);
+                for contact in contacts {
+                    self.learn_contact(contact);
+                }
+                None
+            }
+            KadMessage::FindNodeResponse { contacts, .. }
+            | KadMessage::GetPeersResponse { contacts, .. } => {
+                for contact in contacts {
+                    self.learn_contact(contact);
+                }
+                None
+            }
+            KadMessage::PublishResponse { .. } => None,
+        };
+
+        if let Some(reply) = &reply {
+            self.send(reply, from)?;
+        }
+        Ok(reply)
+    }
+
+    fn self_contact(&self) -> io::Result<KadContact> {
+        let address = self.socket.local_addr()?;
+        let std::net::SocketAddr::V4(address) = address else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Kad node requires an IPv4 socket",
+            ));
+        };
+        let ip = u32::from_le_bytes(address.ip().octets());
+        Ok(KadContact::new(
+            self.local_id,
+            ip,
+            address.port(),
+            address.port(),
+            1,
+        ))
+    }
+
+    fn learn_id(&mut self, id: NodeId, from: SocketAddr) {
+        let seen = self.next_seen;
+        self.next_seen += 1;
+        self.table.add(Node::new(id, from.to_string(), seen));
+    }
+
+    fn learn_contact(&mut self, contact: KadContact) {
+        let seen = self.next_seen;
+        self.next_seen += 1;
+        self.table.add(contact.to_node(seen));
+    }
+
+    fn closest_contacts(&self, target: &NodeId, count: usize) -> Vec<KadContact> {
+        self.table
+            .closest(target, count)
+            .into_iter()
+            .filter_map(|node| {
+                Some(KadContact::new(
+                    node.id,
+                    node.ip?,
+                    node.udp_port?,
+                    node.tcp_port?,
+                    node.version?,
+                ))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(byte: u8) -> NodeId {
+        NodeId([byte; 16])
+    }
+
+    fn contact(node: &KadNode) -> KadContact {
+        let addr = node.local_addr().unwrap();
+        let std::net::SocketAddr::V4(addr) = addr else {
+            panic!("ipv4");
+        };
+        KadContact::new(
+            node.local_id(),
+            u32::from_le_bytes(addr.ip().octets()),
+            addr.port(),
+            addr.port(),
+            1,
+        )
+    }
+
+    #[test]
+    fn bootstrap_and_ping_between_two_nodes() {
+        let mut a = KadNode::bind(id(0x01), "127.0.0.1:0").unwrap();
+        let mut b = KadNode::bind(id(0x02), "127.0.0.1:0").unwrap();
+        let b_contact = contact(&b);
+
+        a.bootstrap(&[b_contact]).unwrap();
+        let (message, from) = b.receive().unwrap().expect("bootstrap");
+        assert!(matches!(message, KadMessage::BootstrapRequest { .. }));
+        b.handle(message, from).unwrap();
+
+        let (message, from) = a.receive().unwrap().expect("bootstrap response");
+        assert!(matches!(message, KadMessage::BootstrapResponse { .. }));
+        a.handle(message, from).unwrap();
+        assert!(a.table().find(&id(0x02)).is_some());
+
+        a.ping(&b_contact).unwrap();
+        let (message, from) = b.receive().unwrap().expect("ping");
+        assert!(matches!(message, KadMessage::Ping { .. }));
+        b.handle(message, from).unwrap();
+
+        let (message, _) = a.receive().unwrap().expect("pong");
+        assert!(matches!(message, KadMessage::Pong { .. }));
+    }
+
+    #[test]
+    fn publish_and_get_peers() {
+        let mut a = KadNode::bind(id(0x01), "127.0.0.1:0").unwrap();
+        let mut b = KadNode::bind(id(0x02), "127.0.0.1:0").unwrap();
+        let b_contact = contact(&b);
+        let key = id(0xAA);
+        let value = KadValue::Source(crate::values::KadSource::new(
+            u32::from_le_bytes([127, 0, 0, 1]),
+            4672,
+            4662,
+        ));
+
+        a.publish(&key, value.clone(), &b_contact).unwrap();
+        let (message, from) = b.receive().unwrap().expect("publish");
+        b.handle(message, from).unwrap();
+        let (response, _) = a.receive().unwrap().expect("publish response");
+        assert!(matches!(response, KadMessage::PublishResponse { .. }));
+
+        assert_eq!(b.store().get(&key), &[value.clone()]);
+        a.get_peers(&key, &b_contact).unwrap();
+        let (message, from) = b.receive().unwrap().expect("get peers");
+        b.handle(message, from).unwrap();
+        let (response, _) = a.receive().unwrap().expect("get peers response");
+        match response {
+            KadMessage::GetPeersResponse { values, .. } => assert_eq!(values, vec![value]),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
