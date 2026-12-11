@@ -237,6 +237,8 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Servidor HTTP + `/`, `/status`, `/downloads`, `/servers`, `/api/status`.
 - [x] Login/password con cookie, `logout`, `addlink`, `uploads` y `config`.
 - [x] Plantillas amuleweb 1.09/3.51 exactas y paridad de páginas.
+- [x] Controles `POST /control` en modo daemon (stop/resume/cancel y
+  BitTorrent) con allow-list y reenvío al socket de control.
 
 ### M6 — CLI ✅
 
@@ -258,6 +260,10 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   disco y registro de ficheros completados.
 - [x] Ciclo de vida de transferencias: cancelación, `stop`/`resume`/`cancel`
   reales, reintentos por prioridad y errores visibles.
+- [x] Refresco de fuentes entre reintentos (`GetSources` desde el worker).
+- [x] Lista de servidores (`GetServerList`) con merge y persistencia.
+- [x] Tablas ASCII de 3.51 para `files`, `servers` y `uploads`.
+- [x] Prioridad de subida por fichero compartido y orden de slots.
 
 ### M7 — Kad (nodo UDP) 🚧
 
@@ -283,6 +289,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 
 - [x] `engine/scripts/package.sh` (release + tarball).
 - [x] `tests/differential.sh`: paridad de `status`, ayuda, `setpass` (MD5),
-  `.part.met` (3.51 byte a byte) y mensajes de cola vacía.
+  `.part.met` (3.51 byte a byte), mensajes de cola vacía y login/search de
+  red contra el oráculo (búsqueda byte a byte).
 - [ ] Paquete sin Mono: requiere paridad funcional completa con 3.51
   (Kad/BT/web y ciclo de red) antes de retirar el host Mono.

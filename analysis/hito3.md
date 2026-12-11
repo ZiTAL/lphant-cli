@@ -1,0 +1,47 @@
+# Hito 3 — cierre automático T20–T25
+
+Fecha: 2026-12-11
+Estado: **completado** (rama `roadmap-completion`).
+
+## Contexto
+
+El bucle `scripts/roadmap-loop.sh` ejecutó una tarea atómica por iteración
+hasta vaciar `NEXT.md` (T20–T25). Terminó en 7 iteraciones, con el árbol
+limpio y `ROADMAP_DONE`.
+
+## Tareas completadas
+
+| Tarea | Resultado |
+|---|---|
+| T20 | El worker pide fuentes frescas (`GetSources`) entre reintentos vía el hilo del servidor; test de fuente nueva en el reintento. |
+| T21 | `GetServerList`/`ServerList`, merge por `ip:port` y persistencia de `server.met`; test de deduplicado y relectura. |
+| T22 | Tablas ASCII 3.51 para `files`, `servers` y `uploads`, con `SizeToString` y truncado equivalentes. |
+| T23 | Diferencial de red: mock server local + oráculo 3.51; búsqueda byte a byte y login por tags normalizados. |
+| T24 | `POST /control` autenticado y con allow-list; botones en Downloads/BitTorrent y reenvío al socket del daemon. |
+| T25 | `SharedFile.priority` heredada de `Download.up_priority`; cola de subidas ordenada por prioridad (FIFO en empate). |
+
+## Validación
+
+- `cargo fmt --all --check`: limpio.
+- `cargo test --workspace`: **222 tests** (bittorrent 27, cli 42+1, core 18,
+  ed2k 82, kad 36, web 16).
+- `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
+  vacíos, login y búsqueda de red.
+- `tests/all.sh`: ok (smoke, lifecycle, web, differential).
+- `cargo build --release --workspace`: ok.
+
+## Informe del bucle
+
+`roadmap-loop-report.md` (ignorado por git) resume commits, HEAD y tareas
+pendientes. El log completo está en `roadmap-loop.log`.
+
+## Pendiente (gated)
+
+- **G1** búsqueda por keyword de Kad.
+- **G2** firewall de Kad.
+- **G3** LowID/callback.
+- **G4** validación en red real (eDonkey/Kad/BT, magnet/seeding).
+- **G5** retirada de Mono (T14), solo con G1–G4 cerrados.
+
+Estas tareas no las intenta el bucle: dependen de referencia externa
+(aMule/eMule), red real o una decisión de producto.

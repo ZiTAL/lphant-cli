@@ -4,6 +4,9 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
+Estado actual: **T20–T25 completadas** por `scripts/roadmap-loop.sh` (rama
+`roadmap-completion`, 222 tests). Quedan las tareas B (G1–G5).
+
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
 red real o decisión de producto**.
@@ -12,7 +15,7 @@ red real o decisión de producto**.
 
 Cada tarea es atómica: una iteración del bucle, tests y commit.
 
-### T20 — Refresco de fuentes al reintentar una descarga
+### T20 — [x] Refresco de fuentes al reintentar una descarga
 
 - El worker de transferencia pide fuentes frescas al servicio/servidor entre
   intentos (no reutiliza solo la lista inicial).
@@ -21,7 +24,7 @@ Cada tarea es atómica: una iteración del bucle, tests y commit.
 - Aceptación: mock donde la primera fuente falla y el servidor devuelve una
   segunda fuente en el reintento; la descarga completa y el test lo verifica.
 
-### T21 — Lista de servidores desde el servidor
+### T21 — [x] Lista de servidores desde el servidor
 
 - Enviar `GetServerList` (0x14) y parsear `ServerList` (0x32).
 - Mezclar por `ip:port` en `Session.servers`, sin duplicados, y persistir
@@ -29,7 +32,7 @@ Cada tarea es atómica: una iteración del bucle, tests y commit.
 - Aceptación: mock que responde una lista; el test comprueba merge,
   deduplicado y persistencia.
 
-### T22 — Paridad de tablas del CLI (`files`, `servers`, `uploads`)
+### T22 — [x] Paridad de tablas del CLI (`files`, `servers`, `uploads`)
 
 - Reproducir el formato de tabla ASCII de 3.51 (bordes, cabeceras, columnas
   de tamaño/progreso/fuentes/velocidad) para las tres listas.
@@ -37,7 +40,7 @@ Cada tarea es atómica: una iteración del bucle, tests y commit.
 - Aceptación: tests de render con filas conocidas y comparación de las
   cabeceras/columnas con el formato del oráculo.
 
-### T23 — Diferencial de red login/search contra el oráculo
+### T23 — [x] Diferencial de red login/search contra el oráculo
 
 - Mock server local + `server.met` temporal; ejecutar el kernel 3.51 y el
   motor Rust, capturar login y búsqueda.
@@ -46,7 +49,7 @@ Cada tarea es atómica: una iteración del bucle, tests y commit.
 - Integrar en `tests/differential.sh` con skip si falta Mono.
 - Aceptación: script reproducible que falla si cambia el wire.
 
-### T24 — Controles web en modo daemon
+### T24 — [x] Controles web en modo daemon
 
 - `POST /control` en la web que reenvía un comando al socket del daemon
   (`stop`, `resume`, `cancel`, `bt add/pause/resume/remove`).
@@ -55,7 +58,7 @@ Cada tarea es atómica: una iteración del bucle, tests y commit.
 - Aceptación: test HTTP con un socket de control mock que verifica el comando
   reenviado; sin dependencias circulares entre crates.
 
-### T25 — Prioridad de subida y orden de slots
+### T25 — [x] Prioridad de subida y orden de slots
 
 - Prioridad por fichero compartido (`SharedFile.priority`), heredada de
   `Download.up_priority`.
