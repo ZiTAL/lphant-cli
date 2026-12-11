@@ -69,7 +69,7 @@ impl RoutingTable {
         Self {
             local_id,
             k: k.max(1),
-            buckets: vec![Vec::new(); 160],
+            buckets: vec![Vec::new(); 128],
         }
     }
 
@@ -127,13 +127,13 @@ mod tests {
     use super::*;
 
     fn id(first: u8) -> NodeId {
-        let mut bytes = [0u8; 20];
+        let mut bytes = [0u8; 16];
         bytes[0] = first;
         NodeId(bytes)
     }
 
     fn id2(first: u8, second: u8) -> NodeId {
-        let mut bytes = [0u8; 20];
+        let mut bytes = [0u8; 16];
         bytes[0] = first;
         bytes[1] = second;
         NodeId(bytes)

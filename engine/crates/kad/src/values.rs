@@ -187,7 +187,7 @@ impl KadValue {
 
 /// In-memory store of published values, keyed by Kad id.
 ///
-/// Keys are the full 160-bit [`NodeId`] of this crate (a file hash or a
+/// Keys are the full 128-bit [`NodeId`] of this crate (a file hash or a
 /// keyword hash sits in the low bytes on the real 128-bit Kad2 wire;
 /// see the model note in `messages`). Values keep insertion order and
 /// identical tuples are deduplicated. No expiry: republishing cadence
@@ -330,8 +330,8 @@ mod tests {
 
     #[test]
     fn store_deduplicates_and_looks_up_by_key() {
-        let key = NodeId([0x10; 20]);
-        let other = NodeId([0x20; 20]);
+        let key = NodeId([0x10; 16]);
+        let other = NodeId([0x20; 16]);
         let mut store = ValueStore::new();
         assert!(store.is_empty());
         assert!(store.get(&key).is_empty());
@@ -349,7 +349,7 @@ mod tests {
             [source([1, 2, 3, 4], 4672, 4662), keyword()].as_slice()
         );
         assert!(store.contains(&other));
-        assert!(!store.contains(&NodeId([0x30; 20])));
+        assert!(!store.contains(&NodeId([0x30; 16])));
 
         store.clear();
         assert!(store.is_empty());

@@ -21,7 +21,7 @@
 //! disambiguates by length (FindNode payloads are exactly two ids).
 //!
 //! Model note: eMule Kad2 uses 128-bit node ids; this crate already models
-//! nodes with the 160-bit [`NodeId`], so ids serialize as 20 bytes here.
+//! nodes with the 128-bit [`NodeId`], so ids serialize as 16 bytes here.
 //! UDP obfuscation and the packed protocol (`0xE5`) are out of scope.
 
 use std::io;
@@ -35,7 +35,7 @@ use crate::values::{KadSource, KadValue, ValueStore};
 pub const KAD_PROTOCOL: u8 = 0xE4;
 
 /// Serialized size of a [`NodeId`] on the wire.
-const ID_SIZE: usize = 20;
+const ID_SIZE: usize = 16;
 /// Serialized size of a [`KadContact`]: id + ip + udp + tcp + version.
 pub const CONTACT_SIZE: usize = ID_SIZE + 4 + 2 + 2 + 1;
 
@@ -149,10 +149,10 @@ impl KadContact {
         id.copy_from_slice(&bytes[..ID_SIZE]);
         Self {
             id: NodeId(id),
-            ip: u32::from_le_bytes(bytes[20..24].try_into().unwrap()),
-            udp_port: u16::from_le_bytes(bytes[24..26].try_into().unwrap()),
-            tcp_port: u16::from_le_bytes(bytes[26..28].try_into().unwrap()),
-            version: bytes[28],
+            ip: u32::from_le_bytes(bytes[ID_SIZE..ID_SIZE + 4].try_into().unwrap()),
+            udp_port: u16::from_le_bytes(bytes[ID_SIZE + 4..ID_SIZE + 6].try_into().unwrap()),
+            tcp_port: u16::from_le_bytes(bytes[ID_SIZE + 6..ID_SIZE + 8].try_into().unwrap()),
+            version: bytes[ID_SIZE + 8],
         }
     }
 }
@@ -681,7 +681,7 @@ mod tests {
     use super::*;
 
     fn id(byte: u8) -> NodeId {
-        NodeId([byte; 20])
+        NodeId([byte; 16])
     }
 
     fn contact(byte: u8, ip: [u8; 4], udp_port: u16) -> KadContact {
@@ -698,7 +698,7 @@ mod tests {
     fn ping_round_trip_exact_bytes() {
         let message = KadMessage::Ping { sender: id(0xAA) };
         let mut expected = vec![0xE4, 0x60];
-        expected.extend_from_slice(&[0xAA; 20]);
+        expected.extend_from_slice(&[0xAA; 16]);
         assert_eq!(message.to_bytes(), expected);
         assert_eq!(KadMessage::parse(&expected).unwrap(), message);
     }
@@ -707,7 +707,7 @@ mod tests {
     fn pong_round_trip_exact_bytes() {
         let message = KadMessage::Pong { sender: id(0xBB) };
         let mut expected = vec![0xE4, 0x61];
-        expected.extend_from_slice(&[0xBB; 20]);
+        expected.extend_from_slice(&[0xBB; 16]);
         assert_eq!(message.to_bytes(), expected);
         assert_eq!(KadMessage::parse(&expected).unwrap(), message);
     }
@@ -719,8 +719,8 @@ mod tests {
             target: id(0xBB),
         };
         let mut expected = vec![0xE4, 0x21];
-        expected.extend_from_slice(&[0xAA; 20]);
-        expected.extend_from_slice(&[0xBB; 20]);
+        expected.extend_from_slice(&[0xAA; 16]);
+        expected.extend_from_slice(&[0xBB; 16]);
         assert_eq!(message.to_bytes(), expected);
         assert_eq!(KadMessage::parse(&expected).unwrap(), message);
     }
@@ -738,9 +738,9 @@ mod tests {
         let bytes = message.to_bytes();
         // E4 29 | target | count=2 | 2 * contact(29)
         assert_eq!(&bytes[..2], &[0xE4, 0x29]);
-        assert_eq!(&bytes[2..22], &[0xCC; 20]);
-        assert_eq!(bytes[22], 2);
-        assert_eq!(bytes.len(), 2 + 20 + 1 + 2 * CONTACT_SIZE);
+        assert_eq!(&bytes[2..18], &[0xCC; 16]);
+        assert_eq!(bytes[2 + ID_SIZE], 2);
+        assert_eq!(bytes.len(), 2 + ID_SIZE + 1 + 2 * CONTACT_SIZE);
         assert_eq!(KadMessage::parse(&bytes).unwrap(), message);
 
         let empty = KadMessage::FindNodeResponse {
@@ -754,7 +754,7 @@ mod tests {
     fn bootstrap_request_round_trip_exact_bytes() {
         let message = KadMessage::BootstrapRequest { sender: id(0xAA) };
         let mut expected = vec![0xE4, 0x01];
-        expected.extend_from_slice(&[0xAA; 20]);
+        expected.extend_from_slice(&[0xAA; 16]);
         assert_eq!(message.to_bytes(), expected);
         assert_eq!(KadMessage::parse(&expected).unwrap(), message);
     }
@@ -771,7 +771,7 @@ mod tests {
         let bytes = message.to_bytes();
         // E4 09 | sender contact(29) | count u16 LE = 2 | 2 * contact(29)
         assert_eq!(&bytes[..2], &[0xE4, 0x09]);
-        assert_eq!(&bytes[31..33], &[2, 0]);
+        assert_eq!(&bytes[2 + CONTACT_SIZE..2 + CONTACT_SIZE + 2], &[2, 0]);
         assert_eq!(bytes.len(), 2 + CONTACT_SIZE + 2 + 2 * CONTACT_SIZE);
         assert_eq!(KadMessage::parse(&bytes).unwrap(), message);
     }
@@ -797,7 +797,7 @@ mod tests {
             contacts: vec![contact(0x01, [1, 1, 1, 1], 4672)],
         };
         let mut short = message.to_bytes();
-        short[22] = 2;
+        short[2 + ID_SIZE] = 2;
         assert!(KadMessage::parse(&short).is_err());
     }
 
@@ -867,8 +867,8 @@ mod tests {
             key: id(0xBB),
         };
         let mut expected = vec![0xE4, 0x34];
-        expected.extend_from_slice(&[0xAA; 20]);
-        expected.extend_from_slice(&[0xBB; 20]);
+        expected.extend_from_slice(&[0xAA; 16]);
+        expected.extend_from_slice(&[0xBB; 16]);
         assert_eq!(message.opcode(), KadOpcode::SearchSourceRequest);
         assert_eq!(message.to_bytes(), expected);
         assert_eq!(KadMessage::parse(&expected).unwrap(), message);
@@ -888,9 +888,9 @@ mod tests {
         let bytes = message.to_bytes();
         // E4 3B | sender | key | value_count u16 LE = 2 | values | contacts
         assert_eq!(&bytes[..2], &[0xE4, 0x3B]);
-        assert_eq!(&bytes[2..22], &[0xAA; 20]);
-        assert_eq!(&bytes[22..42], &[0xBB; 20]);
-        assert_eq!(&bytes[42..44], &[2, 0]);
+        assert_eq!(&bytes[2..18], &[0xAA; 16]);
+        assert_eq!(&bytes[18..34], &[0xBB; 16]);
+        assert_eq!(&bytes[2 + 2 * ID_SIZE..2 + 2 * ID_SIZE + 2], &[2, 0]);
         assert_eq!(message.opcode(), KadOpcode::SearchResponse);
         assert_eq!(KadMessage::parse(&bytes).unwrap(), message);
 
@@ -911,8 +911,8 @@ mod tests {
             value: source_value(),
         };
         let mut expected = vec![0xE4, 0x44];
-        expected.extend_from_slice(&[0xAA; 20]);
-        expected.extend_from_slice(&[0xBB; 20]);
+        expected.extend_from_slice(&[0xAA; 16]);
+        expected.extend_from_slice(&[0xBB; 16]);
         expected.push(0x01); // source kind
         expected.extend_from_slice(&[10, 0, 0, 9]);
         expected.extend_from_slice(&4672u16.to_le_bytes());
@@ -942,8 +942,8 @@ mod tests {
             key: id(0xBB),
         };
         let mut expected = vec![0xE4, 0x4B];
-        expected.extend_from_slice(&[0xAA; 20]);
-        expected.extend_from_slice(&[0xBB; 20]);
+        expected.extend_from_slice(&[0xAA; 16]);
+        expected.extend_from_slice(&[0xBB; 16]);
         assert_eq!(message.to_bytes(), expected);
         assert_eq!(KadMessage::parse(&expected).unwrap(), message);
     }
@@ -956,8 +956,8 @@ mod tests {
             value: source_value(),
         };
         let mut expected = vec![0xE4, 0x21, 0x04];
-        expected.extend_from_slice(&[0xAA; 20]);
-        expected.extend_from_slice(&[0xBB; 20]);
+        expected.extend_from_slice(&[0xAA; 16]);
+        expected.extend_from_slice(&[0xBB; 16]);
         expected.push(0x01);
         expected.extend_from_slice(&[10, 0, 0, 9]);
         expected.extend_from_slice(&4672u16.to_le_bytes());

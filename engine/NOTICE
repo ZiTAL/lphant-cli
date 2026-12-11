@@ -1,0 +1,13 @@
+Lphant Rust engine (engine/)
+
+This work is distributed under the GNU General Public License, version 3 or
+(at your option) any later version (GPL-3.0-or-later). See LICENSE.
+
+It is derived from or interacts with:
+
+- Lphant 1.01 / 1.09 (GPL-2.0-or-later), Copyright (C)2003 Juanjo.
+  Reference sources under ../reference/ are not part of the compiled engine.
+- aMule Kademlia (GPL-2.0-or-later), Copyright the aMule team.
+  The Rust Kad port follows aMule's src/kademlia.
+- librqbit (Apache-2.0), Copyright its authors.
+  Used as a Rust dependency for the BitTorrent engine.
