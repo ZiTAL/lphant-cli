@@ -5,7 +5,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use crate::packet::Packet;
-use crate::server::{GetSourcesRequest, LoginRequest, SearchRequest};
+use crate::server::{GetServerListRequest, GetSourcesRequest, LoginRequest, SearchRequest};
 
 pub struct Connection {
     stream: TcpStream,
@@ -53,6 +53,12 @@ impl Connection {
 
     pub fn get_sources(&mut self, file_hash: &[u8; 16]) -> io::Result<()> {
         self.send(&GetSourcesRequest::new(*file_hash).to_packet())
+    }
+
+    /// Asks the server for its server list (`GetServerList`, 0x14); the
+    /// answer arrives as a `ServerList` (0x32) packet.
+    pub fn get_server_list(&mut self) -> io::Result<()> {
+        self.send(&GetServerListRequest::new().to_packet())
     }
 }
 
@@ -122,6 +128,57 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].name(), Some("mock.bin"));
         assert_eq!(results[0].size(), Some(1234));
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn get_server_list_against_mock_server() {
+        use crate::server::{parse_server_list, ServerListEntry};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ServerCommand::GetServerList as u8);
+            assert_eq!(request.command, 0x14);
+            assert!(request.payload.is_empty());
+
+            let mut payload = vec![2u8];
+            payload.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 2]).to_le_bytes());
+            payload.extend_from_slice(&4661u16.to_le_bytes());
+            payload.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 3]).to_le_bytes());
+            payload.extend_from_slice(&4662u16.to_le_bytes());
+            Packet::new(ServerCommand::ServerList as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+        });
+
+        let mut client = ServerConnection::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        client.get_server_list().unwrap();
+
+        let packet = client.recv().unwrap();
+        assert_eq!(packet.command, ServerCommand::ServerList as u8);
+        let servers = parse_server_list(&packet.payload).unwrap();
+        assert_eq!(
+            servers,
+            vec![
+                ServerListEntry {
+                    ip: u32::from_le_bytes([10, 0, 0, 2]),
+                    port: 4661,
+                },
+                ServerListEntry {
+                    ip: u32::from_le_bytes([10, 0, 0, 3]),
+                    port: 4662,
+                },
+            ]
+        );
 
         server.join().unwrap();
     }

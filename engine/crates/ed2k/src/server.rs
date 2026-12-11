@@ -182,6 +182,22 @@ impl ServerMessage {
     }
 }
 
+/// `GetServerList` (server command 0x14): ask the server for its server
+/// list. The request has an empty payload; the server answers with a
+/// `ServerList` (0x32) packet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GetServerListRequest;
+
+impl GetServerListRequest {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn to_packet(&self) -> Packet {
+        Packet::new(ServerCommand::GetServerList as u8, Vec::new())
+    }
+}
+
 /// `GetSources` (server command 0x19): ask the server for known sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GetSourcesRequest {
@@ -368,6 +384,14 @@ mod tests {
             }
         );
         assert_eq!(servers[1].port, 4662);
+    }
+
+    #[test]
+    fn get_server_list_request_is_empty() {
+        let packet = GetServerListRequest::new().to_packet();
+        assert_eq!(packet.command, ServerCommand::GetServerList as u8);
+        assert_eq!(packet.command, 0x14);
+        assert!(packet.payload.is_empty());
     }
 
     #[test]

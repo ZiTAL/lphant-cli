@@ -18,11 +18,13 @@ use lphant_ed2k::client::Source;
 use lphant_ed2k::download::DownloadQueue;
 use lphant_ed2k::download::STATE_COMPLETE;
 use lphant_ed2k::downloader::download_from_peer;
-use lphant_ed2k::servermet::{parse_server_met, ServerMetEntry};
+use lphant_ed2k::servermet::{
+    merge_server_list, parse_server_met, serialize_server_met, ServerMetEntry,
+};
 use lphant_ed2k::service::{Ed2kConfig, Ed2kService, TransferEvent};
 use lphant_ed2k::{
-    CreditLedger, Download, IdChange, LoginRequest, SearchResultItem, ServerCommand,
-    ServerConnection, ServerIdent, UploadQueue,
+    parse_server_list, CreditLedger, Download, IdChange, LoginRequest, SearchResultItem,
+    ServerCommand, ServerConnection, ServerIdent, ServerListEntry, UploadQueue,
 };
 use lphant_kad::{KadService, KadSource, KadValue, NodeId};
 use lphant_web::{BtRow, DownloadRow, KadRow, ServerRow, UploadRow, WebServer, WebState};
@@ -62,6 +64,8 @@ pub struct Session {
     search_results: Vec<SearchResultItem>,
     /// Path of the loaded `config.xml`, so `setconfig`/`setpass` can persist.
     config_path: Option<PathBuf>,
+    /// Path of the loaded `server.met`, so learned servers can persist.
+    server_met_path: Option<PathBuf>,
     /// Per-server priority (index aligns with `servers`).
     server_priorities: Vec<u8>,
     /// Hybrid attachments: torrent id -> attached ed2k links (metadata only;
@@ -93,6 +97,7 @@ impl Session {
             connected_server: None,
             search_results: Vec::new(),
             config_path: None,
+            server_met_path: None,
             server_priorities: Vec::new(),
             bt_attachments: HashMap::new(),
             kad: None,
@@ -147,6 +152,7 @@ impl Session {
 
         let mut session = Self::new(config, servers);
         session.config_path = config_path.map(Path::to_path_buf);
+        session.server_met_path = server_met_path.map(Path::to_path_buf);
         session.server_priorities = vec![1; session.servers.len()];
         if let Some(dir) = download_dir {
             session.download_dir = Some(dir.to_path_buf());
@@ -423,6 +429,71 @@ impl Session {
                 .save_to_dir(dir, now_secs())
                 .map_err(|error| error.to_string()),
         }
+    }
+
+    /// Merges a server-reported list into `servers`, deduplicating by
+    /// `ip:port`. Returns how many servers were added.
+    pub fn merge_server_list(&mut self, entries: &[ServerListEntry]) -> usize {
+        let added = merge_server_list(&mut self.servers, entries);
+        self.server_priorities.resize(self.servers.len(), 1);
+        added
+    }
+
+    /// Writes `servers` back to the loaded `server.met`, if any. A no-op
+    /// when no path was configured.
+    pub fn persist_servers(&self) -> Result<(), String> {
+        match &self.server_met_path {
+            None => Ok(()),
+            Some(path) => std::fs::write(path, serialize_server_met(&self.servers))
+                .map_err(|error| format!("write {}: {error}", path.display())),
+        }
+    }
+
+    /// Asks the connected server for its server list (`GetServerList`),
+    /// merges the reply into `servers` and persists `server.met` when a
+    /// path is configured. Returns how many servers were added.
+    pub fn refresh_server_list(&mut self) -> Result<usize, String> {
+        let entries = if let Some(service) = &self.ed2k {
+            service
+                .request_server_list(Duration::from_secs(5))
+                .map_err(|error| error.to_string())?
+        } else if let Some(connection) = &mut self.connection {
+            connection
+                .get_server_list()
+                .map_err(|error| error.to_string())?;
+            let mut entries = None;
+            loop {
+                match connection.recv() {
+                    Ok(packet) if packet.command == ServerCommand::ServerList as u8 => {
+                        entries = Some(
+                            parse_server_list(&packet.payload)
+                                .map_err(|error| error.to_string())?,
+                        );
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::UnexpectedEof
+                                | io::ErrorKind::ConnectionReset
+                        ) =>
+                    {
+                        break;
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            entries.ok_or_else(|| "server list timed out".to_string())?
+        } else {
+            return Err("not connected".to_string());
+        };
+
+        let added = self.merge_server_list(&entries);
+        self.persist_servers()?;
+        Ok(added)
     }
 
     pub fn handle(&mut self, command: Command) -> String {
@@ -2207,6 +2278,98 @@ mod tests {
         assert_eq!(session.last_search_results().len(), 1);
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn server_list_merges_deduplicates_and_persists() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let mock_ip = u32::from_le_bytes([127, 0, 0, 1]);
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _login = Packet::read(&mut stream).unwrap();
+            let payload = 0x1122_3344u32.to_le_bytes().to_vec();
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ServerCommand::GetServerList as u8);
+            assert_eq!(request.command, 0x14);
+            assert!(request.payload.is_empty());
+
+            // Existing server, a new one, a duplicate of it and another.
+            let mut payload = vec![4u8];
+            for (ip, port) in [
+                (mock_ip, address.port()),
+                (u32::from_le_bytes([10, 0, 0, 2]), 4661),
+                (u32::from_le_bytes([10, 0, 0, 2]), 4661),
+                (u32::from_le_bytes([10, 0, 0, 3]), 4662),
+            ] {
+                payload.extend_from_slice(&ip.to_le_bytes());
+                payload.extend_from_slice(&port.to_le_bytes());
+            }
+            Packet::new(ServerCommand::ServerList as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+        });
+
+        let dir = unique_path("server-list");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("server.met");
+        let existing = ServerMetEntry {
+            ip: mock_ip,
+            port: address.port(),
+            tags: vec![Tag::new(
+                TagId::Id(1),
+                TagValue::String("MockServer".to_string()),
+            )],
+        };
+        std::fs::write(&path, serialize_server_met(std::slice::from_ref(&existing))).unwrap();
+
+        let mut session = Session::load(None, Some(&path));
+        assert_eq!(session.servers, vec![existing]);
+        session.connect_to(0).unwrap();
+
+        assert_eq!(session.refresh_server_list().unwrap(), 2);
+        assert_eq!(session.servers.len(), 3);
+        assert_eq!(session.servers[0].name(), Some("MockServer"));
+        assert!(session.servers.iter().any(|server| {
+            server.ip == u32::from_le_bytes([10, 0, 0, 2]) && server.port == 4661
+        }));
+        assert!(session.servers.iter().any(|server| {
+            server.ip == u32::from_le_bytes([10, 0, 0, 3]) && server.port == 4662
+        }));
+        assert_eq!(session.server_priorities.len(), 3);
+
+        // Persisted to server.met and readable back.
+        let persisted = parse_server_met(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(persisted, session.servers);
+
+        // Merging the same list again adds nothing.
+        let again = vec![
+            ServerListEntry {
+                ip: u32::from_le_bytes([10, 0, 0, 2]),
+                port: 4661,
+            },
+            ServerListEntry {
+                ip: mock_ip,
+                port: address.port(),
+            },
+        ];
+        assert_eq!(session.merge_server_list(&again), 0);
+        assert_eq!(session.servers.len(), 3);
+
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+
+        // Without a connection the refresh fails cleanly.
+        let mut offline = Session::new(Config::new("0.02"), Vec::new());
+        assert!(offline
+            .refresh_server_list()
+            .unwrap_err()
+            .contains("not connected"));
     }
 
     #[test]

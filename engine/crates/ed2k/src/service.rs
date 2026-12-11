@@ -26,7 +26,9 @@ use crate::connection::{Connection, ServerConnection};
 use crate::download::Download;
 use crate::downloader::download_from_peer_cancellable;
 use crate::protocol::{ClientCommand, ServerCommand};
-use crate::server::{IdChange, LoginRequest, SearchResultItem, ServerIdent};
+use crate::server::{
+    parse_server_list, IdChange, LoginRequest, SearchResultItem, ServerIdent, ServerListEntry,
+};
 use crate::tags::{TagId, TagValue};
 use crate::upload::{CreditLedger, UploadPeer, UploadQueue, UploadSlot};
 use crate::uploader::upload_file_to_peer;
@@ -115,6 +117,9 @@ enum Command {
     Sources {
         file_hash: [u8; 16],
         reply: SyncSender<io::Result<Vec<Source>>>,
+    },
+    ServerList {
+        reply: SyncSender<io::Result<Vec<ServerListEntry>>>,
     },
     Download {
         download: Download,
@@ -378,6 +383,20 @@ impl Ed2kService {
         }
     }
 
+    /// Asks the server for its server list (`GetServerList`) and waits
+    /// for the `ServerList` reply.
+    pub fn request_server_list(&self, timeout: Duration) -> io::Result<Vec<ServerListEntry>> {
+        let (reply, response) = mpsc::sync_channel(1);
+        self.send(Command::ServerList { reply })?;
+        match response.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "server list request timed out",
+            )),
+        }
+    }
+
     fn send(&self, command: Command) -> io::Result<()> {
         self.commands
             .send(command)
@@ -562,6 +581,9 @@ fn run(
                 Ok(Command::Sources { reply, .. }) => {
                     let _ = reply.send(Err(not_connected()));
                 }
+                Ok(Command::ServerList { reply }) => {
+                    let _ = reply.send(Err(not_connected()));
+                }
                 Ok(Command::Download { reply, .. }) => {
                     let _ = reply.send(Err(not_connected()));
                 }
@@ -663,6 +685,9 @@ fn wait_before_retry(
             Ok(Command::Sources { reply, .. }) => {
                 let _ = reply.send(Err(not_connected()));
             }
+            Ok(Command::ServerList { reply }) => {
+                let _ = reply.send(Err(not_connected()));
+            }
             Ok(Command::Download { reply, .. }) => {
                 let _ = reply.send(Err(not_connected()));
             }
@@ -720,6 +745,10 @@ fn session_loop(
                             lock(sources).insert(file_hash, found.clone());
                         }
                     }
+                    let _ = reply.send(result);
+                }
+                Command::ServerList { reply } => {
+                    let result = run_server_list(connection, status, stop);
                     let _ = reply.send(result);
                 }
                 Command::Download {
@@ -878,6 +907,34 @@ fn run_sources(
         }
     }
     Ok(sources)
+}
+
+fn run_server_list(
+    connection: &mut ServerConnection,
+    status: &Mutex<Ed2kStatus>,
+    stop: &AtomicBool,
+) -> io::Result<Vec<ServerListEntry>> {
+    connection.get_server_list()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
+        match connection.recv() {
+            Ok(packet) => match ServerCommand::from_u8(packet.command) {
+                Some(ServerCommand::ServerList) => {
+                    return parse_server_list(&packet.payload);
+                }
+                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent) => {
+                    handle_packet(packet.command, &packet.payload, status)
+                }
+                _ => {}
+            },
+            Err(error) if is_timeout(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "server list timed out",
+    ))
 }
 
 fn dedupe_sources(sources: &mut Vec<Source>) {
@@ -1264,6 +1321,61 @@ mod tests {
         assert!(wait_for(|| service.status().reconnects >= 1));
         assert!(wait_for(|| service.status().connected));
 
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn requests_server_list_from_mock_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ServerCommand::GetServerList as u8);
+            assert_eq!(request.command, 0x14);
+            assert!(request.payload.is_empty());
+
+            let mut payload = vec![2u8];
+            payload.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 2]).to_le_bytes());
+            payload.extend_from_slice(&4661u16.to_le_bytes());
+            payload.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 3]).to_le_bytes());
+            payload.extend_from_slice(&4662u16.to_le_bytes());
+            Packet::new(ServerCommand::ServerList as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_millis(300));
+        });
+
+        let service = Ed2kService::start(Ed2kConfig::new(addr)).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+
+        let servers = service
+            .request_server_list(Duration::from_secs(3))
+            .expect("server list");
+        assert_eq!(
+            servers,
+            vec![
+                ServerListEntry {
+                    ip: u32::from_le_bytes([10, 0, 0, 2]),
+                    port: 4661,
+                },
+                ServerListEntry {
+                    ip: u32::from_le_bytes([10, 0, 0, 3]),
+                    port: 4662,
+                },
+            ]
+        );
+
+        drop(service);
         server.join().unwrap();
     }
 

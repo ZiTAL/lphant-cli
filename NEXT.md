@@ -16,7 +16,7 @@ verde. No se tocan las tareas G1–G5.
 
 ## T21 — Lista de servidores desde el servidor
 
-- [ ] `GetServerList` (0x14) + parseo de `ServerList` (0x32); merge por
+- [x] `GetServerList` (0x14) + parseo de `ServerList` (0x32); merge por
   `ip:port` en `Session.servers` y persistencia en `server.met` si hay ruta.
 - Aceptación: mock que responde una lista; test de merge, deduplicado y
   persistencia.
