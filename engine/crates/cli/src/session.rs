@@ -617,7 +617,8 @@ impl Session {
             let size = download.size;
             self.downloads.add(download.clone());
             self.persist_downloads()?;
-            let sources = self.start_transfer(&download, initial)?;
+            let attempts = transfer_attempts(&download);
+            let sources = self.start_transfer(&download, initial, attempts)?;
             return Ok(format!(
                 "queued {name} ({size} bytes) with {sources} source(s)\n"
             ));
@@ -903,14 +904,21 @@ impl Session {
             return "stop: specify a file index or /all\n".to_string();
         }
         let mut stopped = 0;
+        let mut hashes = Vec::new();
         for (position, download) in self.downloads.iter_mut().enumerate() {
             if all || index == Some(position) {
                 download.stop();
+                hashes.push(download.file_hash);
                 stopped += 1;
             }
         }
         if stopped == 0 {
             return "stop: no matching file\n".to_string();
+        }
+        if let Some(service) = &self.ed2k {
+            for hash in &hashes {
+                service.cancel_transfer(hash);
+            }
         }
         let _ = self.persist_downloads();
         format!("stopped {stopped} file(s)\n")
@@ -921,20 +929,35 @@ impl Session {
             return "resume: specify a file index or /all\n".to_string();
         }
         let mut resumed = 0;
+        let mut to_restart = Vec::new();
         for (position, download) in self.downloads.iter_mut().enumerate() {
             if all || index == Some(position) {
                 download.resume();
+                if !download.is_complete() {
+                    to_restart.push(download.clone());
+                }
                 resumed += 1;
             }
         }
         if resumed == 0 {
             return "resume: no matching file\n".to_string();
         }
+        for download in &to_restart {
+            let attempts = transfer_attempts(download);
+            let _ = self.start_transfer(download, Vec::new(), attempts);
+        }
         let _ = self.persist_downloads();
         format!("resumed {resumed} file(s)\n")
     }
 
     pub fn cancel_download(&mut self, index: usize) -> String {
+        let Some(download) = self.downloads.get(index) else {
+            return "cancel: invalid file index\n".to_string();
+        };
+        let file_hash = download.file_hash;
+        if let Some(service) = &self.ed2k {
+            service.cancel_transfer(&file_hash);
+        }
         let Some(download) = self.downloads.remove(index) else {
             return "cancel: invalid file index\n".to_string();
         };
@@ -1002,6 +1025,17 @@ impl Session {
         let _ = writeln!(out, "Status : {}", state_name(download.state));
         if let Some(error) = self.transfer_errors.get(&download.file_hash) {
             let _ = writeln!(out, "Error : {error}");
+        }
+        if let Some(service) = &self.ed2k {
+            let _ = writeln!(
+                out,
+                "Transfer : {}",
+                if service.is_transferring(&download.file_hash) {
+                    "running"
+                } else {
+                    "idle"
+                }
+            );
         }
         let _ = writeln!(out, "Hash : {}", hex(&download.file_hash).to_uppercase());
         let _ = writeln!(
@@ -1080,7 +1114,8 @@ impl Session {
             return format!("addlink: {error}\n");
         }
         if self.ed2k.is_some() {
-            return match self.start_transfer(&download, Vec::new()) {
+            let attempts = transfer_attempts(&download);
+            return match self.start_transfer(&download, Vec::new(), attempts) {
                 Ok(0) => format!("Added {name} ({size} bytes); no sources yet\n"),
                 Ok(sources) => {
                     format!("Added {name} ({size} bytes); downloading from {sources} source(s)\n")
@@ -1135,13 +1170,14 @@ impl Session {
         &self,
         download: &Download,
         initial_sources: Vec<Source>,
+        attempts: usize,
     ) -> Result<usize, String> {
         let Some(service) = &self.ed2k else {
             return Ok(0);
         };
         let path = self.part_path_for(download)?;
         service
-            .download(download.clone(), path, initial_sources)
+            .download(download.clone(), path, initial_sources, attempts)
             .map_err(|error| error.to_string())
     }
 
@@ -1202,6 +1238,15 @@ impl Session {
                 }
                 TransferEvent::Failed { file_hash, error } => {
                     self.transfer_errors.insert(file_hash, error);
+                }
+                TransferEvent::Cancelled { file_hash } => {
+                    if let Some(index) = self.downloads.find_by_hash(&file_hash) {
+                        if let Some(download) = self.downloads.get_mut(index) {
+                            if !download.is_complete() {
+                                download.stop();
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1566,6 +1611,15 @@ fn now_secs() -> u32 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs().min(u32::MAX as u64) as u32)
         .unwrap_or(0)
+}
+
+fn transfer_attempts(download: &Download) -> usize {
+    match download.down_priority {
+        lphant_ed2k::download::PRIORITY_HIGH => 2,
+        lphant_ed2k::download::PRIORITY_VERY_HIGH => 3,
+        lphant_ed2k::download::PRIORITY_AUTO => 2,
+        _ => 1,
+    }
 }
 
 fn register_completed_files(

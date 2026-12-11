@@ -253,6 +253,8 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   (`addlink` descarga sin bloquear el CLI).
 - [x] Subidas compartidas: listener TCP, handshake, `RequestParts` desde
   disco y registro de ficheros completados.
+- [x] Ciclo de vida de transferencias: cancelación, `stop`/`resume`/`cancel`
+  reales, reintentos por prioridad y errores visibles.
 
 ### M7 — Kad (nodo UDP) 🚧
 

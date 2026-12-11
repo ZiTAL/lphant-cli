@@ -105,15 +105,18 @@ Estado: **en curso**.
 - Subidas compartidas: el servicio abre un listener TCP (`TCPPort`), hace el
   handshake `Hello`/`HelloAnswer`, registra los ficheros completados y sirve
   `RequestParts` leyendo del `.part` en disco con slots y créditos.
-- Pendiente: prioridades de subida y selección/reintento de fuentes más
-  avanzada; los workers son hilos independientes y no se cancelan al apagar
-  (el `.met` se revalida al arrancar).
+- Ciclo de vida: cada transferencia registra un flag de cancelación; `stop`
+  lo activa, `resume` relanza el worker y `cancel` cancela y elimina. Los
+  reintentos dependen de la prioridad (High 2, VeryHigh 3, Auto 2) y hay
+  backoff configurable. `fileinfo` muestra `Transfer : running|idle`.
+- Pendiente: refrescar las fuentes contra el servidor al reintentar y
+  prioridades de subida.
 
 ## Validación
 
 - `cargo fmt --all` limpio.
-- `cargo test --workspace`: **195 tests** (bittorrent 27, cli 35+1, core 18,
-  ed2k 67, kad 34, web 13).
+- `cargo test --workspace`: **198 tests** (bittorrent 27, cli 35+1, core 18,
+  ed2k 70, kad 34, web 13).
 - `tests/differential.sh`: ok.
 - `tests/all.sh`: ok.
 - Smoke manual: `lphant-engine --kad-port 0 --bt-port 0 --web-port 18081`
@@ -122,7 +125,6 @@ Estado: **en curso**.
 
 ## Siguiente
 
-1. Prioridades de subida, selección/reintento de fuentes y cancelación limpia
-   de los workers de transferencia.
+1. Refresco de fuentes en reintentos y prioridades de subida.
 2. Completar Kad (keyword, firewall, refresco de buckets).
 3. Ampliar los diferenciales de red y retirar Mono cuando la paridad sea real.

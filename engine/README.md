@@ -61,9 +61,10 @@ bt pause 0
 ```
 
 Con `--ed2k-server`, `addlink` arranca la descarga en segundo plano: el CLI
-sigue respondiendo y `files`/`status` reflejan el progreso. El servicio abre
-además `TCPPort` para subidas y comparte automáticamente las descargas
-completadas (`shared`/`uploads` muestran su estado).
+sigue respondiendo y `files`/`status` reflejan el progreso. `stop` cancela el
+worker, `resume` lo relanza y `cancel` lo elimina. El servicio abre además
+`TCPPort` para subidas y comparte automáticamente las descargas completadas
+(`shared`/`uploads` muestran su estado).
 
 La web sirve `/KadPage.asp` y `/BittorrentPage.asp` (además de las páginas
 amuleweb existentes) y expone el estado en `/api/status`. Con

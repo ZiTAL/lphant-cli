@@ -24,7 +24,7 @@ use crate::client::{
 };
 use crate::connection::{Connection, ServerConnection};
 use crate::download::Download;
-use crate::downloader::download_from_peer_with_progress;
+use crate::downloader::download_from_peer_cancellable;
 use crate::protocol::{ClientCommand, ServerCommand};
 use crate::server::{IdChange, LoginRequest, SearchResultItem, ServerIdent};
 use crate::tags::{TagId, TagValue};
@@ -43,6 +43,10 @@ pub struct Ed2kConfig {
     pub reconnect_delay: Duration,
     /// TCP port for incoming uploads (`None` disables the listener).
     pub listen_port: Option<u16>,
+    /// Read timeout for peer transfers (bounds cancellation latency).
+    pub peer_read_timeout: Duration,
+    /// Delay between transfer retry attempts.
+    pub retry_delay: Duration,
 }
 
 impl Ed2kConfig {
@@ -54,6 +58,8 @@ impl Ed2kConfig {
             user_hash: [0u8; 16],
             reconnect_delay: Duration::from_secs(5),
             listen_port: None,
+            peer_read_timeout: Duration::from_secs(10),
+            retry_delay: Duration::from_secs(1),
         }
     }
 }
@@ -81,6 +87,9 @@ pub enum TransferEvent {
     Failed {
         file_hash: [u8; 16],
         error: String,
+    },
+    Cancelled {
+        file_hash: [u8; 16],
     },
 }
 
@@ -111,6 +120,7 @@ enum Command {
         download: Download,
         part_path: PathBuf,
         initial_sources: Vec<Source>,
+        attempts: usize,
         reply: SyncSender<io::Result<usize>>,
     },
     Shutdown,
@@ -121,6 +131,7 @@ pub struct Ed2kService {
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
+    transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
     uploads: Arc<Mutex<UploadQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
@@ -140,6 +151,7 @@ impl Ed2kService {
         }));
         let sources = Arc::new(Mutex::new(HashMap::new()));
         let events = Arc::new(Mutex::new(Vec::new()));
+        let transfers = Arc::new(Mutex::new(HashMap::new()));
         let shared = Arc::new(Mutex::new(HashMap::new()));
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
@@ -179,6 +191,7 @@ impl Ed2kService {
         let thread_status = Arc::clone(&status);
         let thread_sources = Arc::clone(&sources);
         let thread_events = Arc::clone(&events);
+        let thread_transfers = Arc::clone(&transfers);
         let thread_stop = Arc::clone(&stop);
         let thread = thread::Builder::new()
             .name("lphant-ed2k".to_string())
@@ -188,6 +201,7 @@ impl Ed2kService {
                     thread_status,
                     thread_sources,
                     thread_events,
+                    thread_transfers,
                     receiver,
                     thread_stop,
                 )
@@ -197,6 +211,7 @@ impl Ed2kService {
             status,
             sources,
             events,
+            transfers,
             shared,
             uploads,
             credits,
@@ -289,19 +304,38 @@ impl Ed2kService {
         std::mem::take(&mut *lock(&self.events))
     }
 
+    /// Cancels the active transfer for `file_hash` (if any).
+    pub fn cancel_transfer(&self, file_hash: &[u8; 16]) -> bool {
+        match lock(&self.transfers).get(file_hash) {
+            Some(flag) => {
+                flag.store(true, Ordering::Relaxed);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether a transfer worker is currently registered for `file_hash`.
+    pub fn is_transferring(&self, file_hash: &[u8; 16]) -> bool {
+        lock(&self.transfers).contains_key(file_hash)
+    }
+
     /// Starts a background download, merging `initial_sources` with the
-    /// cached/server sources. Returns how many peers were queued.
+    /// cached/server sources. `attempts` is how many times the source list
+    /// is retried. Returns how many peers were queued.
     pub fn download(
         &self,
         download: Download,
         part_path: PathBuf,
         initial_sources: Vec<Source>,
+        attempts: usize,
     ) -> io::Result<usize> {
         let (reply, response) = mpsc::sync_channel(1);
         self.send(Command::Download {
             download,
             part_path,
             initial_sources,
+            attempts,
             reply,
         })?;
         match response.recv_timeout(Duration::from_secs(6)) {
@@ -351,6 +385,9 @@ impl Drop for Ed2kService {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+        for flag in lock(&self.transfers).values() {
+            flag.store(true, Ordering::Relaxed);
         }
         if let Some(thread) = self.listener_thread.take() {
             let _ = thread.join();
@@ -497,6 +534,7 @@ fn run(
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
+    transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     commands: Receiver<Command>,
     stop: Arc<AtomicBool>,
 ) {
@@ -562,6 +600,8 @@ fn run(
             &status,
             &sources,
             &events,
+            &transfers,
+            &config,
             &commands,
             &stop,
             &mut server,
@@ -634,6 +674,8 @@ fn session_loop(
     status: &Mutex<Ed2kStatus>,
     sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
     events: &Arc<Mutex<Vec<TransferEvent>>>,
+    transfers: &Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
+    config: &Ed2kConfig,
     commands: &Receiver<Command>,
     stop: &AtomicBool,
     server: &mut SocketAddr,
@@ -675,6 +717,7 @@ fn session_loop(
                     download,
                     part_path,
                     initial_sources,
+                    attempts,
                     reply,
                 } => {
                     let file_hash = download.file_hash;
@@ -697,11 +740,31 @@ fn session_loop(
                     dedupe_sources(&mut peers);
                     let count = peers.len();
                     if count > 0 {
+                        let cancel = Arc::new(AtomicBool::new(false));
+                        {
+                            let mut active = lock(transfers);
+                            if let Some(previous) = active.insert(file_hash, Arc::clone(&cancel)) {
+                                previous.store(true, Ordering::Relaxed);
+                            }
+                        }
                         let worker_events = Arc::clone(events);
+                        let worker_transfers = Arc::clone(transfers);
+                        let read_timeout = config.peer_read_timeout;
+                        let retry_delay = config.retry_delay;
                         thread::Builder::new()
                             .name(format!("lphant-transfer-{}", hex(&file_hash)))
                             .spawn(move || {
-                                transfer_worker(download, part_path, peers, worker_events)
+                                transfer_worker(
+                                    download,
+                                    part_path,
+                                    peers,
+                                    attempts,
+                                    cancel,
+                                    worker_events,
+                                    worker_transfers,
+                                    read_timeout,
+                                    retry_delay,
+                                )
                             })
                             .ok();
                     }
@@ -823,7 +886,12 @@ fn transfer_worker(
     mut download: Download,
     part_path: PathBuf,
     sources: Vec<Source>,
+    attempts: usize,
+    cancel: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
+    transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
+    read_timeout: Duration,
+    retry_delay: Duration,
 ) {
     let file_hash = download.file_hash;
     let mut store = match PartFileStore::open(&part_path) {
@@ -839,49 +907,71 @@ fn transfer_worker(
                     error: format!("{}: {error}", part_path.display()),
                 },
             );
+            finish_transfer(&transfers, file_hash, &cancel);
             return;
         }
     };
 
     let mut last_error = "no sources".to_string();
-    for source in sources {
-        let address = SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
-        let mut connection = match ServerConnection::connect(address) {
-            Ok(connection) => connection,
-            Err(error) => {
-                last_error = format!("{address}: {error}");
-                continue;
+    for attempt in 0..attempts.max(1) {
+        if cancel.load(Ordering::Relaxed) {
+            return cancel_transfer(&events, &transfers, file_hash, &cancel);
+        }
+        for source in &sources {
+            if cancel.load(Ordering::Relaxed) {
+                return cancel_transfer(&events, &transfers, file_hash, &cancel);
             }
-        };
-        let _ = connection.set_read_timeout(Some(Duration::from_secs(10)));
+            let address = SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
+            let mut connection = match ServerConnection::connect(address) {
+                Ok(connection) => connection,
+                Err(error) => {
+                    last_error = format!("{address}: {error}");
+                    continue;
+                }
+            };
+            let _ = connection.set_read_timeout(Some(read_timeout));
 
-        let result = download_from_peer_with_progress(
-            &mut connection,
-            &mut download,
-            &mut store,
-            |progress| {
-                push_event(
-                    &events,
-                    TransferEvent::Progress {
-                        file_hash,
-                        download: progress.clone(),
-                    },
-                );
-            },
-        );
+            let result = download_from_peer_cancellable(
+                &mut connection,
+                &mut download,
+                &mut store,
+                |progress| {
+                    push_event(
+                        &events,
+                        TransferEvent::Progress {
+                            file_hash,
+                            download: progress.clone(),
+                        },
+                    );
+                },
+                || cancel.load(Ordering::Relaxed),
+            );
 
-        match result {
-            Ok(_) => {
-                push_event(
-                    &events,
-                    TransferEvent::Completed {
-                        file_hash,
-                        download: download.clone(),
-                    },
-                );
-                return;
+            match result {
+                Ok(_) => {
+                    push_event(
+                        &events,
+                        TransferEvent::Completed {
+                            file_hash,
+                            download: download.clone(),
+                        },
+                    );
+                    finish_transfer(&transfers, file_hash, &cancel);
+                    return;
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                    return cancel_transfer(&events, &transfers, file_hash, &cancel);
+                }
+                Err(error) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        return cancel_transfer(&events, &transfers, file_hash, &cancel);
+                    }
+                    last_error = format!("{address}: {error}");
+                }
             }
-            Err(error) => last_error = format!("{address}: {error}"),
+        }
+        if attempt + 1 < attempts.max(1) && !cancel.load(Ordering::Relaxed) {
+            thread::sleep(retry_delay);
         }
     }
 
@@ -892,6 +982,31 @@ fn transfer_worker(
             error: last_error,
         },
     );
+    finish_transfer(&transfers, file_hash, &cancel);
+}
+
+fn cancel_transfer(
+    events: &Mutex<Vec<TransferEvent>>,
+    transfers: &Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>,
+    file_hash: [u8; 16],
+    cancel: &Arc<AtomicBool>,
+) {
+    push_event(events, TransferEvent::Cancelled { file_hash });
+    finish_transfer(transfers, file_hash, cancel);
+}
+
+fn finish_transfer(
+    transfers: &Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>,
+    file_hash: [u8; 16],
+    cancel: &Arc<AtomicBool>,
+) {
+    let mut active = lock(transfers);
+    let is_current = active
+        .get(&file_hash)
+        .is_some_and(|flag| Arc::ptr_eq(flag, cancel));
+    if is_current {
+        active.remove(&file_hash);
+    }
 }
 
 fn handle_packet(command: u8, payload: &[u8], status: &Mutex<Ed2kStatus>) {
@@ -1160,7 +1275,7 @@ mod tests {
         ));
         let download = Download::new(hash, data.len() as u64, vec![hash]);
         let sources = service
-            .download(download, path.clone(), Vec::new())
+            .download(download, path.clone(), Vec::new(), 1)
             .expect("download");
         assert_eq!(sources, 1);
 
@@ -1265,6 +1380,185 @@ mod tests {
         assert!(service.shared_files().is_empty());
         drop(service);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn retry_uses_the_next_source_after_a_failure() {
+        let data: Vec<u8> = (0..20_000u32).map(|i| (i * 7 + 1) as u8).collect();
+        let hash = lphant_core::md4::md4(&data);
+
+        let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_addr = peer_listener.local_addr().unwrap();
+        let peer_ip = match peer_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let peer_data = data.clone();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = peer_listener.accept().unwrap();
+            loop {
+                let request = match Packet::read(&mut stream) {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if request.command != ClientCommand::RequestParts as u8 {
+                    continue;
+                }
+                let request = BlockRequest::parse(&request.payload).unwrap();
+                for (start, end) in request.blocks {
+                    SendingPart {
+                        file_hash: hash,
+                        start,
+                        end,
+                        data: peer_data[start as usize..end as usize].to_vec(),
+                    }
+                    .to_packet()
+                    .write(&mut stream)
+                    .unwrap();
+                }
+            }
+        });
+
+        let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = server_listener.accept().unwrap();
+            let _login = Packet::read(&mut stream).unwrap();
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_secs(2));
+        });
+
+        let service = Ed2kService::start(Ed2kConfig::new(server_addr)).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+
+        let path = std::env::temp_dir().join(format!(
+            "lphant-retry-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dead = Source {
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: 1,
+        };
+        let working = Source {
+            ip: peer_ip,
+            port: peer_addr.port(),
+        };
+        let download = Download::new(hash, data.len() as u64, vec![hash]);
+        let sources = service
+            .download(download, path.clone(), vec![dead, working], 1)
+            .expect("download");
+        assert_eq!(sources, 2);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut completed = false;
+        while Instant::now() < deadline && !completed {
+            for event in service.take_events() {
+                if matches!(event, TransferEvent::Completed { .. }) {
+                    completed = true;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(completed, "retry did not complete");
+        let _ = std::fs::remove_file(&path);
+        drop(service);
+        peer.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn cancel_stops_a_running_transfer() {
+        let data = vec![0u8; 100];
+        let hash = lphant_core::md4::md4(&data);
+
+        let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_addr = peer_listener.local_addr().unwrap();
+        let peer_ip = match peer_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let peer = thread::spawn(move || {
+            peer_listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match peer_listener.accept() {
+                    Ok((stream, _)) => {
+                        thread::sleep(Duration::from_millis(800));
+                        drop(stream);
+                        return;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+
+        let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = server_listener.accept().unwrap();
+            let _login = Packet::read(&mut stream).unwrap();
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_secs(1));
+        });
+
+        let mut config = Ed2kConfig::new(server_addr);
+        config.peer_read_timeout = Duration::from_millis(200);
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+
+        let path = std::env::temp_dir().join(format!(
+            "lphant-cancel-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let source = Source {
+            ip: peer_ip,
+            port: peer_addr.port(),
+        };
+        let download = Download::new(hash, data.len() as u64, vec![hash]);
+        service
+            .download(download, path.clone(), vec![source], 1)
+            .expect("download");
+        assert!(wait_for(|| service.is_transferring(&hash)));
+        assert!(service.cancel_transfer(&hash));
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut cancelled = false;
+        while Instant::now() < deadline && !cancelled {
+            for event in service.take_events() {
+                if matches!(event, TransferEvent::Cancelled { .. }) {
+                    cancelled = true;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancelled, "transfer was not cancelled");
+        assert!(wait_for(|| !service.is_transferring(&hash)));
+        let _ = std::fs::remove_file(&path);
+        drop(service);
+        peer.join().unwrap();
+        server.join().unwrap();
     }
 
     #[test]

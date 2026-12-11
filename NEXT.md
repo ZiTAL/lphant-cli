@@ -127,3 +127,13 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 - [ ] Política de slots/prioridades y reintentos de fuentes más avanzada.
 - Aceptación: tests con mocks de servidor/peer para conexión, búsqueda,
   descarga por `addlink` y subida de un fichero compartido.
+
+## T19 — ciclo de vida de transferencias
+
+- [x] Cancelación real por hash (`Ed2kService::cancel_transfer`), comprobada
+  entre bloques y con evento `Cancelled`.
+- [x] Reintentos por prioridad (High 2, VeryHigh 3, Auto 2) con backoff.
+- [x] `stop` cancela el worker, `resume` lo relanza y `cancel` cancela y
+  elimina; `fileinfo` muestra `Transfer : running|idle`.
+- [ ] Refrescar fuentes contra el servidor en cada reintento y prioridades de
+  subida.

@@ -25,7 +25,20 @@ pub fn download_from_peer_with_progress(
     connection: &mut Connection,
     download: &mut Download,
     store: &mut PartFileStore,
+    on_chunk: impl FnMut(&Download),
+) -> io::Result<usize> {
+    download_from_peer_cancellable(connection, download, store, on_chunk, || false)
+}
+
+/// Like [`download_from_peer_with_progress`], aborting with
+/// `ErrorKind::Interrupted` as soon as `should_stop` returns true (checked
+/// between blocks).
+pub fn download_from_peer_cancellable(
+    connection: &mut Connection,
+    download: &mut Download,
+    store: &mut PartFileStore,
     mut on_chunk: impl FnMut(&Download),
+    should_stop: impl Fn() -> bool,
 ) -> io::Result<usize> {
     if download.chunk_count() > 1 && download.chunk_hashes.len() != download.chunk_count() {
         request_hashset(connection, download)?;
@@ -47,7 +60,10 @@ pub fn download_from_peer_with_progress(
         if download.chunk_complete(index) {
             continue;
         }
-        download_chunk(connection, download, store, index)?;
+        if should_stop() {
+            return Err(cancelled());
+        }
+        download_chunk(connection, download, store, index, &should_stop)?;
         fetched += 1;
         on_chunk(download);
     }
@@ -94,11 +110,15 @@ fn download_chunk(
     download: &mut Download,
     store: &mut PartFileStore,
     index: usize,
+    should_stop: &dyn Fn() -> bool,
 ) -> io::Result<()> {
     let (start, end) = download.chunk_range(index);
     let mut offset = start;
 
     while offset < end {
+        if should_stop() {
+            return Err(cancelled());
+        }
         let block_end = (offset + BLOCK_SIZE).min(end);
         connection.send(
             &BlockRequest {
@@ -134,6 +154,10 @@ fn download_chunk(
         ));
     }
     Ok(())
+}
+
+fn cancelled() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "transfer cancelled")
 }
 
 #[cfg(test)]
@@ -321,5 +345,43 @@ mod tests {
         std::fs::remove_file(&path).ok();
         drop(connection);
         peer.join().unwrap();
+    }
+
+    #[test]
+    fn cancellation_stops_before_fetching_blocks() {
+        let data = b"cancelled transfer".to_vec();
+        let hash = md4(&data);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            thread::sleep(Duration::from_millis(200));
+            drop(stream);
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "lphant-cancel-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut store = PartFileStore::open(&path).unwrap();
+        let mut download = Download::new(hash, data.len() as u64, vec![hash]);
+        let error = download_from_peer_cancellable(
+            &mut connection,
+            &mut download,
+            &mut store,
+            |_| {},
+            || true,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+        assert!(!download.is_complete());
+        drop(connection);
+        peer.join().unwrap();
+        let _ = std::fs::remove_file(path);
     }
 }
