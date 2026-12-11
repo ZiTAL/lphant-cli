@@ -1,5 +1,8 @@
 # Roadmap — lphant-cli
 
+> Trabajo pendiente y bucle de cierre: ver `ROADMAP-REMAINING.md` y
+> `scripts/roadmap-loop.sh`.
+
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
 - Release: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.3.0>
 

@@ -1,0 +1,99 @@
+# Roadmap restante — cierre del port Lphant
+
+Fecha: 2026-12-11
+Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
+build OK.
+
+Este documento separa lo que **se puede automatizar ya** (cola del bucle
+`scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
+red real o decisión de producto**.
+
+## A. Cola automática (el bucle la ejecuta hasta terminarla)
+
+Cada tarea es atómica: una iteración del bucle, tests y commit.
+
+### T20 — Refresco de fuentes al reintentar una descarga
+
+- El worker de transferencia pide fuentes frescas al servicio/servidor entre
+  intentos (no reutiliza solo la lista inicial).
+- La petición viaja por el canal de comandos y la responde el hilo del
+  servidor con `GetSources`.
+- Aceptación: mock donde la primera fuente falla y el servidor devuelve una
+  segunda fuente en el reintento; la descarga completa y el test lo verifica.
+
+### T21 — Lista de servidores desde el servidor
+
+- Enviar `GetServerList` (0x14) y parsear `ServerList` (0x32).
+- Mezclar por `ip:port` en `Session.servers`, sin duplicados, y persistir
+  `server.met` si hay ruta configurada.
+- Aceptación: mock que responde una lista; el test comprueba merge,
+  deduplicado y persistencia.
+
+### T22 — Paridad de tablas del CLI (`files`, `servers`, `uploads`)
+
+- Reproducir el formato de tabla ASCII de 3.51 (bordes, cabeceras, columnas
+  de tamaño/progreso/fuentes/velocidad) para las tres listas.
+- Mantener mensajes vacíos ya paritarios.
+- Aceptación: tests de render con filas conocidas y comparación de las
+  cabeceras/columnas con el formato del oráculo.
+
+### T23 — Diferencial de red login/search contra el oráculo
+
+- Mock server local + `server.met` temporal; ejecutar el kernel 3.51 y el
+  motor Rust, capturar login y búsqueda.
+- Comparar el payload de búsqueda byte a byte y el login por tags,
+  normalizando hash de usuario/nombre/versión volátiles.
+- Integrar en `tests/differential.sh` con skip si falta Mono.
+- Aceptación: script reproducible que falla si cambia el wire.
+
+### T24 — Controles web en modo daemon
+
+- `POST /control` en la web que reenvía un comando al socket del daemon
+  (`stop`, `resume`, `cancel`, `bt add/pause/resume/remove`).
+- Formularios/botones en Downloads y BitTorrent; en primer plano se muestra
+  un aviso de que se use el CLI.
+- Aceptación: test HTTP con un socket de control mock que verifica el comando
+  reenviado; sin dependencias circulares entre crates.
+
+### T25 — Prioridad de subida y orden de slots
+
+- Prioridad por fichero compartido (`SharedFile.priority`), heredada de
+  `Download.up_priority`.
+- `UploadQueue` encola con prioridad y `grant_next` elige la mayor prioridad
+  (FIFO dentro de la misma).
+- Aceptación: test con dos peers/ficheros que comprueba el orden de concesión
+  y que la API antigua sigue funcionando.
+
+## B. Bloqueado por referencia/red (no entra en el bucle)
+
+### G1 — Búsqueda por keyword de Kad
+
+Requiere el wire exacto de `KADEMLIA2_SEARCH_KEY_REQ` (0x33) y las tag lists
+de eMule/aMule. Antes hay que vendorizar `aMule/src/kademlia` o fijar el
+formato; hoy solo está la búsqueda de fuentes (0x34).
+
+### G2 — Firewall de Kad
+
+`KADEMLIA_FIREWALLED_REQ`/`TEST_REQ` y su temporización. Necesita la misma
+referencia externa y pruebas con dos nodos reales.
+
+### G3 — LowID y callback
+
+El callback request/ack (0x1C/0x35) y la gestión de LowID dependen del
+servidor real; no hay entorno automatizable fiable.
+
+### G4 — Validación en red real
+
+Conectar a servidores eDonkey/Kad/BT públicos, magnet real y seeding. Es
+manual y depende de la red; debe quedar fuera de CI.
+
+### G5 — Retirada de Mono (T14)
+
+Solo cuando G1–G4 y los diferenciales de red estén cerrados y verificados.
+Si no hay paridad real, se mantiene el host Mono.
+
+## Criterio de terminación del bucle
+
+El bucle termina cuando no queden tareas `- [ ]` en `NEXT.md` (T20–T25).
+Después escribe un informe con commits, tests y la lista B pendiente. No
+intenta G1–G5: requieren decisión/referencia y se reportan como bloqueadas.

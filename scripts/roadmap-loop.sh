@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Cierre autónomo del roadmap restante: una tarea de NEXT.md por iteración.
+#
+# Uso:
+#   scripts/roadmap-loop.sh            # arranca en primer plano
+#   nohup setsid scripts/roadmap-loop.sh >/dev/null 2>&1 &   # desacoplado
+#
+# Variables:
+#   ROOT, BRANCH, MAX_ITER, MAX_BLOCKS, ITER_TIMEOUT
+set -uo pipefail
+
+ROOT=${ROOT:-/home/projects/lphant-cli}
+cd "$ROOT" || exit 1
+
+BRANCH=${BRANCH:-roadmap-completion}
+MAX_ITER=${MAX_ITER:-30}
+MAX_BLOCKS=${MAX_BLOCKS:-3}
+ITER_TIMEOUT=${ITER_TIMEOUT:-3600}
+LOG="$ROOT/roadmap-loop.log"
+REPORT="$ROOT/roadmap-loop-report.md"
+PROMPT="$ROOT/scripts/roadmap-loop-prompt.md"
+
+if [[ -n "$(git status --porcelain)" ]]; then
+    echo "working tree is dirty; commit or stash before starting the loop" | tee -a "$LOG"
+    exit 1
+fi
+
+if ! command -v opencode >/dev/null 2>&1; then
+    echo "opencode CLI not found" | tee -a "$LOG"
+    exit 1
+fi
+
+if [[ ! -f "$PROMPT" || ! -f "$ROOT/NEXT.md" ]]; then
+    echo "missing NEXT.md or loop prompt" | tee -a "$LOG"
+    exit 1
+fi
+
+git checkout -B "$BRANCH" >>"$LOG" 2>&1
+
+write_report() {
+    local reason=$1
+    {
+        echo "# Informe del bucle de cierre"
+        echo
+        echo "- Fecha: $(date -Is)"
+        echo "- Rama: $BRANCH"
+        echo "- Motivo de parada: $reason"
+        echo "- HEAD: $(git rev-parse --short HEAD)"
+        echo
+        echo "## Últimos commits"
+        echo '```'
+        git log --oneline -10
+        echo '```'
+        echo
+        echo "## Tareas pendientes (NEXT.md)"
+        echo '```'
+        grep -F -- '- [ ]' NEXT.md || echo "(ninguna)"
+        echo '```'
+        echo
+        echo "## Tareas gated (no ejecutadas)"
+        echo 'G1–G5 requieren referencia externa, red real o decisión de retirada'
+        echo 'de Mono. Ver ROADMAP-REMAINING.md.'
+    } >"$REPORT"
+}
+
+blocks=0
+for ((i = 1; i <= MAX_ITER; i++)); do
+    echo "=== iteration $i $(date -Is) ===" | tee -a "$LOG"
+
+    output=$(timeout "$ITER_TIMEOUT" opencode run --auto --agent build \
+        "$(cat "$PROMPT")" 2>&1)
+    status=$?
+    printf '%s\n' "$output" | tee -a "$LOG"
+
+    if grep -q 'ROADMAP_DONE' <<<"$output"; then
+        echo "roadmap complete after $i iteration(s)" | tee -a "$LOG"
+        write_report "completado"
+        exit 0
+    fi
+
+    if grep -q 'TASK_BLOCKED' <<<"$output"; then
+        blocks=$((blocks + 1))
+        echo "task blocked ($blocks/$MAX_BLOCKS)" | tee -a "$LOG"
+    elif grep -q 'TASK_DONE' <<<"$output"; then
+        blocks=0
+    else
+        blocks=$((blocks + 1))
+        echo "no progress sentinel (status=$status, $blocks/$MAX_BLOCKS)" | tee -a "$LOG"
+    fi
+
+    if ((blocks >= MAX_BLOCKS)); then
+        echo "stopping after $blocks consecutive failures/blocks" | tee -a "$LOG"
+        write_report "bloqueado tras $blocks fallos"
+        exit 2
+    fi
+done
+
+echo "max iterations ($MAX_ITER) reached" | tee -a "$LOG"
+write_report "máximo de iteraciones"
+exit 3

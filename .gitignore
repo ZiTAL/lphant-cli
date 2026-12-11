@@ -27,3 +27,7 @@ __pycache__/
 # Mono crash dumps from the 3.51 oracle tests
 mono_crash.*.json
 mono_crash.mem.*.blob
+
+# Roadmap completion loop
+/roadmap-loop.log
+/roadmap-loop-report.md
