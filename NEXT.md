@@ -37,7 +37,7 @@ verde. No se tocan las tareas G1–G5.
 
 ## T24 — Controles web en modo daemon
 
-- [ ] `POST /control` que reenvía comandos al socket del daemon y botones en
+- [x] `POST /control` que reenvía comandos al socket del daemon y botones en
   Downloads/BitTorrent; aviso en primer plano.
 - Aceptación: test HTTP contra un socket de control mock; sin ciclos entre
   crates.

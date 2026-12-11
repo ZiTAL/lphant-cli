@@ -87,6 +87,16 @@ pub fn serve(mut session: Session, paths: &DaemonPaths) -> io::Result<()> {
     if let Some(dir) = paths.dir() {
         fs::create_dir_all(dir)?;
     }
+    // Enable the web controls (`POST /control`) for this run: the web
+    // front-end forwards to this socket and shows its buttons instead of
+    // the foreground CLI notice. Done before binding so the socket file
+    // existing implies the forwarding target is already configured.
+    if let Some(web_state) = &session.web_state {
+        let mut guard = web_state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.control_socket = Some(paths.socket.clone());
+    }
     ensure_not_running(paths)?;
 
     let listener = UnixListener::bind(&paths.socket)?;
@@ -300,7 +310,7 @@ mod tests {
     use super::*;
     use crate::session::Session;
     use lphant_core::config::Config;
-    use lphant_ed2k::UploadPeer;
+    use lphant_ed2k::{Download, UploadPeer};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn unique_temp_dir(tag: &str) -> PathBuf {
@@ -397,6 +407,75 @@ mod tests {
         server.join().unwrap().unwrap();
         assert!(!paths.socket.exists());
         assert!(!paths.pid_file.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn http_request(address: std::net::SocketAddr, method: &str, path: &str, body: &str) -> String {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let mut request =
+            format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+        if !body.is_empty() {
+            request.push_str("Content-Type: application/x-www-form-urlencoded\r\n");
+            request.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        }
+        request.push_str("\r\n");
+        request.push_str(body);
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    #[test]
+    fn serve_enables_web_control_forwarding() {
+        let dir = unique_temp_dir("webcontrol");
+        let paths = DaemonPaths::in_dir(&dir);
+
+        let mut session = session_with_upload();
+        session
+            .downloads
+            .add(Download::new([0xAB; 16], 100, vec![]));
+        session.start_web(0, None).unwrap();
+        let web_addr = session.web_addr.unwrap();
+
+        let server_paths = paths.clone();
+        let socket = paths.socket.clone();
+        let server = std::thread::spawn(move || serve(session, &server_paths));
+        wait_for("daemon socket", || socket.exists());
+
+        // Serving over the daemon socket switches the web UI from the
+        // foreground CLI notice to the `/control` buttons.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut page = String::new();
+        while Instant::now() < deadline {
+            page = http_request(web_addr, "GET", "/downloads", "");
+            if page.contains("action=\"/control\"") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            page.contains("<form method=\"post\" action=\"/control\""),
+            "{page}"
+        );
+        assert!(!page.contains("only available in daemon mode"), "{page}");
+
+        // A web POST is forwarded to the daemon (a 302 back to Downloads);
+        // without the socket wiring it would be a 503 foreground notice.
+        let response = http_request(
+            web_addr,
+            "POST",
+            "/control",
+            "action=cancel&index=0&return_to=%2Fdownloads",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /downloads"), "{response}");
+
+        stop_daemon(&paths.socket).unwrap();
+        server.join().unwrap().unwrap();
+        assert!(!paths.socket.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

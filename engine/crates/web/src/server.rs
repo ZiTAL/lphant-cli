@@ -1,6 +1,8 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DownloadRow {
@@ -66,6 +68,12 @@ pub struct WebState {
     pub config: Vec<(String, String)>,
     pub kad: Option<KadRow>,
     pub bittorrent: Vec<BtRow>,
+    /// Unix control socket of the daemon that `POST /control` forwards
+    /// commands to. `None` in the foreground, where the web controls are
+    /// replaced by a notice telling the user to drive the engine from the
+    /// CLI. Kept as a plain path (instead of depending on the CLI crate)
+    /// so `lphant-web` stays free of dependency cycles.
+    pub control_socket: Option<PathBuf>,
 }
 
 impl Default for WebState {
@@ -80,6 +88,7 @@ impl Default for WebState {
             config: Vec::new(),
             kad: None,
             bittorrent: Vec::new(),
+            control_socket: None,
         }
     }
 }
@@ -94,7 +103,17 @@ impl WebState {
             None => self.config.push((key, value)),
         }
     }
+
+    /// Whether `POST /control` can forward to a daemon control socket
+    /// (daemon mode) instead of showing the foreground CLI notice.
+    pub fn control_enabled(&self) -> bool {
+        self.control_socket.is_some()
+    }
 }
+
+/// Notice shown instead of the web controls in foreground mode.
+const FOREGROUND_CONTROL_NOTICE: &str =
+    "Web controls are only available in daemon mode; in the foreground use the CLI.";
 
 pub struct WebServer {
     listener: TcpListener,
@@ -242,6 +261,14 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         return redirect(&mut stream, "/config", None);
     }
 
+    // Daemon controls: `POST /control` forwards an allow-listed command
+    // (`stop`/`resume`/`cancel`, `bt add/pause/resume/remove`) to the
+    // daemon control socket. In the foreground there is no socket, so the
+    // same notice shown on the pages tells the user to use the CLI.
+    if request.path == "/control" {
+        return handle_control(&mut stream, &request, state);
+    }
+
     let state = state
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -271,6 +298,191 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         )
     } else {
         respond(&mut stream, 404, "text/plain; charset=utf-8", "not found")
+    }
+}
+
+/// Handles `POST /control`: validates the requested command against the
+/// allow-list, forwards it as one line to the daemon control socket and
+/// redirects back to the originating page.
+fn handle_control(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    if request.method != "POST" {
+        return respond(
+            stream,
+            405,
+            "text/plain; charset=utf-8",
+            "method not allowed\n",
+        );
+    }
+    let Some(command) = build_control_command(request) else {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "invalid control command\n",
+        );
+    };
+    let socket = {
+        let state = state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.control_socket.clone()
+    };
+    let Some(socket) = socket else {
+        return respond(
+            stream,
+            503,
+            "text/plain; charset=utf-8",
+            &format!("{FOREGROUND_CONTROL_NOTICE}\n"),
+        );
+    };
+    match forward_control_command(&socket, &command) {
+        Ok(_) => redirect(stream, control_return_to(request, &command), None),
+        Err(error) => respond(
+            stream,
+            502,
+            "text/plain; charset=utf-8",
+            &format!("control socket error: {error}\n"),
+        ),
+    }
+}
+
+/// Builds the daemon command line for a `/control` request, either from a
+/// raw `command` parameter or from the structured `action`/`index`/
+/// `target` fields posted by the Downloads/BitTorrent buttons.
+fn build_control_command(request: &Request) -> Option<String> {
+    if let Some(raw) = request_param(request, &["command"]) {
+        return validate_control_command(&raw);
+    }
+    let action = request_param(request, &["action"])?
+        .trim()
+        .to_ascii_lowercase();
+    let index = request_param(request, &["index", "id"])
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| value.trim().parse::<usize>())
+        .transpose()
+        .ok()?;
+    let command = match action.as_str() {
+        "stop" | "resume" => match index {
+            Some(index) => format!("{action} {index}"),
+            None => action.clone(),
+        },
+        "cancel" => format!("cancel {}", index?),
+        "bt-add" => {
+            let target = request_param(request, &["target"])?.trim().to_string();
+            if target.is_empty() || target.contains(['\r', '\n']) {
+                return None;
+            }
+            format!("bt add {target}")
+        }
+        "bt-pause" => format!("bt pause {}", index?),
+        "bt-resume" => format!("bt resume {}", index?),
+        "bt-remove" => {
+            let base = format!("bt remove {}", index?);
+            let delete = request_param(request, &["delete"])
+                .is_some_and(|value| matches!(value.trim(), "1" | "true" | "on" | "/delete"));
+            if delete {
+                format!("{base} /delete")
+            } else {
+                base
+            }
+        }
+        _ => return None,
+    };
+    validate_control_command(&command)
+}
+
+/// Allow-list for commands forwarded over the daemon control socket: the
+/// download controls (`stop`/`resume`/`cancel`) and the BitTorrent ones
+/// (`bt add/pause/resume/remove`). Anything else — including embedded
+/// newlines that would smuggle extra lines into the socket protocol — is
+/// rejected.
+fn validate_control_command(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(['\r', '\n']) {
+        return None;
+    }
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    let head = tokens[0].to_ascii_lowercase();
+    let is_index = |token: &str| token.parse::<usize>().is_ok();
+    match head.as_str() {
+        "stop" | "resume" => match tokens.len() {
+            1 => Some(head),
+            2 if tokens[1] == "/all" || is_index(tokens[1]) => {
+                Some(format!("{head} {}", tokens[1]))
+            }
+            _ => None,
+        },
+        "cancel" if tokens.len() == 2 && is_index(tokens[1]) => {
+            Some(format!("cancel {}", tokens[1]))
+        }
+        "bt" => {
+            let sub = tokens.get(1)?.to_ascii_lowercase();
+            match sub.as_str() {
+                "add" if tokens.len() >= 3 => Some(format!("bt add {}", tokens[2..].join(" "))),
+                "pause" | "resume" | "start" if tokens.len() == 3 && is_index(tokens[2]) => {
+                    Some(format!("bt {sub} {}", tokens[2]))
+                }
+                "remove" if tokens.len() == 3 && is_index(tokens[2]) => {
+                    Some(format!("bt remove {}", tokens[2]))
+                }
+                "remove" if tokens.len() == 4 && is_index(tokens[2]) && tokens[3] == "/delete" => {
+                    Some(format!("bt remove {} /delete", tokens[2]))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Sends one command line to the daemon at `socket` and reads its reply
+/// until the daemon closes the connection.
+fn forward_control_command(socket: &Path, command: &str) -> io::Result<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::net::UnixStream;
+        let mut stream = UnixStream::connect(socket)?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        stream.write_all(command.as_bytes())?;
+        stream.write_all(b"\n")?;
+        stream.flush()?;
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply)?;
+        Ok(reply)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (socket, command);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "control socket requires unix",
+        ))
+    }
+}
+
+/// Page a successful `/control` POST redirects back to. Only the known
+/// Downloads/BitTorrent pages are honoured (no open redirects); `bt ...`
+/// commands default to BitTorrent, the rest to Downloads.
+fn control_return_to(request: &Request, command: &str) -> &'static str {
+    if let Some(target) = request_param(request, &["return_to", "next"]) {
+        match target.as_str() {
+            "/bittorrent"
+            | "/BittorrentPage.asp"
+            | "/BitTorrentPage.asp"
+            | "/BitTorrentPage.html" => return "/bittorrent",
+            "/downloads" | "/DownloadsPage.asp" | "/DownloadsPage.html" => return "/downloads",
+            _ => {}
+        }
+    }
+    if command.starts_with("bt ") {
+        "/bittorrent"
+    } else {
+        "/downloads"
     }
 }
 
@@ -442,8 +654,11 @@ fn url_decode(value: &str) -> String {
 fn respond(stream: &mut TcpStream, code: u16, content_type: &str, body: &str) -> io::Result<()> {
     let reason = match code {
         200 => "OK",
+        400 => "Bad Request",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "OK",
     };
     let response = format!(
@@ -537,6 +752,46 @@ fn render_login(error: bool) -> String {
     )
 }
 
+/// One `POST /control` button form (hidden structured fields).
+fn control_form(action: &str, index: usize, return_to: &str, label: &str) -> String {
+    format!(
+        "<form method=\"post\" action=\"/control\" class=\"control\">\
+         <input type=\"hidden\" name=\"action\" value=\"{action}\">\
+         <input type=\"hidden\" name=\"index\" value=\"{index}\">\
+         <input type=\"hidden\" name=\"return_to\" value=\"{return_to}\">\
+         <button type=\"submit\">{label}</button></form>"
+    )
+}
+
+/// `stop`/`resume`/`cancel` buttons for the download at `index`.
+fn download_controls(index: usize) -> String {
+    format!(
+        "{} {} {}",
+        control_form("stop", index, "/downloads", "stop"),
+        control_form("resume", index, "/downloads", "resume"),
+        control_form("cancel", index, "/downloads", "cancel")
+    )
+}
+
+/// `bt pause`/`bt resume`/`bt remove` buttons for torrent `id`.
+fn bt_controls(id: usize) -> String {
+    format!(
+        "{} {} {}",
+        control_form("bt-pause", id, "/bittorrent", "pause"),
+        control_form("bt-resume", id, "/bittorrent", "resume"),
+        control_form("bt-remove", id, "/bittorrent", "remove")
+    )
+}
+
+/// Foreground notice paragraph (empty in daemon mode).
+fn control_notice(state: &WebState) -> String {
+    if state.control_enabled() {
+        String::new()
+    } else {
+        format!("<p class=\"notice\">{FOREGROUND_CONTROL_NOTICE}</p>")
+    }
+}
+
 fn render_addlink_form() -> &'static str {
     "<form method=\"post\" action=\"/addlink\">\
      <input type=\"hidden\" name=\"op\" value=\"addelink\">\
@@ -589,10 +844,16 @@ fn render_status(state: &WebState) -> String {
 }
 
 fn render_downloads(state: &WebState) -> String {
+    let controls = state.control_enabled();
     let mut rows = String::new();
-    for download in &state.downloads {
+    for (index, download) in state.downloads.iter().enumerate() {
+        let actions = if controls {
+            format!("<td>{}</td>", download_controls(index))
+        } else {
+            String::new()
+        };
         rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td>{actions}</tr>",
             escape(&download.name),
             download.size,
             percent(download.progress, download.size),
@@ -600,14 +861,21 @@ fn render_downloads(state: &WebState) -> String {
             download.size
         ));
     }
+    let (header, colspan) = if controls {
+        (
+            "<tr><th>name</th><th>size</th><th>progress</th><th>controls</th></tr>",
+            4,
+        )
+    } else {
+        ("<tr><th>name</th><th>size</th><th>progress</th></tr>", 3)
+    };
     if rows.is_empty() {
-        rows.push_str("<tr><td colspan=\"3\">(none)</td></tr>");
+        rows.push_str(&format!("<tr><td colspan=\"{colspan}\">(none)</td></tr>"));
     }
     let form = render_addlink_form();
-    let content = format!(
-        "<h1>downloads</h1>{form}<table border=\"1\">\
-         <tr><th>name</th><th>size</th><th>progress</th></tr>{rows}</table>"
-    );
+    let notice = control_notice(state);
+    let content =
+        format!("<h1>downloads</h1>{notice}{form}<table border=\"1\">{header}{rows}</table>");
     page_shell("Downloads", "Downloads", None, &content)
 }
 
@@ -681,11 +949,25 @@ fn render_kad(state: &WebState) -> String {
     page_shell("Kad", "Kad", Some((20, "/KadPage.asp")), &content)
 }
 
+fn render_bt_add_form() -> &'static str {
+    "<form method=\"post\" action=\"/control\">\
+     <input type=\"hidden\" name=\"action\" value=\"bt-add\">\
+     <input type=\"hidden\" name=\"return_to\" value=\"/bittorrent\">\
+     <input name=\"target\" size=\"60\" placeholder=\"magnet:... or .torrent path\">\
+     <button type=\"submit\">add torrent</button></form>"
+}
+
 fn render_bittorrent(state: &WebState) -> String {
+    let controls = state.control_enabled();
     let mut rows = String::new();
     for torrent in &state.bittorrent {
+        let actions = if controls {
+            format!("<td>{}</td>", bt_controls(torrent.id))
+        } else {
+            String::new()
+        };
         rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td><td>{}</td><td>{}</td>{actions}</tr>",
             torrent.id,
             escape(&torrent.name),
             percent(torrent.progress_bytes, torrent.total_bytes),
@@ -696,13 +978,24 @@ fn render_bittorrent(state: &WebState) -> String {
             torrent.upload_bytes_per_sec
         ));
     }
+    let (header, colspan) = if controls {
+        (
+            "<tr><th>id</th><th>name</th><th>progress</th><th>state</th><th>down B/s</th><th>up B/s</th><th>controls</th></tr>",
+            7,
+        )
+    } else {
+        (
+            "<tr><th>id</th><th>name</th><th>progress</th><th>state</th><th>down B/s</th><th>up B/s</th></tr>",
+            6,
+        )
+    };
     if rows.is_empty() {
-        rows.push_str("<tr><td colspan=\"6\">(none)</td></tr>");
+        rows.push_str(&format!("<tr><td colspan=\"{colspan}\">(none)</td></tr>"));
     }
-    let content = format!(
-        "<h1>bittorrent</h1><table border=\"1\">\
-         <tr><th>id</th><th>name</th><th>progress</th><th>state</th><th>down B/s</th><th>up B/s</th></tr>{rows}</table>"
-    );
+    let notice = control_notice(state);
+    let add_form = if controls { render_bt_add_form() } else { "" };
+    let content =
+        format!("<h1>bittorrent</h1>{notice}{add_form}<table border=\"1\">{header}{rows}</table>");
     page_shell(
         "BitTorrent",
         "BitTorrent",
@@ -1473,6 +1766,272 @@ mod tests {
                 "ed2k://|c|1|/".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn control_command_allowlist() {
+        assert_eq!(
+            validate_control_command("stop 1"),
+            Some("stop 1".to_string())
+        );
+        assert_eq!(
+            validate_control_command("resume /all"),
+            Some("resume /all".to_string())
+        );
+        assert_eq!(
+            validate_control_command("cancel 0"),
+            Some("cancel 0".to_string())
+        );
+        assert_eq!(
+            validate_control_command("bt add magnet:?xt=urn:btih:abc"),
+            Some("bt add magnet:?xt=urn:btih:abc".to_string())
+        );
+        assert_eq!(
+            validate_control_command("bt pause 3"),
+            Some("bt pause 3".to_string())
+        );
+        assert_eq!(
+            validate_control_command("bt remove 3 /delete"),
+            Some("bt remove 3 /delete".to_string())
+        );
+        for bad in [
+            "",
+            "setpass secret",
+            "setconfig Evil 1",
+            "shutdown",
+            "exit",
+            "download 1",
+            "cancel",
+            "cancel x",
+            "bt pause",
+            "bt add",
+            "kad refresh",
+            "stop 1\nresume 2",
+        ] {
+            assert_eq!(validate_control_command(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn control_unavailable_in_foreground_shows_cli_notice() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        {
+            let state = server.state();
+            let mut state = state.write().unwrap();
+            state.downloads.push(DownloadRow {
+                name: "file.bin".into(),
+                size: 100,
+                progress: 10,
+            });
+            state.bittorrent.push(BtRow {
+                id: 0,
+                name: "payload.bin".into(),
+                state: "live".into(),
+                progress_bytes: 0,
+                total_bytes: 12,
+                info_hash: String::new(),
+                download_bytes_per_sec: 0,
+                upload_bytes_per_sec: 0,
+                finished: false,
+            });
+        }
+
+        let worker = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let _ = server.serve_once();
+            }
+        });
+
+        // No control socket (foreground): the pages carry the CLI notice
+        // and no control buttons.
+        let response = http_request(address, "GET", "/downloads", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("only available in daemon mode"));
+        assert!(response.contains("use the CLI"));
+        assert!(!response.contains("action=\"/control\""));
+
+        let response = http_request(address, "GET", "/bittorrent", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("only available in daemon mode"));
+        assert!(!response.contains("action=\"/control\""));
+        assert!(!response.contains("name=\"target\""));
+
+        // POSTing anyway is refused with the same notice, not forwarded.
+        let response = http_request(
+            address,
+            "POST",
+            "/control",
+            None,
+            "action=stop&index=0&return_to=%2Fdownloads",
+        );
+        assert!(response.starts_with("HTTP/1.1 503"), "{response}");
+        assert!(response.contains("only available in daemon mode"));
+        assert!(response.contains("use the CLI"));
+
+        worker.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    fn spawn_mock_control_socket(
+        expected: usize,
+    ) -> (
+        PathBuf,
+        Arc<std::sync::Mutex<Vec<String>>>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::os::unix::net::UnixListener;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "lphant-web-control-{}-{n}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&received);
+        let handle = std::thread::spawn(move || {
+            for _ in 0..expected {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                recorded.lock().unwrap().push(line.trim().to_string());
+                stream.write_all(b"ok\n").unwrap();
+                stream.flush().unwrap();
+            }
+        });
+        (path, received, handle)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn control_post_forwards_commands_to_daemon_socket() {
+        let (socket_path, received, mock) = spawn_mock_control_socket(4);
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        {
+            let mut state = state.write().unwrap();
+            state.password = Some(lphant_core::md5::md5_hex(b"secret"));
+            state.control_socket = Some(socket_path.clone());
+            state.downloads.push(DownloadRow {
+                name: "file.bin".into(),
+                size: 100,
+                progress: 10,
+            });
+            state.bittorrent.push(BtRow {
+                id: 3,
+                name: "payload.bin".into(),
+                state: "live".into(),
+                progress_bytes: 6,
+                total_bytes: 12,
+                info_hash: String::new(),
+                download_bytes_per_sec: 0,
+                upload_bytes_per_sec: 0,
+                finished: false,
+            });
+        }
+
+        let worker = std::thread::spawn(move || {
+            for _ in 0..9 {
+                let _ = server.serve_once();
+            }
+        });
+        let cookie = Some("lphant_session=ok");
+
+        // Unauthenticated POSTs never reach the daemon socket.
+        let response = http_request(address, "POST", "/control", None, "action=stop&index=0");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /login"));
+
+        // Daemon mode: Downloads and BitTorrent render the control buttons.
+        let response = http_request(address, "GET", "/downloads", cookie, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<form method=\"post\" action=\"/control\""));
+        assert!(response.contains("name=\"action\" value=\"stop\""));
+        assert!(response.contains("name=\"action\" value=\"resume\""));
+        assert!(response.contains("name=\"action\" value=\"cancel\""));
+        assert!(response.contains("name=\"index\" value=\"0\""));
+        assert!(!response.contains("only available in daemon mode"));
+
+        let response = http_request(address, "GET", "/bittorrent", cookie, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("name=\"action\" value=\"bt-pause\""));
+        assert!(response.contains("name=\"action\" value=\"bt-resume\""));
+        assert!(response.contains("name=\"action\" value=\"bt-remove\""));
+        assert!(response.contains("name=\"action\" value=\"bt-add\""));
+        assert!(response.contains("name=\"target\""));
+        assert!(!response.contains("only available in daemon mode"));
+
+        // Structured button POST: forwarded verbatim, redirects back.
+        let response = http_request(
+            address,
+            "POST",
+            "/control",
+            cookie,
+            "action=stop&index=0&return_to=%2Fdownloads",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /downloads"));
+
+        let response = http_request(
+            address,
+            "POST",
+            "/control",
+            cookie,
+            "action=bt-pause&index=3&return_to=%2Fbittorrent",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /bittorrent"));
+
+        // Raw command POSTs go through the same allow-list.
+        let response = http_request(
+            address,
+            "POST",
+            "/control",
+            cookie,
+            "command=bt+remove+3+%2Fdelete",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /bittorrent"));
+
+        let response = http_request(
+            address,
+            "POST",
+            "/control",
+            cookie,
+            "action=bt-add&target=magnet%3A%3Fxt%3Durn%3Abtih%3Aabc&return_to=%2Fbittorrent",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+
+        // Anything outside the allow-list is refused before forwarding.
+        let response = http_request(
+            address,
+            "POST",
+            "/control",
+            cookie,
+            "command=setconfig+Evil+1",
+        );
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+
+        let response = http_request(address, "GET", "/control", cookie, "");
+        assert!(response.starts_with("HTTP/1.1 405"), "{response}");
+
+        worker.join().unwrap();
+        mock.join().unwrap();
+        assert_eq!(
+            received.lock().unwrap().as_slice(),
+            [
+                "stop 0",
+                "bt pause 3",
+                "bt remove 3 /delete",
+                "bt add magnet:?xt=urn:btih:abc",
+            ]
+        );
+        let _ = std::fs::remove_file(&socket_path);
     }
 
     #[test]
