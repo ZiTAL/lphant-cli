@@ -89,9 +89,10 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T15 — CLI: comandos de sesión reales
 
-- [ ] `setconfig`, `setpass`, `priority`, `stop`/`resume`, `cancel`, `sources`,
+- [x] `setconfig`, `setpass`, `priority`, `stop`/`resume`, `cancel`, `sources`,
   `fileinfo`, `filenames`, `filecomments`, `shared`, `threads`, `memory` y
   `addlink` sobre `Session` (descargas/subidas/config), con respuestas reales.
+- [x] `status` con datos reales y estado de Kad/BitTorrent.
 - Aceptación: tests de cada comando y `status` con datos reales.
 
 ## T16 — Kad: búsqueda iterativa y firewall

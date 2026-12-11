@@ -235,14 +235,18 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Login/password con cookie, `logout`, `addlink`, `uploads` y `config`.
 - [x] Plantillas amuleweb 1.09/3.51 exactas y paridad de páginas.
 
-### M6 — CLI ✅ (comandos de red básicos)
+### M6 — CLI ✅
 
 - [x] Parser de comandos (gramática 1.09).
 - [x] `status`, `config` y `servers` conectados a `config.xml`/`server.met`.
 - [x] `connect` (login + IDChange) y `search` (TCP bloqueante).
 - [x] `download` (peer + bloques + verificación) y `files` (cola).
 - [x] `uploads`.
-- [x] Foreground y daemon.
+- [x] `setconfig`/`setpass` persistentes (password con MD5, como el kernel).
+- [x] `priority`, `stop`/`resume`, `cancel`, `sources`, `fileinfo`,
+  `filenames`, `filecomments`, `shared`, `threads`, `memory`, `addlink`,
+  `displaysearch`.
+- [x] Foreground y daemon; Kad/BitTorrent/web arrancados desde el CLI.
 
 ### M7 — Kad (nodo UDP) 🚧
 

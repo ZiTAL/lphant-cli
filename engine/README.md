@@ -36,7 +36,9 @@ cargo run -p lphant-cli-engine --bin lphant-engine
 
 `lphant-engine` carga `config.xml`/`server.met`, arranca los servicios de red
 que se le pidan y responde a `help`, `status`, `config`, `servers`,
-`connect`, `search`, `download`, `files`, `uploads`, `kad` y `bt`:
+`connect`, `search`, `download`, `files`, `uploads`, `status` real,
+`setconfig`, `setpass`, `priority`, `stop`/`resume`/`cancel`, `sources`,
+`fileinfo`, `shared`, `threads`, `memory`, `addlink`, `kad` y `bt`:
 
 ```bash
 # Kad + BitTorrent + web, en primer plano

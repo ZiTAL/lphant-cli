@@ -23,7 +23,9 @@ use lphant_ed2k::{
 use lphant_kad::{KadService, KadSource, KadValue, NodeId};
 use lphant_web::{BtRow, DownloadRow, KadRow, ServerRow, UploadRow, WebServer, WebState};
 
-use crate::command::{help_text, BtAction, Command, FilesFilter, KadAction};
+use crate::command::{
+    help_text, BtAction, Command, FilesFilter, KadAction, PriorityTarget, SearchSort,
+};
 
 /// Network services started by the engine.
 #[derive(Debug, Clone, Default)]
@@ -50,7 +52,12 @@ pub struct Session {
     /// `NNN.part.met` pairs); `None` disables queue persistence.
     pub download_dir: Option<PathBuf>,
     connection: Option<ServerConnection>,
+    connected_server: Option<String>,
     search_results: Vec<SearchResultItem>,
+    /// Path of the loaded `config.xml`, so `setconfig`/`setpass` can persist.
+    config_path: Option<PathBuf>,
+    /// Per-server priority (index aligns with `servers`).
+    server_priorities: Vec<u8>,
     pub kad: Option<Arc<KadService>>,
     pub kad_error: Option<String>,
     pub bittorrent: Option<Arc<BtSession>>,
@@ -70,7 +77,10 @@ impl Session {
             credits: CreditLedger::default(),
             download_dir: None,
             connection: None,
+            connected_server: None,
             search_results: Vec::new(),
+            config_path: None,
+            server_priorities: Vec::new(),
             kad: None,
             kad_error: None,
             bittorrent: None,
@@ -119,6 +129,8 @@ impl Session {
             .unwrap_or_default();
 
         let mut session = Self::new(config, servers);
+        session.config_path = config_path.map(Path::to_path_buf);
+        session.server_priorities = vec![1; session.servers.len()];
         if let Some(dir) = download_dir {
             session.download_dir = Some(dir.to_path_buf());
             if let Ok(queue) = DownloadQueue::load_from_dir(dir) {
@@ -189,7 +201,15 @@ impl Session {
             }
         });
         if let Some(port) = web_port {
-            if let Err(error) = self.start_web(port, services.web_password.clone()) {
+            let password = match &services.web_password {
+                Some(clear) => Some(lphant_core::md5::md5_hex(clear.as_bytes())),
+                None => self
+                    .config
+                    .get_string("RemotePassword")
+                    .filter(|password| !password.is_empty())
+                    .map(str::to_string),
+            };
+            if let Err(error) = self.start_web(port, password) {
                 self.web_error = Some(format!("bind tcp {port}: {error}"));
             }
         }
@@ -197,6 +217,8 @@ impl Session {
 
     /// Binds the web front-end, seeds it with the current state and starts
     /// its accept loop plus a one-second Kad/BitTorrent refresher.
+    /// `password` is the MD5 hex stored in `RemotePassword` (the web crate
+    /// hashes the submitted password before comparing).
     pub fn start_web(&mut self, port: u16, password: Option<String>) -> io::Result<()> {
         let server = WebServer::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))?;
         let addr = server.local_addr()?;
@@ -378,6 +400,32 @@ impl Session {
             },
             Command::Files(filter) => self.render_files(filter),
             Command::Uploads => self.render_uploads(),
+            Command::Shared => self.render_shared(),
+            Command::Threads => self.render_threads(),
+            Command::Memory => self.render_memory(),
+            Command::SetPass { password } => self.set_password(password),
+            Command::SetConfig { key, value } => self.set_config_value(&key, &value),
+            Command::Priority {
+                target,
+                priority,
+                index,
+            } => self.set_priority(target, priority, index),
+            Command::Stop { index, all } => self.stop_downloads(index, all),
+            Command::Resume { index, all } => self.resume_downloads(index, all),
+            Command::Cancel { index } => self.cancel_download(index),
+            Command::Sources {
+                index,
+                only_downloading,
+            } => self.render_sources(index, only_downloading),
+            Command::FileInfo { index } => self.render_file_info(index),
+            Command::FileNames { index } => self.render_file_names(index),
+            Command::FileComments { index } => self.render_file_comments(index),
+            Command::DisplaySearch {
+                limit,
+                sort,
+                descending,
+            } => self.display_search(limit, sort, descending),
+            Command::AddLink { link } => self.add_link(&link),
             Command::Kad(action) => self.handle_kad(action),
             Command::BitTorrent(action) => self.handle_bt(action),
             other => format!("not implemented yet: {other:?}\n"),
@@ -492,6 +540,7 @@ impl Session {
         let mut store = PartFileStore::open(&path).map_err(|error| error.to_string())?;
         let fetched = download_from_peer(&mut connection, &mut download, &mut store)
             .map_err(|error| error.to_string())?;
+        self.credits.record_download(fetched as u64);
         let complete = download.is_complete();
         self.downloads.add(download);
         self.persist_downloads()?;
@@ -508,18 +557,22 @@ impl Session {
 
         let mut out = String::new();
         for (index, download) in self.downloads.iter().enumerate() {
-            if filter.started_only && download.is_complete() {
+            if filter.started_only && download.is_stopped() {
                 continue;
             }
-            if filter.stopped_only && !download.is_complete() {
+            if filter.stopped_only && !download.is_stopped() {
+                continue;
+            }
+            if filter.downloading && (download.is_complete() || download.is_stopped()) {
                 continue;
             }
             let _ = writeln!(
                 out,
-                "{index:>4}: {} {}/{}",
+                "{index:>4}: {} {}/{} {}",
                 download.name,
                 download.progress_bytes(),
-                download.size
+                download.size,
+                state_name(download.state)
             );
         }
         out
@@ -551,6 +604,328 @@ impl Session {
         out
     }
 
+    pub fn render_shared(&self) -> String {
+        let shared: Vec<&Download> = self
+            .downloads
+            .iter()
+            .filter(|download| download.is_complete())
+            .collect();
+        if shared.is_empty() {
+            return "no shared files\n".to_string();
+        }
+        let mut out = String::new();
+        for (index, download) in shared.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "{index:>4}: {} {} priority={}",
+                download.name,
+                download.size,
+                priority_name(download.up_priority)
+            );
+        }
+        out
+    }
+
+    pub fn render_threads(&self) -> String {
+        let available = std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or(0);
+        format!(
+            "threads: available={available} kad={} web={} uploads={} downloads={}\n",
+            u8::from(self.kad.is_some()),
+            u8::from(self.web_state.is_some()),
+            self.uploads.active().len(),
+            self.downloads.len()
+        )
+    }
+
+    pub fn render_memory(&self) -> String {
+        let kb = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|text| {
+                text.lines().find_map(|line| {
+                    line.strip_prefix("VmRSS:")
+                        .map(str::trim)
+                        .and_then(|value| value.split_whitespace().next())
+                        .and_then(|value| value.parse::<u64>().ok())
+                })
+            })
+            .unwrap_or(0);
+        format!("mem usage: {kb} KB\n")
+    }
+
+    pub fn set_password(&mut self, password: String) -> String {
+        let hash = lphant_core::md5::md5_hex(password.as_bytes());
+        self.config
+            .set("RemotePassword", "string", Value::String(hash.clone()));
+        self.sync_web_password(&hash);
+        if let Err(error) = self.save_config() {
+            return format!("setpass: {error}\n");
+        }
+        format!("New password: {password}\n")
+    }
+
+    pub fn set_config_value(&mut self, key: &str, raw: &str) -> String {
+        let ty = self
+            .config
+            .properties
+            .iter()
+            .find(|property| property.key == key)
+            .map(|property| property.ty.clone())
+            .unwrap_or_else(|| infer_config_type(raw));
+        let mut value = match parse_config_value(&ty, raw) {
+            Ok(value) => value,
+            Err(error) => return format!("setconfig: {error}\n"),
+        };
+        // The kernel stores MD5 hashes for `RemotePassword` (1.01
+        // `CKernel` property handler), never the clear password.
+        if key == "RemotePassword" {
+            let hash = lphant_core::md5::md5_hex(raw.as_bytes());
+            value = Value::String(hash.clone());
+            self.sync_web_password(&hash);
+        }
+        self.config.set(key, &ty, value.clone());
+        if let Err(error) = self.save_config() {
+            return format!("setconfig: {error}\n");
+        }
+        format!("{key} = {}\n", format_value(&value))
+    }
+
+    fn sync_web_password(&self, hash: &str) {
+        if let Some(state) = &self.web_state {
+            let mut state = state
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.password = Some(hash.to_string());
+        }
+    }
+
+    fn save_config(&self) -> Result<(), String> {
+        match &self.config_path {
+            Some(path) => self
+                .config
+                .write_file(path)
+                .map_err(|error| format!("write {}: {error}", path.display())),
+            None => Ok(()),
+        }
+    }
+
+    pub fn set_priority(&mut self, target: PriorityTarget, priority: u8, index: usize) -> String {
+        // 1.09 `m_SetPriority`: values above High are rejected except Auto.
+        if priority > 3 && priority != 5 {
+            return "Too high priority\n".to_string();
+        }
+        match target {
+            PriorityTarget::Servers => {
+                self.server_priorities.resize(self.servers.len(), 1);
+                let Some(slot) = self.server_priorities.get_mut(index) else {
+                    return "priority servers: invalid server index\n".to_string();
+                };
+                *slot = priority;
+                format!("server {index} priority = {}\n", priority_name(priority))
+            }
+            PriorityTarget::Files => {
+                let Some(download) = self.downloads.get_mut(index) else {
+                    return "priority files: invalid file index\n".to_string();
+                };
+                download.down_priority = priority;
+                let name = download.name.clone();
+                let _ = self.persist_downloads();
+                format!("{name}: download priority = {}\n", priority_name(priority))
+            }
+            PriorityTarget::Shared => {
+                let hash = self
+                    .downloads
+                    .iter()
+                    .filter(|download| download.is_complete())
+                    .nth(index)
+                    .map(|download| download.file_hash);
+                let Some(hash) = hash else {
+                    return "priority shared: invalid shared index\n".to_string();
+                };
+                let Some(queue_index) = self.downloads.find_by_hash(&hash) else {
+                    return "priority shared: file is no longer in the queue\n".to_string();
+                };
+                let Some(download) = self.downloads.get_mut(queue_index) else {
+                    return "priority shared: invalid shared index\n".to_string();
+                };
+                download.up_priority = priority;
+                let name = download.name.clone();
+                let _ = self.persist_downloads();
+                format!("{name}: upload priority = {}\n", priority_name(priority))
+            }
+        }
+    }
+
+    pub fn stop_downloads(&mut self, index: Option<usize>, all: bool) -> String {
+        if !all && index.is_none() {
+            return "stop: specify a file index or /all\n".to_string();
+        }
+        let mut stopped = 0;
+        for (position, download) in self.downloads.iter_mut().enumerate() {
+            if all || index == Some(position) {
+                download.stop();
+                stopped += 1;
+            }
+        }
+        if stopped == 0 {
+            return "stop: no matching file\n".to_string();
+        }
+        let _ = self.persist_downloads();
+        format!("stopped {stopped} file(s)\n")
+    }
+
+    pub fn resume_downloads(&mut self, index: Option<usize>, all: bool) -> String {
+        if !all && index.is_none() {
+            return "resume: specify a file index or /all\n".to_string();
+        }
+        let mut resumed = 0;
+        for (position, download) in self.downloads.iter_mut().enumerate() {
+            if all || index == Some(position) {
+                download.resume();
+                resumed += 1;
+            }
+        }
+        if resumed == 0 {
+            return "resume: no matching file\n".to_string();
+        }
+        let _ = self.persist_downloads();
+        format!("resumed {resumed} file(s)\n")
+    }
+
+    pub fn cancel_download(&mut self, index: usize) -> String {
+        let Some(download) = self.downloads.remove(index) else {
+            return "cancel: invalid file index\n".to_string();
+        };
+        let _ = self.persist_downloads();
+        format!("cancelled {}\n", download.name)
+    }
+
+    pub fn render_sources(&self, index: usize, _only_downloading: bool) -> String {
+        if self.downloads.get(index).is_none() {
+            return "sources: invalid file index\n".to_string();
+        }
+        // Source tracking belongs to the transfer queue (T16); the queue
+        // model does not keep per-file sources yet.
+        "No sources found\n".to_string()
+    }
+
+    pub fn render_file_info(&self, index: usize) -> String {
+        let Some(download) = self.downloads.get(index) else {
+            return "fileinfo: invalid file index\n".to_string();
+        };
+        let progress = download.progress_bytes();
+        let percent = if download.size == 0 {
+            100
+        } else {
+            (progress.saturating_mul(100) / download.size) as u8
+        };
+        let chunks: String = (0..download.chunk_count())
+            .map(|chunk| {
+                if download.chunk_complete(chunk) {
+                    '#'
+                } else {
+                    'X'
+                }
+            })
+            .collect();
+        let mut out = String::new();
+        let _ = writeln!(out, "File info :");
+        let _ = writeln!(out, "Name : {}", download.name);
+        let _ = writeln!(out, "CompleteName : {}", download.name);
+        let _ = writeln!(out, "Category : 0");
+        let _ = writeln!(
+            out,
+            "DownloadPriority : {}",
+            priority_name(download.down_priority)
+        );
+        let _ = writeln!(out, "DownSpeed : 0");
+        let _ = writeln!(out, "MaxSources : 0");
+        let _ = writeln!(out, "nSources : 0");
+        let _ = writeln!(out, "nTransferringSources : 0");
+        let _ = writeln!(out, "PercentCompleted : {percent}");
+        let _ = writeln!(out, "RemainingBytes : {}", download.size - progress);
+        let _ = writeln!(out, "Size : {}", download.size);
+        let _ = writeln!(out, "Status : {}", state_name(download.state));
+        let _ = writeln!(out, "Hash : {}", hex(&download.file_hash).to_uppercase());
+        let _ = writeln!(
+            out,
+            "UploadPriority : {}",
+            priority_name(download.up_priority)
+        );
+        let _ = writeln!(
+            out,
+            "ChunkStatus (# complete, O available, X unavailable: {chunks}"
+        );
+        let _ = writeln!(out, "Statistic :");
+        let _ = writeln!(out, "AvgDownSpeed : 0");
+        let _ = writeln!(out, "AvgUpSpeed : 0");
+        let _ = writeln!(out, "CompletedTime : Not completed");
+        let _ = writeln!(out, "SessionDownload : {progress}");
+        let _ = writeln!(out, "SessionDownloadWebCache : 0");
+        let _ = writeln!(out, "SessionRequests : 0");
+        let _ = writeln!(out, "SessionUpload : 0");
+        out
+    }
+
+    pub fn render_file_names(&self, index: usize) -> String {
+        match self.downloads.get(index) {
+            Some(download) => format!("Names for file {}:\n  {}\n", download.name, download.name),
+            None => "filenames: invalid file index\n".to_string(),
+        }
+    }
+
+    pub fn render_file_comments(&self, index: usize) -> String {
+        match self.downloads.get(index) {
+            Some(download) => format!("Comments for file {}:\nNone\n", download.name),
+            None => "filecomments: invalid file index\n".to_string(),
+        }
+    }
+
+    pub fn display_search(
+        &mut self,
+        limit: Option<usize>,
+        sort: Option<SearchSort>,
+        descending: bool,
+    ) -> String {
+        match sort {
+            Some(SearchSort::Size) => self
+                .search_results
+                .sort_by_key(|item| item.size().unwrap_or(0)),
+            Some(SearchSort::Availability) => self
+                .search_results
+                .sort_by_key(|item| item.sources().unwrap_or(0)),
+            None => {}
+        }
+        if descending {
+            self.search_results.reverse();
+        }
+        let limit = limit.unwrap_or(20).min(self.search_results.len());
+        self.render_results(&self.search_results[..limit])
+    }
+
+    pub fn add_link(&mut self, link: &str) -> String {
+        let (name, size, hash) = match parse_ed2k_link(link) {
+            Ok(parsed) => parsed,
+            Err(error) => return format!("addlink: {error}\n"),
+        };
+        if self.downloads.find_by_hash(&hash).is_some() {
+            return format!("addlink: {name} is already in the queue\n");
+        }
+        let chunk_hashes = if size > 0 && size <= lphant_core::ed2k::PART_SIZE {
+            vec![hash]
+        } else {
+            Vec::new()
+        };
+        let mut download = Download::new(hash, size, chunk_hashes);
+        download.name = name.clone();
+        self.downloads.add(download);
+        if let Err(error) = self.persist_downloads() {
+            return format!("addlink: {error}\n");
+        }
+        format!("Added {name} ({size} bytes) to the download queue\n")
+    }
+
     pub fn render_config(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "lphant config");
@@ -561,17 +936,30 @@ impl Session {
     }
 
     pub fn render_status(&self) -> String {
+        let server = self.connected_server.as_deref().unwrap_or("Not Connected");
+        let downloaded: u64 = self.downloads.iter().map(Download::progress_bytes).sum();
         format!(
-            "Connected to: Not Connected (Files: {} Users: 0)\n\
+            "Connected to: {server} (Files: {} Users: 0)\n\
              HighID: False\n\
-             Downloaded:0(Webcache: 0)\n\
+             Downloaded:{downloaded}(Webcache: 0)\n\
              Uploaded:{}\n\
              Avg. Down speed:0\n\
              Download Speed:0\n\
              Upload Speed:0\n\
-             Connections:0\n",
+             Connections:{}\n\
+             Kad: {}\n\
+             BitTorrent: {}\n",
             self.downloads.len(),
-            self.credits.uploaded
+            self.credits.uploaded,
+            self.uploads.active().len(),
+            match &self.kad {
+                Some(service) => format!("listening on {}", service.local_addr()),
+                None => "disabled".to_string(),
+            },
+            match &self.bittorrent {
+                Some(session) => format!("{} torrents", session.list().len()),
+                None => "disabled".to_string(),
+            }
         )
     }
 
@@ -763,6 +1151,92 @@ impl Session {
     }
 }
 
+fn parse_ed2k_link(link: &str) -> Result<(String, u64, [u8; 16]), String> {
+    let parts: Vec<&str> = link.split('|').collect();
+    // ed2k://|file|<name>|<size>|<hash>|/
+    if parts.len() < 6 || !parts[0].eq_ignore_ascii_case("ed2k://") || parts[1] != "file" {
+        return Err("bad ed2k link".to_string());
+    }
+    let name = parts[2].to_string();
+    if name.is_empty() {
+        return Err("missing file name".to_string());
+    }
+    let size = parts[3]
+        .parse::<u64>()
+        .map_err(|_| "invalid file size".to_string())?;
+    let hash_text = parts[4];
+    if hash_text.len() != 32 {
+        return Err("hash must be 32 hex characters".to_string());
+    }
+    let mut hash = [0u8; 16];
+    for (index, byte) in hash.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hash_text[index * 2..index * 2 + 2], 16)
+            .map_err(|_| "hash must be 32 hex characters".to_string())?;
+    }
+    Ok((name, size, hash))
+}
+
+fn infer_config_type(raw: &str) -> String {
+    if raw.eq_ignore_ascii_case("true") || raw.eq_ignore_ascii_case("false") {
+        return "bool".to_string();
+    }
+    if raw.parse::<i32>().is_ok() {
+        return "int".to_string();
+    }
+    if raw.parse::<f32>().is_ok() && (raw.contains('.') || raw.contains('e') || raw.contains('E')) {
+        return "float".to_string();
+    }
+    "string".to_string()
+}
+
+fn parse_config_value(ty: &str, raw: &str) -> Result<Value, String> {
+    let invalid = || format!("invalid {ty}: {raw}");
+    match ty {
+        "bool" => match raw.to_ascii_lowercase().as_str() {
+            "true" | "1" => Ok(Value::Bool(true)),
+            "false" | "0" => Ok(Value::Bool(false)),
+            _ => Err(invalid()),
+        },
+        "int" => raw.parse().map(Value::Int).map_err(|_| invalid()),
+        "uint" => raw.parse().map(Value::UInt).map_err(|_| invalid()),
+        "short" => raw.parse().map(Value::Short).map_err(|_| invalid()),
+        "ushort" => raw.parse().map(Value::UShort).map_err(|_| invalid()),
+        "float" => raw.parse().map(Value::Float).map_err(|_| invalid()),
+        "string[]" => Ok(Value::StringArray(
+            raw.split(',')
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_string)
+                .collect(),
+        )),
+        // `enum` is rendered as its name; everything else is a string.
+        _ => Ok(Value::String(raw.to_string())),
+    }
+}
+
+fn priority_name(priority: u8) -> &'static str {
+    match priority {
+        lphant_ed2k::download::PRIORITY_LOW => "Low",
+        lphant_ed2k::download::PRIORITY_NORMAL => "Normal",
+        lphant_ed2k::download::PRIORITY_HIGH => "High",
+        lphant_ed2k::download::PRIORITY_VERY_HIGH => "VeryHigh",
+        lphant_ed2k::download::PRIORITY_VERY_LOW => "VeryLow",
+        lphant_ed2k::download::PRIORITY_AUTO => "Auto",
+        _ => "Unknown",
+    }
+}
+
+fn state_name(state: u8) -> &'static str {
+    match state {
+        lphant_ed2k::download::STATE_READY => "Ready",
+        lphant_ed2k::download::STATE_PAUSE => "Paused",
+        lphant_ed2k::download::STATE_STOPPED => "Stopped",
+        lphant_ed2k::download::STATE_COMPLETING => "Completing",
+        lphant_ed2k::download::STATE_COMPLETE => "Complete",
+        _ => "Unknown",
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -848,8 +1322,8 @@ mod tests {
     use super::*;
     use lphant_core::md4::md4;
     use lphant_ed2k::{
-        BlockRequest, ClientCommand, FileStatus, Packet, SendingPart, Tag, TagId, TagValue,
-        UploadPeer,
+        BlockRequest, ClientCommand, FileStatus, FileTag, Packet, SendingPart, Tag, TagId,
+        TagValue, UploadPeer,
     };
     use std::net::TcpListener;
     use std::thread;
@@ -1111,6 +1585,217 @@ mod tests {
         assert_eq!(session.downloads.get(0).unwrap().name, "file.bin");
 
         peer.join().unwrap();
+    }
+
+    fn unique_path(tag: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "lphant-session-{tag}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    fn sample_link(name: &str, hash: u8, size: u64) -> String {
+        format!(
+            "ed2k://|file|{name}|{size}|{}|/",
+            hex(&[hash; 16]).to_uppercase()
+        )
+    }
+
+    #[test]
+    fn setconfig_updates_typed_values_and_persists() {
+        let dir = unique_path("config");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.xml");
+        let mut config = Config::new("0.02");
+        config.set("MaxConnections", "int", Value::Int(140));
+        config.write_file(&path).unwrap();
+
+        let mut session = Session::load(Some(&path), None);
+        let output = session.handle(Command::SetConfig {
+            key: "MaxConnections".into(),
+            value: "200".into(),
+        });
+        assert_eq!(output, "MaxConnections = 200\n");
+        assert_eq!(session.config.get_int("MaxConnections"), Some(200));
+        let reloaded = Config::parse_file(&path).unwrap();
+        assert_eq!(reloaded.get_int("MaxConnections"), Some(200));
+
+        let output = session.set_config_value("MaxConnections", "nope");
+        assert!(output.contains("invalid int"), "{output}");
+        assert_eq!(session.config.get_int("MaxConnections"), Some(200));
+
+        let output = session.set_config_value("NewFlag", "true");
+        assert_eq!(output, "NewFlag = True\n");
+        assert_eq!(session.config.get_bool("NewFlag"), Some(true));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn setpass_stores_the_md5_hash_and_updates_the_web_state() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.start_web(0, None).unwrap();
+        let output = session.handle(Command::SetPass {
+            password: "secret".into(),
+        });
+        assert!(output.contains("New password: secret"));
+        assert_eq!(
+            session.config.get_string("RemotePassword"),
+            Some("5EBE2294ECD0E0F08EAB7690D2A6EE69")
+        );
+        let state = session.web_state.as_ref().unwrap().read().unwrap();
+        assert_eq!(
+            state.password.as_deref(),
+            Some("5EBE2294ECD0E0F08EAB7690D2A6EE69")
+        );
+    }
+
+    #[test]
+    fn addlink_stores_stop_resume_cancel_and_rejects_duplicates() {
+        let dir = unique_path("queue");
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.download_dir = Some(dir.clone());
+
+        let link = sample_link("movie.avi", 0xAB, 100);
+        let output = session.handle(Command::AddLink { link: link.clone() });
+        assert!(output.contains("Added movie.avi"), "{output}");
+        assert_eq!(session.downloads.len(), 1);
+        assert_eq!(session.downloads.get(0).unwrap().name, "movie.avi");
+        assert!(dir.join("001.part.met").exists());
+
+        let output = session.add_link(&link);
+        assert!(output.contains("already in the queue"), "{output}");
+
+        let output = session.handle(Command::Stop {
+            index: Some(0),
+            all: false,
+        });
+        assert!(output.contains("stopped 1"), "{output}");
+        assert!(session.downloads.get(0).unwrap().is_stopped());
+        assert!(session
+            .render_files(FilesFilter::default())
+            .contains("Stopped"));
+
+        let output = session.handle(Command::Resume {
+            index: None,
+            all: true,
+        });
+        assert!(output.contains("resumed 1"), "{output}");
+        assert!(!session.downloads.get(0).unwrap().is_stopped());
+
+        let output = session.handle(Command::Cancel { index: 0 });
+        assert!(output.contains("cancelled movie.avi"), "{output}");
+        assert!(session.downloads.is_empty());
+
+        assert!(session
+            .add_link("ed2k://|file|bad|1|zz|/")
+            .contains("hash must be"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn priority_files_and_shared_and_invalid_values() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.add_link(&sample_link("shared.bin", 0x11, 10));
+
+        let output = session.set_priority(PriorityTarget::Files, 2, 0);
+        assert!(output.contains("download priority = High"), "{output}");
+        assert_eq!(session.downloads.get(0).unwrap().down_priority, 2);
+
+        let output = session.set_priority(PriorityTarget::Files, 4, 0);
+        assert_eq!(output, "Too high priority\n");
+        assert_eq!(session.downloads.get(0).unwrap().down_priority, 2);
+
+        // Completing the file moves it into the shared list.
+        session.downloads.get_mut(0).unwrap().receive(0, 10);
+        let output = session.set_priority(PriorityTarget::Shared, 3, 0);
+        assert!(output.contains("upload priority = VeryHigh"), "{output}");
+        assert_eq!(session.downloads.get(0).unwrap().up_priority, 3);
+
+        assert!(session
+            .set_priority(PriorityTarget::Servers, 1, 0)
+            .contains("invalid server index"));
+    }
+
+    #[test]
+    fn fileinfo_filenames_comments_and_sources() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.add_link(&sample_link("info.bin", 0x22, 20));
+        session.downloads.get_mut(0).unwrap().receive(0, 10);
+
+        let info = session.handle(Command::FileInfo { index: 0 });
+        assert!(info.contains("Name : info.bin"), "{info}");
+        assert!(info.contains("PercentCompleted : 50"), "{info}");
+        assert!(info.contains("Status : Ready"), "{info}");
+        assert!(
+            info.contains("Hash : 22222222222222222222222222222222"),
+            "{info}"
+        );
+
+        let names = session.handle(Command::FileNames { index: 0 });
+        assert!(names.contains("info.bin"), "{names}");
+        let comments = session.handle(Command::FileComments { index: 0 });
+        assert!(comments.contains("None"), "{comments}");
+        let sources = session.handle(Command::Sources {
+            index: 0,
+            only_downloading: false,
+        });
+        assert_eq!(sources, "No sources found\n");
+        assert!(session.render_file_info(9).contains("invalid file index"));
+    }
+
+    #[test]
+    fn shared_threads_memory_and_status_are_real() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        assert_eq!(session.handle(Command::Shared), "no shared files\n");
+        assert!(session
+            .handle(Command::Threads)
+            .contains("threads: available="));
+        assert!(session.handle(Command::Memory).starts_with("mem usage: "));
+
+        session.add_link(&sample_link("counted.bin", 0x33, 10));
+        let status = session.handle(Command::Status);
+        assert!(status.contains("(Files: 1 Users: 0)"), "{status}");
+        assert!(status.contains("Kad: disabled"), "{status}");
+        assert!(status.contains("BitTorrent: disabled"), "{status}");
+
+        session.downloads.get_mut(0).unwrap().receive(0, 10);
+        let shared = session.handle(Command::Shared);
+        assert!(shared.contains("counted.bin"), "{shared}");
+        assert!(shared.contains("priority=Normal"), "{shared}");
+    }
+
+    #[test]
+    fn displaysearch_sorts_size_and_availability() {
+        fn item(name: &str, size: u32, sources: u32) -> SearchResultItem {
+            SearchResultItem {
+                hash: [name.len() as u8; 16],
+                ip: 0,
+                port: 0,
+                tags: vec![
+                    Tag::new(
+                        TagId::Id(FileTag::Name as u8),
+                        TagValue::String(name.to_string()),
+                    ),
+                    Tag::new(TagId::Id(FileTag::Size as u8), TagValue::Uint32(size)),
+                    Tag::new(TagId::Id(FileTag::Sources as u8), TagValue::Uint32(sources)),
+                ],
+            }
+        }
+
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.search_results = vec![item("small.bin", 10, 2), item("big.bin", 500, 9)];
+
+        let by_size = session.display_search(Some(1), Some(SearchSort::Size), true);
+        assert!(by_size.contains("big.bin"), "{by_size}");
+        let by_availability = session.display_search(None, Some(SearchSort::Availability), false);
+        assert!(
+            by_availability.find("small.bin").unwrap() < by_availability.find("big.bin").unwrap(),
+            "{by_availability}"
+        );
     }
 
     #[test]

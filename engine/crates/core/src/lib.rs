@@ -8,4 +8,5 @@ pub mod config;
 pub mod ed2k;
 pub mod gaps;
 pub mod md4;
+pub mod md5;
 pub mod partfile;

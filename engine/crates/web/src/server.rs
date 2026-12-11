@@ -59,6 +59,8 @@ pub struct WebState {
     pub downloads: Vec<DownloadRow>,
     pub servers: Vec<ServerRow>,
     pub uploads: Vec<UploadRow>,
+    /// MD5 (uppercase hex) of the web password, matching the kernel's
+    /// `RemotePassword` property.
     pub password: Option<String>,
     pub pending_links: Vec<String>,
     pub config: Vec<(String, String)>,
@@ -167,7 +169,11 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         // logon template, submitted as a GET query parameter).
         let submitted = request_param(&request, &["Password", "psw"]);
         if let Some(password) = submitted {
-            if stored_password.as_deref() == Some(password.as_str()) {
+            let candidate = lphant_core::md5::md5_hex(password.as_bytes());
+            if stored_password
+                .as_deref()
+                .is_some_and(|stored| stored.eq_ignore_ascii_case(&candidate))
+            {
                 return redirect(
                     &mut stream,
                     "/WelcomePage.asp",
@@ -900,7 +906,7 @@ mod tests {
         let server = WebServer::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
         let state = server.state();
-        state.write().unwrap().password = Some("secret".into());
+        state.write().unwrap().password = Some(lphant_core::md5::md5_hex(b"secret"));
 
         let worker = std::thread::spawn(move || {
             for _ in 0..5 {
@@ -1120,7 +1126,7 @@ mod tests {
         let state = server.state();
         {
             let mut state = state.write().unwrap();
-            state.password = Some("secret".into());
+            state.password = Some(lphant_core::md5::md5_hex(b"secret"));
             state.config = vec![("Language".into(), "en-US".into())];
         }
 
@@ -1224,7 +1230,7 @@ mod tests {
         {
             let state = server.state();
             let mut state = state.write().unwrap();
-            state.password = Some("secret".into());
+            state.password = Some(lphant_core::md5::md5_hex(b"secret"));
             state.downloads.push(DownloadRow {
                 name: "file.bin".into(),
                 size: 200,

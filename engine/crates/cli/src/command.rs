@@ -178,7 +178,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         },
         "files" => Command::Files(parse_files_filter(rest)),
         "sources" => {
-            let (index, tail) = split_head(rest);
+            let (index, tail) = split_head(rest.trim());
             let index = parse_usize(index)?;
             let only_downloading = tail.trim().eq_ignore_ascii_case("/D");
             Command::Sources {
@@ -577,6 +577,13 @@ mod tests {
             })
         );
         assert_eq!(parse("download 3"), Ok(Command::Download { index: 3 }));
+        assert_eq!(
+            parse("sources 2 /D"),
+            Ok(Command::Sources {
+                index: 2,
+                only_downloading: true
+            })
+        );
     }
 
     #[test]

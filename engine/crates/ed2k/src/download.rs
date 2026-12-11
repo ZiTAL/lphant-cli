@@ -15,6 +15,21 @@ use crate::protocol::FileTag;
 use crate::server::SearchResultItem;
 use crate::tags::{Tag, TagId, TagValue};
 
+/// Download priorities, matching Lphant 1.01 `Constants.Priority`.
+pub const PRIORITY_VERY_LOW: u8 = 4;
+pub const PRIORITY_LOW: u8 = 0;
+pub const PRIORITY_NORMAL: u8 = 1;
+pub const PRIORITY_HIGH: u8 = 2;
+pub const PRIORITY_VERY_HIGH: u8 = 3;
+pub const PRIORITY_AUTO: u8 = 5;
+
+/// File states, matching Lphant 1.01 `Protocol.FileState`.
+pub const STATE_READY: u8 = 0;
+pub const STATE_PAUSE: u8 = 1;
+pub const STATE_STOPPED: u8 = 2;
+pub const STATE_COMPLETING: u8 = 8;
+pub const STATE_COMPLETE: u8 = 9;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Download {
     pub name: String,
@@ -24,6 +39,12 @@ pub struct Download {
     pub chunk_hashes: Vec<[u8; 16]>,
     /// Missing byte ranges, `[start, end)`.
     pub gaps: GapList,
+    /// `Constants.Priority` value for downloads (`.met` tag `Priority`).
+    pub down_priority: u8,
+    /// `Constants.Priority` value for uploads (`.met` tag `UploadPriority`).
+    pub up_priority: u8,
+    /// `Protocol.FileState` value (`.met` tag `State`).
+    pub state: u8,
 }
 
 impl Download {
@@ -36,6 +57,9 @@ impl Download {
             size,
             chunk_hashes,
             gaps,
+            down_priority: PRIORITY_NORMAL,
+            up_priority: PRIORITY_NORMAL,
+            state: STATE_READY,
         }
     }
 
@@ -93,6 +117,18 @@ impl Download {
         self.gaps.is_empty()
     }
 
+    pub fn is_stopped(&self) -> bool {
+        self.state == STATE_STOPPED
+    }
+
+    pub fn stop(&mut self) {
+        self.state = STATE_STOPPED;
+    }
+
+    pub fn resume(&mut self) {
+        self.state = STATE_READY;
+    }
+
     /// MD4 of `data` must match the known hash for `index`.
     pub fn verify_chunk(&self, index: usize, data: &[u8]) -> bool {
         match self.chunk_hashes.get(index) {
@@ -124,6 +160,16 @@ impl Download {
             ));
         }
 
+        for (file_tag, value) in [
+            (FileTag::Priority, self.down_priority),
+            (FileTag::UploadPriority, self.up_priority),
+            (FileTag::State, self.state),
+        ] {
+            if !tags.iter().any(|tag| tag.id == TagId::Id(file_tag as u8)) {
+                tags.push(Tag::new(TagId::Id(file_tag as u8), TagValue::Uint8(value)));
+            }
+        }
+
         for (index, &(start, end)) in self.gaps.ranges().iter().enumerate() {
             tags.push(Tag::new(
                 TagId::Name(format!("\t{index}")),
@@ -144,7 +190,25 @@ impl Download {
 
         let mut starts: HashMap<String, u32> = HashMap::new();
         let mut gaps = GapList::new();
+        let mut down_priority = PRIORITY_NORMAL;
+        let mut up_priority = PRIORITY_NORMAL;
+        let mut state = STATE_READY;
         for tag in &part.tags {
+            if let TagId::Id(id) = tag.id {
+                let value = match &tag.value {
+                    TagValue::Uint8(value) => Some(*value),
+                    TagValue::Uint32(value) => Some(*value as u8),
+                    _ => None,
+                };
+                match FileTag::from_u8(id) {
+                    Some(FileTag::Priority) if value.is_some() => down_priority = value.unwrap(),
+                    Some(FileTag::UploadPriority) if value.is_some() => {
+                        up_priority = value.unwrap()
+                    }
+                    Some(FileTag::State) if value.is_some() => state = value.unwrap(),
+                    _ => {}
+                }
+            }
             let TagId::Name(name) = &tag.id else {
                 continue;
             };
@@ -175,6 +239,9 @@ impl Download {
             size,
             chunk_hashes: part.chunk_hashes.clone(),
             gaps,
+            down_priority,
+            up_priority,
+            state,
         }
     }
 }
@@ -225,6 +292,10 @@ impl DownloadQueue {
 
     pub fn iter(&self) -> impl Iterator<Item = &Download> {
         self.downloads.iter()
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Download> {
+        self.downloads.iter_mut()
     }
 
     pub fn total_progress(&self) -> (u64, u64) {
@@ -467,6 +538,28 @@ mod tests {
         assert_eq!(restored.file_hash, [0x11; 16]);
         assert_eq!(restored.chunk_hashes, vec![[0x22; 16]]);
         assert_eq!(restored.gaps, download.gaps);
+        assert_eq!(restored.down_priority, PRIORITY_NORMAL);
+        assert_eq!(restored.up_priority, PRIORITY_NORMAL);
+        assert_eq!(restored.state, STATE_READY);
+    }
+
+    #[test]
+    fn priority_and_state_round_trip_through_part_met() {
+        let mut download = Download::new([0x33; 16], 500, vec![[0x44; 16]]);
+        download.down_priority = PRIORITY_HIGH;
+        download.up_priority = PRIORITY_LOW;
+        download.stop();
+
+        let part = download.to_part_file(1_700_000_000, Vec::new());
+        let mut bytes = Vec::new();
+        part.write(&mut bytes).unwrap();
+        let parsed = PartFile::read(&mut std::io::Cursor::new(&bytes)).expect("parse part.met");
+        let restored = Download::from_part_file(&parsed);
+
+        assert_eq!(restored.down_priority, PRIORITY_HIGH);
+        assert_eq!(restored.up_priority, PRIORITY_LOW);
+        assert!(restored.is_stopped());
+        assert_eq!(restored.state, STATE_STOPPED);
     }
 
     #[test]
