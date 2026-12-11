@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.1 — 2026-12-11
+
+### Added
+- Controles web en primer plano: `POST /control` encola el comando y el REPL
+  lo ejecuta (antes solo funcionaban en `--daemon`). Los botones de Downloads
+  y BitTorrent están disponibles en ambos modos.
+- Test end-to-end de control en primer plano (stop por web visible en `files`).
+
+### Fixed
+- El mock del diferencial de red mantiene la conexión 15 s, evitando el
+  cierre prematuro que hacía fallar la búsqueda del oráculo.
+
 ## 0.4.0 — 2026-12-11
 
 ### Added (motor Rust, `engine/`)

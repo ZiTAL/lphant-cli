@@ -102,7 +102,7 @@ class Capture:
 
 
 def handle(conn, conn_index, capture, deadline):
-    conn.settimeout(3.0)
+    conn.settimeout(15.0)
     while time.time() < deadline:
         try:
             header = read_exact(conn, 6)

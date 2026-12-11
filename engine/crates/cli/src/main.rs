@@ -11,6 +11,8 @@
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use lphant_cli_engine::{
     default_daemon_dir, parse, serve, spawn_daemon_with_services, stop_daemon, Command,
@@ -160,31 +162,63 @@ fn run_foreground(
 ) {
     let mut session = Session::load_with_services(config, server_met, download_dir, services);
     announce_web(&session);
-    let stdin = io::stdin();
     let mut stdout = io::stdout();
 
-    for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(_) => break,
-        };
-
-        let command = match parse(&line) {
-            Ok(command) => command,
-            Err(error) => {
-                let _ = writeln!(stdout, "error: {error}");
-                let _ = stdout.flush();
-                continue;
+    // Read stdin on its own thread so the loop can also drain commands
+    // queued by the web UI (`POST /control`) while waiting for input.
+    let (lines, input) = mpsc::channel();
+    std::thread::spawn(move || {
+        let stdin = io::stdin();
+        for line in stdin.lock().lines() {
+            if lines.send(line).is_err() {
+                break;
             }
-        };
+        }
+    });
 
-        if command == Command::Exit {
-            break;
+    'repl: loop {
+        let mut exit = false;
+        match input.recv_timeout(Duration::from_millis(200)) {
+            Ok(Ok(line)) => {
+                let command = match parse(&line) {
+                    Ok(command) => command,
+                    Err(error) => {
+                        let _ = writeln!(stdout, "error: {error}");
+                        let _ = stdout.flush();
+                        continue;
+                    }
+                };
+                if command == Command::Exit {
+                    exit = true;
+                } else {
+                    let output = session.handle(command);
+                    let _ = stdout.write_all(output.as_bytes());
+                    let _ = stdout.flush();
+                }
+            }
+            Ok(Err(_)) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
 
-        let output = session.handle(command);
-        let _ = stdout.write_all(output.as_bytes());
-        let _ = stdout.flush();
+        for command in session.take_web_commands() {
+            match parse(&command) {
+                Ok(Command::Exit) => {}
+                Ok(command) => {
+                    let output = session.handle(command);
+                    let _ = stdout.write_all(output.as_bytes());
+                    let _ = stdout.flush();
+                }
+                Err(error) => {
+                    let _ = writeln!(stdout, "web control: {error}");
+                    let _ = stdout.flush();
+                }
+            }
+        }
+
+        if exit {
+            break 'repl;
+        }
     }
 
     if let Err(error) = session.persist_downloads() {

@@ -159,8 +159,10 @@ else
                 --write-server-met "$TMP/oracle-kernel/server.met" "$port"
             {
                 printf 'servers\n'; sleep 1
-                printf 'connect 0\n'; sleep 3
-                printf 'search testquery\n'; sleep 3
+                # UPnP discovery and the login handshake can take several
+                # seconds in the Mono host; wait long enough before searching.
+                printf 'connect 0\n'; sleep 8
+                printf 'search testquery\n'; sleep 4
                 printf 'exit\n'
             } | HOME="$home" timeout 60 \
                 "$ROOT/run.sh" --kernel "$TMP/oracle-kernel" \
@@ -169,8 +171,8 @@ else
             python3 "$ROOT/tests/mock_ed2k_server.py" \
                 --write-server-met "$TMP/rust-server.met" "$port"
             {
-                printf 'connect 0\n'; sleep 1
-                printf 'search testquery\n'; sleep 4
+                printf 'connect 0\n'; sleep 2
+                printf 'search testquery\n'; sleep 3
                 printf 'exit\n'
             } | HOME="$home" timeout 30 "$ENGINE" \
                 --config "$TMP/rust-network-config.xml" \

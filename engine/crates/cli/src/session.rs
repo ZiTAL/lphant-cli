@@ -1497,6 +1497,17 @@ impl Session {
         )
     }
 
+    /// Drains commands queued by foreground `POST /control` web requests.
+    pub fn take_web_commands(&self) -> Vec<String> {
+        match &self.web_state {
+            Some(state) => state
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take_commands(),
+            None => Vec::new(),
+        }
+    }
+
     pub fn render_kad(&self) -> String {
         match (&self.kad, &self.kad_error) {
             (Some(service), _) => {
@@ -2332,6 +2343,22 @@ mod tests {
 
         drop(session);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn takes_foreground_web_commands() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.start_web(0, None).unwrap();
+        session
+            .web_state
+            .as_ref()
+            .unwrap()
+            .write()
+            .unwrap()
+            .pending_commands
+            .push("status".to_string());
+        assert_eq!(session.take_web_commands(), vec!["status".to_string()]);
+        assert!(session.take_web_commands().is_empty());
     }
 
     #[test]

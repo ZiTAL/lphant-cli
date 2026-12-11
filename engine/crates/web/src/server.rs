@@ -71,11 +71,13 @@ pub struct WebState {
     pub kad: Option<KadRow>,
     pub bittorrent: Vec<BtRow>,
     /// Unix control socket of the daemon that `POST /control` forwards
-    /// commands to. `None` in the foreground, where the web controls are
-    /// replaced by a notice telling the user to drive the engine from the
-    /// CLI. Kept as a plain path (instead of depending on the CLI crate)
-    /// so `lphant-web` stays free of dependency cycles.
+    /// commands to. `None` in the foreground, where commands are queued in
+    /// [`WebState::pending_commands`] for the REPL loop. Kept as a plain
+    /// path (instead of depending on the CLI crate) so `lphant-web` stays
+    /// free of dependency cycles.
     pub control_socket: Option<PathBuf>,
+    /// Foreground control commands waiting for the REPL loop.
+    pub pending_commands: Vec<String>,
 }
 
 impl Default for WebState {
@@ -91,6 +93,7 @@ impl Default for WebState {
             kad: None,
             bittorrent: Vec::new(),
             control_socket: None,
+            pending_commands: Vec::new(),
         }
     }
 }
@@ -106,16 +109,18 @@ impl WebState {
         }
     }
 
-    /// Whether `POST /control` can forward to a daemon control socket
-    /// (daemon mode) instead of showing the foreground CLI notice.
+    /// Web controls are always available: daemon mode forwards to the
+    /// control socket, foreground mode queues the command for the REPL
+    /// loop (see [`WebState::take_commands`]).
     pub fn control_enabled(&self) -> bool {
-        self.control_socket.is_some()
+        true
+    }
+
+    /// Drains commands queued by foreground `POST /control` requests.
+    pub fn take_commands(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_commands)
     }
 }
-
-/// Notice shown instead of the web controls in foreground mode.
-const FOREGROUND_CONTROL_NOTICE: &str =
-    "Web controls are only available in daemon mode; in the foreground use the CLI.";
 
 pub struct WebServer {
     listener: TcpListener,
@@ -334,12 +339,13 @@ fn handle_control(
         state.control_socket.clone()
     };
     let Some(socket) = socket else {
-        return respond(
-            stream,
-            503,
-            "text/plain; charset=utf-8",
-            &format!("{FOREGROUND_CONTROL_NOTICE}\n"),
-        );
+        // Foreground: queue the validated command; the REPL loop drains
+        // it on its next iteration and renders the result on the terminal.
+        let mut state = state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.pending_commands.push(command.clone());
+        return redirect(stream, control_return_to(request, &command), None);
     };
     match forward_control_command(&socket, &command) {
         Ok(_) => redirect(stream, control_return_to(request, &command), None),
@@ -786,12 +792,8 @@ fn bt_controls(id: usize) -> String {
 }
 
 /// Foreground notice paragraph (empty in daemon mode).
-fn control_notice(state: &WebState) -> String {
-    if state.control_enabled() {
-        String::new()
-    } else {
-        format!("<p class=\"notice\">{FOREGROUND_CONTROL_NOTICE}</p>")
-    }
+fn control_notice(_state: &WebState) -> String {
+    String::new()
 }
 
 fn render_addlink_form() -> &'static str {
@@ -914,7 +916,7 @@ fn render_uploads(state: &WebState) -> String {
         ));
     }
     if rows.is_empty() {
-        rows.push_str("<tr><td colspan=\"4\">(none)</td></tr>");
+        rows.push_str("<tr><td colspan=\"5\">(none)</td></tr>");
     }
     let content = format!(
         "<h1>uploads</h1><table border=\"1\">\
@@ -1355,7 +1357,7 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
         assert!(response.contains("name=\"elink\""));
-        assert!(response.contains("<tr><td colspan=\"4\">(none)</td></tr>"));
+        assert!(response.contains("<tr><td colspan=\"5\">(none)</td></tr>"));
     }
 
     #[test]
@@ -1531,7 +1533,7 @@ mod tests {
         worker.join().unwrap().unwrap();
 
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<tr><td colspan=\"4\">(none)</td></tr>"));
+        assert!(response.contains("<tr><td colspan=\"5\">(none)</td></tr>"));
     }
 
     #[test]
@@ -1833,12 +1835,12 @@ mod tests {
     }
 
     #[test]
-    fn control_unavailable_in_foreground_shows_cli_notice() {
+    fn foreground_control_queues_commands_for_the_repl() {
         let server = WebServer::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
+        let shared = server.state();
         {
-            let state = server.state();
-            let mut state = state.write().unwrap();
+            let mut state = shared.write().unwrap();
             state.downloads.push(DownloadRow {
                 name: "file.bin".into(),
                 size: 100,
@@ -1864,21 +1866,20 @@ mod tests {
             }
         });
 
-        // No control socket (foreground): the pages carry the CLI notice
-        // and no control buttons.
+        // Foreground (no control socket): the pages still carry the
+        // control buttons and POSTs are queued for the REPL loop.
         let response = http_request(address, "GET", "/downloads", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("only available in daemon mode"));
-        assert!(response.contains("use the CLI"));
-        assert!(!response.contains("action=\"/control\""));
+        assert!(!response.contains("only available in daemon mode"));
+        assert!(response.contains("action=\"/control\""));
 
         let response = http_request(address, "GET", "/bittorrent", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("only available in daemon mode"));
-        assert!(!response.contains("action=\"/control\""));
-        assert!(!response.contains("name=\"target\""));
+        assert!(!response.contains("only available in daemon mode"));
+        assert!(response.contains("action=\"/control\""));
+        assert!(response.contains("name=\"target\""));
 
-        // POSTing anyway is refused with the same notice, not forwarded.
+        // Foreground POST is queued and redirected back.
         let response = http_request(
             address,
             "POST",
@@ -1886,9 +1887,12 @@ mod tests {
             None,
             "action=stop&index=0&return_to=%2Fdownloads",
         );
-        assert!(response.starts_with("HTTP/1.1 503"), "{response}");
-        assert!(response.contains("only available in daemon mode"));
-        assert!(response.contains("use the CLI"));
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /downloads"));
+        assert_eq!(
+            shared.write().unwrap().take_commands(),
+            vec!["stop 0".to_string()]
+        );
 
         worker.join().unwrap();
     }

@@ -237,8 +237,8 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Servidor HTTP + `/`, `/status`, `/downloads`, `/servers`, `/api/status`.
 - [x] Login/password con cookie, `logout`, `addlink`, `uploads` y `config`.
 - [x] Plantillas amuleweb 1.09/3.51 exactas y paridad de páginas.
-- [x] Controles `POST /control` en modo daemon (stop/resume/cancel y
-  BitTorrent) con allow-list y reenvío al socket de control.
+- [x] Controles `POST /control` (stop/resume/cancel y BitTorrent) con
+  allow-list: reenvío al socket en daemon y cola para el REPL en primer plano.
 
 ### M6 — CLI ✅
 

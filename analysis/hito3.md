@@ -28,10 +28,17 @@ limpio y `ROADMAP_DONE`.
 - Versión del workspace `0.4.0`, `CHANGELOG.md`, job de CI para `engine/` y
   paquete `engine/dist/lphant-engine-YYYYMMDD.tar.gz`.
 
+## Fase 2 de release
+
+- Controles web en primer plano: `WebState.pending_commands` + bucle REPL con
+  canal de stdin y drenaje cada 200 ms; en daemon se mantiene el reenvío
+  directo al socket.
+- Test web de cola en primer plano y test CLI de `take_web_commands`.
+
 ## Validación
 
 - `cargo fmt --all --check`: limpio.
-- `cargo test --workspace`: **225 tests** (bittorrent 27, cli 43+1, core 18,
+- `cargo test --workspace`: **226 tests** (bittorrent 27, cli 44+1, core 18,
   ed2k 84, kad 36, web 16).
 - `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
   vacíos, login y búsqueda de red.
