@@ -186,9 +186,7 @@ impl BtSession {
                         None => ("live".to_string(), 0, 0),
                     },
                     TorrentStatsState::Paused => ("paused".to_string(), 0, 0),
-                    TorrentStatsState::Initializing { .. } => {
-                        ("initializing".to_string(), 0, 0)
-                    }
+                    TorrentStatsState::Initializing { .. } => ("initializing".to_string(), 0, 0),
                     TorrentStatsState::Error => ("error".to_string(), 0, 0),
                 };
                 BtTorrent {
