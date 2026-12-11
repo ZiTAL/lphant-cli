@@ -871,11 +871,23 @@ impl Session {
     }
 
     pub fn render_sources(&self, index: usize, _only_downloading: bool) -> String {
-        if self.downloads.get(index).is_none() {
+        let Some(download) = self.downloads.get(index) else {
             return "sources: invalid file index\n".to_string();
+        };
+        if let Some(service) = &self.ed2k {
+            match service.request_sources(download.file_hash, Duration::from_secs(5)) {
+                Ok(sources) if sources.is_empty() => return "No sources found\n".to_string(),
+                Ok(sources) => {
+                    let mut out = String::new();
+                    for (position, source) in sources.iter().enumerate() {
+                        let ip = Ipv4Addr::from(source.ip.to_le_bytes());
+                        let _ = writeln!(out, "{position:>4}: {ip}:{}", source.port);
+                    }
+                    return out;
+                }
+                Err(error) => return format!("sources: {error}\n"),
+            }
         }
-        // Source tracking belongs to the transfer queue (T16); the queue
-        // model does not keep per-file sources yet.
         "No sources found\n".to_string()
     }
 
@@ -1570,6 +1582,17 @@ mod tests {
             )
             .write(&mut stream)
             .unwrap();
+
+            let sources = Packet::read(&mut stream).unwrap();
+            assert_eq!(sources.command, ServerCommand::GetSources as u8);
+            assert_eq!(sources.payload, [0xAB; 16]);
+            let mut payload = [0xAB; 16].to_vec();
+            payload.push(1);
+            payload.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 1]).to_le_bytes());
+            payload.extend_from_slice(&5000u16.to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, payload)
+                .write(&mut stream)
+                .unwrap();
             thread::sleep(Duration::from_millis(300));
         });
         (addr, handle)
@@ -1600,6 +1623,10 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].name(), Some("mock.bin"));
         assert_eq!(session.last_search_results().len(), 1);
+
+        session.add_link(&sample_link("mock.bin", 0xAB, 1234));
+        let sources = session.render_sources(0, false);
+        assert!(sources.contains("10.0.0.1:5000"), "{sources}");
 
         drop(session);
         server.join().unwrap();

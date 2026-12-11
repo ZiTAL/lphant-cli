@@ -182,6 +182,22 @@ impl ServerMessage {
     }
 }
 
+/// `GetSources` (server command 0x19): ask the server for known sources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GetSourcesRequest {
+    pub file_hash: [u8; 16],
+}
+
+impl GetSourcesRequest {
+    pub fn new(file_hash: [u8; 16]) -> Self {
+        Self { file_hash }
+    }
+
+    pub fn to_packet(&self) -> Packet {
+        Packet::new(ServerCommand::GetSources as u8, self.file_hash.to_vec())
+    }
+}
+
 /// `SearchRequest` (server command 0x16), simple name search.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchRequest {

@@ -5,7 +5,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use crate::packet::Packet;
-use crate::server::{LoginRequest, SearchRequest};
+use crate::server::{GetSourcesRequest, LoginRequest, SearchRequest};
 
 pub struct Connection {
     stream: TcpStream,
@@ -49,6 +49,10 @@ impl Connection {
 
     pub fn search(&mut self, query: &str) -> io::Result<()> {
         self.send(&SearchRequest::new(query).to_packet())
+    }
+
+    pub fn get_sources(&mut self, file_hash: &[u8; 16]) -> io::Result<()> {
+        self.send(&GetSourcesRequest::new(*file_hash).to_packet())
     }
 }
 

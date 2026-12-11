@@ -118,6 +118,8 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 - [x] `Ed2kService`: hilo propio con conexión persistente, login, `IDChange`,
   `ServerIdent`, búsquedas y reconexión con backoff.
 - [x] CLI `--ed2k-server IP:PORT`; `connect`/`search`/`status` lo usan.
-- [ ] Transferencias (descargas/subidas) dentro del servicio y cola de
-  fuentes; hoy el servicio mantiene la conexión y las búsquedas.
+- [x] Descubrimiento de fuentes (`GetSources`/`FoundSources`) y caché por
+  hash; `sources <n>` consulta al servidor.
+- [ ] Transferencias (descargas/subidas) dentro del servicio; hoy el servicio
+  mantiene la conexión, las búsquedas y las fuentes.
 - Aceptación: test con servidor mock que conecta, busca y reconecta.

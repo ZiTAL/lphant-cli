@@ -51,9 +51,9 @@ Estado: **en curso**.
   el firewall de Kad y el refresco periódico de buckets.
 - Sin tests contra la red real (Kad/BT/trackers/DHT); los tests usan sockets
   locales y torrents sintéticos.
-- `sources` aún no tiene un modelo de fuentes por fichero y responde
-  "No sources found"; `shared` se deriva de las descargas completas y
-  `memory` lee `VmRSS` de `/proc`.
+- `sources` ya consulta al servidor cuando el servicio eDonkey está activo
+  (sin servicio responde "No sources found"); `shared` se deriva de las
+  descargas completas y `memory` lee `VmRSS` de `/proc`.
 - `status` no mide velocidades/instantáneas de sesión: muestra 0 en esas
   líneas y el progreso acumulado de la cola en `Downloaded`.
 - T14 sigue bloqueada hasta validar el ciclo de red completo (transferencias
@@ -95,7 +95,9 @@ Estado: **en curso**.
 - `Ed2kService`: conexión persistente en su propio hilo con login,
   `IDChange`, `ServerIdent`, búsquedas, comandos y reconexión con backoff.
 - `--ed2k-server IP:PORT` lo arranca; `AutoReconnect=True` usa el primer
-  servidor de `server.met`. Pendiente mover descargas/subidas al servicio.
+  servidor de `server.met`.
+- `GetSources`/`FoundSources` con caché por hash: `sources <n>` consulta al
+  servidor y muestra IP/puerto. Pendiente mover descargas/subidas al servicio.
 
 ## Validación
 

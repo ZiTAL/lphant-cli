@@ -5,6 +5,7 @@
 //! talks to it through a command channel and reads a shared status
 //! snapshot, so `status`/`search` never block on the socket for long.
 
+use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::client::{parse_found_sources, Source};
 use crate::connection::ServerConnection;
 use crate::protocol::ServerCommand;
 use crate::server::{IdChange, LoginRequest, SearchResultItem, ServerIdent};
@@ -60,12 +62,17 @@ enum Command {
         query: String,
         reply: SyncSender<io::Result<Vec<SearchResultItem>>>,
     },
+    Sources {
+        file_hash: [u8; 16],
+        reply: SyncSender<io::Result<Vec<Source>>>,
+    },
     Shutdown,
 }
 
 /// Handle to the background server thread.
 pub struct Ed2kService {
     status: Arc<Mutex<Ed2kStatus>>,
+    sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     commands: Sender<Command>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -78,17 +85,20 @@ impl Ed2kService {
             server: Some(config.server),
             ..Ed2kStatus::default()
         }));
+        let sources = Arc::new(Mutex::new(HashMap::new()));
         let (commands, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
 
         let thread_status = Arc::clone(&status);
+        let thread_sources = Arc::clone(&sources);
         let thread_stop = Arc::clone(&stop);
         let thread = thread::Builder::new()
             .name("lphant-ed2k".to_string())
-            .spawn(move || run(config, thread_status, receiver, thread_stop))?;
+            .spawn(move || run(config, thread_status, thread_sources, receiver, thread_stop))?;
 
         Ok(Self {
             status,
+            sources,
             commands,
             stop,
             thread: Some(thread),
@@ -122,6 +132,31 @@ impl Ed2kService {
         }
     }
 
+    /// Cached sources for `file_hash` (last successful server reply).
+    pub fn sources(&self, file_hash: &[u8; 16]) -> Vec<Source> {
+        lock(&self.sources)
+            .get(file_hash)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Asks the server for sources of `file_hash` and waits for the reply.
+    pub fn request_sources(
+        &self,
+        file_hash: [u8; 16],
+        timeout: Duration,
+    ) -> io::Result<Vec<Source>> {
+        let (reply, response) = mpsc::sync_channel(1);
+        self.send(Command::Sources { file_hash, reply })?;
+        match response.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "source request timed out",
+            )),
+        }
+    }
+
     fn send(&self, command: Command) -> io::Result<()> {
         self.commands
             .send(command)
@@ -142,6 +177,7 @@ impl Drop for Ed2kService {
 fn run(
     config: Ed2kConfig,
     status: Arc<Mutex<Ed2kStatus>>,
+    sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     commands: Receiver<Command>,
     stop: Arc<AtomicBool>,
 ) {
@@ -157,6 +193,9 @@ fn run(
                 }
                 Ok(Command::Disconnect) => {}
                 Ok(Command::Search { reply, .. }) => {
+                    let _ = reply.send(Err(not_connected()));
+                }
+                Ok(Command::Sources { reply, .. }) => {
                     let _ = reply.send(Err(not_connected()));
                 }
                 Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -199,6 +238,7 @@ fn run(
         let reason = session_loop(
             &mut connection,
             &status,
+            &sources,
             &commands,
             &stop,
             &mut server,
@@ -249,6 +289,9 @@ fn wait_before_retry(
             Ok(Command::Search { reply, .. }) => {
                 let _ = reply.send(Err(not_connected()));
             }
+            Ok(Command::Sources { reply, .. }) => {
+                let _ = reply.send(Err(not_connected()));
+            }
             Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 *wanted = false;
                 return;
@@ -263,6 +306,7 @@ fn wait_before_retry(
 fn session_loop(
     connection: &mut ServerConnection,
     status: &Mutex<Ed2kStatus>,
+    sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
     commands: &Receiver<Command>,
     stop: &AtomicBool,
     server: &mut SocketAddr,
@@ -289,6 +333,15 @@ fn session_loop(
                 }
                 Command::Search { query, reply } => {
                     let result = run_search(connection, status, &query, stop);
+                    let _ = reply.send(result);
+                }
+                Command::Sources { file_hash, reply } => {
+                    let result = run_sources(connection, status, &file_hash, stop);
+                    if let Ok(found) = &result {
+                        if !found.is_empty() {
+                            lock(sources).insert(file_hash, found.clone());
+                        }
+                    }
                     let _ = reply.send(result);
                 }
             }
@@ -356,6 +409,40 @@ fn run_search(
     }
 }
 
+fn run_sources(
+    connection: &mut ServerConnection,
+    status: &Mutex<Ed2kStatus>,
+    file_hash: &[u8; 16],
+    stop: &AtomicBool,
+) -> io::Result<Vec<Source>> {
+    connection.get_sources(file_hash)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut sources = Vec::new();
+    while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
+        match connection.recv() {
+            Ok(packet) => match ServerCommand::from_u8(packet.command) {
+                Some(ServerCommand::FoundSources) => {
+                    for entry in parse_found_sources(&packet.payload)? {
+                        if entry.file_hash == *file_hash {
+                            sources.extend(entry.sources);
+                        }
+                    }
+                    if !sources.is_empty() {
+                        return Ok(sources);
+                    }
+                }
+                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent) => {
+                    handle_packet(packet.command, &packet.payload, status)
+                }
+                _ => {}
+            },
+            Err(error) if is_timeout(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(sources)
+}
+
 fn handle_packet(command: u8, payload: &[u8], status: &Mutex<Ed2kStatus>) {
     match ServerCommand::from_u8(command) {
         Some(ServerCommand::IDChange) => {
@@ -386,8 +473,8 @@ fn not_connected() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "not connected to a server")
 }
 
-fn lock(status: &Mutex<Ed2kStatus>) -> MutexGuard<'_, Ed2kStatus> {
-    status
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -477,6 +564,17 @@ mod tests {
             )
             .write(&mut stream)
             .unwrap();
+
+            let sources = Packet::read(&mut stream).unwrap();
+            assert_eq!(sources.command, ServerCommand::GetSources as u8);
+            assert_eq!(sources.payload, [0xAB; 16]);
+            let mut payload = [0xAB; 16].to_vec();
+            payload.push(1);
+            payload.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 1]).to_le_bytes());
+            payload.extend_from_slice(&5000u16.to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, payload)
+                .write(&mut stream)
+                .unwrap();
             thread::sleep(Duration::from_millis(100));
             drop(stream);
 
@@ -511,6 +609,18 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].name(), Some("mock.bin"));
         assert_eq!(results[0].size(), Some(1234));
+
+        let sources = service
+            .request_sources([0xAB; 16], Duration::from_secs(3))
+            .expect("sources");
+        assert_eq!(
+            sources,
+            vec![Source {
+                ip: u32::from_le_bytes([10, 0, 0, 1]),
+                port: 5000
+            }]
+        );
+        assert_eq!(service.sources(&[0xAB; 16]), sources);
 
         // Wait for the mock server to close and the service to reconnect.
         assert!(wait_for(|| service.status().reconnects >= 1));
