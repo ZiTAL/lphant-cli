@@ -193,6 +193,9 @@ impl Ed2kService {
         let thread_events = Arc::clone(&events);
         let thread_transfers = Arc::clone(&transfers);
         let thread_stop = Arc::clone(&stop);
+        // Transfer workers ask the server thread for fresh sources between
+        // attempts, so the server thread needs a sender of its own.
+        let thread_commands = commands.clone();
         let thread = thread::Builder::new()
             .name("lphant-ed2k".to_string())
             .spawn(move || {
@@ -203,6 +206,7 @@ impl Ed2kService {
                     thread_events,
                     thread_transfers,
                     receiver,
+                    thread_commands,
                     thread_stop,
                 )
             })?;
@@ -322,7 +326,9 @@ impl Ed2kService {
 
     /// Starts a background download, merging `initial_sources` with the
     /// cached/server sources. `attempts` is how many times the source list
-    /// is retried. Returns how many peers were queued.
+    /// is retried; between attempts the worker asks the server thread for
+    /// fresh sources (`GetSources`) instead of reusing only the initial
+    /// list. Returns how many peers were queued.
     pub fn download(
         &self,
         download: Download,
@@ -536,6 +542,7 @@ fn run(
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     commands: Receiver<Command>,
+    worker_commands: Sender<Command>,
     stop: Arc<AtomicBool>,
 ) {
     let mut server = config.server;
@@ -603,6 +610,7 @@ fn run(
             &transfers,
             &config,
             &commands,
+            &worker_commands,
             &stop,
             &mut server,
             &mut wanted,
@@ -677,6 +685,7 @@ fn session_loop(
     transfers: &Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     config: &Ed2kConfig,
     commands: &Receiver<Command>,
+    worker_commands: &Sender<Command>,
     stop: &AtomicBool,
     server: &mut SocketAddr,
     wanted: &mut bool,
@@ -749,6 +758,7 @@ fn session_loop(
                         }
                         let worker_events = Arc::clone(events);
                         let worker_transfers = Arc::clone(transfers);
+                        let worker_commands = worker_commands.clone();
                         let read_timeout = config.peer_read_timeout;
                         let retry_delay = config.retry_delay;
                         thread::Builder::new()
@@ -762,6 +772,7 @@ fn session_loop(
                                     cancel,
                                     worker_events,
                                     worker_transfers,
+                                    worker_commands,
                                     read_timeout,
                                     retry_delay,
                                 )
@@ -874,6 +885,48 @@ fn dedupe_sources(sources: &mut Vec<Source>) {
     sources.retain(|source| seen.insert((source.ip, source.port)));
 }
 
+/// Fresh sources first, then any previous source not already present.
+fn merge_sources(fresh: Vec<Source>, existing: Vec<Source>) -> Vec<Source> {
+    let mut merged = fresh;
+    merged.extend(existing);
+    dedupe_sources(&mut merged);
+    merged
+}
+
+/// Asks the server thread for fresh sources through the command channel;
+/// the server thread answers with `GetSources`. Returns `None` when the
+/// request cannot be sent, the server is not connected, it times out, or
+/// the transfer is cancelled while waiting.
+fn refresh_sources(
+    commands: &Sender<Command>,
+    file_hash: &[u8; 16],
+    cancel: &AtomicBool,
+) -> Option<Vec<Source>> {
+    let (reply, response) = mpsc::sync_channel(1);
+    commands
+        .send(Command::Sources {
+            file_hash: *file_hash,
+            reply,
+        })
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        match response.recv_timeout(Duration::from_millis(50)) {
+            Ok(Ok(found)) => return Some(found),
+            Ok(Err(_)) => return None,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        }
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -885,11 +938,12 @@ fn push_event(events: &Mutex<Vec<TransferEvent>>, event: TransferEvent) {
 fn transfer_worker(
     mut download: Download,
     part_path: PathBuf,
-    sources: Vec<Source>,
+    mut sources: Vec<Source>,
     attempts: usize,
     cancel: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
+    commands: Sender<Command>,
     read_timeout: Duration,
     retry_delay: Duration,
 ) {
@@ -970,8 +1024,25 @@ fn transfer_worker(
                 }
             }
         }
-        if attempt + 1 < attempts.max(1) && !cancel.load(Ordering::Relaxed) {
+        if attempt + 1 < attempts.max(1) {
+            if cancel.load(Ordering::Relaxed) {
+                return cancel_transfer(&events, &transfers, file_hash, &cancel);
+            }
             thread::sleep(retry_delay);
+            if cancel.load(Ordering::Relaxed) {
+                return cancel_transfer(&events, &transfers, file_hash, &cancel);
+            }
+            // Ask the server thread for fresh sources between attempts
+            // instead of retrying only the initial list. A failed or
+            // empty refresh keeps the previous sources.
+            if let Some(fresh) = refresh_sources(&commands, &file_hash, &cancel) {
+                if cancel.load(Ordering::Relaxed) {
+                    return cancel_transfer(&events, &transfers, file_hash, &cancel);
+                }
+                if !fresh.is_empty() {
+                    sources = merge_sources(fresh, sources);
+                }
+            }
         }
     }
 
@@ -1469,6 +1540,118 @@ mod tests {
         }
         assert!(completed, "retry did not complete");
         let _ = std::fs::remove_file(&path);
+        drop(service);
+        peer.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn retry_refreshes_sources_from_server() {
+        let data: Vec<u8> = (0..20_000u32).map(|i| (i * 13 + 3) as u8).collect();
+        let hash = lphant_core::md4::md4(&data);
+
+        let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_addr = peer_listener.local_addr().unwrap();
+        let peer_ip = match peer_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let working = Source {
+            ip: peer_ip,
+            port: peer_addr.port(),
+        };
+        let peer_data = data.clone();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = peer_listener.accept().unwrap();
+            loop {
+                let request = match Packet::read(&mut stream) {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if request.command != ClientCommand::RequestParts as u8 {
+                    continue;
+                }
+                let request = BlockRequest::parse(&request.payload).unwrap();
+                for (start, end) in request.blocks {
+                    SendingPart {
+                        file_hash: hash,
+                        start,
+                        end,
+                        data: peer_data[start as usize..end as usize].to_vec(),
+                    }
+                    .to_packet()
+                    .write(&mut stream)
+                    .unwrap();
+                }
+            }
+        });
+
+        let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = server_listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+
+            // The only GetSources request is the retry refresh: the
+            // download started with a dead initial source, so the server
+            // thread is asked for sources between attempts.
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ServerCommand::GetSources as u8);
+            assert_eq!(request.payload, hash);
+            let mut payload = hash.to_vec();
+            payload.push(1);
+            payload.extend_from_slice(&peer_ip.to_le_bytes());
+            payload.extend_from_slice(&peer_addr.port().to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_secs(2));
+        });
+
+        let mut config = Ed2kConfig::new(server_addr);
+        config.retry_delay = Duration::from_millis(20);
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+
+        let path = std::env::temp_dir().join(format!(
+            "lphant-refresh-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dead = Source {
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: 1,
+        };
+        let download = Download::new(hash, data.len() as u64, vec![hash]);
+        let sources = service
+            .download(download, path.clone(), vec![dead], 2)
+            .expect("download");
+        assert_eq!(sources, 1);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut completed = false;
+        while Instant::now() < deadline && !completed {
+            for event in service.take_events() {
+                completed |= matches!(event, TransferEvent::Completed { .. });
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(completed, "download did not complete after source refresh");
+        assert_eq!(service.sources(&hash), vec![working]);
+
+        let mut store = PartFileStore::open(&path).unwrap();
+        assert_eq!(store.read_at(0, data.len()).unwrap(), data);
+        let _ = std::fs::remove_file(&path);
+
         drop(service);
         peer.join().unwrap();
         server.join().unwrap();

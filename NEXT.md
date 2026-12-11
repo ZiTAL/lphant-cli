@@ -8,7 +8,7 @@ verde. No se tocan las tareas G1–G5.
 
 ## T20 — Refresco de fuentes al reintentar
 
-- [ ] El worker pide fuentes frescas entre intentos (canal de comandos →
+- [x] El worker pide fuentes frescas entre intentos (canal de comandos →
   hilo del servidor → `GetSources`), en lugar de reutilizar solo la lista
   inicial.
 - Aceptación: mock donde la primera fuente falla y el servidor entrega una
