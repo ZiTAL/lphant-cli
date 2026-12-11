@@ -43,9 +43,9 @@ Estado: **en curso**.
 - Pausar un torrent **durante el chequeo inicial** en librqbit 9.1.0 deja el
   estado atascado en `initializing`; la fachada espera a que termine el
   chequeo antes de pausar (documentado en `BtSession::pause`).
-- La búsqueda iterativa de fuentes/keywords de Kad y el firewall de aMule aún
-  no están portados: hoy hay bootstrap, get_peers y publish directos a los
-  contactos más cercanos de la tabla.
+- La búsqueda iterativa de fuentes ya está portada (`kad search`, cuatro
+  rondas sobre los contactos más cercanos). Faltan la búsqueda por keyword,
+  el firewall de Kad y el refresco periódico de buckets.
 - Sin tests contra la red real (Kad/BT/trackers/DHT); los tests usan sockets
   locales y torrents sintéticos.
 - `sources` aún no tiene un modelo de fuentes por fichero y responde
@@ -71,7 +71,7 @@ Estado: **en curso**.
 ## Validación
 
 - `cargo fmt --all` limpio.
-- `cargo test --workspace`: **183 tests** (bittorrent 27, cli 30+1, core 18,
+- `cargo test --workspace`: **184 tests** (bittorrent 27, cli 30+1, core 18,
   ed2k 61, kad 33, web 13).
 - Smoke manual: `lphant-engine --kad-port 0 --bt-port 0 --web-port 18081`
   responde en `/api/status`, `/KadPage.asp` y `/BittorrentPage.asp`; `bt add`

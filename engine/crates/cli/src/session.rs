@@ -1008,6 +1008,30 @@ impl Session {
                     Err(error) => format!("kad getpeers: {error}\n"),
                 }
             }
+            KadAction::Lookup(key) => {
+                let Some(service) = &self.kad else {
+                    return self.render_kad();
+                };
+                let Some(key) = NodeId::from_hex(&key) else {
+                    return "kad search: key must be 32 hex characters\n".to_string();
+                };
+                match service.lookup_sources(key, Duration::from_secs(5)) {
+                    Ok(sources) if sources.is_empty() => {
+                        format!("kad: no sources found for {}\n", key.hex())
+                    }
+                    Ok(sources) => {
+                        let mut out =
+                            format!("kad: {} source(s) for {}\n", sources.len(), key.hex());
+                        for source in sources {
+                            let ip = Ipv4Addr::from(source.ip.to_le_bytes());
+                            let _ =
+                                writeln!(out, "  {ip}:{} tcp={}", source.udp_port, source.tcp_port);
+                        }
+                        out
+                    }
+                    Err(error) => format!("kad search: {error}\n"),
+                }
+            }
             KadAction::Publish { key, ip, tcp, udp } => {
                 let Some(service) = &self.kad else {
                     return self.render_kad();

@@ -97,8 +97,10 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T16 — Kad: búsqueda iterativa y firewall
 
-- [ ] Portar de aMule la búsqueda de fuentes/keywords (lookup iterativo,
-  `KADEMLIA2_SEARCH_*`), refresco de buckets y firewall de Kad.
+- [x] Búsqueda iterativa de fuentes (`KADEMLIA2_SEARCH_SOURCE_REQ`): rondas
+  sobre los contactos más cercanos y `kad search <hash>` en el CLI.
+- [ ] Búsqueda por keyword y firewall de Kad (resto de `CKademlia`).
+- [ ] Refresco periódico de buckets.
 - Aceptación: test con dos nodos locales que publican y encuentran una fuente.
 
 ## T17 — Tests diferenciales contra el oráculo 3.51

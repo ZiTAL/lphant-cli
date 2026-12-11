@@ -34,6 +34,8 @@ pub enum KadAction {
     Status,
     Bootstrap(String),
     GetPeers(String),
+    /// Iterative source lookup (four rounds over the closest nodes).
+    Lookup(String),
     Publish {
         key: String,
         ip: String,
@@ -255,12 +257,19 @@ fn parse_kad(rest: &str) -> Result<KadAction, ParseError> {
             }
             KadAction::Bootstrap(addr.to_string())
         }
-        "getpeers" | "search" => {
+        "getpeers" => {
             let key = tail.trim();
             if key.is_empty() {
                 return Err(ParseError::MissingArgument("kad getpeers <key-hex>"));
             }
             KadAction::GetPeers(key.to_string())
+        }
+        "search" | "lookup" => {
+            let key = tail.trim();
+            if key.is_empty() {
+                return Err(ParseError::MissingArgument("kad search <key-hex>"));
+            }
+            KadAction::Lookup(key.to_string())
         }
         "publish" => {
             let mut parts = tail.split_whitespace();
@@ -490,7 +499,7 @@ sources <n> [/D]: display sources for a specific file, 'n' is the index, /D show
 stop [<n>]|[/all] : stop a specific file, 'n' is the index, or stop all files
 uploads : display uploads
 shared : display your shared files
-kad [status|bootstrap <ip:port>|getpeers <key-hex>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
+kad [status|bootstrap <ip:port>|getpeers <key-hex>|search <key-hex>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
 bt [list|add <file.torrent|magnet>|pause <n>|resume <n>|remove <n> [/delete]] : BitTorrent
 "
 }
@@ -530,6 +539,12 @@ mod tests {
         assert_eq!(
             parse("kad getpeers 0123456789abcdef0123456789abcdef"),
             Ok(Command::Kad(KadAction::GetPeers(
+                "0123456789abcdef0123456789abcdef".into()
+            )))
+        );
+        assert_eq!(
+            parse("kad search 0123456789abcdef0123456789abcdef"),
+            Ok(Command::Kad(KadAction::Lookup(
                 "0123456789abcdef0123456789abcdef".into()
             )))
         );

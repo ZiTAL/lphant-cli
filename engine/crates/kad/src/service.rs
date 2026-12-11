@@ -5,16 +5,18 @@
 //! Kad packets are parsed, answered and folded into the routing table and
 //! value store without the CLI having to poll.
 
+use std::collections::HashSet;
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::id::NodeId;
+use crate::messages::KadMessage;
 use crate::node::KadNode;
-use crate::values::KadValue;
+use crate::values::{KadSource, KadValue};
 
 /// Snapshot of a running Kad node for `kad status`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +116,67 @@ impl KadService {
         })
     }
 
+    /// Iterative source lookup (`KADEMLIA2_SEARCH_SOURCE_REQ`).
+    ///
+    /// Starts from up to eight of the closest known contacts, sends
+    /// `get_peers` in rounds and folds the learned contacts back into the
+    /// routing table until no closer nodes appear or `timeout` expires.
+    /// The receive loop is paused for the duration of the call (the node
+    /// mutex is held), so the answers are collected here.
+    pub fn lookup_sources(&self, key: NodeId, timeout: Duration) -> io::Result<Vec<KadSource>> {
+        self.with_node(|node| {
+            let mut sources: Vec<KadSource> = Vec::new();
+            let mut queried: HashSet<NodeId> = HashSet::new();
+            let deadline = Instant::now() + timeout;
+
+            for _ in 0..4 {
+                let mut batch = Vec::new();
+                for contact in node.closest(&key, 16) {
+                    if queried.len() >= 8 {
+                        break;
+                    }
+                    if queried.insert(contact.id) {
+                        batch.push(contact);
+                    }
+                }
+                if batch.is_empty() {
+                    break;
+                }
+                for contact in &batch {
+                    node.get_peers(&key, contact)?;
+                }
+
+                let round_deadline = (Instant::now() + Duration::from_millis(500)).min(deadline);
+                while Instant::now() < round_deadline {
+                    match node.receive()? {
+                        Some((message, from)) => {
+                            if let KadMessage::GetPeersResponse { values, .. } = &message {
+                                for value in values {
+                                    if let KadValue::Source(source) = value {
+                                        if !sources.contains(source) {
+                                            sources.push(*source);
+                                        }
+                                    }
+                                }
+                            }
+                            let _ = node.handle(message, from);
+                        }
+                        None => {
+                            if Instant::now() >= deadline {
+                                break;
+                            }
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                    }
+                }
+                if Instant::now() >= deadline {
+                    break;
+                }
+            }
+            Ok(sources)
+        })
+    }
+
     /// Publishes a value to the closest known contacts. Returns how many
     /// requests were sent.
     pub fn publish(&self, key: NodeId, value: KadValue) -> io::Result<usize> {
@@ -170,6 +233,22 @@ mod tests {
         let status = a.status();
         assert_eq!(status.id, id(0x11));
         assert_eq!(status.addr, a.local_addr());
+    }
+
+    #[test]
+    fn iterative_lookup_finds_a_published_source() {
+        let a = KadService::start(id(0x55), "127.0.0.1:0").unwrap();
+        let b = KadService::start(id(0x66), "127.0.0.1:0").unwrap();
+        let key = id(0xAA);
+        let source = KadSource::new(u32::from_le_bytes([127, 0, 0, 1]), 4672, 4662);
+
+        a.bootstrap(b.local_addr()).unwrap();
+        assert!(wait_for(|| a.status().nodes >= 1));
+        assert!(a.publish(key, KadValue::Source(source)).unwrap() >= 1);
+        assert!(wait_for(|| b.status().value_keys >= 1));
+
+        let sources = a.lookup_sources(key, Duration::from_secs(2)).unwrap();
+        assert!(sources.contains(&source), "{sources:?}");
     }
 
     #[test]
