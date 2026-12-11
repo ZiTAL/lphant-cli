@@ -21,7 +21,7 @@ nada en C#.
 | `crates/ed2k` | `.met` con gaps, verificación MD4 y cola de descargas | ✅ con tests |
 | `crates/ed2k` | Descargador de bloques desde peer (end-to-end) | ✅ con tests |
 | `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
-| `crates/ed2k` | Servicio persistente (login/search/sources/descargas) | ✅ con tests |
+| `crates/ed2k` | Servicio persistente (login/search/fuentes/descargas/subidas) | ✅ con tests |
 | `crates/web` | HTTP + login/cookie, `addlink`, `config`/`uploads` | ✅ con tests |
 | `crates/kad` | `NodeId` 128-bit, routing, mensajes Kad2 y nodo UDP | ✅ con tests |
 | `crates/kad` | `KadService` (hilo receptor, bootstrap/get_peers/publish) | ✅ con tests |
@@ -61,7 +61,9 @@ bt pause 0
 ```
 
 Con `--ed2k-server`, `addlink` arranca la descarga en segundo plano: el CLI
-sigue respondiendo y `files`/`status` reflejan el progreso.
+sigue respondiendo y `files`/`status` reflejan el progreso. El servicio abre
+además `TCPPort` para subidas y comparte automáticamente las descargas
+completadas (`shared`/`uploads` muestran su estado).
 
 La web sirve `/KadPage.asp` y `/BittorrentPage.asp` (además de las páginas
 amuleweb existentes) y expone el estado en `/api/status`. Con

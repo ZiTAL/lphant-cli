@@ -7,7 +7,8 @@
 //! slot ([`UploadQueue::record_granted`]) and in the global
 //! [`CreditLedger`](crate::upload::CreditLedger).
 
-use std::io;
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
 
 use crate::client::{
     AcceptUploadRequest, BlockRequest, CancelTransfer, SendingPart, StartUploadRequest,
@@ -36,6 +37,61 @@ use crate::upload::{CreditLedger, UploadQueue};
 /// Returns the total number of payload bytes sent. Completing/removing the
 /// slot once the peer has what it asked for stays with the caller
 /// ([`UploadQueue::complete`]).
+/// Serves already-parsed block ranges from `file` (on disk) to the peer.
+///
+/// Same slot/credit policy as [`upload_to_peer`], but reads each block from
+/// disk instead of an in-memory image, so shared files are not loaded whole.
+pub fn upload_file_to_peer(
+    connection: &mut Connection,
+    queue: &mut UploadQueue,
+    ledger: &mut CreditLedger,
+    user_hash: &[u8; 16],
+    file_hash: [u8; 16],
+    file: &mut File,
+    file_size: u64,
+    blocks: &[(u32, u32)],
+) -> io::Result<u64> {
+    if !queue.is_active(user_hash) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "peer has no active upload slot",
+        ));
+    }
+    for &(start, end) in blocks {
+        if end < start || end as u64 > file_size {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("requested block [{start}, {end}) outside {file_size} bytes"),
+            ));
+        }
+    }
+
+    let mut sent = 0u64;
+    for &(start, end) in blocks {
+        let mut cursor = start as u64;
+        while cursor < end as u64 {
+            let next = (cursor + BLOCK_SIZE).min(end as u64);
+            let len = (next - cursor) as usize;
+            let mut data = vec![0u8; len];
+            file.seek(SeekFrom::Start(cursor))?;
+            file.read_exact(&mut data)?;
+            let part = SendingPart {
+                file_hash,
+                start: cursor as u32,
+                end: next as u32,
+                data,
+            };
+            connection.send(&part.to_packet())?;
+            let bytes = next - cursor;
+            queue.record_granted(user_hash, bytes);
+            ledger.record_upload(bytes);
+            sent += bytes;
+            cursor = next;
+        }
+    }
+    Ok(sent)
+}
+
 pub fn upload_to_peer(
     connection: &mut Connection,
     queue: &mut UploadQueue,
@@ -290,5 +346,65 @@ mod tests {
 
         drop(connection);
         peer.join().unwrap();
+    }
+
+    #[test]
+    fn uploads_requested_blocks_from_a_file() {
+        let file_hash = [0x51; 16];
+        let user_hash = [2; 16];
+        let data: Vec<u8> = (0..250_000u32).map(|i| (i * 13 + 3) as u8).collect();
+        let path = std::env::temp_dir().join(format!(
+            "lphant-upload-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, &data).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let expected = data[50_000..200_000].to_vec();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut received = Vec::new();
+            while received.len() < expected.len() {
+                let packet = Packet::read(&mut stream).unwrap();
+                if packet.command != ClientCommand::SendingPart as u8 {
+                    continue;
+                }
+                let part = SendingPart::parse(&packet.payload).unwrap();
+                assert_eq!(part.file_hash, file_hash);
+                assert_eq!(part.start as usize, 50_000 + received.len());
+                received.extend_from_slice(&part.data);
+            }
+            assert_eq!(received, expected);
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        let mut queue = granted_queue(user_hash, 150_000);
+        let mut ledger = CreditLedger::default();
+        let mut file = File::open(&path).unwrap();
+        let sent = upload_file_to_peer(
+            &mut connection,
+            &mut queue,
+            &mut ledger,
+            &user_hash,
+            file_hash,
+            &mut file,
+            data.len() as u64,
+            &[(50_000, 200_000)],
+        )
+        .unwrap();
+
+        assert_eq!(sent, 150_000);
+        assert_eq!(ledger.uploaded, 150_000);
+        assert_eq!(queue.active()[0].granted, 150_000);
+        peer.join().unwrap();
+        let _ = std::fs::remove_file(path);
     }
 }

@@ -251,6 +251,8 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   `ServerIdent`, búsquedas, fuentes (`sources`) y reconexión con backoff.
 - [x] Descargas en segundo plano con worker por fichero y eventos de progreso
   (`addlink` descarga sin bloquear el CLI).
+- [x] Subidas compartidas: listener TCP, handshake, `RequestParts` desde
+  disco y registro de ficheros completados.
 
 ### M7 — Kad (nodo UDP) 🚧
 

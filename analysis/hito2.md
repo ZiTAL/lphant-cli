@@ -102,15 +102,18 @@ Estado: **en curso**.
   lanzan un worker por fichero que conecta a las fuentes, escribe el `.part`
   con `PartFileStore` y publica `TransferEvent` (progreso/completado/error).
   El CLI drena esos eventos en cada comando y actualiza gaps/estado.
-- Pendiente: subidas compartidas y políticas de selección/reintento de
-  fuentes; los workers son hilos independientes y no se cancelan al apagar
+- Subidas compartidas: el servicio abre un listener TCP (`TCPPort`), hace el
+  handshake `Hello`/`HelloAnswer`, registra los ficheros completados y sirve
+  `RequestParts` leyendo del `.part` en disco con slots y créditos.
+- Pendiente: prioridades de subida y selección/reintento de fuentes más
+  avanzada; los workers son hilos independientes y no se cancelan al apagar
   (el `.met` se revalida al arrancar).
 
 ## Validación
 
 - `cargo fmt --all` limpio.
-- `cargo test --workspace`: **192 tests** (bittorrent 27, cli 34+1, core 18,
-  ed2k 65, kad 34, web 13).
+- `cargo test --workspace`: **195 tests** (bittorrent 27, cli 35+1, core 18,
+  ed2k 67, kad 34, web 13).
 - `tests/differential.sh`: ok.
 - `tests/all.sh`: ok.
 - Smoke manual: `lphant-engine --kad-port 0 --bt-port 0 --web-port 18081`
@@ -119,6 +122,7 @@ Estado: **en curso**.
 
 ## Siguiente
 
-1. Mover descargas/subidas al servicio eDonkey y gestionar la cola de fuentes.
+1. Prioridades de subida, selección/reintento de fuentes y cancelación limpia
+   de los workers de transferencia.
 2. Completar Kad (keyword, firewall, refresco de buckets).
 3. Ampliar los diferenciales de red y retirar Mono cuando la paridad sea real.

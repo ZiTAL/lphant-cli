@@ -122,7 +122,8 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
   hash; `sources <n>` consulta al servidor.
 - [x] Descargas en segundo plano: worker por fichero, `addlink` arranca la
   transferencia y publica progreso vía eventos al CLI.
-- [ ] Subidas compartidas dentro del servicio y selección/reintento de
-  fuentes más avanzada.
-- Aceptación: test con servidor mock que conecta, busca y reconecta; test
-  end-to-end de descarga por `addlink` con peer mock.
+- [x] Subidas compartidas: listener TCP, handshake cliente-cliente, registro
+  de ficheros completados y servicio de `RequestParts` desde disco.
+- [ ] Política de slots/prioridades y reintentos de fuentes más avanzada.
+- Aceptación: tests con mocks de servidor/peer para conexión, búsqueda,
+  descarga por `addlink` y subida de un fichero compartido.

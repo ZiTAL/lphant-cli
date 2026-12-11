@@ -6,8 +6,9 @@
 //! snapshot, so `status`/`search` never block on the socket for long.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
@@ -17,12 +18,18 @@ use std::time::{Duration, Instant};
 
 use lphant_core::partfile::PartFileStore;
 
-use crate::client::{parse_found_sources, Source};
-use crate::connection::ServerConnection;
+use crate::client::{
+    parse_found_sources, AcceptUploadRequest, BlockRequest, ClientHello, HelloInfo, Source,
+    StartUploadRequest,
+};
+use crate::connection::{Connection, ServerConnection};
 use crate::download::Download;
 use crate::downloader::download_from_peer_with_progress;
-use crate::protocol::ServerCommand;
+use crate::protocol::{ClientCommand, ServerCommand};
 use crate::server::{IdChange, LoginRequest, SearchResultItem, ServerIdent};
+use crate::tags::{TagId, TagValue};
+use crate::upload::{CreditLedger, UploadPeer, UploadQueue, UploadSlot};
+use crate::uploader::upload_file_to_peer;
 
 /// Configuration of the background server connection.
 #[derive(Debug, Clone)]
@@ -34,6 +41,8 @@ pub struct Ed2kConfig {
     pub user_hash: [u8; 16],
     /// Delay between reconnection attempts.
     pub reconnect_delay: Duration,
+    /// TCP port for incoming uploads (`None` disables the listener).
+    pub listen_port: Option<u16>,
 }
 
 impl Ed2kConfig {
@@ -44,8 +53,18 @@ impl Ed2kConfig {
             nick: "lphant-engine".to_string(),
             user_hash: [0u8; 16],
             reconnect_delay: Duration::from_secs(5),
+            listen_port: None,
         }
     }
+}
+
+/// A completed file registered for uploads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedFile {
+    pub file_hash: [u8; 16],
+    pub name: String,
+    pub size: u64,
+    pub path: PathBuf,
 }
 
 /// Progress published by the background transfer workers.
@@ -102,9 +121,14 @@ pub struct Ed2kService {
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
+    shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
+    uploads: Arc<Mutex<UploadQueue>>,
+    credits: Arc<Mutex<CreditLedger>>,
+    listen_addr: Option<SocketAddr>,
     commands: Sender<Command>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    listener_thread: Option<JoinHandle<()>>,
 }
 
 impl Ed2kService {
@@ -116,8 +140,41 @@ impl Ed2kService {
         }));
         let sources = Arc::new(Mutex::new(HashMap::new()));
         let events = Arc::new(Mutex::new(Vec::new()));
+        let shared = Arc::new(Mutex::new(HashMap::new()));
+        let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
+        let credits = Arc::new(Mutex::new(CreditLedger::default()));
         let (commands, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+
+        let mut listen_addr = None;
+        let mut listener_thread = None;
+        if let Some(port) = config.listen_port {
+            // A busy port disables uploads but must not stop Kad/BT/server
+            // downloads from starting.
+            if let Ok(listener) = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {
+                let _ = listener.set_nonblocking(true);
+                listen_addr = listener.local_addr().ok();
+                let listener_stop = Arc::clone(&stop);
+                let listener_config = config.clone();
+                let listener_shared = Arc::clone(&shared);
+                let listener_uploads = Arc::clone(&uploads);
+                let listener_credits = Arc::clone(&credits);
+                listener_thread = Some(
+                    thread::Builder::new()
+                        .name("lphant-ed2k-uploads".to_string())
+                        .spawn(move || {
+                            upload_listener(
+                                listener,
+                                listener_stop,
+                                listener_config,
+                                listener_shared,
+                                listener_uploads,
+                                listener_credits,
+                            )
+                        })?,
+                );
+            }
+        }
 
         let thread_status = Arc::clone(&status);
         let thread_sources = Arc::clone(&sources);
@@ -140,9 +197,14 @@ impl Ed2kService {
             status,
             sources,
             events,
+            shared,
+            uploads,
+            credits,
+            listen_addr,
             commands,
             stop,
             thread: Some(thread),
+            listener_thread,
         })
     }
 
@@ -171,6 +233,55 @@ impl Ed2kService {
             Ok(result) => result,
             Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "search timed out")),
         }
+    }
+
+    /// Address of the incoming-upload listener, when enabled.
+    pub fn listen_addr(&self) -> Option<SocketAddr> {
+        self.listen_addr
+    }
+
+    /// Registers a completed file for uploads.
+    pub fn share_file(
+        &self,
+        file_hash: [u8; 16],
+        name: impl Into<String>,
+        size: u64,
+        path: PathBuf,
+    ) -> io::Result<()> {
+        let metadata = std::fs::metadata(&path)?;
+        lock(&self.shared).insert(
+            file_hash,
+            SharedFile {
+                file_hash,
+                name: name.into(),
+                size: if size == 0 { metadata.len() } else { size },
+                path,
+            },
+        );
+        Ok(())
+    }
+
+    /// Stops sharing `file_hash`.
+    pub fn unshare_file(&self, file_hash: &[u8; 16]) {
+        lock(&self.shared).remove(file_hash);
+    }
+
+    /// Shared files, sorted by name.
+    pub fn shared_files(&self) -> Vec<SharedFile> {
+        let mut files: Vec<SharedFile> = lock(&self.shared).values().cloned().collect();
+        files.sort_by(|left, right| left.name.cmp(&right.name));
+        files
+    }
+
+    /// Snapshot of the upload queue (waiting peers + active slots).
+    pub fn uploads(&self) -> (Vec<UploadPeer>, Vec<UploadSlot>) {
+        let queue = lock(&self.uploads);
+        (queue.waiting().to_vec(), queue.active().to_vec())
+    }
+
+    /// Total bytes uploaded by this service.
+    pub fn uploaded_bytes(&self) -> u64 {
+        lock(&self.credits).uploaded
     }
 
     /// Drains the progress events produced by the transfer workers.
@@ -241,7 +352,144 @@ impl Drop for Ed2kService {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+        if let Some(thread) = self.listener_thread.take() {
+            let _ = thread.join();
+        }
     }
+}
+
+fn upload_listener(
+    listener: TcpListener,
+    stop: Arc<AtomicBool>,
+    config: Ed2kConfig,
+    shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
+    uploads: Arc<Mutex<UploadQueue>>,
+    credits: Arc<Mutex<CreditLedger>>,
+) {
+    while !stop.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let config = config.clone();
+                let shared = Arc::clone(&shared);
+                let uploads = Arc::clone(&uploads);
+                let credits = Arc::clone(&credits);
+                let _ = thread::Builder::new()
+                    .name("lphant-ed2k-upload".to_string())
+                    .spawn(move || {
+                        handle_upload_peer(stream, &config, &shared, &uploads, &credits)
+                    });
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn handle_upload_peer(
+    stream: std::net::TcpStream,
+    config: &Ed2kConfig,
+    shared: &Mutex<HashMap<[u8; 16], SharedFile>>,
+    uploads: &Mutex<UploadQueue>,
+    credits: &Mutex<CreditLedger>,
+) {
+    let mut connection = Connection::from_stream(stream);
+    let _ = connection.set_read_timeout(Some(Duration::from_secs(30)));
+
+    let hello = match connection.recv() {
+        Ok(packet) if packet.command == ClientCommand::Hello as u8 => {
+            match HelloInfo::parse(&packet.payload, false) {
+                Ok(hello) => hello,
+                Err(_) => return,
+            }
+        }
+        _ => return,
+    };
+
+    let answer = ClientHello {
+        user_hash: config.user_hash,
+        user_id: 0,
+        tcp_port: config.tcp_port,
+        user_name: config.nick.clone(),
+        udp_port: 0,
+        server_ip: 0,
+        server_port: 0,
+        response: true,
+    };
+    if connection.send(&answer.to_packet()).is_err() {
+        return;
+    }
+
+    let user_hash = hello.user_hash;
+    let user_name = hello
+        .tags
+        .iter()
+        .find_map(|tag| match (&tag.id, &tag.value) {
+            (TagId::Id(1), TagValue::String(name)) => Some(name.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "peer".to_string());
+    let mut requested: Option<[u8; 16]> = None;
+
+    loop {
+        let packet = match connection.recv() {
+            Ok(packet) => packet,
+            Err(_) => break,
+        };
+        match ClientCommand::from_u8(packet.command) {
+            Some(ClientCommand::StartUploadRequest) => {
+                let Ok(start) = StartUploadRequest::parse(&packet.payload) else {
+                    break;
+                };
+                if !lock(shared).contains_key(&start.file_hash) {
+                    break;
+                }
+                requested = Some(start.file_hash);
+                if connection.send(&AcceptUploadRequest.to_packet()).is_err() {
+                    break;
+                }
+            }
+            Some(ClientCommand::RequestParts) => {
+                let Ok(request) = BlockRequest::parse(&packet.payload) else {
+                    break;
+                };
+                let file_hash = requested.unwrap_or(request.file_hash);
+                let Some(shared_file) = lock(shared).get(&file_hash).cloned() else {
+                    break;
+                };
+                let Ok(mut file) = File::open(&shared_file.path) else {
+                    break;
+                };
+                let mut uploads = lock(uploads);
+                uploads.enqueue(UploadPeer::new(
+                    user_hash,
+                    user_name.clone(),
+                    shared_file.size,
+                ));
+                uploads.grant_next();
+                let mut credits = lock(credits);
+                if upload_file_to_peer(
+                    &mut connection,
+                    &mut uploads,
+                    &mut credits,
+                    &user_hash,
+                    file_hash,
+                    &mut file,
+                    shared_file.size,
+                    &request.blocks,
+                )
+                .is_err()
+                {
+                    break;
+                }
+            }
+            Some(ClientCommand::CancelTransfer) => break,
+            _ => {}
+        }
+    }
+
+    lock(uploads).complete(&user_hash);
 }
 
 fn run(
@@ -936,6 +1184,87 @@ mod tests {
         drop(service);
         peer.join().unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn serves_shared_files_to_incoming_peers() {
+        let data: Vec<u8> = (0..60_000u32).map(|i| (i * 17 + 5) as u8).collect();
+        let hash = lphant_core::md4::md4(&data);
+        let path = std::env::temp_dir().join(format!(
+            "lphant-shared-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, &data).unwrap();
+
+        let mut config = Ed2kConfig::new("127.0.0.1:1".parse().unwrap());
+        config.listen_port = Some(0);
+        config.reconnect_delay = Duration::from_millis(50);
+        let service = Ed2kService::start(config).unwrap();
+        let listen_addr = service.listen_addr().expect("upload listener");
+        service
+            .share_file(hash, "shared.bin", data.len() as u64, path.clone())
+            .unwrap();
+        assert_eq!(service.shared_files().len(), 1);
+        assert_eq!(service.shared_files()[0].name, "shared.bin");
+
+        let expected = data.clone();
+        let peer = thread::spawn(move || {
+            let stream = std::net::TcpStream::connect(listen_addr).unwrap();
+            let mut connection = Connection::from_stream(stream);
+            connection
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            let hello = ClientHello {
+                user_hash: [9; 16],
+                user_id: 0,
+                tcp_port: 5000,
+                user_name: "peer".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: false,
+            }
+            .to_packet();
+            connection.send(&hello).unwrap();
+            let answer = connection.recv().unwrap();
+            assert_eq!(answer.command, ClientCommand::HelloAnswer as u8);
+
+            let start = StartUploadRequest { file_hash: hash }.to_packet();
+            connection.send(&start).unwrap();
+            let accept = connection.recv().unwrap();
+            assert_eq!(accept.command, ClientCommand::AcceptUploadRequest as u8);
+
+            let request = BlockRequest {
+                file_hash: hash,
+                blocks: vec![(0, expected.len() as u32)],
+            }
+            .to_packet();
+            connection.send(&request).unwrap();
+
+            let mut received = Vec::new();
+            while received.len() < expected.len() {
+                let packet = connection.recv().unwrap();
+                if packet.command != ClientCommand::SendingPart as u8 {
+                    continue;
+                }
+                let part = SendingPart::parse(&packet.payload).unwrap();
+                assert_eq!(part.file_hash, hash);
+                received.extend_from_slice(&part.data);
+            }
+            assert_eq!(received, expected);
+        });
+
+        peer.join().unwrap();
+        assert!(wait_for(|| service.uploaded_bytes() >= data.len() as u64));
+        service.unshare_file(&hash);
+        assert!(service.shared_files().is_empty());
+        drop(service);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

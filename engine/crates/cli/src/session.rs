@@ -198,8 +198,16 @@ impl Session {
         if let Some(server) = ed2k_server {
             let mut config = Ed2kConfig::new(server);
             config.tcp_port = self.config.get_ushort("TCPPort").unwrap_or(4662);
+            config.listen_port = Some(config.tcp_port);
             match Ed2kService::start(config) {
-                Ok(service) => self.ed2k = Some(service),
+                Ok(service) => {
+                    register_completed_files(
+                        &service,
+                        &self.downloads,
+                        self.download_dir.as_deref(),
+                    );
+                    self.ed2k = Some(service);
+                }
                 Err(error) => self.ed2k_error = Some(format!("start ed2k service: {error}")),
             }
         }
@@ -669,6 +677,31 @@ impl Session {
     }
 
     pub fn render_uploads(&self) -> String {
+        if let Some(service) = &self.ed2k {
+            let (waiting, active) = service.uploads();
+            if waiting.is_empty() && active.is_empty() {
+                return "No uploads right now.\n".to_string();
+            }
+            let mut out = String::new();
+            for (index, slot) in active.iter().enumerate() {
+                let _ = writeln!(
+                    out,
+                    "{index:>4}: {} requested={} granted={} uploading",
+                    slot.peer.user_name, slot.peer.requested, slot.granted
+                );
+            }
+            for (index, peer) in waiting.iter().enumerate() {
+                let _ = writeln!(
+                    out,
+                    "{:>4}: {} requested={} granted=0 waiting",
+                    active.len() + index,
+                    peer.user_name,
+                    peer.requested
+                );
+            }
+            return out;
+        }
+
         if self.uploads.is_empty() {
             return "No uploads right now.\n".to_string();
         }
@@ -695,6 +728,24 @@ impl Session {
     }
 
     pub fn render_shared(&self) -> String {
+        if let Some(service) = &self.ed2k {
+            let files = service.shared_files();
+            if files.is_empty() {
+                return "There is no shared files yet.\n".to_string();
+            }
+            let mut out = String::new();
+            for (index, file) in files.iter().enumerate() {
+                let _ = writeln!(
+                    out,
+                    "{index:>4}: {} {} hash={}",
+                    file.name,
+                    file.size,
+                    hex(&file.file_hash)
+                );
+            }
+            return out;
+        }
+
         let shared: Vec<&Download> = self
             .downloads
             .iter()
@@ -1094,6 +1145,32 @@ impl Session {
             .map_err(|error| error.to_string())
     }
 
+    fn share_completed_hash(&self, file_hash: &[u8; 16]) {
+        let Some(service) = &self.ed2k else {
+            return;
+        };
+        let Some(dir) = &self.download_dir else {
+            return;
+        };
+        let Some(index) = self.downloads.find_by_hash(file_hash) else {
+            return;
+        };
+        let Some(download) = self.downloads.get(index) else {
+            return;
+        };
+        let Ok(path) = self.downloads.store_path_for(dir, download) else {
+            return;
+        };
+        if path.exists() {
+            let _ = service.share_file(
+                download.file_hash,
+                download.name.clone(),
+                download.size,
+                path,
+            );
+        }
+    }
+
     fn drain_transfer_events(&mut self) {
         let Some(service) = &self.ed2k else {
             return;
@@ -1120,6 +1197,7 @@ impl Session {
                     }
                     if complete {
                         self.transfer_errors.remove(&file_hash);
+                        self.share_completed_hash(&file_hash);
                     }
                 }
                 TransferEvent::Failed { file_hash, error } => {
@@ -1160,6 +1238,11 @@ impl Session {
         };
         let high_id = if high_id { "True" } else { "False" };
         let downloaded: u64 = self.downloads.iter().map(Download::progress_bytes).sum();
+        let uploaded = self
+            .ed2k
+            .as_ref()
+            .map(Ed2kService::uploaded_bytes)
+            .unwrap_or(self.credits.uploaded);
         let active = self.uploads.active().len();
         format!(
             "Connected to: {server} (Files: {} Users: 0)\n\
@@ -1171,8 +1254,8 @@ impl Session {
              Upload Speed:0 (EDK: 0)(BT: 0)\n\
              Connections:{active} (EDK: {active})(BT: 0)\n",
             self.downloads.len(),
-            self.credits.uploaded,
-            self.credits.uploaded,
+            uploaded,
+            uploaded,
         )
     }
 
@@ -1485,6 +1568,29 @@ fn now_secs() -> u32 {
         .unwrap_or(0)
 }
 
+fn register_completed_files(
+    service: &Ed2kService,
+    downloads: &lphant_ed2k::download::DownloadQueue,
+    dir: Option<&Path>,
+) {
+    let Some(dir) = dir else {
+        return;
+    };
+    for download in downloads.iter().filter(|download| download.is_complete()) {
+        let Ok(path) = downloads.store_path_for(dir, download) else {
+            continue;
+        };
+        if path.exists() {
+            let _ = service.share_file(
+                download.file_hash,
+                download.name.clone(),
+                download.size,
+                path,
+            );
+        }
+    }
+}
+
 fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.version = snapshot.version;
     target.downloads = snapshot.downloads;
@@ -1701,6 +1807,7 @@ mod tests {
     fn background_ed2k_service_connects_searches_and_reports_status() {
         let (addr, server) = spawn_mock_ed2k_server();
         let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.config.set("TCPPort", "ushort", Value::UShort(0));
         session.start_services(&ServiceConfig {
             ed2k_server: Some(addr),
             ..ServiceConfig::default()
@@ -1813,6 +1920,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut session = Session::new(Config::new("0.02"), Vec::new());
         session.download_dir = Some(dir.clone());
+        session.config.set("TCPPort", "ushort", Value::UShort(0));
         session.start_services(&ServiceConfig {
             ed2k_server: Some(server_addr),
             ..ServiceConfig::default()
@@ -1866,6 +1974,39 @@ mod tests {
         drop(session);
         peer.join().unwrap();
         server.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn completed_downloads_are_registered_as_shared() {
+        let dir = unique_path("shared");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.config.set("TCPPort", "ushort", Value::UShort(0));
+        session.download_dir = Some(dir.clone());
+
+        let mut download = Download::new([0x77; 16], 100, vec![[0x77; 16]]);
+        download.name = "shared.bin".to_string();
+        download.receive(0, 100);
+        session.downloads.add(download);
+        session.persist_downloads().unwrap();
+
+        session.start_services(&ServiceConfig {
+            ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+            ..ServiceConfig::default()
+        });
+        let service = session.ed2k.as_ref().expect("ed2k service");
+        assert!(service.listen_addr().is_some());
+        assert_eq!(service.shared_files().len(), 1);
+
+        let shared = session.render_shared();
+        assert!(shared.contains("shared.bin"), "{shared}");
+        assert_eq!(session.render_uploads(), "No uploads right now.\n");
+        let status = session.render_status();
+        assert!(status.contains("Uploaded:0 (EDK: 0)(BT: 0)"), "{status}");
+
+        drop(session);
         let _ = std::fs::remove_dir_all(dir);
     }
 
