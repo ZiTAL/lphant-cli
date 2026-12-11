@@ -21,6 +21,7 @@ nada en C#.
 | `crates/ed2k` | `.met` con gaps, verificación MD4 y cola de descargas | ✅ con tests |
 | `crates/ed2k` | Descargador de bloques desde peer (end-to-end) | ✅ con tests |
 | `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
+| `crates/ed2k` | Servicio de servidor persistente (login/search/reconnect) | ✅ con tests |
 | `crates/web` | HTTP + login/cookie, `addlink`, `config`/`uploads` | ✅ con tests |
 | `crates/kad` | `NodeId` 128-bit, routing, mensajes Kad2 y nodo UDP | ✅ con tests |
 | `crates/kad` | `KadService` (hilo receptor, bootstrap/get_peers/publish) | ✅ con tests |
@@ -45,6 +46,7 @@ que se le pidan y responde a `help`, `status`, `config`, `servers`,
 cargo run -p lphant-cli-engine --bin lphant-engine -- \
   --config /path/config.xml --server-met /path/server.met \
   --kad-port 4672 --bt-port 6881 --bt-dir /path/downloads \
+  --ed2k-server 1.2.3.4:4661 \
   --web-port 8080 --web-password secret
 
 # Comandos nuevos

@@ -83,10 +83,11 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
   documentar/ejecutar la retirada del host Mono.
 - Aceptación: build y tests sin Mono; si no hay paridad, marcar `TASK_BLOCKED`
   con el motivo.
-- Estado tras T15–T17: Kad/BitTorrent/web arrancan desde `lphant-engine`, los
-  comandos de sesión están conectados y `tests/differential.sh` valida
-  `status`, ayuda, `setpass`, `.part.met` y mensajes vacíos. Sigue bloqueada
-  por la paridad de red real (Kad/BT/eDonkey) y los diferenciales restantes.
+- Estado tras T15–T18: Kad/BitTorrent/web arrancan desde `lphant-engine`, los
+  comandos de sesión están conectados, hay servicio eDonkey persistente y
+  `tests/differential.sh` valida `status`, ayuda, `setpass`, `.part.met` y
+  mensajes vacíos. Sigue bloqueada por las transferencias automáticas en
+  segundo plano y los diferenciales de red restantes.
 
 ## T15 — CLI: comandos de sesión reales
 
@@ -111,3 +112,12 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 - [ ] Comparar login/búsqueda y, cuando sea posible, mensajes Kad/BT y el
   ciclo de red con el kernel verificado.
 - Aceptación: suite diferencial reproducible y documentada.
+
+## T18 — Servicio eDonkey en segundo plano
+
+- [x] `Ed2kService`: hilo propio con conexión persistente, login, `IDChange`,
+  `ServerIdent`, búsquedas y reconexión con backoff.
+- [x] CLI `--ed2k-server IP:PORT`; `connect`/`search`/`status` lo usan.
+- [ ] Transferencias (descargas/subidas) dentro del servicio y cola de
+  fuentes; hoy el servicio mantiene la conexión y las búsquedas.
+- Aceptación: test con servidor mock que conecta, busca y reconecta.

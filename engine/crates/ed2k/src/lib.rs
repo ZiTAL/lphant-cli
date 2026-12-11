@@ -13,6 +13,7 @@ pub mod part;
 pub mod protocol;
 pub mod server;
 pub mod servermet;
+pub mod service;
 pub mod tags;
 pub mod udp;
 pub mod upload;

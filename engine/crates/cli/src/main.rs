@@ -29,6 +29,7 @@ fn main() {
     let mut bt_dir = None;
     let mut web_port = None;
     let mut web_password = None;
+    let mut ed2k_server = None;
     let mut daemon = false;
     let mut daemon_serve = false;
     let mut stop = false;
@@ -47,6 +48,7 @@ fn main() {
             "--bt-dir" => bt_dir = args.next().map(PathBuf::from),
             "--web-port" => web_port = Some(parse_port(&mut args, "--web-port")),
             "--web-password" => web_password = args.next(),
+            "--ed2k-server" => ed2k_server = Some(parse_socket_addr(&mut args, "--ed2k-server")),
             "--daemon" => daemon = true,
             "--foreground" => {}
             "--daemon-serve" => daemon_serve = true,
@@ -74,6 +76,7 @@ fn main() {
         bt_dir,
         web_port,
         web_password,
+        ed2k_server,
     };
 
     if stop {
@@ -189,6 +192,17 @@ fn run_foreground(
     }
 }
 
+fn parse_socket_addr(args: &mut impl Iterator<Item = String>, flag: &str) -> std::net::SocketAddr {
+    let value = args.next().unwrap_or_else(|| {
+        eprintln!("{flag} requires an address (ip:port)");
+        std::process::exit(2);
+    });
+    value.parse().unwrap_or_else(|_| {
+        eprintln!("{flag}: invalid address: {value}");
+        std::process::exit(2);
+    })
+}
+
 fn announce_web(session: &Session) {
     if let Some(addr) = session.web_addr {
         eprintln!("web: http://{addr}");
@@ -210,7 +224,7 @@ fn parse_port(args: &mut impl Iterator<Item = String>, flag: &str) -> u16 {
 }
 
 fn print_usage() {
-    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--download-dir PATH] [--kad-port PORT] [--bt-port PORT] [--bt-dir PATH] [--web-port PORT] [--web-password PASS] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
+    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--download-dir PATH] [--kad-port PORT] [--bt-port PORT] [--bt-dir PATH] [--web-port PORT] [--web-password PASS] [--ed2k-server IP:PORT] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
     println!();
     println!("  --config PATH      config.xml to load (optional)");
     println!("  --server-met PATH  server.met to load (optional)");
@@ -222,6 +236,7 @@ fn print_usage() {
     println!("  --bt-dir PATH      BitTorrent download folder (default: --download-dir or .)");
     println!("  --web-port PORT    serve the web UI on PORT (0 = random)");
     println!("  --web-password PASS  require this password for the web UI");
+    println!("  --ed2k-server IP:PORT  keep an eDonkey server connection alive");
     println!("  --foreground       read commands from stdin (default)");
     println!("  --daemon           detach and serve the control socket");
     println!("  --stop             ask the running daemon to shut down");

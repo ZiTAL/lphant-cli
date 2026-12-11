@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn publish_and_get_peers() {
-        let mut a = KadNode::bind(id(0x01), "127.0.0.1:0").unwrap();
+        let a = KadNode::bind(id(0x01), "127.0.0.1:0").unwrap();
         let mut b = KadNode::bind(id(0x02), "127.0.0.1:0").unwrap();
         let b_contact = contact(&b);
         let key = id(0xAA);

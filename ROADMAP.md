@@ -247,6 +247,8 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   `filenames`, `filecomments`, `shared`, `threads`, `memory`, `addlink`,
   `displaysearch`.
 - [x] Foreground y daemon; Kad/BitTorrent/web arrancados desde el CLI.
+- [x] Servicio eDonkey persistente (`--ed2k-server`): login, `IDChange`,
+  `ServerIdent`, búsquedas y reconexión con backoff.
 
 ### M7 — Kad (nodo UDP) 🚧
 

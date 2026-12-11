@@ -1,0 +1,539 @@
+//! Background eDonkey server service.
+//!
+//! Keeps one server connection alive on a dedicated thread: login,
+//! `IDChange`/`ServerIdent`, searches and automatic reconnection. The CLI
+//! talks to it through a command channel and reads a shared status
+//! snapshot, so `status`/`search` never block on the socket for long.
+
+use std::io;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use crate::connection::ServerConnection;
+use crate::protocol::ServerCommand;
+use crate::server::{IdChange, LoginRequest, SearchResultItem, ServerIdent};
+
+/// Configuration of the background server connection.
+#[derive(Debug, Clone)]
+pub struct Ed2kConfig {
+    pub server: SocketAddr,
+    /// TCP port advertised to the server and other clients.
+    pub tcp_port: u16,
+    pub nick: String,
+    pub user_hash: [u8; 16],
+    /// Delay between reconnection attempts.
+    pub reconnect_delay: Duration,
+}
+
+impl Ed2kConfig {
+    pub fn new(server: SocketAddr) -> Self {
+        Self {
+            server,
+            tcp_port: 4662,
+            nick: "lphant-engine".to_string(),
+            user_hash: [0u8; 16],
+            reconnect_delay: Duration::from_secs(5),
+        }
+    }
+}
+
+/// Snapshot of the background connection.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ed2kStatus {
+    pub server: Option<SocketAddr>,
+    pub server_name: Option<String>,
+    pub connected: bool,
+    pub client_id: Option<u32>,
+    pub high_id: bool,
+    pub last_error: Option<String>,
+    pub reconnects: u64,
+}
+
+enum Command {
+    Connect(SocketAddr),
+    Disconnect,
+    Search {
+        query: String,
+        reply: SyncSender<io::Result<Vec<SearchResultItem>>>,
+    },
+    Shutdown,
+}
+
+/// Handle to the background server thread.
+pub struct Ed2kService {
+    status: Arc<Mutex<Ed2kStatus>>,
+    commands: Sender<Command>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Ed2kService {
+    /// Spawns the thread; it connects to `config.server` immediately.
+    pub fn start(config: Ed2kConfig) -> io::Result<Self> {
+        let status = Arc::new(Mutex::new(Ed2kStatus {
+            server: Some(config.server),
+            ..Ed2kStatus::default()
+        }));
+        let (commands, receiver) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let thread_status = Arc::clone(&status);
+        let thread_stop = Arc::clone(&stop);
+        let thread = thread::Builder::new()
+            .name("lphant-ed2k".to_string())
+            .spawn(move || run(config, thread_status, receiver, thread_stop))?;
+
+        Ok(Self {
+            status,
+            commands,
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn status(&self) -> Ed2kStatus {
+        lock(&self.status).clone()
+    }
+
+    /// Asks the thread to connect to another server.
+    pub fn connect(&self, server: SocketAddr) -> io::Result<()> {
+        self.send(Command::Connect(server))
+    }
+
+    /// Stops reconnecting until the next `connect`.
+    pub fn disconnect(&self) -> io::Result<()> {
+        self.send(Command::Disconnect)
+    }
+
+    /// Runs a search on the live connection and waits for the results.
+    pub fn search(&self, query: &str, timeout: Duration) -> io::Result<Vec<SearchResultItem>> {
+        let (reply, response) = mpsc::sync_channel(1);
+        self.send(Command::Search {
+            query: query.to_string(),
+            reply,
+        })?;
+        match response.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "search timed out")),
+        }
+    }
+
+    fn send(&self, command: Command) -> io::Result<()> {
+        self.commands
+            .send(command)
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "ed2k service stopped"))
+    }
+}
+
+impl Drop for Ed2kService {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Shutdown);
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn run(
+    config: Ed2kConfig,
+    status: Arc<Mutex<Ed2kStatus>>,
+    commands: Receiver<Command>,
+    stop: Arc<AtomicBool>,
+) {
+    let mut server = config.server;
+    let mut wanted = true;
+
+    while !stop.load(Ordering::Relaxed) {
+        if !wanted {
+            match commands.recv_timeout(Duration::from_millis(200)) {
+                Ok(Command::Connect(address)) => {
+                    server = address;
+                    wanted = true;
+                }
+                Ok(Command::Disconnect) => {}
+                Ok(Command::Search { reply, .. }) => {
+                    let _ = reply.send(Err(not_connected()));
+                }
+                Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            continue;
+        }
+
+        let connection = ServerConnection::connect(server).and_then(|mut connection| {
+            connection.set_read_timeout(Some(Duration::from_millis(100)))?;
+            connection.set_write_timeout(Some(Duration::from_secs(5)))?;
+            connection.login(&LoginRequest::new(
+                config.user_hash,
+                0,
+                config.tcp_port,
+                &config.nick,
+            ))?;
+            Ok(connection)
+        });
+
+        let mut connection = match connection {
+            Ok(connection) => connection,
+            Err(error) => {
+                update(&status, |status| {
+                    status.connected = false;
+                    status.client_id = None;
+                    status.last_error = Some(format!("connect {server}: {error}"));
+                });
+                wait_before_retry(&config, &commands, &stop, &status, &mut server, &mut wanted);
+                continue;
+            }
+        };
+
+        update(&status, |status| {
+            status.server = Some(server);
+            status.connected = true;
+            status.last_error = None;
+        });
+
+        let reason = session_loop(
+            &mut connection,
+            &status,
+            &commands,
+            &stop,
+            &mut server,
+            &mut wanted,
+        );
+        update(&status, |status| {
+            status.connected = false;
+            status.client_id = None;
+            status.high_id = false;
+            if let Some(error) = reason {
+                status.last_error = Some(error);
+            }
+        });
+        if !wanted {
+            continue;
+        }
+        wait_before_retry(&config, &commands, &stop, &status, &mut server, &mut wanted);
+    }
+}
+
+fn wait_before_retry(
+    config: &Ed2kConfig,
+    commands: &Receiver<Command>,
+    stop: &AtomicBool,
+    status: &Mutex<Ed2kStatus>,
+    server: &mut SocketAddr,
+    wanted: &mut bool,
+) {
+    let deadline = Instant::now() + config.reconnect_delay;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        if remaining.is_zero() {
+            break;
+        }
+        match commands.recv_timeout(remaining.min(Duration::from_millis(200))) {
+            Ok(Command::Connect(address)) => {
+                *server = address;
+                *wanted = true;
+                return;
+            }
+            Ok(Command::Disconnect) => {
+                *wanted = false;
+                return;
+            }
+            Ok(Command::Search { reply, .. }) => {
+                let _ = reply.send(Err(not_connected()));
+            }
+            Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                *wanted = false;
+                return;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    update(status, |status| status.reconnects += 1);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn session_loop(
+    connection: &mut ServerConnection,
+    status: &Mutex<Ed2kStatus>,
+    commands: &Receiver<Command>,
+    stop: &AtomicBool,
+    server: &mut SocketAddr,
+    wanted: &mut bool,
+) -> Option<String> {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
+
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                Command::Connect(address) => {
+                    *server = address;
+                    return None;
+                }
+                Command::Disconnect => {
+                    *wanted = false;
+                    return None;
+                }
+                Command::Shutdown => {
+                    *wanted = false;
+                    return None;
+                }
+                Command::Search { query, reply } => {
+                    let result = run_search(connection, status, &query, stop);
+                    let _ = reply.send(result);
+                }
+            }
+        }
+
+        match connection.recv() {
+            Ok(packet) => handle_packet(packet.command, &packet.payload, status),
+            Err(error) if is_timeout(&error) => {}
+            Err(error) => return Some(format!("connection {server}: {error}")),
+        }
+    }
+}
+
+fn run_search(
+    connection: &mut ServerConnection,
+    status: &Mutex<Ed2kStatus>,
+    query: &str,
+    stop: &AtomicBool,
+) -> io::Result<Vec<SearchResultItem>> {
+    connection.search(query)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut items = Vec::new();
+    let mut idle_deadline = None;
+
+    while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
+        if let Some(idle) = idle_deadline {
+            if Instant::now() >= idle {
+                return Ok(items);
+            }
+        }
+        match connection.recv() {
+            Ok(packet) => match ServerCommand::from_u8(packet.command) {
+                Some(ServerCommand::SearchResult) => {
+                    let count = packet
+                        .payload
+                        .get(..4)
+                        .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
+                        .unwrap_or(0);
+                    items.extend(SearchResultItem::parse_all(&packet.payload)?);
+                    if count == 0 {
+                        return Ok(items);
+                    }
+                    idle_deadline = Some(Instant::now() + Duration::from_millis(300));
+                }
+                Some(ServerCommand::IDChange) => {
+                    handle_packet(packet.command, &packet.payload, status)
+                }
+                Some(ServerCommand::ServerIdent) => {
+                    handle_packet(packet.command, &packet.payload, status)
+                }
+                _ => {}
+            },
+            Err(error) if is_timeout(&error) => {
+                if idle_deadline.is_some_and(|idle| Instant::now() >= idle) {
+                    return Ok(items);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if items.is_empty() {
+        Err(io::Error::new(io::ErrorKind::TimedOut, "search timed out"))
+    } else {
+        Ok(items)
+    }
+}
+
+fn handle_packet(command: u8, payload: &[u8], status: &Mutex<Ed2kStatus>) {
+    match ServerCommand::from_u8(command) {
+        Some(ServerCommand::IDChange) => {
+            if let Ok(change) = IdChange::parse(payload) {
+                update(status, |status| {
+                    status.client_id = Some(change.id);
+                    status.high_id = change.id != 0 && change.id & 0xFF00_0000 != 0;
+                });
+            }
+        }
+        Some(ServerCommand::ServerIdent) => {
+            if let Ok(ident) = ServerIdent::parse(payload) {
+                update(status, |status| status.server_name = Some(ident.name));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_timeout(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+fn not_connected() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "not connected to a server")
+}
+
+fn lock(status: &Mutex<Ed2kStatus>) -> MutexGuard<'_, Ed2kStatus> {
+    status
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn update(status: &Mutex<Ed2kStatus>, f: impl FnOnce(&mut Ed2kStatus)) {
+    f(&mut lock(status));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packet::Packet;
+    use crate::protocol::ServerCommand;
+    use crate::server::SearchRequest;
+    use crate::tags::{Tag, TagId, TagValue};
+    use std::net::TcpListener;
+
+    fn wait_for<F: Fn() -> bool>(condition: F) -> bool {
+        for _ in 0..250 {
+            if condition() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    fn ident_payload(name: &str) -> Vec<u8> {
+        let mut payload = vec![0u8; 30];
+        payload.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        payload.extend_from_slice(name.as_bytes());
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        payload.extend_from_slice(&0u16.to_le_bytes());
+        payload
+    }
+
+    fn result_payload(name: &str, size: u32) -> Vec<u8> {
+        let mut payload = 1u32.to_le_bytes().to_vec();
+        payload.extend_from_slice(&[0xCC; 16]);
+        payload.extend_from_slice(&0x0102_0304u32.to_le_bytes());
+        payload.extend_from_slice(&5000u16.to_le_bytes());
+        payload.extend_from_slice(&2u32.to_le_bytes());
+        Tag::new(TagId::Id(1), TagValue::String(name.into()))
+            .write(&mut payload)
+            .unwrap();
+        Tag::new(TagId::Id(2), TagValue::Uint32(size))
+            .write(&mut payload)
+            .unwrap();
+        payload
+    }
+
+    #[test]
+    fn connects_logs_in_searches_and_reconnects() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            // First connection: login, ident, IDChange, search.
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            Packet::new(
+                ServerCommand::ServerIdent as u8,
+                ident_payload("MockServer"),
+            )
+            .write(&mut stream)
+            .unwrap();
+            let mut payload = 0x1234_5678u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+
+            let search = Packet::read(&mut stream).unwrap();
+            assert_eq!(search.command, ServerCommand::SearchRequest as u8);
+            let request = SearchRequest::new("mock");
+            assert_eq!(search.payload, request.to_packet().payload);
+            Packet::new(
+                ServerCommand::SearchResult as u8,
+                result_payload("mock.bin", 1234),
+            )
+            .write(&mut stream)
+            .unwrap();
+            Packet::new(
+                ServerCommand::SearchResult as u8,
+                0u32.to_le_bytes().to_vec(),
+            )
+            .write(&mut stream)
+            .unwrap();
+            thread::sleep(Duration::from_millis(100));
+            drop(stream);
+
+            // Second connection after the first one drops.
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x1234_5678u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_millis(300));
+        });
+
+        let mut config = Ed2kConfig::new(addr);
+        config.reconnect_delay = Duration::from_millis(50);
+        let service = Ed2kService::start(config).unwrap();
+
+        assert!(wait_for(|| service.status().client_id == Some(0x1234_5678)));
+        let status = service.status();
+        assert!(status.connected);
+        assert!(wait_for(|| service
+            .status()
+            .server_name
+            .as_deref()
+            .is_some_and(|name| name == "MockServer")));
+
+        let results = service
+            .search("mock", Duration::from_secs(3))
+            .expect("search");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].name(), Some("mock.bin"));
+        assert_eq!(results[0].size(), Some(1234));
+
+        // Wait for the mock server to close and the service to reconnect.
+        assert!(wait_for(|| service.status().reconnects >= 1));
+        assert!(wait_for(|| service.status().connected));
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn search_without_connection_fails() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        // No accept: the service will be stuck reconnecting.
+        let mut config = Ed2kConfig::new(addr);
+        config.reconnect_delay = Duration::from_millis(50);
+        let service = Ed2kService::start(config).unwrap();
+        let error = service
+            .search("mock", Duration::from_millis(200))
+            .unwrap_err();
+        assert!(matches!(
+            error.kind(),
+            io::ErrorKind::NotConnected | io::ErrorKind::TimedOut
+        ));
+        drop(listener);
+    }
+}

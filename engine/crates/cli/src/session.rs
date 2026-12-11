@@ -17,6 +17,7 @@ use lphant_core::partfile::PartFileStore;
 use lphant_ed2k::download::DownloadQueue;
 use lphant_ed2k::downloader::download_from_peer;
 use lphant_ed2k::servermet::{parse_server_met, ServerMetEntry};
+use lphant_ed2k::service::{Ed2kConfig, Ed2kService};
 use lphant_ed2k::{
     CreditLedger, Download, IdChange, LoginRequest, SearchResultItem, ServerCommand,
     ServerConnection, ServerIdent, UploadQueue,
@@ -41,6 +42,8 @@ pub struct ServiceConfig {
     pub web_port: Option<u16>,
     /// Web interface password (`None` = no login).
     pub web_password: Option<String>,
+    /// eDonkey server kept alive by the background service.
+    pub ed2k_server: Option<SocketAddr>,
 }
 
 pub struct Session {
@@ -69,6 +72,8 @@ pub struct Session {
     pub web_state: Option<Arc<RwLock<WebState>>>,
     pub web_addr: Option<SocketAddr>,
     pub web_error: Option<String>,
+    pub ed2k: Option<Ed2kService>,
+    pub ed2k_error: Option<String>,
 }
 
 impl Session {
@@ -93,6 +98,8 @@ impl Session {
             web_state: None,
             web_addr: None,
             web_error: None,
+            ed2k: None,
+            ed2k_error: None,
         }
     }
 
@@ -168,6 +175,27 @@ impl Session {
             match KadService::start(id, SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port)) {
                 Ok(service) => self.kad = Some(Arc::new(service)),
                 Err(error) => self.kad_error = Some(format!("bind udp {port}: {error}")),
+            }
+        }
+
+        let ed2k_server = services.ed2k_server.or_else(|| {
+            if self.config.get_bool("AutoReconnect").unwrap_or(false) {
+                self.servers.first().map(|server| {
+                    SocketAddr::V4(SocketAddrV4::new(
+                        Ipv4Addr::from(server.ip.to_le_bytes()),
+                        server.port,
+                    ))
+                })
+            } else {
+                None
+            }
+        });
+        if let Some(server) = ed2k_server {
+            let mut config = Ed2kConfig::new(server);
+            config.tcp_port = self.config.get_ushort("TCPPort").unwrap_or(4662);
+            match Ed2kService::start(config) {
+                Ok(service) => self.ed2k = Some(service),
+                Err(error) => self.ed2k_error = Some(format!("start ed2k service: {error}")),
             }
         }
 
@@ -446,8 +474,34 @@ impl Session {
             .servers
             .get(index)
             .ok_or_else(|| "invalid server index".to_string())?;
-
         let address = SocketAddrV4::new(Ipv4Addr::from(server.ip.to_le_bytes()), server.port);
+
+        if let Some(service) = &self.ed2k {
+            service
+                .connect(SocketAddr::V4(address))
+                .map_err(|error| error.to_string())?;
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let status = service.status();
+                if status.connected {
+                    self.connected_server = status
+                        .server_name
+                        .clone()
+                        .or_else(|| Some(address.to_string()));
+                    return Ok(format!(
+                        "Connected to {} (ID {:?})\n",
+                        status.server_name.unwrap_or_else(|| address.to_string()),
+                        status.client_id
+                    ));
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(status
+                        .last_error
+                        .unwrap_or_else(|| "connection timed out".to_string()));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         let mut connection =
             ServerConnection::connect(address).map_err(|error| error.to_string())?;
         let _ = connection.set_read_timeout(Some(Duration::from_secs(5)));
@@ -481,6 +535,14 @@ impl Session {
     }
 
     pub fn search(&mut self, query: &str) -> Result<Vec<SearchResultItem>, String> {
+        if let Some(service) = &self.ed2k {
+            let results = service
+                .search(query, Duration::from_secs(5))
+                .map_err(|error| error.to_string())?;
+            self.search_results = results.clone();
+            return Ok(results);
+        }
+
         let connection = self
             .connection
             .as_mut()
@@ -971,12 +1033,31 @@ impl Session {
     }
 
     pub fn render_status(&self) -> String {
-        let server = self.connected_server.as_deref().unwrap_or("Not Connected");
+        let (server, high_id) = match &self.ed2k {
+            Some(service) => {
+                let status = service.status();
+                (
+                    status
+                        .server_name
+                        .clone()
+                        .or_else(|| status.server.map(|addr| addr.to_string()))
+                        .unwrap_or_else(|| "Not Connected".to_string()),
+                    status.high_id,
+                )
+            }
+            None => (
+                self.connected_server
+                    .clone()
+                    .unwrap_or_else(|| "Not Connected".to_string()),
+                false,
+            ),
+        };
+        let high_id = if high_id { "True" } else { "False" };
         let downloaded: u64 = self.downloads.iter().map(Download::progress_bytes).sum();
         let active = self.uploads.active().len();
         format!(
             "Connected to: {server} (Files: {} Users: 0)\n\
-             HighID: False\n\
+             HighID: {high_id}\n\
              Downloaded:{downloaded} (EDK: {downloaded})(BT: 0)(Webcache: 0)\n\
              Uploaded:{} (EDK: {})(BT: 0)\n\
              Avg. Down speed:0\n\
@@ -1442,6 +1523,86 @@ mod tests {
             "{response}"
         );
         assert!(response.contains("\"bittorrent\":[]"), "{response}");
+    }
+
+    fn spawn_mock_ed2k_server() -> (SocketAddr, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+
+            let mut ident = vec![0u8; 30];
+            ident.extend_from_slice(&10u16.to_le_bytes());
+            ident.extend_from_slice(b"MockServer");
+            ident.extend_from_slice(&0u32.to_le_bytes());
+            ident.extend_from_slice(&0u16.to_le_bytes());
+            Packet::new(ServerCommand::ServerIdent as u8, ident)
+                .write(&mut stream)
+                .unwrap();
+
+            let mut id = 0x7F00_0001u32.to_le_bytes().to_vec();
+            id.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, id)
+                .write(&mut stream)
+                .unwrap();
+
+            let search = Packet::read(&mut stream).unwrap();
+            assert_eq!(search.command, ServerCommand::SearchRequest as u8);
+            let mut result = 1u32.to_le_bytes().to_vec();
+            result.extend_from_slice(&[0xAB; 16]);
+            result.extend_from_slice(&0u32.to_le_bytes());
+            result.extend_from_slice(&5000u16.to_le_bytes());
+            result.extend_from_slice(&2u32.to_le_bytes());
+            Tag::new(TagId::Id(1), TagValue::String("mock.bin".into()))
+                .write(&mut result)
+                .unwrap();
+            Tag::new(TagId::Id(2), TagValue::Uint32(1234))
+                .write(&mut result)
+                .unwrap();
+            Packet::new(ServerCommand::SearchResult as u8, result)
+                .write(&mut stream)
+                .unwrap();
+            Packet::new(
+                ServerCommand::SearchResult as u8,
+                0u32.to_le_bytes().to_vec(),
+            )
+            .write(&mut stream)
+            .unwrap();
+            thread::sleep(Duration::from_millis(300));
+        });
+        (addr, handle)
+    }
+
+    #[test]
+    fn background_ed2k_service_connects_searches_and_reports_status() {
+        let (addr, server) = spawn_mock_ed2k_server();
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.start_services(&ServiceConfig {
+            ed2k_server: Some(addr),
+            ..ServiceConfig::default()
+        });
+        let service = session.ed2k.as_ref().expect("ed2k service");
+        for _ in 0..250 {
+            if service.status().client_id.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(service.status().connected, "{:?}", service.status());
+
+        let status = session.handle(Command::Status);
+        assert!(status.contains("MockServer"), "{status}");
+        assert!(status.contains("HighID: True"), "{status}");
+
+        let results = session.search("mock").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].name(), Some("mock.bin"));
+        assert_eq!(session.last_search_results().len(), 1);
+
+        drop(session);
+        server.join().unwrap();
     }
 
     #[test]

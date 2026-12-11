@@ -265,6 +265,9 @@ pub fn spawn_daemon_with_services(
     if let Some(password) = &services.web_password {
         command.arg("--web-password").arg(password);
     }
+    if let Some(server) = services.ed2k_server {
+        command.arg("--ed2k-server").arg(server.to_string());
+    }
 
     let mut child = command.spawn()?;
     let deadline = Instant::now() + Duration::from_secs(5);
