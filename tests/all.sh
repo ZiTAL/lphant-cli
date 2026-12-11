@@ -7,5 +7,6 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 "$ROOT/tests/smoke.sh"
 "$ROOT/tests/lifecycle.sh"
 "$ROOT/tests/web.sh"
+"$ROOT/tests/differential.sh"
 
 echo "all tests: ok"

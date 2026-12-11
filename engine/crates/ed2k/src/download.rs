@@ -160,13 +160,17 @@ impl Download {
             ));
         }
 
+        // The 3.51 kernel writes priority/state as Uint32 (verified against a
+        // real `001.part.met`), plus `Transfered` and `LastSeenComplete`.
         for (file_tag, value) in [
-            (FileTag::Priority, self.down_priority),
-            (FileTag::UploadPriority, self.up_priority),
-            (FileTag::State, self.state),
+            (FileTag::Priority, self.down_priority as u32),
+            (FileTag::UploadPriority, self.up_priority as u32),
+            (FileTag::State, self.state as u32),
+            (FileTag::Transfered, self.progress_bytes() as u32),
+            (FileTag::LastSeenComplete, 0),
         ] {
             if !tags.iter().any(|tag| tag.id == TagId::Id(file_tag as u8)) {
-                tags.push(Tag::new(TagId::Id(file_tag as u8), TagValue::Uint8(value)));
+                tags.push(Tag::new(TagId::Id(file_tag as u8), TagValue::Uint32(value)));
             }
         }
 

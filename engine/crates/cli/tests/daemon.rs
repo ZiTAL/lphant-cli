@@ -87,7 +87,7 @@ fn daemon_starts_answers_and_stops() {
     });
 
     assert!(status.contains("Connected to: Not Connected"), "{status}");
-    assert_eq!(uploads.trim(), "no uploads");
+    assert_eq!(uploads.trim(), "No uploads right now.");
     assert!(
         stopped.status.success(),
         "daemon stop failed: {}",

@@ -94,11 +94,14 @@ Los vectores de hash se generaron de forma independiente con
 | 2 partes | `599cfb2bbc0a6d2e84a11b0498291823` |
 | 3 partes | `f353970ac8013951efed6f0a029156e0` |
 
-El lector `.part.met` se validó contra un fichero **real** generado por el
-kernel 3.51 (`001.part.met`, 123 bytes) tras añadir
-`ed2k://|file|test.txt|100|0123456789ABCDEF0123456789ABCDEF|/`. El test
-`parses_real_lphant_351_part_met` fija esos bytes y comprueba nombre, tamaño,
-hash y tags.
+El lector y el escritor `.part.met` se validaron contra ficheros **reales**
+generados por el kernel 3.51 (`001.part.met`, 123 bytes) tras añadir
+`ed2k://|file|test.txt|100|0123456789ABCDEF0123456789ABCDEF|/`. Los tests
+`parses_real_lphant_351_part_met` y
+`download_writer_matches_real_lphant_351_bytes` fijan esos bytes y comprueban
+nombre, tamaño, hash, tags y escritura byte a byte. `tests/differential.sh`
+repite la comparación contra el oráculo en vivo junto con `status`, la ayuda,
+`setpass` y los mensajes de cola vacía.
 
 El parser de `config.xml` se validó con el `config.xml` real generado por el
 kernel 3.51 (`crates/core/tests/fixtures/lphant351-config.xml`): 55

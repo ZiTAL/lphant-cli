@@ -124,6 +124,15 @@ pub enum Command {
     },
     Kad(KadAction),
     BitTorrent(BtAction),
+    /// `attach <n> <elink>`: hybrid torrent ↔ ed2k link attachment.
+    Attach {
+        index: usize,
+        link: String,
+    },
+    /// `detachelink <n>`.
+    DetachLink {
+        index: usize,
+    },
     Empty,
     Unknown(String),
 }
@@ -238,7 +247,31 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         }
         "priority" => parse_priority(rest)?,
         "kad" => Command::Kad(parse_kad(rest)?),
-        "bt" | "bittorrent" | "torrent" => Command::BitTorrent(parse_bt(rest)?),
+        "bt" | "bittorrent" => Command::BitTorrent(parse_bt(rest)?),
+        "torrent" => {
+            let target = rest.trim();
+            if target.is_empty() {
+                return Err(ParseError::MissingArgument("torrent <path|url>"));
+            }
+            Command::BitTorrent(BtAction::Add(target.to_string()))
+        }
+        "attach" => {
+            let mut parts = rest.split_whitespace();
+            let (Some(index), Some(link)) = (parts.next(), parts.next()) else {
+                return Err(ParseError::MissingArgument("attach <n> <elink>"));
+            };
+            Command::Attach {
+                index: index
+                    .parse()
+                    .map_err(|_| ParseError::InvalidIndex(index.to_string()))?,
+                link: link.to_string(),
+            }
+        }
+        "detachelink" => Command::DetachLink {
+            index: parse_usize(rest)?,
+        },
+        "resued" | "resubt" => parse_stop_resume(rest, true)?,
+        "sted" | "stbt" => parse_stop_resume(rest, false)?,
         other if other.starts_with("ed2k") => Command::AddLink {
             link: trimmed.to_string(),
         },
@@ -478,10 +511,13 @@ lphant help
 
 cancel <n> : cancel a specific file, 'n' is the index
 config : display the current config
-connect [<n>] : connect to a server, 'n' is the index
+connect [<n>] : connect to a server,'n' is the index
 download <n> : download a file after a search, 'n' is the index
 displaysearch [<n>] [size|availability] [asc|desc]: display the search, 'n' results are displayed
 ed2k://|file|<name>|<size>|<hash>|/ : download an eLink
+torrent <full path file>|<torrent url> : download a torrent
+attach <n> <elink>: attach an elink to a torrent file, n is the torrent file index
+detachelink <n>: detach an elink from a torrent file, n is the torrent file index
 exit or quit or bye or close : exit lphant
 fileinfo <n> : display file information, 'n' is the index
 filecomments <n> : display file comments, 'n' is the index
@@ -490,6 +526,8 @@ files [/started] [/stopped] [/L] [/D]: display downloads
 help : this help
 priority <servers|files|shared> <0|1|2|3|4|5> <n> : set a new priority at index 'n'
 resume [<n>]|[/all] : resume a specific file, 'n' is the index, or resume all files
+resued [<n>]|[/all] : resume the edk sources of a hybrid file, 'n' is the index, or resume all files
+resubt [<n>]|[/all] : resume the bittorrent sources of a hybrid file, 'n' is the index, or resume all files
 servers [<n>] : display the servers list, 'n' results are displayed
 status : display lphant status (id, speed,...)
 search <file name> : search for a file
@@ -497,13 +535,14 @@ setpass <password> : set a new password to remote
 setconfig <parameter> <value> : set a new parameter
 sources <n> [/D]: display sources for a specific file, 'n' is the index, /D show only downloading sources
 stop [<n>]|[/all] : stop a specific file, 'n' is the index, or stop all files
+sted [<n>]|[/all] : stop the edk sources of a hybrid file, 'n' is the index, or stop all files
+stbt [<n>]|[/all] : stop the bittorrent sources of a hybrid file, 'n' is the index, or stop all files
 uploads : display uploads
 shared : display your shared files
 kad [status|bootstrap <ip:port>|getpeers <key-hex>|search <key-hex>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
 bt [list|add <file.torrent|magnet>|pause <n>|resume <n>|remove <n> [/delete]] : BitTorrent
 "
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,6 +603,44 @@ mod tests {
         );
         assert!(parse("kad wat").is_err());
         assert!(parse("bt pause").is_err());
+    }
+
+    #[test]
+    fn torrent_hybrid_and_attachment_commands() {
+        let link = "ed2k://|file|a|1|0123456789ABCDEF0123456789ABCDEF|/";
+        assert_eq!(
+            parse("torrent /tmp/a.torrent"),
+            Ok(Command::BitTorrent(BtAction::Add("/tmp/a.torrent".into())))
+        );
+        assert_eq!(
+            parse(&format!("attach 2 {link}")),
+            Ok(Command::Attach {
+                index: 2,
+                link: link.to_string()
+            })
+        );
+        assert_eq!(parse("detachelink 2"), Ok(Command::DetachLink { index: 2 }));
+        assert_eq!(
+            parse("sted /all"),
+            Ok(Command::Stop {
+                index: None,
+                all: true
+            })
+        );
+        assert_eq!(
+            parse("resued 3"),
+            Ok(Command::Resume {
+                index: Some(3),
+                all: false
+            })
+        );
+        assert_eq!(
+            parse("stbt 1"),
+            Ok(Command::Stop {
+                index: Some(1),
+                all: false
+            })
+        );
     }
 
     #[test]

@@ -270,5 +270,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 ### M9 — Empaquetado (inicio) 🚧
 
 - [x] `engine/scripts/package.sh` (release + tarball).
-- [ ] Paquete sin Mono: requiere paridad funcional con 3.51 (M7/M8/web
-  completos) antes de retirar el host Mono.
+- [x] `tests/differential.sh`: paridad de `status`, ayuda, `setpass` (MD5),
+  `.part.met` (3.51 byte a byte) y mensajes de cola vacía.
+- [ ] Paquete sin Mono: requiere paridad funcional completa con 3.51
+  (Kad/BT/web y ciclo de red) antes de retirar el host Mono.

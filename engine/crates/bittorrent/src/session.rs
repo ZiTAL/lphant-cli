@@ -146,6 +146,11 @@ impl BtSession {
 
     /// Adds a magnet link or info-hash and returns its id.
     pub fn add_magnet(&self, link: &str) -> Result<usize, BtError> {
+        self.add_url(link)
+    }
+
+    /// Adds a magnet link or an HTTP(S) `.torrent` URL.
+    pub fn add_url(&self, link: &str) -> Result<usize, BtError> {
         self.add(AddTorrent::from_url(link), AddTorrentOptions::default())
     }
 

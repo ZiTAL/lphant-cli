@@ -574,6 +574,16 @@ mod tests {
     ];
 
     #[test]
+    fn download_writer_matches_real_lphant_351_bytes() {
+        let original = PartFile::read(&mut std::io::Cursor::new(LPHANT_351_SAMPLE)).unwrap();
+        let download = crate::download::Download::from_part_file(&original);
+        let part = download.to_part_file(original.date, Vec::new());
+        let mut bytes = Vec::new();
+        part.write(&mut bytes).unwrap();
+        assert_eq!(bytes, LPHANT_351_SAMPLE);
+    }
+
+    #[test]
     fn parses_real_lphant_351_part_met() {
         let part = PartFile::read(&mut std::io::Cursor::new(LPHANT_351_SAMPLE)).unwrap();
         assert_eq!(part.date, 1_796_911_982);

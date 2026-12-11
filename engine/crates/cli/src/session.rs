@@ -3,6 +3,7 @@
 //! Wires the parsed commands to the working pieces: `config.xml`,
 //! `server.met`, server login and search (blocking TCP).
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -58,6 +59,9 @@ pub struct Session {
     config_path: Option<PathBuf>,
     /// Per-server priority (index aligns with `servers`).
     server_priorities: Vec<u8>,
+    /// Hybrid attachments: torrent id -> attached ed2k links (metadata only;
+    /// the transfer loop treats them as independent sources).
+    bt_attachments: HashMap<usize, Vec<String>>,
     pub kad: Option<Arc<KadService>>,
     pub kad_error: Option<String>,
     pub bittorrent: Option<Arc<BtSession>>,
@@ -81,6 +85,7 @@ impl Session {
             search_results: Vec::new(),
             config_path: None,
             server_priorities: Vec::new(),
+            bt_attachments: HashMap::new(),
             kad: None,
             kad_error: None,
             bittorrent: None,
@@ -426,6 +431,8 @@ impl Session {
                 descending,
             } => self.display_search(limit, sort, descending),
             Command::AddLink { link } => self.add_link(&link),
+            Command::Attach { index, link } => self.attach_link(index, &link),
+            Command::DetachLink { index } => self.detach_link(index),
             Command::Kad(action) => self.handle_kad(action),
             Command::BitTorrent(action) => self.handle_bt(action),
             other => format!("not implemented yet: {other:?}\n"),
@@ -552,7 +559,7 @@ impl Session {
 
     pub fn render_files(&self, filter: FilesFilter) -> String {
         if self.downloads.is_empty() {
-            return "no files\n".to_string();
+            return "No files to download yet.\n".to_string();
         }
 
         let mut out = String::new();
@@ -580,7 +587,7 @@ impl Session {
 
     pub fn render_uploads(&self) -> String {
         if self.uploads.is_empty() {
-            return "no uploads\n".to_string();
+            return "No uploads right now.\n".to_string();
         }
 
         let mut out = String::new();
@@ -611,7 +618,7 @@ impl Session {
             .filter(|download| download.is_complete())
             .collect();
         if shared.is_empty() {
-            return "no shared files\n".to_string();
+            return "There is no shared files yet.\n".to_string();
         }
         let mut out = String::new();
         for (index, download) in shared.iter().enumerate() {
@@ -926,6 +933,34 @@ impl Session {
         format!("Added {name} ({size} bytes) to the download queue\n")
     }
 
+    pub fn attach_link(&mut self, torrent_id: usize, link: &str) -> String {
+        let Some(session) = &self.bittorrent else {
+            return "attach: BitTorrent is disabled\n".to_string();
+        };
+        if session.get(torrent_id).is_none() {
+            return "attach: invalid torrent index\n".to_string();
+        }
+        if let Err(error) = parse_ed2k_link(link) {
+            return format!("attach: {error}\n");
+        }
+        let links = self.bt_attachments.entry(torrent_id).or_default();
+        if links.iter().any(|known| known == link) {
+            return "attach: link already attached\n".to_string();
+        }
+        links.push(link.to_string());
+        format!("attached {link} to torrent {torrent_id}\n")
+    }
+
+    pub fn detach_link(&mut self, torrent_id: usize) -> String {
+        match self.bt_attachments.get_mut(&torrent_id) {
+            Some(links) if !links.is_empty() => {
+                links.clear();
+                format!("detached links from torrent {torrent_id}\n")
+            }
+            _ => "detachelink: no links attached to that torrent\n".to_string(),
+        }
+    }
+
     pub fn render_config(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "lphant config");
@@ -938,28 +973,19 @@ impl Session {
     pub fn render_status(&self) -> String {
         let server = self.connected_server.as_deref().unwrap_or("Not Connected");
         let downloaded: u64 = self.downloads.iter().map(Download::progress_bytes).sum();
+        let active = self.uploads.active().len();
         format!(
             "Connected to: {server} (Files: {} Users: 0)\n\
              HighID: False\n\
-             Downloaded:{downloaded}(Webcache: 0)\n\
-             Uploaded:{}\n\
+             Downloaded:{downloaded} (EDK: {downloaded})(BT: 0)(Webcache: 0)\n\
+             Uploaded:{} (EDK: {})(BT: 0)\n\
              Avg. Down speed:0\n\
-             Download Speed:0\n\
-             Upload Speed:0\n\
-             Connections:{}\n\
-             Kad: {}\n\
-             BitTorrent: {}\n",
+             Download Speed:0 (EDK: 0)(BT: 0)\n\
+             Upload Speed:0 (EDK: 0)(BT: 0)\n\
+             Connections:{active} (EDK: {active})(BT: 0)\n",
             self.downloads.len(),
             self.credits.uploaded,
-            self.uploads.active().len(),
-            match &self.kad {
-                Some(service) => format!("listening on {}", service.local_addr()),
-                None => "disabled".to_string(),
-            },
-            match &self.bittorrent {
-                Some(session) => format!("{} torrents", session.list().len()),
-                None => "disabled".to_string(),
-            }
+            self.credits.uploaded,
         )
     }
 
@@ -1419,6 +1445,19 @@ mod tests {
     }
 
     #[test]
+    fn attach_requires_bittorrent_and_a_link() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        let link = sample_link("attached.bin", 0x44, 10);
+        let output = session.handle(Command::Attach {
+            index: 0,
+            link: link.clone(),
+        });
+        assert!(output.contains("BitTorrent is disabled"), "{output}");
+        let output = session.handle(Command::DetachLink { index: 0 });
+        assert!(output.contains("no links attached"), "{output}");
+    }
+
+    #[test]
     fn renders_kad_and_bittorrent_disabled() {
         let mut session = Session::new(Config::new("0.02"), Vec::new());
         assert_eq!(
@@ -1463,8 +1502,8 @@ mod tests {
     #[test]
     fn renders_uploads_queue() {
         let mut session = Session::new(Config::new("0.02"), Vec::new());
-        assert_eq!(session.handle(Command::Uploads), "no uploads\n");
-        assert_eq!(session.render_uploads(), "no uploads\n");
+        assert_eq!(session.handle(Command::Uploads), "No uploads right now.\n");
+        assert_eq!(session.render_uploads(), "No uploads right now.\n");
 
         session
             .uploads
@@ -1774,7 +1813,10 @@ mod tests {
     #[test]
     fn shared_threads_memory_and_status_are_real() {
         let mut session = Session::new(Config::new("0.02"), Vec::new());
-        assert_eq!(session.handle(Command::Shared), "no shared files\n");
+        assert_eq!(
+            session.handle(Command::Shared),
+            "There is no shared files yet.\n"
+        );
         assert!(session
             .handle(Command::Threads)
             .contains("threads: available="));
@@ -1783,8 +1825,7 @@ mod tests {
         session.add_link(&sample_link("counted.bin", 0x33, 10));
         let status = session.handle(Command::Status);
         assert!(status.contains("(Files: 1 Users: 0)"), "{status}");
-        assert!(status.contains("Kad: disabled"), "{status}");
-        assert!(status.contains("BitTorrent: disabled"), "{status}");
+        assert!(status.contains("(EDK: 0)(BT: 0)"), "{status}");
 
         session.downloads.get_mut(0).unwrap().receive(0, 10);
         let shared = session.handle(Command::Shared);

@@ -83,9 +83,10 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
   documentar/ejecutar la retirada del host Mono.
 - Aceptación: build y tests sin Mono; si no hay paridad, marcar `TASK_BLOCKED`
   con el motivo.
-- Estado tras el hito 2: Kad/BitTorrent/web ya arrancan desde `lphant-engine`
-  (ver `analysis/hito2.md`). Sigue bloqueada por los comandos de sesión y los
-  tests diferenciales.
+- Estado tras T15–T17: Kad/BitTorrent/web arrancan desde `lphant-engine`, los
+  comandos de sesión están conectados y `tests/differential.sh` valida
+  `status`, ayuda, `setpass`, `.part.met` y mensajes vacíos. Sigue bloqueada
+  por la paridad de red real (Kad/BT/eDonkey) y los diferenciales restantes.
 
 ## T15 — CLI: comandos de sesión reales
 
@@ -105,6 +106,8 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 ## T17 — Tests diferenciales contra el oráculo 3.51
 
-- [ ] Comparar config, `.part.met`, login/búsqueda y, cuando sea posible,
-  mensajes Kad/BT con el kernel verificado.
+- [x] `tests/differential.sh`: `status`, ayuda, hash de `setpass`,
+  `001.part.met` byte a byte (sin fecha) y mensajes de cola vacía.
+- [ ] Comparar login/búsqueda y, cuando sea posible, mensajes Kad/BT y el
+  ciclo de red con el kernel verificado.
 - Aceptación: suite diferencial reproducible y documentada.
