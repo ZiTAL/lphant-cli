@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0 — 2026-12-11
+
+### Added (motor Rust, `engine/`)
+- Workspace `engine/` con crates `core`, `ed2k`, `kad`, `bittorrent`, `web` y
+  `cli`; binario `lphant-engine` sin dependencia de Mono.
+- eDonkey: login/búsqueda/IDChange, `.part.met` (lectura y escritura byte a
+  byte), descargas/subidas, servicio persistente con reconexión, fuentes,
+  descargas en segundo plano cancelables/reintentables y subidas compartidas.
+- Kad: IDs de 128 bits, routing, bootstrap, ping/find_node/get_peers/publish,
+  búsqueda iterativa de fuentes, refresco de buckets y `kad refresh`.
+- BitTorrent: fachada bloqueante sobre `librqbit` (add/list/pause/resume/remove).
+- Web: páginas amuleweb + Kad/BitTorrent, login MD5, `/api/status` y
+  controles de daemon (`POST /control`).
+- CLI: comandos de sesión 1.09, tablas ASCII 3.51, daemon, flags de Kad/BT/
+  web/eDonkey y `kad`/`bt`.
+- Apagado limpio de workers de transferencia (join acotado) y velocidades
+  reales en `status`, `files` y web.
+- Tests: 225 en verde; `tests/differential.sh` compara status, ayuda, setpass,
+  `.part.met`, mensajes vacíos y login/search de red contra el kernel 3.51.
+- Licencia GPL-3.0-or-later con `engine/LICENSE` y `engine/NOTICE`
+  (Lphant, aMule y librqbit).
+
 ## 0.3.0 — 2026-12-09
 
 ### Added

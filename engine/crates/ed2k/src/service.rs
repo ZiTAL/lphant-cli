@@ -165,6 +165,7 @@ pub struct Ed2kService {
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
+    workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
     shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
     uploads: Arc<Mutex<UploadQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
@@ -185,6 +186,7 @@ impl Ed2kService {
         let sources = Arc::new(Mutex::new(HashMap::new()));
         let events = Arc::new(Mutex::new(Vec::new()));
         let transfers = Arc::new(Mutex::new(HashMap::new()));
+        let workers = Arc::new(Mutex::new(HashMap::new()));
         let shared = Arc::new(Mutex::new(HashMap::new()));
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
@@ -225,6 +227,7 @@ impl Ed2kService {
         let thread_sources = Arc::clone(&sources);
         let thread_events = Arc::clone(&events);
         let thread_transfers = Arc::clone(&transfers);
+        let thread_workers = Arc::clone(&workers);
         let thread_stop = Arc::clone(&stop);
         // Transfer workers ask the server thread for fresh sources between
         // attempts, so the server thread needs a sender of its own.
@@ -238,6 +241,7 @@ impl Ed2kService {
                     thread_sources,
                     thread_events,
                     thread_transfers,
+                    thread_workers,
                     receiver,
                     thread_commands,
                     thread_stop,
@@ -249,6 +253,7 @@ impl Ed2kService {
             sources,
             events,
             transfers,
+            workers,
             shared,
             uploads,
             credits,
@@ -481,6 +486,27 @@ impl Drop for Ed2kService {
         if let Some(thread) = self.listener_thread.take() {
             let _ = thread.join();
         }
+        // Bound shutdown: workers may be blocked on a peer read (up to
+        // `peer_read_timeout`). Give them a short grace period and detach
+        // any straggler; their cancel flag is already set, so they stop
+        // before the next block.
+        let handles: Vec<JoinHandle<()>> = lock(&self.workers)
+            .drain()
+            .map(|(_, handle)| handle)
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        for handle in handles {
+            join_until(handle, deadline);
+        }
+    }
+}
+
+fn join_until(handle: JoinHandle<()>, deadline: Instant) {
+    while !handle.is_finished() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
+    if handle.is_finished() {
+        let _ = handle.join();
     }
 }
 
@@ -623,6 +649,7 @@ fn run(
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
+    workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
     commands: Receiver<Command>,
     worker_commands: Sender<Command>,
     stop: Arc<AtomicBool>,
@@ -693,6 +720,7 @@ fn run(
             &sources,
             &events,
             &transfers,
+            &workers,
             &config,
             &commands,
             &worker_commands,
@@ -771,6 +799,7 @@ fn session_loop(
     sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
     events: &Arc<Mutex<Vec<TransferEvent>>>,
     transfers: &Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
+    workers: &Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
     config: &Ed2kConfig,
     commands: &Receiver<Command>,
     worker_commands: &Sender<Command>,
@@ -853,7 +882,7 @@ fn session_loop(
                         let worker_commands = worker_commands.clone();
                         let read_timeout = config.peer_read_timeout;
                         let retry_delay = config.retry_delay;
-                        thread::Builder::new()
+                        let handle = thread::Builder::new()
                             .name(format!("lphant-transfer-{}", hex(&file_hash)))
                             .spawn(move || {
                                 transfer_worker(
@@ -870,6 +899,14 @@ fn session_loop(
                                 )
                             })
                             .ok();
+                        if let Some(handle) = handle {
+                            let mut workers = lock(workers);
+                            if let Some(previous) = workers.insert(file_hash, handle) {
+                                // A finished handle joins instantly; a live
+                                // one is detached after a short grace.
+                                join_until(previous, Instant::now() + Duration::from_millis(500));
+                            }
+                        }
                     }
                     let _ = reply.send(Ok(count));
                 }
@@ -1966,6 +2003,95 @@ mod tests {
         drop(service);
         peer.join().unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn join_until_does_not_block_on_a_straggler() {
+        let handle = thread::spawn(|| thread::sleep(Duration::from_millis(500)));
+        let start = Instant::now();
+        join_until(handle, Instant::now() + Duration::from_millis(20));
+        assert!(start.elapsed() < Duration::from_millis(300));
+    }
+
+    #[test]
+    fn drop_cancels_active_transfers_without_waiting_for_the_peer_timeout() {
+        let data = vec![0u8; 100];
+        let hash = lphant_core::md4::md4(&data);
+
+        let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_addr = peer_listener.local_addr().unwrap();
+        let peer_ip = match peer_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let peer = thread::spawn(move || {
+            peer_listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match peer_listener.accept() {
+                    Ok((stream, _)) => {
+                        thread::sleep(Duration::from_millis(300));
+                        drop(stream);
+                        return;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+
+        let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = server_listener.accept().unwrap();
+            let _login = Packet::read(&mut stream).unwrap();
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_secs(1));
+        });
+
+        let mut config = Ed2kConfig::new(server_addr);
+        config.peer_read_timeout = Duration::from_secs(10);
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+
+        let path = std::env::temp_dir().join(format!(
+            "lphant-drop-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let source = Source {
+            ip: peer_ip,
+            port: peer_addr.port(),
+        };
+        let download = Download::new(hash, data.len() as u64, vec![hash]);
+        service
+            .download(download, path.clone(), vec![source], 1)
+            .expect("download");
+        assert!(wait_for(|| service.is_transferring(&hash)));
+
+        let start = Instant::now();
+        drop(service);
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "Drop took {:?}",
+            start.elapsed()
+        );
+
+        peer.join().unwrap();
+        server.join().unwrap();
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

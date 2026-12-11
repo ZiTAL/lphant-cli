@@ -9,6 +9,8 @@ pub struct DownloadRow {
     pub name: String,
     pub size: u64,
     pub progress: u64,
+    /// Current download speed in bytes/second.
+    pub speed: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -853,21 +855,25 @@ fn render_downloads(state: &WebState) -> String {
             String::new()
         };
         rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td>{actions}</tr>",
+            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td>{actions}</tr>",
             escape(&download.name),
             download.size,
             percent(download.progress, download.size),
             download.progress,
-            download.size
+            download.size,
+            speed_label(download.speed)
         ));
     }
     let (header, colspan) = if controls {
         (
-            "<tr><th>name</th><th>size</th><th>progress</th><th>controls</th></tr>",
-            4,
+            "<tr><th>name</th><th>size</th><th>progress</th><th>speed</th><th>controls</th></tr>",
+            5,
         )
     } else {
-        ("<tr><th>name</th><th>size</th><th>progress</th></tr>", 3)
+        (
+            "<tr><th>name</th><th>size</th><th>progress</th><th>speed</th></tr>",
+            4,
+        )
     };
     if rows.is_empty() {
         rows.push_str(&format!("<tr><td colspan=\"{colspan}\">(none)</td></tr>"));
@@ -1033,10 +1039,11 @@ fn render_json(state: &WebState) -> String {
         .iter()
         .map(|download| {
             format!(
-                "{{\"name\":\"{}\",\"size\":{},\"progress\":{}}}",
+                "{{\"name\":\"{}\",\"size\":{},\"progress\":{},\"speed\":{}}}",
                 escape_json(&download.name),
                 download.size,
-                download.progress
+                download.progress,
+                download.speed
             )
         })
         .collect();
@@ -1110,6 +1117,14 @@ fn render_json(state: &WebState) -> String {
     )
 }
 
+fn speed_label(bytes_per_sec: u64) -> String {
+    if bytes_per_sec == 0 {
+        "0KB/s".to_string()
+    } else {
+        format!("{}KB/s", (bytes_per_sec / 1024).max(1))
+    }
+}
+
 fn percent(progress: u64, size: u64) -> String {
     if size == 0 {
         "100%".to_string()
@@ -1177,6 +1192,7 @@ mod tests {
                 name: "file.bin".into(),
                 size: 100,
                 progress: 50,
+                speed: 0,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -1248,11 +1264,13 @@ mod tests {
                 name: "file.bin".into(),
                 size: 200,
                 progress: 50,
+                speed: 0,
             });
             state.downloads.push(DownloadRow {
                 name: "a<b>.iso".into(),
                 size: 0,
                 progress: 0,
+                speed: 0,
             });
         }
 
@@ -1337,7 +1355,7 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
         assert!(response.contains("name=\"elink\""));
-        assert!(response.contains("<tr><td colspan=\"3\">(none)</td></tr>"));
+        assert!(response.contains("<tr><td colspan=\"4\">(none)</td></tr>"));
     }
 
     #[test]
@@ -1528,6 +1546,7 @@ mod tests {
                 name: "file.bin".into(),
                 size: 200,
                 progress: 50,
+                speed: 0,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -1637,6 +1656,7 @@ mod tests {
                 name: "file.bin".into(),
                 size: 200,
                 progress: 50,
+                speed: 0,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -1823,6 +1843,7 @@ mod tests {
                 name: "file.bin".into(),
                 size: 100,
                 progress: 10,
+                speed: 0,
             });
             state.bittorrent.push(BtRow {
                 id: 0,
@@ -1921,6 +1942,7 @@ mod tests {
                 name: "file.bin".into(),
                 size: 100,
                 progress: 10,
+                speed: 0,
             });
             state.bittorrent.push(BtRow {
                 id: 3,

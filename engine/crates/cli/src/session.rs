@@ -3,13 +3,14 @@
 //! Wires the parsed commands to the working pieces: `config.xml`,
 //! `server.met`, server login and search (blocking TCP).
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lphant_bittorrent::{BtConfig, BtSession};
 use lphant_core::config::{Config, Value};
@@ -97,6 +98,18 @@ pub struct Session {
     pub ed2k_error: Option<String>,
     /// Last transfer error per file hash.
     pub transfer_errors: HashMap<[u8; 16], String>,
+    /// Download speed samples per file hash (for `status`/`files`/web).
+    download_speeds: HashMap<[u8; 16], SpeedSample>,
+    /// Upload-byte counter sample for `status`.
+    last_uploaded: Cell<u64>,
+    last_upload_at: Cell<Instant>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SpeedSample {
+    bytes: u64,
+    at: Instant,
+    per_sec: u64,
 }
 
 impl Session {
@@ -125,6 +138,9 @@ impl Session {
             ed2k: None,
             ed2k_error: None,
             transfer_errors: HashMap::new(),
+            download_speeds: HashMap::new(),
+            last_uploaded: Cell::new(0),
+            last_upload_at: Cell::new(Instant::now()),
         }
     }
 
@@ -344,6 +360,7 @@ impl Session {
                 name: download.name.clone(),
                 size: download.size,
                 progress: download.progress_bytes(),
+                speed: self.speed_for(&download.file_hash),
             })
             .collect();
         state.servers = self
@@ -784,7 +801,7 @@ impl Session {
                 pad_left(&size_to_string(download.size), 9),
                 pad_left(&format!("{percent}%"), 4),
                 pad_left("0/0/0", 11),
-                pad_left("0KB/s", 11),
+                pad_left(&speed_to_string(self.speed_for(&download.file_hash)), 11,),
             );
         }
         out
@@ -1270,6 +1287,37 @@ impl Session {
         }
     }
 
+    fn speed_for(&self, file_hash: &[u8; 16]) -> u64 {
+        self.download_speeds
+            .get(file_hash)
+            .filter(|sample| sample.at.elapsed() < Duration::from_secs(3))
+            .map(|sample| sample.per_sec)
+            .unwrap_or(0)
+    }
+
+    fn download_speed(&self) -> u64 {
+        self.downloads
+            .iter()
+            .map(|download| self.speed_for(&download.file_hash))
+            .sum()
+    }
+
+    fn upload_speed(&self) -> u64 {
+        let current = self
+            .ed2k
+            .as_ref()
+            .map(Ed2kService::uploaded_bytes)
+            .unwrap_or(self.credits.uploaded);
+        let elapsed = self.last_upload_at.get().elapsed().as_secs_f64();
+        if elapsed < 0.5 {
+            return 0;
+        }
+        let rate = (current.saturating_sub(self.last_uploaded.get()) as f64 / elapsed) as u64;
+        self.last_uploaded.set(current);
+        self.last_upload_at.set(Instant::now());
+        rate
+    }
+
     fn part_path_for(&self, download: &Download) -> Result<PathBuf, String> {
         match &self.download_dir {
             Some(dir) => self
@@ -1333,6 +1381,26 @@ impl Session {
                     download,
                 } => {
                     let complete = download.is_complete();
+                    let now = Instant::now();
+                    let progress = download.progress_bytes();
+                    let sample = self
+                        .download_speeds
+                        .entry(file_hash)
+                        .or_insert(SpeedSample {
+                            bytes: progress,
+                            at: now,
+                            per_sec: 0,
+                        });
+                    let elapsed = now.duration_since(sample.at).as_secs_f64();
+                    if elapsed >= 0.2 {
+                        sample.per_sec =
+                            (progress.saturating_sub(sample.bytes) as f64 / elapsed) as u64;
+                        sample.bytes = progress;
+                        sample.at = now;
+                    }
+                    if complete {
+                        sample.per_sec = 0;
+                    }
                     if let Some(index) = self.downloads.find_by_hash(&file_hash) {
                         if let Some(existing) = self.downloads.get_mut(index) {
                             existing.gaps = download.gaps;
@@ -1400,18 +1468,32 @@ impl Session {
             .map(Ed2kService::uploaded_bytes)
             .unwrap_or(self.credits.uploaded);
         let active = self.uploads.active().len();
+        let down = self.download_speed();
+        let bt_down = self
+            .bittorrent
+            .as_ref()
+            .map(|session| {
+                session
+                    .list()
+                    .iter()
+                    .map(|torrent| torrent.download_bytes_per_sec)
+                    .sum::<u64>()
+            })
+            .unwrap_or(0);
+        let up = self.upload_speed();
         format!(
             "Connected to: {server} (Files: {} Users: 0)\n\
              HighID: {high_id}\n\
              Downloaded:{downloaded} (EDK: {downloaded})(BT: 0)(Webcache: 0)\n\
              Uploaded:{} (EDK: {})(BT: 0)\n\
-             Avg. Down speed:0\n\
-             Download Speed:0 (EDK: 0)(BT: 0)\n\
-             Upload Speed:0 (EDK: 0)(BT: 0)\n\
+             Avg. Down speed:{down}\n\
+             Download Speed:{} (EDK: {down})(BT: {bt_down})\n\
+             Upload Speed:{up} (EDK: {up})(BT: 0)\n\
              Connections:{active} (EDK: {active})(BT: 0)\n",
             self.downloads.len(),
             uploaded,
             uploaded,
+            down + bt_down,
         )
     }
 
@@ -1708,6 +1790,14 @@ fn parse_config_value(ty: &str, raw: &str) -> Result<Value, String> {
 
 /// 3.51 `CTelnetSession.SizeToString`: `0`, `N B`, `N KB` (integer), or a
 /// `###0.##`-style value in MB/GB (two decimals, trailing zeros trimmed).
+fn speed_to_string(bytes_per_sec: u64) -> String {
+    if bytes_per_sec == 0 {
+        "0KB/s".to_string()
+    } else {
+        format!("{}KB/s", (bytes_per_sec / 1024).max(1))
+    }
+}
+
 fn size_to_string(size: u64) -> String {
     if size == 0 {
         "0".to_string()
@@ -2242,6 +2332,32 @@ mod tests {
 
         drop(session);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn status_files_and_web_report_real_transfer_speeds() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        let link = sample_link("speed.bin", 0x66, 100);
+        session.add_link(&link);
+        let hash = session.downloads.get(0).unwrap().file_hash;
+        session.download_speeds.insert(
+            hash,
+            SpeedSample {
+                bytes: 0,
+                at: Instant::now(),
+                per_sec: 2048,
+            },
+        );
+
+        let status = session.render_status();
+        assert!(
+            status.contains("Download Speed:2048 (EDK: 2048)(BT: 0)"),
+            "{status}"
+        );
+        let files = session.render_files(FilesFilter::default());
+        assert!(files.contains("2KB/s"), "{files}");
+        let snapshot = session.web_snapshot();
+        assert_eq!(snapshot.downloads[0].speed, 2048);
     }
 
     #[test]

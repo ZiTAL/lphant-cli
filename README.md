@@ -7,6 +7,22 @@ Port del cliente de consola de **Lphant** (`lphant-CmdLine-v1.08`) al kernel
 proceso por reflexión y su sesión telnet local se conecta a stdin/stdout. La
 interfaz web del propio kernel (estilo amuleweb) se activa desde la CLI.
 
+
+## Motor Rust (`engine/`)
+
+El objetivo del proyecto es sustituir el host Mono por un motor nativo en Rust.
+El workspace `engine/` contiene eDonkey, Kad, BitTorrent (librqbit), web y el
+binario `lphant-engine`, con 225 tests y una suite diferencial contra el kernel
+3.51 verificado:
+
+```bash
+cd engine
+cargo test --workspace
+cargo run -p lphant-cli-engine --bin lphant-engine -- --help
+```
+
+Ver `engine/README.md`, `ROADMAP-REMAINING.md` y `analysis/hito3.md`.
+
 Hay dos frontales equivalentes:
 
 - `run.sh` — host Mono (C#), la implementación de referencia.

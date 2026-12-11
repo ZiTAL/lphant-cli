@@ -20,11 +20,19 @@ limpio y `ROADMAP_DONE`.
 | T24 | `POST /control` autenticado y con allow-list; botones en Downloads/BitTorrent y reenvío al socket del daemon. |
 | T25 | `SharedFile.priority` heredada de `Download.up_priority`; cola de subidas ordenada por prioridad (FIFO en empate). |
 
+## Fase 1 de release
+
+- Apagado acotado de los workers de transferencia (`Drop` cancela y espera
+  como máximo 2 s; los rezagados se desacoplan).
+- Velocidades reales de descarga/subida en `status`, tabla `files` y web.
+- Versión del workspace `0.4.0`, `CHANGELOG.md`, job de CI para `engine/` y
+  paquete `engine/dist/lphant-engine-YYYYMMDD.tar.gz`.
+
 ## Validación
 
 - `cargo fmt --all --check`: limpio.
-- `cargo test --workspace`: **222 tests** (bittorrent 27, cli 42+1, core 18,
-  ed2k 82, kad 36, web 16).
+- `cargo test --workspace`: **225 tests** (bittorrent 27, cli 43+1, core 18,
+  ed2k 84, kad 36, web 16).
 - `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
   vacíos, login y búsqueda de red.
 - `tests/all.sh`: ok (smoke, lifecycle, web, differential).

@@ -291,5 +291,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] `tests/differential.sh`: paridad de `status`, ayuda, `setpass` (MD5),
   `.part.met` (3.51 byte a byte), mensajes de cola vacía y login/search de
   red contra el oráculo (búsqueda byte a byte).
+- [x] Release v0.4.0 del motor Rust: versión `0.4.0`, CI de `engine/`,
+  apagado limpio y velocidades reales.
 - [ ] Paquete sin Mono: requiere paridad funcional completa con 3.51
   (Kad/BT/web y ciclo de red) antes de retirar el host Mono.
