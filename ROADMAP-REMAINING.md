@@ -75,10 +75,11 @@ Requiere el wire exacto de `KADEMLIA2_SEARCH_KEY_REQ` (0x33) y las tag lists
 de eMule/aMule. Antes hay que vendorizar `aMule/src/kademlia` o fijar el
 formato; hoy solo está la búsqueda de fuentes (0x34).
 
-### G2 — Firewall de Kad
+### G2 — Firewall de Kad — [x]
 
-`KADEMLIA_FIREWALLED_REQ`/`TEST_REQ` y su temporización. Necesita la misma
-referencia externa y pruebas con dos nodos reales.
+`KADEMLIA_FIREWALLED_REQ` (0x50), `KADEMLIA_FIREWALLED2_REQ` (0x53) y
+`KADEMLIA_FIREWALLED_RES` (0x51) implementados con `kad firewall` y test de
+dos nodos. La validación contra red real queda en G4.
 
 ### G3 — LowID y callback
 

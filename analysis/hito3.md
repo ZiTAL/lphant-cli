@@ -35,11 +35,19 @@ limpio y `ROADMAP_DONE`.
   directo al socket.
 - Test web de cola en primer plano y test CLI de `take_web_commands`.
 
+## G2 — Firewall UDP de Kad
+
+- Mensajes `KADEMLIA_FIREWALLED_REQ` (0x50), `KADEMLIA_FIREWALLED2_REQ`
+  (0x53) y `KADEMLIA_FIREWALLED_RES` (0x51), con round-trip de bytes.
+- `KadNode` responde con la IP de origen; `KadService::probe_firewall` espera
+  la respuesta y `kad firewall` muestra `UDP open` o timeout.
+- Test entre dos nodos locales.
+
 ## Validación
 
 - `cargo fmt --all --check`: limpio.
-- `cargo test --workspace`: **226 tests** (bittorrent 27, cli 44+1, core 18,
-  ed2k 84, kad 36, web 16).
+- `cargo test --workspace`: **228 tests** (bittorrent 27, cli 44+1, core 18,
+  ed2k 84, kad 38, web 16).
 - `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
   vacíos, login y búsqueda de red.
 - `tests/all.sh`: ok (smoke, lifecycle, web, differential).

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.2 — 2026-12-11
+
+### Added
+- Firewall UDP de Kad: `KADEMLIA_FIREWALLED_REQ` (0x50),
+  `KADEMLIA_FIREWALLED2_REQ` (0x53) y `KADEMLIA_FIREWALLED_RES` (0x51);
+  el nodo responde con la IP externa observada.
+- `kad firewall`: sonda al contacto más cercano y estado “UDP open” o
+  “firewalled/timeout”.
+- Tests de wire de los tres mensajes y de sonda entre dos nodos locales.
+
 ## 0.4.1 — 2026-12-11
 
 ### Added

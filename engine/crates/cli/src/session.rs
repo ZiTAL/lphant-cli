@@ -1553,6 +1553,22 @@ impl Session {
                     Err(error) => format!("kad getpeers: {error}\n"),
                 }
             }
+            KadAction::Firewall => {
+                let Some(service) = &self.kad else {
+                    return self.render_kad();
+                };
+                let Some(contact) = service.closest_contact() else {
+                    return "kad firewall: no known nodes\n".to_string();
+                };
+                match service.probe_firewall(&contact, Duration::from_secs(3)) {
+                    Ok(Some(ip)) => format!(
+                        "kad: UDP firewall open, external ip {}\n",
+                        Ipv4Addr::from(ip.to_le_bytes())
+                    ),
+                    Ok(None) => "kad: no firewall response (firewalled or timeout)\n".to_string(),
+                    Err(error) => format!("kad firewall: {error}\n"),
+                }
+            }
             KadAction::Refresh => {
                 let Some(service) = &self.kad else {
                     return self.render_kad();
@@ -2431,6 +2447,14 @@ mod tests {
         assert!(
             bootstrap.starts_with("kad: bootstrap sent to 127.0.0.1:1"),
             "{bootstrap}"
+        );
+        assert_eq!(
+            session.handle(Command::Kad(KadAction::Refresh)),
+            "kad: refreshed 0 node(s)\n"
+        );
+        assert_eq!(
+            session.handle(Command::Kad(KadAction::Firewall)),
+            "kad firewall: no known nodes\n"
         );
     }
 

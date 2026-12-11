@@ -89,6 +89,18 @@ impl KadNode {
         self.table.expire(before)
     }
 
+    /// Sends a Kad UDP firewall probe to `contact` (our TCP port is
+    /// advertised in the payload).
+    pub fn firewall_probe(&self, contact: &KadContact) -> io::Result<()> {
+        let address = self.socket.local_addr()?;
+        self.send(
+            &KadMessage::FirewallRequest {
+                tcp_port: address.port(),
+            },
+            contact.socket_addr(),
+        )
+    }
+
     /// Maintenance pass: expires stale nodes and pings the oldest node of
     /// every non-empty bucket. Returns how many pings were sent.
     pub fn refresh(&mut self, max_age: u64) -> io::Result<usize> {
@@ -250,6 +262,16 @@ impl KadNode {
                 None
             }
             KadMessage::PublishResponse { .. } => None,
+            KadMessage::FirewallRequest { .. } | KadMessage::Firewall2Request { .. } => {
+                // Report the IP the packet came from (little-endian wire
+                // convention, like the rest of the workspace).
+                let ip = match from.ip() {
+                    std::net::IpAddr::V4(ip) => u32::from_le_bytes(ip.octets()),
+                    std::net::IpAddr::V6(_) => return Ok(None),
+                };
+                Some(KadMessage::FirewallResponse { ip })
+            }
+            KadMessage::FirewallResponse { .. } => None,
         };
 
         if let Some(reply) = &reply {

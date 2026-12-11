@@ -14,7 +14,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::id::NodeId;
-use crate::messages::KadMessage;
+use crate::messages::{KadContact, KadMessage};
 use crate::node::KadNode;
 use crate::values::{KadSource, KadValue};
 
@@ -93,6 +93,34 @@ impl KadService {
 
     pub fn local_id(&self) -> NodeId {
         self.id
+    }
+
+    /// Contact closest to our own id (candidate for a firewall probe).
+    pub fn closest_contact(&self) -> Option<KadContact> {
+        self.with_node(|node| node.closest(&node.local_id(), 1).into_iter().next())
+    }
+
+    /// Sends a UDP firewall probe and waits for the reported external IP.
+    /// `Ok(None)` means no answer before `timeout`.
+    pub fn probe_firewall(
+        &self,
+        contact: &KadContact,
+        timeout: Duration,
+    ) -> io::Result<Option<u32>> {
+        self.with_node(|node| {
+            node.firewall_probe(contact)?;
+            let deadline = Instant::now() + timeout;
+            while Instant::now() < deadline {
+                match node.receive()? {
+                    Some((KadMessage::FirewallResponse { ip }, _)) => return Ok(Some(ip)),
+                    Some((message, from)) => {
+                        let _ = node.handle(message, from);
+                    }
+                    None => thread::sleep(Duration::from_millis(2)),
+                }
+            }
+            Ok(None)
+        })
     }
 
     /// Runs one maintenance pass (expire stale nodes + ping old buckets).
@@ -278,6 +306,21 @@ mod tests {
         assert!(matches!(message, KadMessage::Ping { .. }));
         b.with_node(|node| node.handle(message, from)).unwrap();
         assert_eq!(a.status().nodes, 1);
+    }
+
+    #[test]
+    fn firewall_probe_reports_the_external_ip() {
+        let a = KadService::start(id(0x99), "127.0.0.1:0").unwrap();
+        let b = KadService::start(id(0xAA), "127.0.0.1:0").unwrap();
+        a.bootstrap(b.local_addr()).unwrap();
+        assert!(wait_for(|| a.status().nodes >= 1));
+
+        let contact = a.closest_contact().expect("known contact");
+        let ip = a
+            .probe_firewall(&contact, Duration::from_secs(2))
+            .unwrap()
+            .expect("firewall response");
+        assert_eq!(ip, u32::from_le_bytes([127, 0, 0, 1]));
     }
 
     #[test]

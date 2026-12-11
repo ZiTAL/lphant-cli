@@ -66,6 +66,12 @@ pub enum KadOpcode {
     PublishSourceRequest = 0x44,
     /// `KADEMLIA2_PUBLISH_RES`: value accepted under a key.
     PublishResponse = 0x4B,
+    /// `KADEMLIA_FIREWALLED_REQ`: ask the peer to report our external IP.
+    FirewallRequest = 0x50,
+    /// `KADEMLIA_FIREWALLED_RES`: external IP observed by the peer.
+    FirewallResponse = 0x51,
+    /// `KADEMLIA_FIREWALLED2_REQ`: Kad2 firewall request with user hash.
+    Firewall2Request = 0x53,
     Ping = 0x60,
     Pong = 0x61,
 }
@@ -82,6 +88,9 @@ impl KadOpcode {
             0x43 => Self::PublishKeyRequest,
             0x44 => Self::PublishSourceRequest,
             0x4B => Self::PublishResponse,
+            0x50 => Self::FirewallRequest,
+            0x51 => Self::FirewallResponse,
+            0x53 => Self::Firewall2Request,
             0x60 => Self::Ping,
             0x61 => Self::Pong,
             _ => return None,
@@ -208,6 +217,18 @@ pub enum KadMessage {
         key: NodeId,
         value: KadValue,
     },
+    /// Kad1/Kad2 UDP firewall probe: ask the peer to report the external
+    /// IP it sees for us. The payload is our TCP port.
+    FirewallRequest { tcp_port: u16 },
+    /// Kad2 firewall probe with the user hash and connection options.
+    Firewall2Request {
+        tcp_port: u16,
+        user_hash: [u8; 16],
+        connect_options: u8,
+    },
+    /// Answer to a firewall probe: our external IPv4 in little-endian
+    /// wire order.
+    FirewallResponse { ip: u32 },
 }
 
 impl KadMessage {
@@ -233,6 +254,9 @@ impl KadMessage {
                 ..
             } => KadOpcode::PublishKeyRequest,
             Self::PublishResponse { .. } => KadOpcode::PublishResponse,
+            Self::FirewallRequest { .. } => KadOpcode::FirewallRequest,
+            Self::Firewall2Request { .. } => KadOpcode::Firewall2Request,
+            Self::FirewallResponse { .. } => KadOpcode::FirewallResponse,
         }
     }
 
@@ -317,6 +341,24 @@ impl KadMessage {
                 out.push(KadOpcode::PublishResponse as u8);
                 out.extend_from_slice(&sender.0);
                 out.extend_from_slice(&key.0);
+            }
+            Self::FirewallRequest { tcp_port } => {
+                out.push(KadOpcode::FirewallRequest as u8);
+                out.extend_from_slice(&tcp_port.to_le_bytes());
+            }
+            Self::Firewall2Request {
+                tcp_port,
+                user_hash,
+                connect_options,
+            } => {
+                out.push(KadOpcode::Firewall2Request as u8);
+                out.extend_from_slice(&tcp_port.to_le_bytes());
+                out.extend_from_slice(user_hash);
+                out.push(*connect_options);
+            }
+            Self::FirewallResponse { ip } => {
+                out.push(KadOpcode::FirewallResponse as u8);
+                out.extend_from_slice(&ip.to_le_bytes());
             }
             Self::Store { sender, key, value } => {
                 out.push(KadOpcode::FindNodeRequest as u8);
@@ -409,6 +451,32 @@ impl KadMessage {
                 }
             }
             KadOpcode::SearchResponse => parse_get_peers_response(payload)?,
+            KadOpcode::FirewallRequest => {
+                if payload.len() != 2 {
+                    return Err(invalid("FirewallRequest payload must be 2 bytes"));
+                }
+                Self::FirewallRequest {
+                    tcp_port: u16::from_le_bytes(payload.try_into().unwrap()),
+                }
+            }
+            KadOpcode::Firewall2Request => {
+                if payload.len() != 19 {
+                    return Err(invalid("Firewall2Request payload must be 19 bytes"));
+                }
+                Self::Firewall2Request {
+                    tcp_port: u16::from_le_bytes(payload[..2].try_into().unwrap()),
+                    user_hash: payload[2..18].try_into().unwrap(),
+                    connect_options: payload[18],
+                }
+            }
+            KadOpcode::FirewallResponse => {
+                if payload.len() != 4 {
+                    return Err(invalid("FirewallResponse payload must be 4 bytes"));
+                }
+                Self::FirewallResponse {
+                    ip: u32::from_le_bytes(payload.try_into().unwrap()),
+                }
+            }
             KadOpcode::PublishKeyRequest | KadOpcode::PublishSourceRequest => {
                 let (sender, key, value) = read_sender_key_value(payload, 0)?;
                 let kind_matches = match opcode {
@@ -669,6 +737,9 @@ fn opcode_name(message: &KadMessage) -> &'static str {
         KadMessage::Publish { .. } => "Publish",
         KadMessage::PublishResponse { .. } => "PublishResponse",
         KadMessage::Store { .. } => "Store",
+        KadMessage::FirewallRequest { .. } => "FirewallRequest",
+        KadMessage::Firewall2Request { .. } => "Firewall2Request",
+        KadMessage::FirewallResponse { .. } => "FirewallResponse",
     }
 }
 
@@ -799,6 +870,24 @@ mod tests {
         let mut short = message.to_bytes();
         short[2 + ID_SIZE] = 2;
         assert!(KadMessage::parse(&short).is_err());
+    }
+
+    #[test]
+    fn firewall_messages_round_trip() {
+        for message in [
+            KadMessage::FirewallRequest { tcp_port: 4662 },
+            KadMessage::Firewall2Request {
+                tcp_port: 4662,
+                user_hash: [0x5A; 16],
+                connect_options: 3,
+            },
+            KadMessage::FirewallResponse {
+                ip: u32::from_le_bytes([192, 168, 0, 7]),
+            },
+        ] {
+            let bytes = message.to_bytes();
+            assert_eq!(KadMessage::parse(&bytes).unwrap(), message);
+        }
     }
 
     #[test]
