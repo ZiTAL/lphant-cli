@@ -12,3 +12,6 @@ path = "src/main.rs"
 [dependencies]
 lphant-core = { path = "../core" }
 lphant-ed2k = { path = "../ed2k" }
+lphant-kad = { path = "../kad" }
+lphant-bittorrent = { path = "../bittorrent" }
+lphant-web = { path = "../web" }

@@ -30,7 +30,30 @@ pub struct UploadRow {
     pub status: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Kad node status shown by `/kad`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KadRow {
+    pub addr: String,
+    pub id: String,
+    pub nodes: usize,
+    pub value_keys: usize,
+    pub error: Option<String>,
+}
+
+/// One BitTorrent torrent shown by `/bittorrent`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BtRow {
+    pub id: usize,
+    pub name: String,
+    pub state: String,
+    pub progress_bytes: u64,
+    pub total_bytes: u64,
+    pub info_hash: String,
+    pub download_bytes_per_sec: u64,
+    pub upload_bytes_per_sec: u64,
+    pub finished: bool,
+}
+
 pub struct WebState {
     pub version: String,
     pub downloads: Vec<DownloadRow>,
@@ -39,6 +62,8 @@ pub struct WebState {
     pub password: Option<String>,
     pub pending_links: Vec<String>,
     pub config: Vec<(String, String)>,
+    pub kad: Option<KadRow>,
+    pub bittorrent: Vec<BtRow>,
 }
 
 impl Default for WebState {
@@ -51,6 +76,8 @@ impl Default for WebState {
             password: None,
             pending_links: Vec::new(),
             config: Vec::new(),
+            kad: None,
+            bittorrent: Vec::new(),
         }
     }
 }
@@ -225,6 +252,10 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         html(render_uploads(&state))
     } else if is_config_path(&request.path) {
         html(render_config(&state))
+    } else if is_kad_path(&request.path) {
+        html(render_kad(&state))
+    } else if is_bittorrent_path(&request.path) {
+        html(render_bittorrent(&state))
     } else if request.path == "/api/status" {
         respond(
             &mut stream,
@@ -360,6 +391,20 @@ fn is_addlink_path(path: &str) -> bool {
     matches!(path, "/addlink" | "/addlink.asp")
 }
 
+fn is_kad_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/kad" | "/KadPage.asp" | "/KadPage.html" | "/kademlia.asp"
+    )
+}
+
+fn is_bittorrent_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/bittorrent" | "/BittorrentPage.asp" | "/BitTorrentPage.asp" | "/BitTorrentPage.html"
+    )
+}
+
 fn url_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -439,6 +484,8 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
         ("/ServersPage.asp", "Servers"),
         ("/UploadsPage.asp", "Uploads"),
         ("/StatusPage.asp", "Status"),
+        ("/KadPage.asp", "Kad"),
+        ("/BittorrentPage.asp", "BitTorrent"),
         ("/ConfigurationPage.asp", "Config"),
         ("/logout", "Logout"),
     ];
@@ -501,6 +548,8 @@ fn render_welcome(state: &WebState) -> String {
          <li><a href=\"/ServersPage.asp\">Servers</a> ({})</li>\
          <li><a href=\"/UploadsPage.asp\">Uploads</a> ({})</li>\
          <li><a href=\"/StatusPage.asp\">Status</a></li>\
+         <li><a href=\"/KadPage.asp\">Kad</a> ({})</li>\
+         <li><a href=\"/BittorrentPage.asp\">BitTorrent</a> ({})</li>\
          <li><a href=\"/ConfigurationPage.asp\">Config</a></li>\
          <li><a href=\"/logout\">Logout</a></li>\
          </ul>\
@@ -509,18 +558,26 @@ fn render_welcome(state: &WebState) -> String {
         state.downloads.len(),
         state.servers.len(),
         state.uploads.len(),
+        state.kad.as_ref().map(|kad| kad.nodes).unwrap_or(0),
+        state.bittorrent.len(),
         render_addlink_form()
     );
     page_shell("Home", "Home", None, &content)
 }
 
 fn render_status(state: &WebState) -> String {
+    let kad = match &state.kad {
+        Some(row) => format!("{} nodes", row.nodes),
+        None => "disabled".to_string(),
+    };
     let content = format!(
-        "<h1>status</h1><p>version: {}</p><p>downloads: {}</p><p>servers: {}</p><p>uploads: {}</p>",
+        "<h1>status</h1><p>version: {}</p><p>downloads: {}</p><p>servers: {}</p><p>uploads: {}</p><p>kad: {}</p><p>bittorrent: {} torrents</p>",
         escape(&state.version),
         state.downloads.len(),
         state.servers.len(),
-        state.uploads.len()
+        state.uploads.len(),
+        escape(&kad),
+        state.bittorrent.len()
     );
     page_shell("Status", "Status", Some((20, "/StatusPage.asp")), &content)
 }
@@ -591,6 +648,63 @@ fn render_uploads(state: &WebState) -> String {
     )
 }
 
+fn render_kad(state: &WebState) -> String {
+    let content = match &state.kad {
+        Some(row) => {
+            if let Some(error) = &row.error {
+                format!(
+                    "<h1>kad</h1><p style=\"color:red\">error: {}</p>",
+                    escape(error)
+                )
+            } else {
+                format!(
+                    "<h1>kad</h1><table border=\"1\">\
+                     <tr><th>listening</th><td>{}</td></tr>\
+                     <tr><th>node id</th><td>{}</td></tr>\
+                     <tr><th>nodes</th><td>{}</td></tr>\
+                     <tr><th>value keys</th><td>{}</td></tr></table>",
+                    escape(&row.addr),
+                    escape(&row.id),
+                    row.nodes,
+                    row.value_keys
+                )
+            }
+        }
+        None => "<h1>kad</h1><p>disabled (start lphant-engine with --kad-port)</p>".to_string(),
+    };
+    page_shell("Kad", "Kad", Some((20, "/KadPage.asp")), &content)
+}
+
+fn render_bittorrent(state: &WebState) -> String {
+    let mut rows = String::new();
+    for torrent in &state.bittorrent {
+        rows.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            torrent.id,
+            escape(&torrent.name),
+            percent(torrent.progress_bytes, torrent.total_bytes),
+            torrent.progress_bytes,
+            torrent.total_bytes,
+            escape(&torrent.state),
+            torrent.download_bytes_per_sec,
+            torrent.upload_bytes_per_sec
+        ));
+    }
+    if rows.is_empty() {
+        rows.push_str("<tr><td colspan=\"6\">(none)</td></tr>");
+    }
+    let content = format!(
+        "<h1>bittorrent</h1><table border=\"1\">\
+         <tr><th>id</th><th>name</th><th>progress</th><th>state</th><th>down B/s</th><th>up B/s</th></tr>{rows}</table>"
+    );
+    page_shell(
+        "BitTorrent",
+        "BitTorrent",
+        Some((20, "/BittorrentPage.asp")),
+        &content,
+    )
+}
+
 fn render_config(state: &WebState) -> String {
     let mut rows = String::new();
     for (key, value) in &state.config {
@@ -655,12 +769,45 @@ fn render_json(state: &WebState) -> String {
         })
         .collect();
 
+    let kad = match &state.kad {
+        Some(row) => format!(
+            "{{\"addr\":\"{}\",\"id\":\"{}\",\"nodes\":{},\"value_keys\":{},\"error\":{}}}",
+            escape_json(&row.addr),
+            escape_json(&row.id),
+            row.nodes,
+            row.value_keys,
+            match &row.error {
+                Some(error) => format!("\"{}\"", escape_json(error)),
+                None => "null".to_string(),
+            }
+        ),
+        None => "null".to_string(),
+    };
+    let bittorrent: Vec<String> = state
+        .bittorrent
+        .iter()
+        .map(|torrent| {
+            format!(
+                "{{\"id\":{},\"name\":\"{}\",\"state\":\"{}\",\"progress_bytes\":{},\"total_bytes\":{},\"info_hash\":\"{}\",\"finished\":{}}}",
+                torrent.id,
+                escape_json(&torrent.name),
+                escape_json(&torrent.state),
+                torrent.progress_bytes,
+                torrent.total_bytes,
+                escape_json(&torrent.info_hash),
+                torrent.finished
+            )
+        })
+        .collect();
+
     format!(
-        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}]}}",
+        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"kad\":{},\"bittorrent\":[{}]}}",
         escape_json(&state.version),
         downloads.join(","),
         servers.join(","),
-        uploads.join(",")
+        uploads.join(","),
+        kad,
+        bittorrent.join(",")
     )
 }
 
@@ -824,6 +971,60 @@ mod tests {
         assert!(response.contains("<td>file.bin</td><td>200</td><td>25.0% (50 / 200)</td>"));
         // Zero-size download renders 100% and the name is HTML-escaped.
         assert!(response.contains("<td>a&lt;b&gt;.iso</td><td>0</td><td>100% (0 / 0)</td>"));
+    }
+
+    #[test]
+    fn kad_and_bittorrent_pages_and_json() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        {
+            let state = server.state();
+            let mut state = state.write().unwrap();
+            state.kad = Some(KadRow {
+                addr: "0.0.0.0:4672".into(),
+                id: "00112233445566778899aabbccddeeff".into(),
+                nodes: 7,
+                value_keys: 3,
+                error: None,
+            });
+            state.bittorrent.push(BtRow {
+                id: 0,
+                name: "payload.bin".into(),
+                state: "live".into(),
+                progress_bytes: 6,
+                total_bytes: 12,
+                info_hash: "ffeeddccbbaa99887766554433221100ffeeddcc".into(),
+                download_bytes_per_sec: 1024,
+                upload_bytes_per_sec: 8,
+                finished: false,
+            });
+        }
+
+        let worker = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let _ = server.serve_once();
+            }
+        });
+
+        let response = http_request(address, "GET", "/KadPage.asp", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("0.0.0.0:4672"));
+        assert!(response.contains("00112233445566778899aabbccddeeff"));
+        assert!(response.contains("<td>7</td>"));
+
+        let response = http_request(address, "GET", "/bittorrent", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<td>payload.bin</td>"));
+        assert!(response.contains("50.0% (6 / 12)"));
+        assert!(response.contains("<td>live</td>"));
+
+        let response = http_request(address, "GET", "/api/status", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("\"kad\":{\"addr\":\"0.0.0.0:4672\""));
+        assert!(response.contains("\"bittorrent\":[{\"id\":0,\"name\":\"payload.bin\""));
+        assert!(response.contains("\"nodes\":7"));
+
+        worker.join().unwrap();
     }
 
     #[test]

@@ -28,6 +28,30 @@ pub enum PriorityTarget {
     Shared,
 }
 
+/// Kad actions exposed by the engine CLI (they extend the 1.09 grammar).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KadAction {
+    Status,
+    Bootstrap(String),
+    GetPeers(String),
+    Publish {
+        key: String,
+        ip: String,
+        tcp: u16,
+        udp: u16,
+    },
+}
+
+/// BitTorrent actions exposed by the engine CLI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BtAction {
+    List,
+    Add(String),
+    Pause(usize),
+    Resume(usize),
+    Remove { id: usize, delete_files: bool },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Exit,
@@ -96,6 +120,8 @@ pub enum Command {
         priority: u8,
         index: usize,
     },
+    Kad(KadAction),
+    BitTorrent(BtAction),
     Empty,
     Unknown(String),
 }
@@ -107,6 +133,8 @@ pub enum ParseError {
     InvalidPriority(String),
     InvalidPriorityTarget(String),
     InvalidSort(String),
+    InvalidKadAction(String),
+    InvalidBtAction(String),
 }
 
 impl fmt::Display for ParseError {
@@ -117,6 +145,8 @@ impl fmt::Display for ParseError {
             Self::InvalidPriority(value) => write!(f, "invalid priority: {value}"),
             Self::InvalidPriorityTarget(value) => write!(f, "invalid priority target: {value}"),
             Self::InvalidSort(value) => write!(f, "invalid sort: {value}"),
+            Self::InvalidKadAction(value) => write!(f, "invalid kad action: {value}"),
+            Self::InvalidBtAction(value) => write!(f, "invalid bt action: {value}"),
         }
     }
 }
@@ -205,10 +235,89 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             }
         }
         "priority" => parse_priority(rest)?,
+        "kad" => Command::Kad(parse_kad(rest)?),
+        "bt" | "bittorrent" | "torrent" => Command::BitTorrent(parse_bt(rest)?),
         other if other.starts_with("ed2k") => Command::AddLink {
             link: trimmed.to_string(),
         },
         _ => Command::Unknown(trimmed.to_string()),
+    })
+}
+
+fn parse_kad(rest: &str) -> Result<KadAction, ParseError> {
+    let (sub, tail) = split_head(rest.trim());
+    Ok(match sub {
+        "" | "status" => KadAction::Status,
+        "bootstrap" => {
+            let addr = tail.trim();
+            if addr.is_empty() {
+                return Err(ParseError::MissingArgument("kad bootstrap <ip:port>"));
+            }
+            KadAction::Bootstrap(addr.to_string())
+        }
+        "getpeers" | "search" => {
+            let key = tail.trim();
+            if key.is_empty() {
+                return Err(ParseError::MissingArgument("kad getpeers <key-hex>"));
+            }
+            KadAction::GetPeers(key.to_string())
+        }
+        "publish" => {
+            let mut parts = tail.split_whitespace();
+            let (Some(key), Some(ip), Some(tcp), Some(udp)) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return Err(ParseError::MissingArgument(
+                    "kad publish <key-hex> <ip> <tcp-port> <udp-port>",
+                ));
+            };
+            if parts.next().is_some() {
+                return Err(ParseError::MissingArgument(
+                    "kad publish <key-hex> <ip> <tcp-port> <udp-port>",
+                ));
+            }
+            KadAction::Publish {
+                key: key.to_string(),
+                ip: ip.to_string(),
+                tcp: tcp
+                    .parse()
+                    .map_err(|_| ParseError::InvalidIndex(tcp.to_string()))?,
+                udp: udp
+                    .parse()
+                    .map_err(|_| ParseError::InvalidIndex(udp.to_string()))?,
+            }
+        }
+        other => return Err(ParseError::InvalidKadAction(other.to_string())),
+    })
+}
+
+fn parse_bt(rest: &str) -> Result<BtAction, ParseError> {
+    let (sub, tail) = split_head(rest.trim());
+    Ok(match sub {
+        "" | "list" => BtAction::List,
+        "add" => {
+            let target = tail.trim();
+            if target.is_empty() {
+                return Err(ParseError::MissingArgument("bt add <file.torrent|magnet>"));
+            }
+            BtAction::Add(target.to_string())
+        }
+        "pause" => BtAction::Pause(parse_usize(tail)?),
+        "resume" | "start" => BtAction::Resume(parse_usize(tail)?),
+        "remove" => {
+            let mut parts = tail.split_whitespace();
+            let id = parts
+                .next()
+                .ok_or(ParseError::MissingArgument("bt remove <id>"))?;
+            let id = id
+                .parse()
+                .map_err(|_| ParseError::InvalidIndex(id.to_string()))?;
+            BtAction::Remove {
+                id,
+                delete_files: parts.any(|part| part == "/delete"),
+            }
+        }
+        other => return Err(ParseError::InvalidBtAction(other.to_string())),
     })
 }
 
@@ -381,6 +490,8 @@ sources <n> [/D]: display sources for a specific file, 'n' is the index, /D show
 stop [<n>]|[/all] : stop a specific file, 'n' is the index, or stop all files
 uploads : display uploads
 shared : display your shared files
+kad [status|bootstrap <ip:port>|getpeers <key-hex>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
+bt [list|add <file.torrent|magnet>|pause <n>|resume <n>|remove <n> [/delete]] : BitTorrent
 "
 }
 
@@ -407,6 +518,37 @@ mod tests {
                 link: link.to_string()
             })
         );
+    }
+
+    #[test]
+    fn kad_and_bittorrent_commands() {
+        assert_eq!(parse("kad"), Ok(Command::Kad(KadAction::Status)));
+        assert_eq!(
+            parse("kad bootstrap 1.2.3.4:4672"),
+            Ok(Command::Kad(KadAction::Bootstrap("1.2.3.4:4672".into())))
+        );
+        assert_eq!(
+            parse("kad getpeers 0123456789abcdef0123456789abcdef"),
+            Ok(Command::Kad(KadAction::GetPeers(
+                "0123456789abcdef0123456789abcdef".into()
+            )))
+        );
+        assert_eq!(parse("bt"), Ok(Command::BitTorrent(BtAction::List)));
+        assert_eq!(
+            parse("bittorrent add magnet:?xt=urn:btih:abc"),
+            Ok(Command::BitTorrent(BtAction::Add(
+                "magnet:?xt=urn:btih:abc".into()
+            )))
+        );
+        assert_eq!(
+            parse("bt remove 3 /delete"),
+            Ok(Command::BitTorrent(BtAction::Remove {
+                id: 3,
+                delete_files: true
+            }))
+        );
+        assert!(parse("kad wat").is_err());
+        assert!(parse("bt pause").is_err());
     }
 
     #[test]

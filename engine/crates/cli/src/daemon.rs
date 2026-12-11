@@ -197,6 +197,24 @@ pub fn spawn_daemon_with_download_dir(
     server_met: Option<&Path>,
     download_dir: Option<&Path>,
 ) -> io::Result<u32> {
+    spawn_daemon_with_services(
+        paths,
+        config,
+        server_met,
+        download_dir,
+        &crate::session::ServiceConfig::default(),
+    )
+}
+
+/// Like [`spawn_daemon_with_download_dir`], forwarding Kad/BitTorrent
+/// service options to the child as well.
+pub fn spawn_daemon_with_services(
+    paths: &DaemonPaths,
+    config: Option<&Path>,
+    server_met: Option<&Path>,
+    download_dir: Option<&Path>,
+    services: &crate::session::ServiceConfig,
+) -> io::Result<u32> {
     let dir = paths
         .dir()
         .map(Path::to_path_buf)
@@ -231,6 +249,21 @@ pub fn spawn_daemon_with_download_dir(
     }
     if let Some(download_dir) = download_dir {
         command.arg("--download-dir").arg(download_dir);
+    }
+    if let Some(port) = services.kad_port {
+        command.arg("--kad-port").arg(port.to_string());
+    }
+    if let Some(port) = services.bt_port {
+        command.arg("--bt-port").arg(port.to_string());
+    }
+    if let Some(dir) = &services.bt_dir {
+        command.arg("--bt-dir").arg(dir);
+    }
+    if let Some(port) = services.web_port {
+        command.arg("--web-port").arg(port.to_string());
+    }
+    if let Some(password) = &services.web_password {
+        command.arg("--web-password").arg(password);
     }
 
     let mut child = command.spawn()?;

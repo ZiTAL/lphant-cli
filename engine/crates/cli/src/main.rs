@@ -13,8 +13,8 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use lphant_cli_engine::{
-    default_daemon_dir, parse, serve, spawn_daemon_with_download_dir, stop_daemon, Command,
-    DaemonPaths, Session,
+    default_daemon_dir, parse, serve, spawn_daemon_with_services, stop_daemon, Command,
+    DaemonPaths, ServiceConfig, Session,
 };
 
 fn main() {
@@ -24,6 +24,11 @@ fn main() {
     let mut daemon_dir = None;
     let mut pid_file = None;
     let mut socket = None;
+    let mut kad_port = None;
+    let mut bt_port = None;
+    let mut bt_dir = None;
+    let mut web_port = None;
+    let mut web_password = None;
     let mut daemon = false;
     let mut daemon_serve = false;
     let mut stop = false;
@@ -37,6 +42,11 @@ fn main() {
             "--daemon-dir" => daemon_dir = args.next().map(PathBuf::from),
             "--pid-file" => pid_file = args.next().map(PathBuf::from),
             "--socket" => socket = args.next().map(PathBuf::from),
+            "--kad-port" => kad_port = Some(parse_port(&mut args, "--kad-port")),
+            "--bt-port" => bt_port = Some(parse_port(&mut args, "--bt-port")),
+            "--bt-dir" => bt_dir = args.next().map(PathBuf::from),
+            "--web-port" => web_port = Some(parse_port(&mut args, "--web-port")),
+            "--web-password" => web_password = args.next(),
             "--daemon" => daemon = true,
             "--foreground" => {}
             "--daemon-serve" => daemon_serve = true,
@@ -58,6 +68,13 @@ fn main() {
     }
 
     let paths = daemon_paths(daemon_dir, pid_file, socket);
+    let services = ServiceConfig {
+        kad_port,
+        bt_port,
+        bt_dir,
+        web_port,
+        web_password,
+    };
 
     if stop {
         match stop_daemon(&paths.socket) {
@@ -71,11 +88,13 @@ fn main() {
     }
 
     if daemon_serve {
-        let session = Session::load_with_download_dir(
+        let session = Session::load_with_services(
             config.as_deref(),
             server_met.as_deref(),
             download_dir.as_deref(),
+            &services,
         );
+        announce_web(&session);
         if let Err(error) = serve(session, &paths) {
             eprintln!("daemon: {error}");
             std::process::exit(1);
@@ -84,11 +103,12 @@ fn main() {
     }
 
     if daemon {
-        match spawn_daemon_with_download_dir(
+        match spawn_daemon_with_services(
             &paths,
             config.as_deref(),
             server_met.as_deref(),
             download_dir.as_deref(),
+            &services,
         ) {
             Ok(pid) => {
                 println!(
@@ -109,6 +129,7 @@ fn main() {
         config.as_deref(),
         server_met.as_deref(),
         download_dir.as_deref(),
+        &services,
     );
 }
 
@@ -132,8 +153,10 @@ fn run_foreground(
     config: Option<&std::path::Path>,
     server_met: Option<&std::path::Path>,
     download_dir: Option<&std::path::Path>,
+    services: &ServiceConfig,
 ) {
-    let mut session = Session::load_with_download_dir(config, server_met, download_dir);
+    let mut session = Session::load_with_services(config, server_met, download_dir, services);
+    announce_web(&session);
     let stdin = io::stdin();
     let mut stdout = io::stdout();
 
@@ -166,12 +189,39 @@ fn run_foreground(
     }
 }
 
+fn announce_web(session: &Session) {
+    if let Some(addr) = session.web_addr {
+        eprintln!("web: http://{addr}");
+    }
+    if let Some(error) = &session.web_error {
+        eprintln!("web: {error}");
+    }
+}
+
+fn parse_port(args: &mut impl Iterator<Item = String>, flag: &str) -> u16 {
+    let value = args.next().unwrap_or_else(|| {
+        eprintln!("{flag} requires a port");
+        std::process::exit(2);
+    });
+    value.parse().unwrap_or_else(|_| {
+        eprintln!("{flag}: invalid port: {value}");
+        std::process::exit(2);
+    })
+}
+
 fn print_usage() {
-    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--download-dir PATH] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
+    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--download-dir PATH] [--kad-port PORT] [--bt-port PORT] [--bt-dir PATH] [--web-port PORT] [--web-password PASS] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
     println!();
     println!("  --config PATH      config.xml to load (optional)");
     println!("  --server-met PATH  server.met to load (optional)");
     println!("  --download-dir PATH  restore/persist the download queue (.part + .part.met) here (optional)");
+    println!("  --kad-port PORT    start the Kad UDP node on PORT (0 = random)");
+    println!(
+        "  --bt-port PORT     start the BitTorrent session on PORT (0 = random/outgoing only)"
+    );
+    println!("  --bt-dir PATH      BitTorrent download folder (default: --download-dir or .)");
+    println!("  --web-port PORT    serve the web UI on PORT (0 = random)");
+    println!("  --web-password PASS  require this password for the web UI");
     println!("  --foreground       read commands from stdin (default)");
     println!("  --daemon           detach and serve the control socket");
     println!("  --stop             ask the running daemon to shut down");
