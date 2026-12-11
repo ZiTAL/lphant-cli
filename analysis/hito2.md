@@ -47,8 +47,9 @@ Estado: **en curso**.
   estado atascado en `initializing`; la fachada espera a que termine el
   chequeo antes de pausar (documentado en `BtSession::pause`).
 - La búsqueda iterativa de fuentes ya está portada (`kad search`, cuatro
-  rondas sobre los contactos más cercanos). Faltan la búsqueda por keyword,
-  el firewall de Kad y el refresco periódico de buckets.
+  rondas sobre los contactos más cercanos) y el refresco de buckets
+  (expiración + ping de nodos antiguos cada 60 s, `kad refresh`). Faltan la
+  búsqueda por keyword y el firewall de Kad.
 - Sin tests contra la red real (Kad/BT/trackers/DHT); los tests usan sockets
   locales y torrents sintéticos.
 - `sources` ya consulta al servidor cuando el servicio eDonkey está activo
@@ -115,8 +116,8 @@ Estado: **en curso**.
 ## Validación
 
 - `cargo fmt --all` limpio.
-- `cargo test --workspace`: **198 tests** (bittorrent 27, cli 35+1, core 18,
-  ed2k 70, kad 34, web 13).
+- `cargo test --workspace`: **200 tests** (bittorrent 27, cli 35+1, core 18,
+  ed2k 70, kad 36, web 13).
 - `tests/differential.sh`: ok.
 - `tests/all.sh`: ok.
 - Smoke manual: `lphant-engine --kad-port 0 --bt-port 0 --web-port 18081`
@@ -126,5 +127,5 @@ Estado: **en curso**.
 ## Siguiente
 
 1. Refresco de fuentes en reintentos y prioridades de subida.
-2. Completar Kad (keyword, firewall, refresco de buckets).
+2. Completar Kad (keyword y firewall).
 3. Ampliar los diferenciales de red y retirar Mono cuando la paridad sea real.

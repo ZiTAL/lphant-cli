@@ -18,6 +18,11 @@ use crate::messages::KadMessage;
 use crate::node::KadNode;
 use crate::values::{KadSource, KadValue};
 
+/// How often the background loop expires nodes and pings stale buckets.
+const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(60);
+/// Nodes not seen for this long are dropped.
+const MAX_NODE_AGE: u64 = 3_600;
+
 /// Snapshot of a running Kad node for `kad status`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KadStatus {
@@ -50,8 +55,13 @@ impl KadService {
         let thread = thread::Builder::new()
             .name("lphant-kad".to_string())
             .spawn(move || {
+                let mut last_maintenance = Instant::now();
                 while !thread_stop.load(Ordering::Relaxed) {
                     let mut node = lock(&thread_node);
+                    if last_maintenance.elapsed() >= MAINTENANCE_INTERVAL {
+                        let _ = node.refresh(MAX_NODE_AGE);
+                        last_maintenance = Instant::now();
+                    }
                     match node.receive() {
                         Ok(Some((message, from))) => {
                             let _ = node.handle(message, from);
@@ -83,6 +93,11 @@ impl KadService {
 
     pub fn local_id(&self) -> NodeId {
         self.id
+    }
+
+    /// Runs one maintenance pass (expire stale nodes + ping old buckets).
+    pub fn refresh(&self) -> io::Result<usize> {
+        self.with_node(|node| node.refresh(MAX_NODE_AGE))
     }
 
     /// Runs `f` with exclusive access to the node.
@@ -249,6 +264,20 @@ mod tests {
 
         let sources = a.lookup_sources(key, Duration::from_secs(2)).unwrap();
         assert!(sources.contains(&source), "{sources:?}");
+    }
+
+    #[test]
+    fn refresh_pings_known_contacts_and_keeps_fresh_nodes() {
+        let a = KadService::start(id(0x77), "127.0.0.1:0").unwrap();
+        let b = KadService::start(id(0x88), "127.0.0.1:0").unwrap();
+        a.bootstrap(b.local_addr()).unwrap();
+        assert!(wait_for(|| a.status().nodes >= 1));
+
+        assert!(a.refresh().unwrap() >= 1);
+        let (message, from) = b.with_node(|node| node.receive()).unwrap().expect("ping");
+        assert!(matches!(message, KadMessage::Ping { .. }));
+        b.with_node(|node| node.handle(message, from)).unwrap();
+        assert_eq!(a.status().nodes, 1);
     }
 
     #[test]

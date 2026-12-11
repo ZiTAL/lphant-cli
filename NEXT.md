@@ -101,9 +101,11 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 
 - [x] Búsqueda iterativa de fuentes (`KADEMLIA2_SEARCH_SOURCE_REQ`): rondas
   sobre los contactos más cercanos y `kad search <hash>` en el CLI.
+- [x] Refresco de buckets: expira nodos no vistos y hace ping al más antiguo
+  de cada bucket cada 60 s; comando `kad refresh`.
 - [ ] Búsqueda por keyword y firewall de Kad (resto de `CKademlia`).
-- [ ] Refresco periódico de buckets.
-- Aceptación: test con dos nodos locales que publican y encuentran una fuente.
+- Aceptación: test con dos nodos locales que publican y encuentran una fuente;
+  test de refresco que mantiene los nodos frescos.
 
 ## T17 — Tests diferenciales contra el oráculo 3.51
 

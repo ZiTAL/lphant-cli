@@ -54,6 +54,7 @@ kad status
 kad bootstrap 1.2.3.4:4672
 kad getpeers <32-hex>
 kad search <32-hex>
+kad refresh
 bt add /path/file.torrent
 bt add "magnet:?xt=urn:btih:..."
 bt

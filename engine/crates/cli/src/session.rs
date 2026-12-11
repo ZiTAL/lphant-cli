@@ -1349,6 +1349,15 @@ impl Session {
                     Err(error) => format!("kad getpeers: {error}\n"),
                 }
             }
+            KadAction::Refresh => {
+                let Some(service) = &self.kad else {
+                    return self.render_kad();
+                };
+                match service.refresh() {
+                    Ok(count) => format!("kad: refreshed {count} node(s)\n"),
+                    Err(error) => format!("kad refresh: {error}\n"),
+                }
+            }
             KadAction::Lookup(key) => {
                 let Some(service) = &self.kad else {
                     return self.render_kad();

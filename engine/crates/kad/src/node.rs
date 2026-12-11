@@ -16,7 +16,6 @@ pub struct KadNode {
     local_id: NodeId,
     table: RoutingTable,
     store: ValueStore,
-    next_seen: u64,
 }
 
 impl KadNode {
@@ -28,7 +27,6 @@ impl KadNode {
             local_id,
             table: RoutingTable::new(local_id, 10),
             store: ValueStore::new(),
-            next_seen: 1,
         })
     }
 
@@ -83,6 +81,36 @@ impl KadNode {
     /// Number of keys with at least one stored value.
     pub fn value_key_count(&self) -> usize {
         self.store.len()
+    }
+
+    /// Drops nodes not seen for `max_age` seconds.
+    pub fn expire(&mut self, max_age: u64) -> usize {
+        let before = now_secs().saturating_sub(max_age);
+        self.table.expire(before)
+    }
+
+    /// Maintenance pass: expires stale nodes and pings the oldest node of
+    /// every non-empty bucket. Returns how many pings were sent.
+    pub fn refresh(&mut self, max_age: u64) -> io::Result<usize> {
+        self.expire(max_age);
+        let contacts: Vec<KadContact> = self
+            .table
+            .oldest_per_bucket()
+            .into_iter()
+            .filter_map(|node| {
+                Some(KadContact::new(
+                    node.id,
+                    node.ip?,
+                    node.udp_port?,
+                    node.tcp_port?,
+                    node.version?,
+                ))
+            })
+            .collect();
+        for contact in &contacts {
+            self.ping(contact)?;
+        }
+        Ok(contacts.len())
     }
 
     pub fn bootstrap(&self, contacts: &[KadContact]) -> io::Result<usize> {
@@ -249,15 +277,11 @@ impl KadNode {
     }
 
     fn learn_id(&mut self, id: NodeId, from: SocketAddr) {
-        let seen = self.next_seen;
-        self.next_seen += 1;
-        self.table.add(Node::new(id, from.to_string(), seen));
+        self.table.add(Node::new(id, from.to_string(), now_secs()));
     }
 
     fn learn_contact(&mut self, contact: KadContact) {
-        let seen = self.next_seen;
-        self.next_seen += 1;
-        self.table.add(contact.to_node(seen));
+        self.table.add(contact.to_node(now_secs()));
     }
 
     fn closest_contacts(&self, target: &NodeId, count: usize) -> Vec<KadContact> {
@@ -275,6 +299,13 @@ impl KadNode {
             })
             .collect()
     }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

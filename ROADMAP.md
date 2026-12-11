@@ -264,7 +264,8 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Bucle UDP del nodo Kad (`KadService`: hilo receptor + dispatch).
 - [x] Port del modelo de aMule (`CUInt128`, contactos, valores) con licencia GPL-3.0-or-later.
 - [x] Búsqueda iterativa de fuentes (`kad search`) con rondas y test de dos nodos.
-- [ ] Búsqueda por keyword, firewall y refresco de buckets (resto de `CKademlia`).
+- [x] Refresco de buckets (expirado + ping de nodos antiguos) y `kad refresh`.
+- [ ] Búsqueda por keyword y firewall (resto de `CKademlia`).
 
 ### M8 — BitTorrent (integración) 🚧
 

@@ -117,6 +117,25 @@ impl RoutingTable {
         self.buckets.iter().map(Vec::len).sum()
     }
 
+    /// Removes nodes whose `last_seen` is older than `before`.
+    pub fn expire(&mut self, before: u64) -> usize {
+        let mut removed = 0;
+        for bucket in &mut self.buckets {
+            let previous = bucket.len();
+            bucket.retain(|node| node.last_seen >= before);
+            removed += previous - bucket.len();
+        }
+        removed
+    }
+
+    /// Oldest node in each non-empty bucket (candidates to ping).
+    pub fn oldest_per_bucket(&self) -> Vec<&Node> {
+        self.buckets
+            .iter()
+            .filter_map(|bucket| bucket.iter().min_by_key(|node| node.last_seen))
+            .collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -157,6 +176,20 @@ mod tests {
         let closest = table.closest(&local, 2);
         assert_eq!(closest[0].id, id(0x01));
         assert_eq!(closest[1].id, id(0x02));
+    }
+
+    #[test]
+    fn expires_old_nodes_and_finds_oldest_per_bucket() {
+        let mut table = RoutingTable::new(NodeId::default(), 4);
+        table.add(Node::new(id(0x01), "old", 10));
+        table.add(Node::new(id(0x02), "fresh", 100));
+        table.add(Node::new(id(0x80), "other-bucket", 50));
+
+        assert_eq!(table.oldest_per_bucket().len(), 3);
+        assert_eq!(table.expire(40), 1);
+        assert_eq!(table.len(), 2);
+        assert!(table.find(&id(0x01)).is_none());
+        assert!(table.find(&id(0x02)).is_some());
     }
 
     #[test]

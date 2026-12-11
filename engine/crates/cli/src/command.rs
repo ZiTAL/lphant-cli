@@ -36,6 +36,8 @@ pub enum KadAction {
     GetPeers(String),
     /// Iterative source lookup (four rounds over the closest nodes).
     Lookup(String),
+    /// Expire stale nodes and ping the oldest node of each bucket.
+    Refresh,
     Publish {
         key: String,
         ip: String,
@@ -297,6 +299,7 @@ fn parse_kad(rest: &str) -> Result<KadAction, ParseError> {
             }
             KadAction::GetPeers(key.to_string())
         }
+        "refresh" => KadAction::Refresh,
         "search" | "lookup" => {
             let key = tail.trim();
             if key.is_empty() {
@@ -539,7 +542,7 @@ sted [<n>]|[/all] : stop the edk sources of a hybrid file, 'n' is the index, or 
 stbt [<n>]|[/all] : stop the bittorrent sources of a hybrid file, 'n' is the index, or stop all files
 uploads : display uploads
 shared : display your shared files
-kad [status|bootstrap <ip:port>|getpeers <key-hex>|search <key-hex>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
+kad [status|bootstrap <ip:port>|refresh|getpeers <key-hex>|search <key-hex>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
 bt [list|add <file.torrent|magnet>|pause <n>|resume <n>|remove <n> [/delete]] : BitTorrent
 "
 }
@@ -581,6 +584,7 @@ mod tests {
                 "0123456789abcdef0123456789abcdef".into()
             )))
         );
+        assert_eq!(parse("kad refresh"), Ok(Command::Kad(KadAction::Refresh)));
         assert_eq!(
             parse("kad search 0123456789abcdef0123456789abcdef"),
             Ok(Command::Kad(KadAction::Lookup(
