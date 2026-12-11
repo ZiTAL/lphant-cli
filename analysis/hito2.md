@@ -97,13 +97,20 @@ Estado: **en curso**.
 - `--ed2k-server IP:PORT` lo arranca; `AutoReconnect=True` usa el primer
   servidor de `server.met`.
 - `GetSources`/`FoundSources` con caché por hash: `sources <n>` consulta al
-  servidor y muestra IP/puerto. Pendiente mover descargas/subidas al servicio.
+  servidor y muestra IP/puerto.
+- Descargas en segundo plano: `addlink` (y `download` con servicio activo)
+  lanzan un worker por fichero que conecta a las fuentes, escribe el `.part`
+  con `PartFileStore` y publica `TransferEvent` (progreso/completado/error).
+  El CLI drena esos eventos en cada comando y actualiza gaps/estado.
+- Pendiente: subidas compartidas y políticas de selección/reintento de
+  fuentes; los workers son hilos independientes y no se cancelan al apagar
+  (el `.met` se revalida al arrancar).
 
 ## Validación
 
 - `cargo fmt --all` limpio.
-- `cargo test --workspace`: **190 tests** (bittorrent 27, cli 33+1, core 18,
-  ed2k 64, kad 34, web 13).
+- `cargo test --workspace`: **192 tests** (bittorrent 27, cli 34+1, core 18,
+  ed2k 65, kad 34, web 13).
 - `tests/differential.sh`: ok.
 - `tests/all.sh`: ok.
 - Smoke manual: `lphant-engine --kad-port 0 --bt-port 0 --web-port 18081`

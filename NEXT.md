@@ -120,6 +120,9 @@ Criterio global: `cargo fmt` + `cargo test` en `engine/` en verde.
 - [x] CLI `--ed2k-server IP:PORT`; `connect`/`search`/`status` lo usan.
 - [x] Descubrimiento de fuentes (`GetSources`/`FoundSources`) y caché por
   hash; `sources <n>` consulta al servidor.
-- [ ] Transferencias (descargas/subidas) dentro del servicio; hoy el servicio
-  mantiene la conexión, las búsquedas y las fuentes.
-- Aceptación: test con servidor mock que conecta, busca y reconecta.
+- [x] Descargas en segundo plano: worker por fichero, `addlink` arranca la
+  transferencia y publica progreso vía eventos al CLI.
+- [ ] Subidas compartidas dentro del servicio y selección/reintento de
+  fuentes más avanzada.
+- Aceptación: test con servidor mock que conecta, busca y reconecta; test
+  end-to-end de descarga por `addlink` con peer mock.

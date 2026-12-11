@@ -16,6 +16,17 @@ pub fn download_from_peer(
     download: &mut Download,
     store: &mut PartFileStore,
 ) -> io::Result<usize> {
+    download_from_peer_with_progress(connection, download, store, |_| {})
+}
+
+/// Like [`download_from_peer`], calling `on_chunk` after every verified
+/// chunk so a background transfer can publish progress.
+pub fn download_from_peer_with_progress(
+    connection: &mut Connection,
+    download: &mut Download,
+    store: &mut PartFileStore,
+    mut on_chunk: impl FnMut(&Download),
+) -> io::Result<usize> {
     if download.chunk_count() > 1 && download.chunk_hashes.len() != download.chunk_count() {
         request_hashset(connection, download)?;
     }
@@ -38,6 +49,7 @@ pub fn download_from_peer(
         }
         download_chunk(connection, download, store, index)?;
         fetched += 1;
+        on_chunk(download);
     }
     Ok(fetched)
 }

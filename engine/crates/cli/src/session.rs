@@ -14,10 +14,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use lphant_bittorrent::{BtConfig, BtSession};
 use lphant_core::config::{Config, Value};
 use lphant_core::partfile::PartFileStore;
+use lphant_ed2k::client::Source;
 use lphant_ed2k::download::DownloadQueue;
+use lphant_ed2k::download::STATE_COMPLETE;
 use lphant_ed2k::downloader::download_from_peer;
 use lphant_ed2k::servermet::{parse_server_met, ServerMetEntry};
-use lphant_ed2k::service::{Ed2kConfig, Ed2kService};
+use lphant_ed2k::service::{Ed2kConfig, Ed2kService, TransferEvent};
 use lphant_ed2k::{
     CreditLedger, Download, IdChange, LoginRequest, SearchResultItem, ServerCommand,
     ServerConnection, ServerIdent, UploadQueue,
@@ -74,6 +76,8 @@ pub struct Session {
     pub web_error: Option<String>,
     pub ed2k: Option<Ed2kService>,
     pub ed2k_error: Option<String>,
+    /// Last transfer error per file hash.
+    pub transfer_errors: HashMap<[u8; 16], String>,
 }
 
 impl Session {
@@ -100,6 +104,7 @@ impl Session {
             web_error: None,
             ed2k: None,
             ed2k_error: None,
+            transfer_errors: HashMap::new(),
         }
     }
 
@@ -413,6 +418,7 @@ impl Session {
     }
 
     pub fn handle(&mut self, command: Command) -> String {
+        self.drain_transfer_events();
         let output = match command {
             Command::Exit | Command::Empty => String::new(),
             Command::Help => help_text().to_string(),
@@ -593,6 +599,21 @@ impl Session {
             .ok_or_else(|| "invalid search result index".to_string())?;
         let mut download =
             Download::from_search(&item).ok_or_else(|| "search result has no size".to_string())?;
+
+        if self.ed2k.is_some() {
+            let initial = vec![Source {
+                ip: item.ip,
+                port: item.port,
+            }];
+            let name = download.name.clone();
+            let size = download.size;
+            self.downloads.add(download.clone());
+            self.persist_downloads()?;
+            let sources = self.start_transfer(&download, initial)?;
+            return Ok(format!(
+                "queued {name} ({size} bytes) with {sources} source(s)\n"
+            ));
+        }
 
         let address = SocketAddrV4::new(Ipv4Addr::from(item.ip.to_le_bytes()), item.port);
         let mut connection =
@@ -928,6 +949,9 @@ impl Session {
         let _ = writeln!(out, "RemainingBytes : {}", download.size - progress);
         let _ = writeln!(out, "Size : {}", download.size);
         let _ = writeln!(out, "Status : {}", state_name(download.state));
+        if let Some(error) = self.transfer_errors.get(&download.file_hash) {
+            let _ = writeln!(out, "Error : {error}");
+        }
         let _ = writeln!(out, "Hash : {}", hex(&download.file_hash).to_uppercase());
         let _ = writeln!(
             out,
@@ -1000,9 +1024,18 @@ impl Session {
         };
         let mut download = Download::new(hash, size, chunk_hashes);
         download.name = name.clone();
-        self.downloads.add(download);
+        self.downloads.add(download.clone());
         if let Err(error) = self.persist_downloads() {
             return format!("addlink: {error}\n");
+        }
+        if self.ed2k.is_some() {
+            return match self.start_transfer(&download, Vec::new()) {
+                Ok(0) => format!("Added {name} ({size} bytes); no sources yet\n"),
+                Ok(sources) => {
+                    format!("Added {name} ({size} bytes); downloading from {sources} source(s)\n")
+                }
+                Err(error) => format!("Added {name} ({size} bytes); transfer: {error}\n"),
+            };
         }
         format!("Added {name} ({size} bytes) to the download queue\n")
     }
@@ -1032,6 +1065,67 @@ impl Session {
                 format!("detached links from torrent {torrent_id}\n")
             }
             _ => "detachelink: no links attached to that torrent\n".to_string(),
+        }
+    }
+
+    fn part_path_for(&self, download: &Download) -> Result<PathBuf, String> {
+        match &self.download_dir {
+            Some(dir) => self
+                .downloads
+                .store_path_for(dir, download)
+                .map_err(|error| error.to_string()),
+            None => {
+                Ok(std::env::temp_dir().join(format!("lphant-{}.part", hex(&download.file_hash))))
+            }
+        }
+    }
+
+    fn start_transfer(
+        &self,
+        download: &Download,
+        initial_sources: Vec<Source>,
+    ) -> Result<usize, String> {
+        let Some(service) = &self.ed2k else {
+            return Ok(0);
+        };
+        let path = self.part_path_for(download)?;
+        service
+            .download(download.clone(), path, initial_sources)
+            .map_err(|error| error.to_string())
+    }
+
+    fn drain_transfer_events(&mut self) {
+        let Some(service) = &self.ed2k else {
+            return;
+        };
+        for event in service.take_events() {
+            match event {
+                TransferEvent::Progress {
+                    file_hash,
+                    download,
+                }
+                | TransferEvent::Completed {
+                    file_hash,
+                    download,
+                } => {
+                    let complete = download.is_complete();
+                    if let Some(index) = self.downloads.find_by_hash(&file_hash) {
+                        if let Some(existing) = self.downloads.get_mut(index) {
+                            existing.gaps = download.gaps;
+                            existing.chunk_hashes = download.chunk_hashes;
+                            if complete {
+                                existing.state = STATE_COMPLETE;
+                            }
+                        }
+                    }
+                    if complete {
+                        self.transfer_errors.remove(&file_hash);
+                    }
+                }
+                TransferEvent::Failed { file_hash, error } => {
+                    self.transfer_errors.insert(file_hash, error);
+                }
+            }
         }
     }
 
@@ -1583,17 +1677,22 @@ mod tests {
             .write(&mut stream)
             .unwrap();
 
-            let sources = Packet::read(&mut stream).unwrap();
-            assert_eq!(sources.command, ServerCommand::GetSources as u8);
-            assert_eq!(sources.payload, [0xAB; 16]);
-            let mut payload = [0xAB; 16].to_vec();
-            payload.push(1);
-            payload.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 1]).to_le_bytes());
-            payload.extend_from_slice(&5000u16.to_le_bytes());
-            Packet::new(ServerCommand::FoundSources as u8, payload)
-                .write(&mut stream)
-                .unwrap();
-            thread::sleep(Duration::from_millis(300));
+            loop {
+                let sources = match Packet::read(&mut stream) {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if sources.command != ServerCommand::GetSources as u8 {
+                    continue;
+                }
+                let mut payload = sources.payload.clone();
+                payload.push(1);
+                payload.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 1]).to_le_bytes());
+                payload.extend_from_slice(&5000u16.to_le_bytes());
+                Packet::new(ServerCommand::FoundSources as u8, payload)
+                    .write(&mut stream)
+                    .unwrap();
+            }
         });
         (addr, handle)
     }
@@ -1624,12 +1723,150 @@ mod tests {
         assert_eq!(results[0].name(), Some("mock.bin"));
         assert_eq!(session.last_search_results().len(), 1);
 
-        session.add_link(&sample_link("mock.bin", 0xAB, 1234));
+        let mut download = Download::new([0xAB; 16], 1234, vec![[0xAB; 16]]);
+        download.name = "mock.bin".to_string();
+        session.downloads.add(download);
         let sources = session.render_sources(0, false);
         assert!(sources.contains("10.0.0.1:5000"), "{sources}");
 
         drop(session);
         server.join().unwrap();
+    }
+
+    fn spawn_mock_peer(data: Vec<u8>, hash: [u8; 16]) -> (SocketAddr, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            loop {
+                let request = match Packet::read(&mut stream) {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if request.command != ClientCommand::RequestParts as u8 {
+                    continue;
+                }
+                let request = BlockRequest::parse(&request.payload).unwrap();
+                for (start, end) in request.blocks {
+                    let mut cursor = start;
+                    while cursor < end {
+                        let next = (cursor + 10_000).min(end);
+                        SendingPart {
+                            file_hash: hash,
+                            start: cursor,
+                            end: next,
+                            data: data[cursor as usize..next as usize].to_vec(),
+                        }
+                        .to_packet()
+                        .write(&mut stream)
+                        .unwrap();
+                        cursor = next;
+                    }
+                }
+            }
+        });
+        (addr, handle)
+    }
+
+    fn spawn_source_server(
+        peer: SocketAddr,
+        hash: [u8; 16],
+    ) -> (SocketAddr, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut id = 0x7F00_0001u32.to_le_bytes().to_vec();
+            id.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, id)
+                .write(&mut stream)
+                .unwrap();
+
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ServerCommand::GetSources as u8);
+            let mut payload = hash.to_vec();
+            payload.push(1);
+            let peer_ip = match peer {
+                SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+                _ => unreachable!(),
+            };
+            payload.extend_from_slice(&peer_ip.to_le_bytes());
+            payload.extend_from_slice(&peer.port().to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_secs(3));
+        });
+        (addr, handle)
+    }
+
+    #[test]
+    fn addlink_downloads_in_background_and_updates_the_queue() {
+        let data: Vec<u8> = (0..20_000).map(|i| (i * 31 + 7) as u8).collect();
+        let hash = md4(&data);
+        let (peer_addr, peer) = spawn_mock_peer(data.clone(), hash);
+        let (server_addr, server) = spawn_source_server(peer_addr, hash);
+
+        let dir = unique_path("transfer");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.download_dir = Some(dir.clone());
+        session.start_services(&ServiceConfig {
+            ed2k_server: Some(server_addr),
+            ..ServiceConfig::default()
+        });
+        let service = session.ed2k.as_ref().expect("ed2k service");
+        for _ in 0..250 {
+            if service.status().client_id.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        let link = format!(
+            "ed2k://|file|demo.bin|{}|{}|/",
+            data.len(),
+            hex(&hash).to_uppercase()
+        );
+        let added = session.add_link(&link);
+        assert!(
+            added.contains("downloading from 1 source") || added.contains("no sources"),
+            "{added}"
+        );
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            session.handle(Command::Files(FilesFilter::default()));
+            if session
+                .downloads
+                .get(0)
+                .map(|download| download.is_complete())
+                .unwrap_or(false)
+            {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!(
+                    "transfer did not complete: {}",
+                    session.render_files(FilesFilter::default())
+                );
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        let mut store = lphant_core::partfile::PartFileStore::open(dir.join("001.part")).unwrap();
+        assert_eq!(store.read_at(0, data.len()).unwrap(), data);
+        assert!(session.transfer_errors.is_empty());
+        assert!(session
+            .render_files(FilesFilter::default())
+            .contains("Complete"));
+
+        drop(session);
+        peer.join().unwrap();
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
