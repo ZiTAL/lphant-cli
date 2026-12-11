@@ -21,9 +21,9 @@ Estado: **en curso**.
 | `NodeId` Kad | 160 bits (modelo genérico) | **128 bits** (Kad2 eDonkey/eMule) |
 | Nodo Kad | sin bucle UDP | `KadService`: hilo receptor, bootstrap, ping, find_node, get_peers, publish/store |
 | BitTorrent | esqueleto propio | `BtSession` sobre librqbit: add/list/pause/resume/remove |
-| CLI | solo core/ed2k | flags `--kad-port`, `--bt-port`, `--bt-dir`, `--web-port`, `--web-password`; comandos `kad ...`, `bt ...` y comandos de sesión |
+| CLI | solo core/ed2k | flags `--kad-port`, `--bt-port`, `--bt-dir`, `--web-port`, `--web-password`, `--ed2k-server`; comandos `kad ...`, `bt ...` y comandos de sesión |
 | Web | páginas amuleweb eDonkey | + `/KadPage.asp`, `/BittorrentPage.asp` y estado Kad/BT en `/api/status` |
-| Servicios | ninguno | `lphant-engine` arranca Kad/BT/web y los reenvía al daemon |
+| Servicios | ninguno | `lphant-engine` arranca Kad/BT/web/eDonkey y los reenvía al daemon |
 
 ## Detalles de integración
 
@@ -37,6 +37,9 @@ Estado: **en curso**.
   cada comando y un hilo actualiza Kad/BitTorrent cada segundo.
 - `librqbit` necesita un runtime Tokio; `BtSession` lo posee y expone una API
   bloqueante para que el resto del motor siga siendo síncrono.
+- El servicio eDonkey (`--ed2k-server`) mantiene login, `IDChange`,
+  `ServerIdent`, búsquedas y reconexión en un hilo propio; `connect`,
+  `search` y `status` lo usan cuando está activo.
 
 ## Limitaciones conocidas
 
@@ -53,8 +56,9 @@ Estado: **en curso**.
   `memory` lee `VmRSS` de `/proc`.
 - `status` no mide velocidades/instantáneas de sesión: muestra 0 en esas
   líneas y el progreso acumulado de la cola en `Downloaded`.
-- T14 sigue bloqueada hasta tener tests diferenciales contra 3.51 y validar
-  el ciclo de red completo (el CLI ya no tiene comandos sin implementar).
+- T14 sigue bloqueada hasta validar el ciclo de red completo (transferencias
+  automáticas de eDonkey/Kad/BT) y ampliar los diferenciales de red; los
+  comandos del CLI ya no están sin implementar.
 
 ## T15 — comandos de sesión
 
@@ -68,17 +72,44 @@ Estado: **en curso**.
 - El estado `Stopped`/prioridades se persiste en `.part.met` con los tags
   `State`, `Priority` y `UploadPriority`.
 
+## T16 — búsqueda iterativa de Kad
+
+- `KadService::lookup_sources` hace cuatro rondas sobre los contactos más
+  cercanos y el CLI expone `kad search <hash>`.
+- Test con dos nodos locales: uno publica una fuente y el otro la encuentra.
+
+## T17 — diferencial contra el oráculo 3.51
+
+`tests/differential.sh` (integrado en `tests/all.sh`) compara:
+
+- las 8 líneas de cabecera de `status`;
+- que todas las líneas de ayuda de 3.51 existan en el CLI Rust;
+- el hash MD5 de `setpass secret` en `config.xml`;
+- `001.part.met` byte a byte (ignorando solo la fecha), incluidos
+  `Priority`, `UploadPriority`, `State`, `Transfered`, `LastSeenComplete` y
+  los gaps;
+- los mensajes de cola vacía (`files`, `uploads`, `shared`).
+
+## T18 — servicio eDonkey en segundo plano
+
+- `Ed2kService`: conexión persistente en su propio hilo con login,
+  `IDChange`, `ServerIdent`, búsquedas, comandos y reconexión con backoff.
+- `--ed2k-server IP:PORT` lo arranca; `AutoReconnect=True` usa el primer
+  servidor de `server.met`. Pendiente mover descargas/subidas al servicio.
+
 ## Validación
 
 - `cargo fmt --all` limpio.
-- `cargo test --workspace`: **184 tests** (bittorrent 27, cli 30+1, core 18,
-  ed2k 61, kad 33, web 13).
+- `cargo test --workspace`: **190 tests** (bittorrent 27, cli 33+1, core 18,
+  ed2k 64, kad 34, web 13).
+- `tests/differential.sh`: ok.
+- `tests/all.sh`: ok.
 - Smoke manual: `lphant-engine --kad-port 0 --bt-port 0 --web-port 18081`
   responde en `/api/status`, `/KadPage.asp` y `/BittorrentPage.asp`; `bt add`
   con un `.torrent` sintético lista, pausa, reanuda y elimina.
 
 ## Siguiente
 
-1. Portar la búsqueda iterativa de Kad y el firewall desde aMule.
-2. Conectar los comandos de sesión del CLI al estado real (desbloquea T14).
-3. Tests diferenciales contra el oráculo 3.51 y validación en red real.
+1. Mover descargas/subidas al servicio eDonkey y gestionar la cola de fuentes.
+2. Completar Kad (keyword, firewall, refresco de buckets).
+3. Ampliar los diferenciales de red y retirar Mono cuando la paridad sea real.
