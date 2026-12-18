@@ -129,7 +129,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T34 — CI y cierre
 
-- [ ] Añadir `clippy` a `.github/workflows/ci.yml` con
+- [x] Añadir `clippy` a `.github/workflows/ci.yml` con
   `cargo clippy --workspace --all-targets -- -D warnings`; ejecutar
   `./tests/all.sh` y clippy completo; actualizar documentación/versión
   `0.5.6` y publicar release si procede.

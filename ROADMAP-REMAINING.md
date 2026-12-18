@@ -4,9 +4,9 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T31, G1–G5 completadas** (249 tests; versión `0.5.5`
-con métricas BitTorrent reales en CLI/status/web, respuestas de subida
-eDonkey para hashset/nombre, documentación al día y `cargo clippy` limpio).
+Estado actual: **T20–T34, G1–G5 completadas** (267 tests; versión `0.5.6`
+con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas
+malformadas, límites de memoria/tiempo y CI con `clippy -D warnings`).
 G4 se validó manualmente en red real el 2026-12-18 (ver
 `analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
 producto.
@@ -151,17 +151,23 @@ Tareas atómicas completadas en `0.5.5`:
 - **T31**: limpieza final de documentación/enlaces, `cargo clippy --workspace
   --all-targets` sin avisos y release `0.5.5`.
 
-## F. Cola post-v0.5.5 — auditoría de robustez (T32–T34)
+## F. Cola post-v0.5.5 — auditoría de robustez (T32–T34) — [x]
 
-- **T32**: auditoría de parsers eDonkey/Kad con tests de truncado/oversized/
-  aleatorios y corrección de panics o asignaciones descontroladas.
-- **T33**: auditoría de parsers BitTorrent (bencode, torrent, tracker, peer,
-  piezas) y del servidor HTTP web con límites y tests hostiles.
-- **T34**: CI con `clippy -D warnings`, `tests/all.sh`, documentación y
-  release `0.5.6`.
+Tareas atómicas completadas en `0.5.6`:
+
+- **T32**: parsers eDonkey/Kad endurecidos: tope de blob de tag, validación
+  de rangos `SendingPart`, bitfields truncados sin asignación previa, tope de
+  `CompressedPart`, clamping de salida Kad y tests aleatorios/truncados.
+- **T33**: parsers BitTorrent/web endurecidos: profundidad de bencode,
+  overflow de longitud total, tope de respuesta tracker, tope del modelo de
+  piezas en memoria, `connect_timeout` BT, request line/headers/body y
+  `Content-Length` acotados en la web, 400 ante peticiones inválidas y
+  `url_decode` seguro con UTF-8.
+- **T34**: CI con `cargo clippy --workspace --all-targets -- -D warnings`,
+  `./tests/all.sh`, documentación y release `0.5.6`.
 
 ## Criterio de terminación del bucle
 
-El bucle termina cuando no queden tareas `- [ ]` en `NEXT.md` (T20–T28).
+El bucle termina cuando no queden tareas `- [ ]` en `NEXT.md` (T20–T34).
 Después escribe un informe con commits, tests y la lista B pendiente. No
 intenta G1–G5: requieren decisión/referencia y se reportan como bloqueadas.

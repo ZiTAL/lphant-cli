@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.6 — 2026-12-18
+
+### Security / Robustness (auditoría T32–T34)
+- eDonkey/Kad (T32): límite de `1 MB` para blobs de tag antes de asignar,
+  rechazo de `SendingPart` con `end < start`, validación de bitfields
+  truncados antes de `Vec::with_capacity`, límite de `CompressedPart` al
+  tamaño del bloque, y clamping seguro de counts en codificadores Kad;
+  tests deterministas de paquetes truncados/aleatorios.
+- BitTorrent (T33): límite de profundidad en bencode (`128`), overflow
+  comprobado de longitud total de `.torrent`, límite de `4 MB` en respuestas
+  HTTP de tracker, límite de `256 MB` y reservas fallibles en `PieceManager`,
+  y `connect_timeout` real en `peer::connect`.
+- Web (T33): límites de request line/header (`8 KiB`), `100` headers y body
+  (`1 MiB`); validación de `Content-Length` y respuesta `400 Bad Request` a
+  peticiones malformadas; `url_decode` opera sobre bytes y ya no puede hacer
+  panic con secuencias `%` seguidas de UTF-8.
+- CI (T34): instala `clippy` y exige
+  `cargo clippy --workspace --all-targets -- -D warnings`.
+- Tests: 267 en total (bittorrent 34, cli 51+1, core 18, ed2k 112, kad 33,
+  web 18); `./tests/all.sh` OK y clippy limpio.
+
 ## 0.5.5 — 2026-12-18
 
 ### Added / Changed

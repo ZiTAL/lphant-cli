@@ -1,11 +1,12 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-18): release `v0.5.5`; host Mono/C# retirado en
-> 0.5.0 y producto único el workspace Rust `engine/` con G4 completa. Ver
-> `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
+> Estado actual (2026-12-18): release `v0.5.6`; host Mono/C# retirado en
+> 0.5.0 y producto único el workspace Rust `engine/` con G4 completa y
+> auditoría de robustez de red. Ver `ROADMAP-REMAINING.md` para el historial
+> de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.5>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.6>
 
 ## Estado de partida (v0.1, verificado)
 
