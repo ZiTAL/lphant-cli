@@ -11,6 +11,9 @@ use std::fmt;
 use crate::sha1::sha1;
 use crate::TorrentInfo;
 
+/// The in-memory piece manager refuses absurd torrent sizes.
+const MAX_TOTAL_LENGTH: u64 = 256 * 1024 * 1024;
+
 #[derive(Debug)]
 pub enum PieceError {
     InvalidPieceLength,
@@ -61,10 +64,14 @@ impl PieceManager {
         if piece_length == 0 || piece_length > u32::MAX as u64 {
             return Err(PieceError::InvalidPieceLength);
         }
+        if total_length > MAX_TOTAL_LENGTH {
+            return Err(PieceError::InvalidTotalLength);
+        }
         let expected = if total_length == 0 {
             0
         } else {
-            total_length.div_ceil(piece_length) as usize
+            usize::try_from(total_length.div_ceil(piece_length))
+                .map_err(|_| PieceError::InvalidTotalLength)?
         };
         if expected != piece_hashes.len() {
             return Err(PieceError::PieceCountMismatch {
@@ -73,13 +80,27 @@ impl PieceManager {
             });
         }
         let total = usize::try_from(total_length).map_err(|_| PieceError::InvalidTotalLength)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(total)
+            .map_err(|_| PieceError::InvalidTotalLength)?;
+        data.resize(total, 0);
+        let mut received = Vec::new();
+        received
+            .try_reserve_exact(expected)
+            .map_err(|_| PieceError::InvalidTotalLength)?;
+        received.resize_with(expected, Vec::new);
+        let mut complete = Vec::new();
+        complete
+            .try_reserve_exact(expected)
+            .map_err(|_| PieceError::InvalidTotalLength)?;
+        complete.resize(expected, false);
         Ok(Self {
             piece_length,
             total_length,
             piece_hashes,
-            data: vec![0u8; total],
-            received: vec![Vec::new(); expected],
-            complete: vec![false; expected],
+            data,
+            received,
+            complete,
         })
     }
 
@@ -208,9 +229,10 @@ impl PieceManager {
         block: &[u8],
     ) -> Result<bool, PieceError> {
         let piece_len = self.piece_len(index)?;
+        let block_len = u32::try_from(block.len()).map_err(|_| PieceError::InvalidBlock)?;
         if block.is_empty()
             || begin
-                .checked_add(block.len() as u32)
+                .checked_add(block_len)
                 .is_none_or(|end| end > piece_len)
         {
             return Err(PieceError::InvalidBlock);
@@ -319,5 +341,12 @@ mod tests {
             manager.next_block(0, 0),
             Err(PieceError::InvalidBlock)
         ));
+    }
+
+    #[test]
+    fn rejects_oversized_total_length_before_allocation() {
+        let error = PieceManager::new(u32::MAX as u64, u32::MAX as u64 + 1, vec![[0u8; 20]; 2])
+            .unwrap_err();
+        assert!(matches!(error, PieceError::InvalidTotalLength));
     }
 }

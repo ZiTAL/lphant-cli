@@ -137,7 +137,9 @@ impl TorrentInfo {
                     path,
                     length: length as u64,
                 });
-                total += length as u64;
+                total = total
+                    .checked_add(length as u64)
+                    .ok_or(TorrentError::Invalid("info.files.length overflow"))?;
             }
             (total, files)
         } else {
@@ -235,6 +237,30 @@ mod tests {
         assert!(matches!(
             TorrentInfo::parse(&bencode::encode(&Value::dict(root))),
             Err(TorrentError::Invalid("info.pieces length"))
+        ));
+    }
+
+    #[test]
+    fn rejects_total_length_overflow() {
+        let make_file = |path: &str| {
+            let mut f = BTreeMap::new();
+            f.insert("length".into(), Value::int(i64::MAX));
+            f.insert("path".into(), Value::list(vec![Value::text(path)]));
+            Value::dict(f)
+        };
+        let mut info = BTreeMap::new();
+        info.insert("name".into(), Value::text("bundle"));
+        info.insert("piece length".into(), Value::int(16_384));
+        info.insert("pieces".into(), Value::bytes(vec![0u8; 20]));
+        info.insert(
+            "files".into(),
+            Value::list(vec![make_file("a"), make_file("b"), make_file("c")]),
+        );
+        let mut root = BTreeMap::new();
+        root.insert("info".into(), Value::dict(info));
+        assert!(matches!(
+            TorrentInfo::parse(&bencode::encode(&Value::dict(root))),
+            Err(TorrentError::Invalid("info.files.length overflow"))
         ));
     }
 }

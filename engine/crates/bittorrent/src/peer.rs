@@ -341,7 +341,7 @@ pub fn connect(
     peer_id: [u8; 20],
     timeout: Duration,
 ) -> Result<(TcpStream, Handshake), PeerError> {
-    let mut stream = TcpStream::connect(addr)?;
+    let mut stream = TcpStream::connect_timeout(&addr, timeout)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     let remote = exchange_handshake(&mut stream, info_hash, peer_id)?;
@@ -714,6 +714,35 @@ mod tests {
         assert!(matches!(
             download_piece(&mut cursor, &mut manager, 99, 4_096),
             Err(PeerError::Piece(PieceError::PieceOutOfRange(99)))
+        ));
+    }
+
+    #[test]
+    fn malformed_peer_frames_are_rejected_without_panic() {
+        let mut state = 0x55AA_33CCu32;
+        for length in 0..128u32 {
+            for _ in 0..6 {
+                let mut bytes = Vec::with_capacity(length as usize);
+                for _ in 0..length {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    bytes.push(state as u8);
+                }
+                let _ = Message::decode(&bytes);
+                let _ = Handshake::decode(&bytes);
+                let _ = read_message(&mut std::io::Cursor::new(&bytes));
+            }
+        }
+        let oversized = 0u32.to_be_bytes();
+        let too_big = (MAX_MESSAGE_LEN + 1).to_be_bytes();
+        assert!(matches!(
+            read_message(&mut std::io::Cursor::new(too_big)),
+            Err(PeerError::MessageTooLarge(_))
+        ));
+        assert!(matches!(
+            read_message(&mut std::io::Cursor::new(oversized)),
+            Ok(Message::KeepAlive)
         ));
     }
 }

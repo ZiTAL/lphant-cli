@@ -4,6 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+const MAX_REQUEST_LINE: usize = 8 * 1024;
+const MAX_HEADER_LINE: usize = 8 * 1024;
+const MAX_HEADERS: usize = 100;
+const MAX_REQUEST_BODY: usize = 1024 * 1024;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DownloadRow {
     pub name: String,
@@ -177,10 +182,19 @@ struct Request {
 }
 
 pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -> io::Result<()> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let request = match read_request(&mut stream) {
         Ok(Some(request)) => request,
         Ok(None) => return Ok(()),
-        Err(error) => return Err(error),
+        Err(_) => {
+            return respond(
+                &mut stream,
+                400,
+                "text/plain; charset=utf-8",
+                "bad request\n",
+            );
+        }
     };
 
     let stored_password = {
@@ -495,45 +509,106 @@ fn control_return_to(request: &Request, command: &str) -> &'static str {
     }
 }
 
+fn read_line_limited<R: BufRead>(reader: &mut R, limit: usize) -> io::Result<Option<String>> {
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(position) = available.iter().position(|&byte| byte == b'\n') {
+            if buf.len() + position + 1 > limit {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "request line or header too long",
+                ));
+            }
+            buf.extend_from_slice(&available[..=position]);
+            reader.consume(position + 1);
+            break;
+        }
+        if buf.len() + available.len() > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "request line or header too long",
+            ));
+        }
+        let length = available.len();
+        buf.extend_from_slice(available);
+        reader.consume(length);
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+}
+
 fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
     let mut reader = BufReader::new(stream.try_clone()?);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
+    let Some(request_line) = read_line_limited(&mut reader, MAX_REQUEST_LINE)? else {
         return Ok(None);
-    }
-
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("GET").to_string();
-    let target = parts.next().unwrap_or("/");
-    let (path, query) = match target.split_once('?') {
-        Some((path, query)) => (path, query),
-        None => (target, ""),
     };
-    let query = query.to_string();
+    let mut parts = request_line.split_whitespace();
+    let method = parts
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request method"))?
+        .to_string();
+    let target = parts
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request target"))?;
+    let (path, query) = match target.split_once('?') {
+        Some((path, query)) => (path.to_string(), query.to_string()),
+        None => (target.to_string(), String::new()),
+    };
 
-    let mut content_length = 0usize;
+    let mut content_length: Option<usize> = None;
     let mut cookie = String::new();
+    let mut header_count = 0usize;
     loop {
-        let mut header = String::new();
-        if reader.read_line(&mut header)? == 0 || header == "\r\n" || header == "\n" {
+        let header = read_line_limited(&mut reader, MAX_HEADER_LINE)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "truncated headers"))?;
+        header_count += 1;
+        if header_count > MAX_HEADERS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "too many headers",
+            ));
+        }
+        if header == "\r\n" || header == "\n" {
             break;
         }
         let lower = header.to_ascii_lowercase();
         if let Some(value) = lower.strip_prefix("content-length:") {
-            content_length = value.trim().parse().unwrap_or(0);
+            let parsed: usize = value.trim().parse().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid content-length")
+            })?;
+            if content_length.is_some_and(|previous| previous != parsed) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "conflicting content-length",
+                ));
+            }
+            if parsed > MAX_REQUEST_BODY {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "request body too large",
+                ));
+            }
+            content_length = Some(parsed);
         } else if lower.starts_with("cookie:") {
             cookie = header["cookie:".len()..].trim().to_string();
         }
     }
 
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 {
+    let body_length = content_length.unwrap_or(0);
+    let mut body = vec![0u8; body_length];
+    if body_length > 0 {
         reader.read_exact(&mut body)?;
     }
 
     Ok(Some(Request {
         method,
-        path: path.to_string(),
+        path,
         query,
         cookie,
         body,
@@ -632,6 +707,15 @@ fn is_bittorrent_path(path: &str) -> bool {
     )
 }
 
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn url_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -643,8 +727,10 @@ fn url_decode(value: &str) -> String {
                 index += 1;
             }
             b'%' if index + 2 < bytes.len() => {
-                if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
-                    out.push(byte);
+                if let (Some(high), Some(low)) =
+                    (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
+                {
+                    out.push((high << 4) | low);
                     index += 3;
                 } else {
                     out.push(bytes[index]);
@@ -2080,5 +2166,63 @@ mod tests {
         let response = http_request(address, "GET", "/nope", None, "");
         worker.join().unwrap().unwrap();
         assert!(response.starts_with("HTTP/1.1 404"));
+    }
+
+    fn raw_http_response(address: SocketAddr, request: &[u8], shutdown_write: bool) -> String {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        stream.write_all(request).unwrap();
+        if shutdown_write {
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+        }
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    #[test]
+    fn url_decode_handles_non_ascii_and_malformed_percent() {
+        assert_eq!(url_decode("a%20b+c"), "a b c");
+        assert_eq!(url_decode("%aé"), "%aé");
+        assert_eq!(url_decode("%FF"), "\u{FFFD}");
+        assert_eq!(url_decode("%4"), "%4");
+    }
+
+    #[test]
+    fn malformed_and_oversized_http_requests_return_bad_request() {
+        let mut cases: Vec<Vec<u8>> = vec![
+            b"GET / HTTP/1.1\r\nContent-Length: abc\r\n\r\n".to_vec(),
+            b"POST / HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n".to_vec(),
+        ];
+        let mut long_header = b"GET / HTTP/1.1\r\nX: ".to_vec();
+        long_header.extend(std::iter::repeat_n(b'A', MAX_HEADER_LINE + 10));
+        long_header.extend_from_slice(b"\r\n\r\n");
+        cases.push(long_header);
+        let mut long_line = b"GET /".to_vec();
+        long_line.extend(std::iter::repeat_n(b'A', MAX_REQUEST_LINE + 10));
+        long_line.extend_from_slice(b" HTTP/1.1\r\n\r\n");
+        cases.push(long_line);
+        let mut many_headers = b"GET / HTTP/1.1\r\n".to_vec();
+        for index in 0..=MAX_HEADERS {
+            many_headers.extend_from_slice(format!("X-{index}: v\r\n").as_bytes());
+        }
+        many_headers.extend_from_slice(b"\r\n");
+        cases.push(many_headers);
+        cases.push(b"GET / HTTP/1.1\r\nHost: localhost\r\n".to_vec());
+
+        for request in cases {
+            let server = WebServer::bind("127.0.0.1:0").unwrap();
+            let address = server.local_addr().unwrap();
+            let worker = std::thread::spawn(move || server.serve_once());
+            let response = raw_http_response(address, &request, true);
+            worker.join().unwrap().unwrap();
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "request {:?} got {response:?}",
+                String::from_utf8_lossy(&request)
+            );
+        }
     }
 }

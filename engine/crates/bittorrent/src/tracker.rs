@@ -15,6 +15,8 @@ use crate::bencode::{self, BencodeError, Value};
 
 /// Default timeout for one announce exchange.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound for a tracker HTTP response.
+const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Optional `event` parameter of an announce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,13 +275,21 @@ pub fn announce_with_timeout(
     stream.write_all(request_text.as_bytes())?;
     stream.flush()?;
 
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw)?;
+    let raw = read_limited(&mut stream, MAX_RESPONSE_BYTES)?;
     let (status, body) = parse_http_response(&raw)?;
     if status != 200 {
         return Err(TrackerError::Http(status));
     }
     AnnounceResponse::parse(&body)
+}
+
+fn read_limited<R: Read>(reader: &mut R, limit: u64) -> Result<Vec<u8>, TrackerError> {
+    let mut raw = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut raw)?;
+    if raw.len() as u64 > limit {
+        return Err(TrackerError::Invalid("tracker response too large"));
+    }
+    Ok(raw)
 }
 
 fn parse_compact_peers(bytes: &[u8]) -> Result<Vec<TrackerPeer>, TrackerError> {
@@ -763,5 +773,27 @@ mod tests {
     fn decodes_chunked_body_with_extensions_and_trailers() {
         let body = b"4;ext=1\r\nWiki\r\n5\r\npedia\r\n0\r\nX-Trailer: x\r\n\r\n";
         assert_eq!(decode_chunked(body).unwrap(), b"Wikipedia");
+    }
+
+    #[test]
+    fn rejects_oversized_and_malformed_tracker_responses() {
+        let mut oversized = vec![0u8; 33];
+        let error = read_limited(&mut std::io::Cursor::new(&mut oversized), 32).unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error}");
+
+        let mut state = 0x2468_ACE0u32;
+        for length in 0..96u32 {
+            for _ in 0..8 {
+                let mut bytes = Vec::with_capacity(length as usize);
+                for _ in 0..length {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    bytes.push(state as u8);
+                }
+                let _ = parse_http_response(&bytes);
+                let _ = decode_chunked(&bytes);
+            }
+        }
     }
 }

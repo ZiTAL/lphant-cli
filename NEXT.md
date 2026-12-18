@@ -120,7 +120,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T33 — Robustez BitTorrent y web
 
-- [ ] Auditar `crates/bittorrent/src` (bencode, `.torrent`, tracker, peer
+- [x] Auditar `crates/bittorrent/src` (bencode, `.torrent`, tracker, peer
   wire, `PieceManager`) y `crates/web/src/server.rs` (HTTP request parser,
   headers, `Content-Length`, URL decode, cookies/login/control), con límites
   explícitos y tests de entradas malformadas/truncadas.

@@ -69,6 +69,8 @@ impl Value {
     }
 }
 
+const MAX_DEPTH: usize = 128;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BencodeError {
     pub position: usize,
@@ -84,7 +86,11 @@ impl fmt::Display for BencodeError {
 impl std::error::Error for BencodeError {}
 
 pub fn decode(input: &[u8]) -> Result<Value, BencodeError> {
-    let mut decoder = Decoder { input, position: 0 };
+    let mut decoder = Decoder {
+        input,
+        position: 0,
+        depth: 0,
+    };
     let value = decoder.value()?;
     if decoder.position != input.len() {
         return Err(decoder.error("trailing data"));
@@ -133,6 +139,7 @@ fn encode_into(value: &Value, out: &mut Vec<u8>) {
 struct Decoder<'a> {
     input: &'a [u8],
     position: usize,
+    depth: usize,
 }
 
 impl<'a> Decoder<'a> {
@@ -148,6 +155,9 @@ impl<'a> Decoder<'a> {
     }
 
     fn value(&mut self) -> Result<Value, BencodeError> {
+        if self.depth > MAX_DEPTH {
+            return Err(self.error("nesting too deep"));
+        }
         match self.peek() {
             Some(b'i') => self.integer(),
             Some(b'l') => self.list(),
@@ -211,40 +221,55 @@ impl<'a> Decoder<'a> {
 
     fn list(&mut self) -> Result<Value, BencodeError> {
         self.position += 1; // l
+        self.depth += 1;
         let mut values = Vec::new();
-        loop {
+        let result = loop {
             match self.peek() {
                 Some(b'e') => {
                     self.position += 1;
-                    return Ok(Value::List(values));
+                    break Ok(Value::List(values));
                 }
-                Some(_) => values.push(self.value()?),
-                None => return Err(self.error("unterminated list")),
+                Some(_) => match self.value() {
+                    Ok(value) => values.push(value),
+                    Err(error) => break Err(error),
+                },
+                None => break Err(self.error("unterminated list")),
             }
-        }
+        };
+        self.depth -= 1;
+        result
     }
 
     fn dict(&mut self) -> Result<Value, BencodeError> {
         self.position += 1; // d
+        self.depth += 1;
         let mut values = BTreeMap::new();
-        loop {
+        let result = loop {
             match self.peek() {
                 Some(b'e') => {
                     self.position += 1;
-                    return Ok(Value::Dict(values));
+                    break Ok(Value::Dict(values));
                 }
                 Some(_) => {
-                    let key = self.bytes()?;
-                    let key = key
-                        .as_str()
-                        .ok_or_else(|| self.error("dictionary key is not UTF-8"))?
-                        .to_string();
-                    let value = self.value()?;
-                    values.insert(key, value);
+                    let key = match self.bytes() {
+                        Ok(key) => key,
+                        Err(error) => break Err(error),
+                    };
+                    let Some(key) = key.as_str().map(str::to_string) else {
+                        break Err(self.error("dictionary key is not UTF-8"));
+                    };
+                    match self.value() {
+                        Ok(value) => {
+                            values.insert(key, value);
+                        }
+                        Err(error) => break Err(error),
+                    }
                 }
-                None => return Err(self.error("unterminated dictionary")),
+                None => break Err(self.error("unterminated dictionary")),
             }
-        }
+        };
+        self.depth -= 1;
+        result
     }
 }
 
@@ -278,5 +303,30 @@ mod tests {
         assert!(decode(b"4:spa").is_err());
         assert!(decode(b"l4:spam").is_err());
         assert!(decode(b"i42eX").is_err());
+    }
+
+    #[test]
+    fn rejects_deeply_nested_bencode() {
+        let mut nested = vec![b'l'; 300];
+        nested.extend(std::iter::repeat_n(b'e', 300));
+        let error = decode(&nested).unwrap_err();
+        assert!(error.to_string().contains("nesting too deep"), "{error}");
+    }
+
+    #[test]
+    fn random_and_truncated_bencode_never_panics() {
+        let mut state = 0x1357_9BDFu32;
+        for length in 0..96u32 {
+            for _ in 0..8 {
+                let mut bytes = Vec::with_capacity(length as usize);
+                for _ in 0..length {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    bytes.push(state as u8);
+                }
+                let _ = decode(&bytes);
+            }
+        }
     }
 }
