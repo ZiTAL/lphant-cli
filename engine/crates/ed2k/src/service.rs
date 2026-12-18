@@ -19,12 +19,13 @@ use std::time::{Duration, Instant};
 use lphant_core::partfile::PartFileStore;
 
 use crate::client::{
-    parse_found_sources, AcceptUploadRequest, BlockRequest, ClientHello, HelloInfo, Source,
-    StartUploadRequest,
+    parse_found_sources, AcceptUploadRequest, BlockRequest, ClientHello, FileStatus, HelloInfo,
+    SetRequestFileId, Source, StartUploadRequest,
 };
 use crate::connection::{Connection, ServerConnection};
 use crate::download::{Download, PRIORITY_NORMAL};
 use crate::downloader::download_from_peer_cancellable;
+use crate::packet::Packet;
 use crate::protocol::{ClientCommand, ServerCommand};
 use crate::server::{
     is_high_id, parse_server_list, CallbackResponse, IdChange, LoginRequest, LowIdRetryHelper,
@@ -565,6 +566,13 @@ fn upload_listener(
     }
 }
 
+fn no_file_packet(file_hash: [u8; 16]) -> Packet {
+    Packet::new(
+        ClientCommand::FileRequestAnswerNoFile as u8,
+        file_hash.to_vec(),
+    )
+}
+
 fn handle_upload_peer(
     stream: std::net::TcpStream,
     config: &Ed2kConfig,
@@ -616,11 +624,32 @@ fn handle_upload_peer(
             Err(_) => break,
         };
         match ClientCommand::from_u8(packet.command) {
+            Some(ClientCommand::SetRequestFileID) => {
+                let Ok(set) = SetRequestFileId::parse(&packet.payload) else {
+                    break;
+                };
+                if lock(shared).contains_key(&set.file_hash) {
+                    requested = Some(set.file_hash);
+                    let status = FileStatus {
+                        file_hash: Some(set.file_hash),
+                        chunks: Vec::new(),
+                    };
+                    if connection
+                        .send(&status.to_packet(ClientCommand::FileState as u8))
+                        .is_err()
+                    {
+                        break;
+                    }
+                } else if connection.send(&no_file_packet(set.file_hash)).is_err() {
+                    break;
+                }
+            }
             Some(ClientCommand::StartUploadRequest) => {
                 let Ok(start) = StartUploadRequest::parse(&packet.payload) else {
                     break;
                 };
                 if !lock(shared).contains_key(&start.file_hash) {
+                    let _ = connection.send(&no_file_packet(start.file_hash));
                     break;
                 }
                 requested = Some(start.file_hash);
@@ -1852,6 +1881,14 @@ mod tests {
             let answer = connection.recv().unwrap();
             assert_eq!(answer.command, ClientCommand::HelloAnswer as u8);
 
+            let set = SetRequestFileId { file_hash: hash }.to_packet();
+            connection.send(&set).unwrap();
+            let status_packet = connection.recv().unwrap();
+            assert_eq!(status_packet.command, ClientCommand::FileState as u8);
+            let status = FileStatus::parse(&status_packet.payload, true).unwrap();
+            assert_eq!(status.file_hash, Some(hash));
+            assert!(status.chunks.is_empty());
+
             let start = StartUploadRequest { file_hash: hash }.to_packet();
             connection.send(&start).unwrap();
             let accept = connection.recv().unwrap();
@@ -1883,6 +1920,52 @@ mod tests {
         assert!(service.shared_files().is_empty());
         drop(service);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_unshared_file_id_with_no_file() {
+        let mut config = Ed2kConfig::new("127.0.0.1:1".parse().unwrap());
+        config.listen_port = Some(0);
+        config.reconnect_delay = Duration::from_millis(50);
+        let service = Ed2kService::start(config).unwrap();
+        let listen_addr = service.listen_addr().expect("upload listener");
+        let missing = [0x99; 16];
+
+        let peer = thread::spawn(move || {
+            let stream = std::net::TcpStream::connect(listen_addr).unwrap();
+            let mut connection = Connection::from_stream(stream);
+            connection
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            connection
+                .send(
+                    &ClientHello {
+                        user_hash: [7; 16],
+                        user_id: 0,
+                        tcp_port: 5000,
+                        user_name: "peer".to_string(),
+                        udp_port: 0,
+                        server_ip: 0,
+                        server_port: 0,
+                        response: false,
+                    }
+                    .to_packet(),
+                )
+                .unwrap();
+            assert_eq!(
+                connection.recv().unwrap().command,
+                ClientCommand::HelloAnswer as u8
+            );
+            connection
+                .send(&SetRequestFileId { file_hash: missing }.to_packet())
+                .unwrap();
+            let reply = connection.recv().unwrap();
+            assert_eq!(reply.command, ClientCommand::FileRequestAnswerNoFile as u8);
+            assert_eq!(reply.payload, missing);
+        });
+
+        peer.join().unwrap();
+        drop(service);
     }
 
     #[test]

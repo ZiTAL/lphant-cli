@@ -52,7 +52,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T26 — Subida eDonkey con handshake real
 
-- [ ] En `handle_upload_peer`, responder `SetRequestFileID` (0x4F) con
+- [x] En `handle_upload_peer`, responder `SetRequestFileID` (0x4F) con
   `FileStatus` (0x50) para ficheros compartidos (count 0 = completo) y
   rechazar con `FileRequestAnswerNoFile` los no compartidos, manteniendo
   `StartUploadRequest`/`AcceptUploadRequest`/`RequestParts`.
