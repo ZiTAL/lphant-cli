@@ -70,7 +70,7 @@ cubrían los mocks iniciales:
 Tests nuevos/fijados: `block_request_uses_three_starts_then_three_ends`,
 `downloads_one_chunk_from_compressed_parts`, mocks de descarga con el
 handshake real, timeouts de conexión, fallback directo y subida con handshake
-real (103 tests en `lphant-ed2k`, 246 en total).
+real (104 tests en `lphant-ed2k`, 249 en total).
 
 ## Kad — OK
 
@@ -143,7 +143,7 @@ zlib), Kad (bootstrap, firewall, keyword y fuentes con wire real) y BitTorrent
 (`.torrent`, magnet real, seeding local determinista y seeding entrante
 público con port-forward TCP `51500` verificado desde nodos externos y un peer
 `vf2`) quedan validados. Las correcciones necesarias están en `engine/` y
-cubiertas por tests (`cargo test --workspace`, 246 tests; `./tests/all.sh`
+cubiertas por tests (`cargo test --workspace`, 249 tests; `./tests/all.sh`
 OK). Los formatos capturados/saneados quedan fijados como fixtures binarios
 en `engine/crates/ed2k/tests/fixtures/` y `engine/crates/kad/tests/fixtures/`
 para evitar regresiones de wire.

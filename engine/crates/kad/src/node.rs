@@ -374,7 +374,7 @@ mod tests {
         let (response, _) = a.receive().unwrap().expect("publish response");
         assert!(matches!(response, KadMessage::PublishResponse { .. }));
 
-        assert_eq!(b.store().get(&key), &[value.clone()]);
+        assert_eq!(b.store().get(&key), std::slice::from_ref(&value));
         a.get_peers(&key, &b_contact).unwrap();
         let (message, from) = b.receive().unwrap().expect("get peers");
         b.handle(message, from).unwrap();

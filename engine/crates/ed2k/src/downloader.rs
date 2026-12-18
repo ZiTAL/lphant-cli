@@ -312,7 +312,7 @@ fn download_chunk(
                 if block.data.len() == block.compressed_size {
                     let data = decompress_block(&block.data, block_len)?;
                     store.write_at(offset, &data)?;
-                    download.receive(offset as u64, block_end as u64);
+                    download.receive(offset, block_end);
                     received_until = block_end;
                 }
                 continue;
@@ -391,6 +391,8 @@ fn cancelled() -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::while_let_loop)]
+
     use super::*;
     use crate::client::FileStatus;
     use crate::packet::Packet;

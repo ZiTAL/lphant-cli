@@ -120,7 +120,7 @@ impl AnnounceResponse {
             .get("tracker id")
             .and_then(Value::as_bytes)
             .map(|bytes| bytes.to_vec());
-        let warning = root.get("warning message").map(|value| value_text(value));
+        let warning = root.get("warning message").map(value_text);
 
         let peers = match root.get("peers") {
             None => Vec::new(),
@@ -283,11 +283,13 @@ pub fn announce_with_timeout(
 }
 
 fn parse_compact_peers(bytes: &[u8]) -> Result<Vec<TrackerPeer>, TrackerError> {
-    if bytes.len() % 6 != 0 {
+    if !bytes.len().is_multiple_of(6) {
         return Err(TrackerError::Invalid("compact peers length"));
     }
     Ok(bytes
-        .chunks_exact(6)
+        .as_chunks::<6>()
+        .0
+        .iter()
         .map(|chunk| TrackerPeer {
             ip: Ipv4Addr::new(chunk[0], chunk[1], chunk[2], chunk[3]),
             port: u16::from_be_bytes([chunk[4], chunk[5]]),

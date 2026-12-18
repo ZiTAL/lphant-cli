@@ -99,7 +99,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T31 — Limpieza final y calidad
 
-- [ ] Actualizar `ROADMAP.md` (enlaces/estados obsoletos), READMEs y
+- [x] Actualizar `ROADMAP.md` (enlaces/estados obsoletos), READMEs y
   `CHANGELOG.md` a `0.5.5`; ejecutar `cargo clippy --workspace --all-targets`
   y corregir avisos razonables; `./tests/all.sh` completo.
 - Aceptación: documentación sin referencias obsoletas de release/estado,

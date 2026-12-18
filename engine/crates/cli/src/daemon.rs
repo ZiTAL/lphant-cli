@@ -109,9 +109,7 @@ pub fn serve(mut session: Session, paths: &DaemonPaths) -> io::Result<()> {
 
     // Persist the download queue while stopping, before dropping the
     // pid/socket files; a no-op when the session has no download dir.
-    let persist_result = session
-        .persist_downloads()
-        .map_err(|error| io::Error::new(io::ErrorKind::Other, error));
+    let persist_result = session.persist_downloads().map_err(io::Error::other);
 
     let _ = fs::remove_file(&paths.socket);
     let _ = fs::remove_file(&paths.pid_file);
@@ -283,10 +281,9 @@ pub fn spawn_daemon_with_services(
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(status) = child.try_wait()? {
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
-                format!("daemon child exited early: {status}"),
-            ));
+            return Err(io::Error::other(format!(
+                "daemon child exited early: {status}"
+            )));
         }
         if paths.socket.exists() && paths.pid_file.exists() {
             if let Ok(pid) = read_pid(paths) {

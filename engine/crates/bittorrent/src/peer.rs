@@ -438,6 +438,8 @@ pub fn download_all<S: Read + Write>(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::while_let_loop)]
+
     use super::*;
     use crate::sha1::sha1;
     use std::net::TcpListener;

@@ -357,18 +357,20 @@ impl Session {
 
     /// Current state rendered by the web front-end.
     pub fn web_snapshot(&self) -> WebState {
-        let mut state = WebState::default();
-        state.version = env!("CARGO_PKG_VERSION").to_string();
-        state.downloads = self
-            .downloads
-            .iter()
-            .map(|download| DownloadRow {
-                name: download.name.clone(),
-                size: download.size,
-                progress: download.progress_bytes(),
-                speed: self.speed_for(&download.file_hash),
-            })
-            .collect();
+        let mut state = WebState {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            downloads: self
+                .downloads
+                .iter()
+                .map(|download| DownloadRow {
+                    name: download.name.clone(),
+                    size: download.size,
+                    progress: download.progress_bytes(),
+                    speed: self.speed_for(&download.file_hash),
+                })
+                .collect(),
+            ..Default::default()
+        };
         state.servers = self
             .servers
             .iter()
@@ -876,17 +878,17 @@ impl Session {
             } else {
                 'E'
             };
-            let percent = if download.size == 0 {
-                100
-            } else {
-                (download.progress_bytes().saturating_mul(100) / download.size) as u8
-            };
+            let percent = download
+                .progress_bytes()
+                .saturating_mul(100)
+                .checked_div(download.size)
+                .map(|value| value as u8)
+                .unwrap_or(100);
             let _ = writeln!(
                 out,
-                "|{}{}{} {}| {}| {} |{} |{}|",
+                "|{}{}! {}| {}| {} |{} |{}|",
                 files_table_index(index),
                 ed_flag,
-                '!',
                 pad_right(&truncate_chars(&download.name, 28), 28),
                 pad_left(&size_to_string(download.size), 9),
                 pad_left(&format!("{percent}%"), 4),
@@ -1214,11 +1216,11 @@ impl Session {
             return "fileinfo: invalid file index\n".to_string();
         };
         let progress = download.progress_bytes();
-        let percent = if download.size == 0 {
-            100
-        } else {
-            (progress.saturating_mul(100) / download.size) as u8
-        };
+        let percent = progress
+            .saturating_mul(100)
+            .checked_div(download.size)
+            .map(|value| value as u8)
+            .unwrap_or(100);
         let chunks: String = (0..download.chunk_count())
             .map(|chunk| {
                 if download.chunk_complete(chunk) {
@@ -2200,6 +2202,8 @@ fn format_ip(ip: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::while_let_loop)]
+
     use super::*;
     use lphant_core::md4::md4;
     use lphant_ed2k::{
@@ -2279,7 +2283,7 @@ mod tests {
                 up_rate: 128,
             }
         );
-        let rendered = format_bt_torrents(&[torrent.clone()]);
+        let rendered = format_bt_torrents(std::slice::from_ref(&torrent));
         assert!(rendered.contains("bt: 1 torrents"), "{rendered}");
         assert!(
             rendered.contains("231169/231169 uploaded=4096 public.epub"),
@@ -2890,7 +2894,7 @@ mod tests {
         let decoded = decode_base64("l2A0/L7jAkaTO4PJ61YZ7g==").unwrap();
         assert_eq!(decoded.len(), 16);
         assert_eq!(decoded[0], 0x97);
-        assert_eq!(decode_base64("bad!").is_none(), true);
+        assert!(decode_base64("bad!").is_none());
     }
 
     #[test]

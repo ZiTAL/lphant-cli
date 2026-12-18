@@ -369,17 +369,11 @@ fn write_tags<W: Write>(writer: &mut W, tags: &[Tag]) -> io::Result<()> {
 }
 
 fn hashes_from(bytes: &[u8]) -> Vec<[u8; 16]> {
-    bytes
-        .chunks_exact(16)
-        .map(|chunk| chunk.try_into().expect("16-byte chunk"))
-        .collect()
+    bytes.as_chunks::<16>().0.to_vec()
 }
 
 fn crumbs_from(bytes: &[u8]) -> Vec<[u8; 8]> {
-    bytes
-        .chunks_exact(8)
-        .map(|chunk| chunk.try_into().expect("8-byte chunk"))
-        .collect()
+    bytes.as_chunks::<8>().0.to_vec()
 }
 
 fn truncated(section: &str) -> io::Error {
@@ -396,7 +390,7 @@ fn parse_crumb_section(section: &[u8], expected_crumbs: Option<usize>) -> io::Re
         return Ok(Vec::new());
     }
     let body = &section[1..];
-    let count = expected_crumbs.unwrap_or_else(|| body.len() / 8);
+    let count = expected_crumbs.unwrap_or(body.len() / 8);
     if body.len() < count * 8 {
         return Err(truncated("crumb hashset"));
     }
@@ -404,7 +398,9 @@ fn parse_crumb_section(section: &[u8], expected_crumbs: Option<usize>) -> io::Re
 }
 
 /// Parses the trailing area of an eDonkeyOld file (see the module docs).
-fn parse_old_trailing(rest: &[u8], size: Option<u32>) -> io::Result<(Vec<[u8; 16]>, Vec<[u8; 8]>)> {
+type TrailingHashes = (Vec<[u8; 16]>, Vec<[u8; 8]>);
+
+fn parse_old_trailing(rest: &[u8], size: Option<u32>) -> io::Result<TrailingHashes> {
     if rest.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -460,13 +456,13 @@ fn parse_old_trailing(rest: &[u8], size: Option<u32>) -> io::Result<(Vec<[u8; 16
 
 /// Parses the trailing area of an eDonkeyNew file: one flag byte (discarded,
 /// as in the C# "new edonkey format" branch) followed by the chunk hashes.
-fn parse_new_trailing(rest: &[u8], size: Option<u32>) -> io::Result<(Vec<[u8; 16]>, Vec<[u8; 8]>)> {
+fn parse_new_trailing(rest: &[u8], size: Option<u32>) -> io::Result<TrailingHashes> {
     if rest.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
     let body = &rest[1..];
     let expected = size.map(|size| chunk_count(u64::from(size)) as usize);
-    let count = expected.unwrap_or_else(|| body.len() / 16);
+    let count = expected.unwrap_or(body.len() / 16);
     let count = count.min(body.len() / 16);
     Ok((hashes_from(&body[..count * 16]), Vec::new()))
 }

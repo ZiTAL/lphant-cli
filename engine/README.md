@@ -139,6 +139,6 @@ cargo build --release --workspace
 
 El host Mono/C# fue retirado en `0.5.0`: `lphant-engine` es el único producto y
 se construye, prueba y empaqueta sin Mono. La red pública real quedó validada
-en `0.5.1`–`0.5.4` (eDonkey con descarga pública real y fallback de fuentes,
+en `0.5.1`–`0.5.5` (eDonkey con descarga pública real y fallback de fuentes,
 Kad, BitTorrent/magnet, seeding local y seeding entrante público con
 port-forward TCP `51500`). Ver `../analysis/g4-network-validation.md`.

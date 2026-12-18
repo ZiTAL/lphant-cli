@@ -425,14 +425,7 @@ impl HashSetResponse {
             if payload.len() < 18 + count * 16 {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "short hashset"));
             }
-            payload[18..18 + count * 16]
-                .chunks_exact(16)
-                .map(|chunk| {
-                    let mut hash = [0u8; 16];
-                    hash.copy_from_slice(chunk);
-                    hash
-                })
-                .collect()
+            payload[18..18 + count * 16].as_chunks::<16>().0.to_vec()
         };
 
         Ok(Self { file_hash, hashes })

@@ -81,7 +81,7 @@ impl Download {
         if self.size == 0 {
             0
         } else {
-            ((self.size + PART_SIZE - 1) / PART_SIZE) as usize
+            self.size.div_ceil(PART_SIZE) as usize
         }
     }
 
@@ -443,9 +443,11 @@ fn read_met(dir: &Path, stem: &str) -> Option<PartFile> {
     None
 }
 
+type DownloadDirIndex = (BTreeSet<String>, HashMap<[u8; 16], String>);
+
 /// Scans `dir` for the stems already in use and the file hash each
 /// readable `.part.met` (or backup) belongs to.
-fn scan_download_dir(dir: &Path) -> io::Result<(BTreeSet<String>, HashMap<[u8; 16], String>)> {
+fn scan_download_dir(dir: &Path) -> io::Result<DownloadDirIndex> {
     let mut stems: BTreeSet<String> = BTreeSet::new();
     for entry in fs::read_dir(dir)? {
         let name = entry?.file_name().to_string_lossy().into_owned();

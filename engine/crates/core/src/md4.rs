@@ -85,22 +85,12 @@ impl Md4 {
         let g = |x: u32, y: u32, z: u32| (x & y) | (x & z) | (y & z);
         let h = |x: u32, y: u32, z: u32| x ^ y ^ z;
 
-        for i in 0..16 {
+        for (i, &xi) in x.iter().enumerate() {
             match i % 4 {
-                0 => a = a.wrapping_add(f(b, c, d)).wrapping_add(x[i]).rotate_left(3),
-                1 => d = d.wrapping_add(f(a, b, c)).wrapping_add(x[i]).rotate_left(7),
-                2 => {
-                    c = c
-                        .wrapping_add(f(d, a, b))
-                        .wrapping_add(x[i])
-                        .rotate_left(11)
-                }
-                _ => {
-                    b = b
-                        .wrapping_add(f(c, d, a))
-                        .wrapping_add(x[i])
-                        .rotate_left(19)
-                }
+                0 => a = a.wrapping_add(f(b, c, d)).wrapping_add(xi).rotate_left(3),
+                1 => d = d.wrapping_add(f(a, b, c)).wrapping_add(xi).rotate_left(7),
+                2 => c = c.wrapping_add(f(d, a, b)).wrapping_add(xi).rotate_left(11),
+                _ => b = b.wrapping_add(f(c, d, a)).wrapping_add(xi).rotate_left(19),
             }
         }
 

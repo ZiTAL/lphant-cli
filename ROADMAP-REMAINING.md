@@ -4,10 +4,9 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T28, G1–G5 completadas** (246 tests; versión `0.5.4`
-con correcciones reales de descarga/subida eDonkey, `status` desconectado,
-timeout de workers y seeding BitTorrent entrante público validado con
-port-forward TCP `51500`).
+Estado actual: **T20–T31, G1–G5 completadas** (249 tests; versión `0.5.5`
+con métricas BitTorrent reales en CLI/status/web, respuestas de subida
+eDonkey para hashset/nombre, documentación al día y `cargo clippy` limpio).
 G4 se validó manualmente en red real el 2026-12-18 (ver
 `analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
 producto.
@@ -140,14 +139,17 @@ La cola quedó vaciada y el seeding BitTorrent entrante público se validó con
 el port-forward TCP `51500` (`192.168.2.1` → `10.8.0.6`) y un peer externo
 `vf2`; ver `analysis/g4-network-validation.md`.
 
-## E. Cola post-v0.5.4 — pulido (T29–T31)
+## E. Cola post-v0.5.4 — pulido (T29–T31) — [x]
+
+Tareas atómicas completadas en `0.5.5`:
 
 - **T29**: métricas BitTorrent reales (`uploaded_bytes`, totales y velocidad
-  BT) en `bt`, `status` y `/api/status`.
+  BT) en `bt`, `status` y `/api/status`/web.
 - **T30**: subida eDonkey con `HashSetRequest`/`HashSetAnswer` y
-  `RequestFileName`/`FileRequestAnswer`.
-- **T31**: limpieza final de documentación/enlaces, `cargo clippy` y release
-  `0.5.5`.
+  `RequestFileName`/`FileRequestAnswer`; `FileRequestAnswerNoFile` para
+  hashes no compartidos.
+- **T31**: limpieza final de documentación/enlaces, `cargo clippy --workspace
+  --all-targets` sin avisos y release `0.5.5`.
 
 ## Criterio de terminación del bucle
 

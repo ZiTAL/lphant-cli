@@ -18,7 +18,7 @@ fn div_ceil(value: u64, divisor: u64) -> u64 {
     if value == 0 {
         0
     } else {
-        (value + divisor - 1) / divisor
+        value.div_ceil(divisor)
     }
 }
 

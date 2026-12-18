@@ -211,7 +211,7 @@ impl PieceManager {
         if block.is_empty()
             || begin
                 .checked_add(block.len() as u32)
-                .map_or(true, |end| end > piece_len)
+                .is_none_or(|end| end > piece_len)
         {
             return Err(PieceError::InvalidBlock);
         }

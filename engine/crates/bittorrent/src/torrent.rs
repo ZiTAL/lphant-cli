@@ -85,7 +85,9 @@ impl TorrentInfo {
             return Err(TorrentError::Invalid("info.pieces length"));
         }
         let pieces = pieces_bytes
-            .chunks_exact(20)
+            .as_chunks::<20>()
+            .0
+            .iter()
             .map(|chunk| {
                 let mut hash = [0u8; 20];
                 hash.copy_from_slice(chunk);

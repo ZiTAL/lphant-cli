@@ -41,6 +41,7 @@ use crate::upload::{CreditLedger, UploadQueue};
 ///
 /// Same slot/credit policy as [`upload_to_peer`], but reads each block from
 /// disk instead of an in-memory image, so shared files are not loaded whole.
+#[allow(clippy::too_many_arguments)]
 pub fn upload_file_to_peer(
     connection: &mut Connection,
     queue: &mut UploadQueue,

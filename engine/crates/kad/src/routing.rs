@@ -108,7 +108,7 @@ impl RoutingTable {
 
     pub fn closest(&self, target: &NodeId, count: usize) -> Vec<&Node> {
         let mut nodes: Vec<&Node> = self.buckets.iter().flatten().collect();
-        nodes.sort_by(|left, right| target.distance(&left.id).cmp(&target.distance(&right.id)));
+        nodes.sort_by_key(|left| target.distance(&left.id));
         nodes.truncate(count);
         nodes
     }

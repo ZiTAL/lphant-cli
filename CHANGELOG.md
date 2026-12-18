@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.5 — 2026-12-18
+
+### Added / Changed
+- Métricas BitTorrent reales (T29): `uploaded_bytes` por torrent en `bt`,
+  columnas de subida en `/bittorrent`, y totales/velocidad BT reales en
+  `status` y `/api/status` (sin `(BT: 0)` fijo). `bt` muestra
+  `uploaded=<bytes>` por torrent.
+- Subida eDonkey más completa (T30): `HashSetRequest` (0x51) responde
+  `HashSetAnswer` (0x52) con count 0 en ficheros de una parte y hashes MD4
+  por parte en multi-parte; `RequestFileName` (0x58) responde
+  `FileRequestAnswer` (0x59) con nombre; hashes no compartidos responden
+  `FileRequestAnswerNoFile` (0x48).
+- Limpieza final (T31): `cargo clippy --workspace --all-targets` sin avisos,
+  `ROADMAP.md` con release actual `v0.5.5` y estado histórico corregido,
+  READMEs/CHANGELOG actualizados.
+- Tests: 249 en total (104 en `lphant-ed2k`, 51+1 en CLI);
+  `./tests/all.sh` OK.
+
 ## 0.5.4 — 2026-12-18
 
 ### Fixed / Changed

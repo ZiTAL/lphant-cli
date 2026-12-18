@@ -595,7 +595,7 @@ fn hashset_answer_packet(shared: &SharedFile) -> io::Result<Packet> {
         payload.extend_from_slice(&0u16.to_le_bytes());
         return Ok(Packet::new(ClientCommand::HashSetAnswer as u8, payload));
     }
-    let count = (shared.size + PART_SIZE - 1) / PART_SIZE;
+    let count = shared.size.div_ceil(PART_SIZE);
     if count > u16::MAX as u64 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -664,11 +664,7 @@ fn handle_upload_peer(
         .unwrap_or_else(|| "peer".to_string());
     let mut requested: Option<[u8; 16]> = None;
 
-    loop {
-        let packet = match connection.recv() {
-            Ok(packet) => packet,
-            Err(_) => break,
-        };
+    while let Ok(packet) = connection.recv() {
         match ClientCommand::from_u8(packet.command) {
             Some(ClientCommand::SetRequestFileID) => {
                 let Ok(set) = SetRequestFileId::parse(&packet.payload) else {
@@ -778,6 +774,7 @@ fn handle_upload_peer(
     lock(uploads).complete(&user_hash);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     config: Ed2kConfig,
     status: Arc<Mutex<Ed2kStatus>>,
@@ -1143,16 +1140,16 @@ fn run_search(
                     }
                     idle_deadline = Some(Instant::now() + Duration::from_millis(300));
                 }
-                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent) => {
+                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent)
                     if handle_packet(
                         packet.command,
                         &packet.payload,
                         status,
                         low_id_retry,
                         config,
-                    ) {
-                        return Err(low_id_retry_error());
-                    }
+                    ) =>
+                {
+                    return Err(low_id_retry_error());
                 }
                 _ => {}
             },
@@ -1195,16 +1192,16 @@ fn run_sources(
                         return Ok(sources);
                     }
                 }
-                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent) => {
+                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent)
                     if handle_packet(
                         packet.command,
                         &packet.payload,
                         status,
                         low_id_retry,
                         config,
-                    ) {
-                        return Err(low_id_retry_error());
-                    }
+                    ) =>
+                {
+                    return Err(low_id_retry_error());
                 }
                 _ => {}
             },
@@ -1230,16 +1227,16 @@ fn run_server_list(
                 Some(ServerCommand::ServerList) => {
                     return parse_server_list(&packet.payload);
                 }
-                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent) => {
+                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent)
                     if handle_packet(
                         packet.command,
                         &packet.payload,
                         status,
                         low_id_retry,
                         config,
-                    ) {
-                        return Err(low_id_retry_error());
-                    }
+                    ) =>
+                {
+                    return Err(low_id_retry_error());
                 }
                 _ => {}
             },
@@ -1270,16 +1267,16 @@ fn run_callback(
                 Some(ServerCommand::CallBackRequested) => {
                     return CallbackResponse::parse(&packet.payload);
                 }
-                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent) => {
+                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent)
                     if handle_packet(
                         packet.command,
                         &packet.payload,
                         status,
                         low_id_retry,
                         config,
-                    ) {
-                        return Err(low_id_retry_error());
-                    }
+                    ) =>
+                {
+                    return Err(low_id_retry_error());
                 }
                 _ => {}
             },
@@ -1348,6 +1345,7 @@ fn push_event(events: &Mutex<Vec<TransferEvent>>, event: TransferEvent) {
     lock(events).push(event);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn transfer_worker(
     mut download: Download,
     part_path: PathBuf,
@@ -1572,6 +1570,8 @@ fn update(status: &Mutex<Ed2kStatus>, f: impl FnOnce(&mut Ed2kStatus)) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::while_let_loop)]
+
     use super::*;
     use crate::client::{BlockRequest, ClientHello, FileStatus, HashSetResponse, SendingPart};
     use crate::packet::Packet;
