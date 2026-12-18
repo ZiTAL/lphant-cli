@@ -52,6 +52,7 @@ pub struct BtRow {
     pub state: String,
     pub progress_bytes: u64,
     pub total_bytes: u64,
+    pub uploaded_bytes: u64,
     pub info_hash: String,
     pub download_bytes_per_sec: u64,
     pub upload_bytes_per_sec: u64,
@@ -975,12 +976,13 @@ fn render_bittorrent(state: &WebState) -> String {
             String::new()
         };
         rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td><td>{}</td><td>{}</td>{actions}</tr>",
+            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>{actions}</tr>",
             torrent.id,
             escape(&torrent.name),
             percent(torrent.progress_bytes, torrent.total_bytes),
             torrent.progress_bytes,
             torrent.total_bytes,
+            torrent.uploaded_bytes,
             escape(&torrent.state),
             torrent.download_bytes_per_sec,
             torrent.upload_bytes_per_sec
@@ -988,13 +990,13 @@ fn render_bittorrent(state: &WebState) -> String {
     }
     let (header, colspan) = if controls {
         (
-            "<tr><th>id</th><th>name</th><th>progress</th><th>state</th><th>down B/s</th><th>up B/s</th><th>controls</th></tr>",
-            7,
+            "<tr><th>id</th><th>name</th><th>progress</th><th>uploaded</th><th>state</th><th>down B/s</th><th>up B/s</th><th>controls</th></tr>",
+            8,
         )
     } else {
         (
-            "<tr><th>id</th><th>name</th><th>progress</th><th>state</th><th>down B/s</th><th>up B/s</th></tr>",
-            6,
+            "<tr><th>id</th><th>name</th><th>progress</th><th>uploaded</th><th>state</th><th>down B/s</th><th>up B/s</th></tr>",
+            7,
         )
     };
     if rows.is_empty() {
@@ -1096,13 +1098,16 @@ fn render_json(state: &WebState) -> String {
         .iter()
         .map(|torrent| {
             format!(
-                "{{\"id\":{},\"name\":\"{}\",\"state\":\"{}\",\"progress_bytes\":{},\"total_bytes\":{},\"info_hash\":\"{}\",\"finished\":{}}}",
+                "{{\"id\":{},\"name\":\"{}\",\"state\":\"{}\",\"progress_bytes\":{},\"total_bytes\":{},\"uploaded_bytes\":{},\"info_hash\":\"{}\",\"download_bytes_per_sec\":{},\"upload_bytes_per_sec\":{},\"finished\":{}}}",
                 torrent.id,
                 escape_json(&torrent.name),
                 escape_json(&torrent.state),
                 torrent.progress_bytes,
                 torrent.total_bytes,
+                torrent.uploaded_bytes,
                 escape_json(&torrent.info_hash),
+                torrent.download_bytes_per_sec,
+                torrent.upload_bytes_per_sec,
                 torrent.finished
             )
         })
@@ -1312,6 +1317,7 @@ mod tests {
                 state: "live".into(),
                 progress_bytes: 6,
                 total_bytes: 12,
+                uploaded_bytes: 2048,
                 info_hash: "ffeeddccbbaa99887766554433221100ffeeddcc".into(),
                 download_bytes_per_sec: 1024,
                 upload_bytes_per_sec: 8,
@@ -1335,12 +1341,16 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<td>payload.bin</td>"));
         assert!(response.contains("50.0% (6 / 12)"));
+        assert!(response.contains("<td>2048</td>"));
         assert!(response.contains("<td>live</td>"));
 
         let response = http_request(address, "GET", "/api/status", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("\"kad\":{\"addr\":\"0.0.0.0:4672\""));
         assert!(response.contains("\"bittorrent\":[{\"id\":0,\"name\":\"payload.bin\""));
+        assert!(response.contains(
+            "\"uploaded_bytes\":2048,\"info_hash\":\"ffeeddccbbaa99887766554433221100ffeeddcc\",\"download_bytes_per_sec\":1024,\"upload_bytes_per_sec\":8"
+        ));
         assert!(response.contains("\"nodes\":7"));
 
         worker.join().unwrap();
@@ -1853,6 +1863,7 @@ mod tests {
                 state: "live".into(),
                 progress_bytes: 0,
                 total_bytes: 12,
+                uploaded_bytes: 0,
                 info_hash: String::new(),
                 download_bytes_per_sec: 0,
                 upload_bytes_per_sec: 0,
@@ -1954,6 +1965,7 @@ mod tests {
                 state: "live".into(),
                 progress_bytes: 6,
                 total_bytes: 12,
+                uploaded_bytes: 0,
                 info_hash: String::new(),
                 download_bytes_per_sec: 0,
                 upload_bytes_per_sec: 0,

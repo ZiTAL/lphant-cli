@@ -82,7 +82,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T29 — Métricas BitTorrent reales
 
-- [ ] Exponer `uploaded_bytes` real de cada torrent en `bt`, en `status`
+- [x] Exponer `uploaded_bytes` real de cada torrent en `bt`, en `status`
   (totales `Downloaded`/`Uploaded` con desglose `EDK`/`BT` y velocidad BT) y
   en el snapshot/web `/api/status`, eliminando los `(BT: 0)` fijos.
 - Aceptación: tests de render CLI, snapshot web y JSON con bytes BT reales.

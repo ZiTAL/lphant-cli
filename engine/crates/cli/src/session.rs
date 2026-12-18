@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use lphant_bittorrent::{BtConfig, BtSession};
+use lphant_bittorrent::{BtConfig, BtSession, BtTorrent};
 use lphant_core::config::{Config, Value};
 use lphant_core::partfile::PartFileStore;
 use lphant_ed2k::client::Source;
@@ -1555,39 +1555,36 @@ impl Session {
             ),
         };
         let high_id = if high_id { "True" } else { "False" };
-        let downloaded: u64 = self.downloads.iter().map(Download::progress_bytes).sum();
-        let uploaded = self
+        let edk_downloaded: u64 = self.downloads.iter().map(Download::progress_bytes).sum();
+        let edk_uploaded = self
             .ed2k
             .as_ref()
             .map(Ed2kService::uploaded_bytes)
             .unwrap_or(self.credits.uploaded);
-        let active = self.uploads.active().len();
-        let down = self.download_speed();
-        let bt_down = self
+        let bt = self
             .bittorrent
             .as_ref()
-            .map(|session| {
-                session
-                    .list()
-                    .iter()
-                    .map(|torrent| torrent.download_bytes_per_sec)
-                    .sum::<u64>()
-            })
-            .unwrap_or(0);
-        let up = self.upload_speed();
+            .map(|session| bt_metrics(&session.list()))
+            .unwrap_or_default();
+        let active = self.uploads.active().len();
+        let edk_down = self.download_speed();
+        let edk_up = self.upload_speed();
+        let transfer_lines = format_transfer_status(
+            edk_downloaded,
+            bt.downloaded,
+            edk_uploaded,
+            bt.uploaded,
+            edk_down,
+            bt.down_rate,
+            edk_up,
+            bt.up_rate,
+        );
         format!(
             "Connected to: {server} (Files: {} Users: 0)\n\
              HighID: {high_id}\n\
-             Downloaded:{downloaded} (EDK: {downloaded})(BT: 0)(Webcache: 0)\n\
-             Uploaded:{} (EDK: {})(BT: 0)\n\
-             Avg. Down speed:{down}\n\
-             Download Speed:{} (EDK: {down})(BT: {bt_down})\n\
-             Upload Speed:{up} (EDK: {up})(BT: 0)\n\
+             {transfer_lines}\
              Connections:{active} (EDK: {active})(BT: 0)\n",
             self.downloads.len(),
-            uploaded,
-            uploaded,
-            down + bt_down,
         )
     }
 
@@ -1749,26 +1746,7 @@ impl Session {
 
     pub fn render_bt(&self) -> String {
         match (&self.bittorrent, &self.bt_error) {
-            (Some(session), _) => {
-                let torrents = session.list();
-                if torrents.is_empty() {
-                    return "bt: 0 torrents\n".to_string();
-                }
-                let mut out = format!("bt: {} torrents\n", torrents.len());
-                for torrent in torrents {
-                    let _ = writeln!(
-                        out,
-                        "  {:>3} {:<8} {:>6.1}% {}/{} {}",
-                        torrent.id,
-                        torrent.state,
-                        torrent.percent(),
-                        torrent.progress_bytes,
-                        torrent.total_bytes,
-                        torrent.name.as_deref().unwrap_or(&torrent.info_hash)
-                    );
-                }
-                out
-            }
+            (Some(session), _) => format_bt_torrents(&session.list()),
             (None, Some(error)) => format!("bt: error: {error}\n"),
             (None, None) => "bt: disabled\n".to_string(),
         }
@@ -2092,13 +2070,82 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.bittorrent = snapshot.bittorrent;
 }
 
-fn bt_row(torrent: lphant_bittorrent::BtTorrent) -> BtRow {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct BtMetrics {
+    downloaded: u64,
+    uploaded: u64,
+    down_rate: u64,
+    up_rate: u64,
+}
+
+fn bt_metrics(torrents: &[BtTorrent]) -> BtMetrics {
+    BtMetrics {
+        downloaded: torrents.iter().map(|torrent| torrent.progress_bytes).sum(),
+        uploaded: torrents.iter().map(|torrent| torrent.uploaded_bytes).sum(),
+        down_rate: torrents
+            .iter()
+            .map(|torrent| torrent.download_bytes_per_sec)
+            .sum(),
+        up_rate: torrents
+            .iter()
+            .map(|torrent| torrent.upload_bytes_per_sec)
+            .sum(),
+    }
+}
+
+fn format_bt_torrents(torrents: &[BtTorrent]) -> String {
+    if torrents.is_empty() {
+        return "bt: 0 torrents\n".to_string();
+    }
+    let mut out = format!("bt: {} torrents\n", torrents.len());
+    for torrent in torrents {
+        let _ = writeln!(
+            out,
+            "  {:>3} {:<8} {:>6.1}% {}/{} uploaded={} {}",
+            torrent.id,
+            torrent.state,
+            torrent.percent(),
+            torrent.progress_bytes,
+            torrent.total_bytes,
+            torrent.uploaded_bytes,
+            torrent.name.as_deref().unwrap_or(&torrent.info_hash)
+        );
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn format_transfer_status(
+    edk_downloaded: u64,
+    bt_downloaded: u64,
+    edk_uploaded: u64,
+    bt_uploaded: u64,
+    edk_down: u64,
+    bt_down: u64,
+    edk_up: u64,
+    bt_up: u64,
+) -> String {
+    let downloaded = edk_downloaded.saturating_add(bt_downloaded);
+    let uploaded = edk_uploaded.saturating_add(bt_uploaded);
+    let down = edk_down.saturating_add(bt_down);
+    let up = edk_up.saturating_add(bt_up);
+    format!(
+        "Downloaded:{downloaded} (EDK: {edk_downloaded})(BT: {bt_downloaded})(Webcache: 0)\n\
+         Uploaded:{uploaded} (EDK: {edk_uploaded})(BT: {bt_uploaded})\n\
+         Avg. Down speed:{edk_down}\n\
+         Download Speed:{down} (EDK: {edk_down})(BT: {bt_down})\n\
+         Upload Speed:{up} (EDK: {edk_up})(BT: {bt_up})\n"
+    )
+}
+
+fn bt_row(torrent: BtTorrent) -> BtRow {
     BtRow {
         id: torrent.id,
         name: torrent.name.unwrap_or_else(|| torrent.info_hash.clone()),
         state: torrent.state,
         progress_bytes: torrent.progress_bytes,
         total_bytes: torrent.total_bytes,
+        uploaded_bytes: torrent.uploaded_bytes,
         info_hash: torrent.info_hash,
         download_bytes_per_sec: torrent.download_bytes_per_sec,
         upload_bytes_per_sec: torrent.upload_bytes_per_sec,
@@ -2202,6 +2249,69 @@ mod tests {
             .any(|(key, value)| key == "Language" && value == "en-US"));
         assert!(snapshot.kad.is_none());
         assert!(snapshot.bittorrent.is_empty());
+    }
+
+    fn sample_bt_torrent() -> BtTorrent {
+        BtTorrent {
+            id: 0,
+            info_hash: "e1b035c2ff5eebf01e4e55b8c4b9cd7f8f48fb5e".into(),
+            name: Some("public.epub".into()),
+            state: "live".into(),
+            progress_bytes: 231169,
+            total_bytes: 231169,
+            uploaded_bytes: 4096,
+            download_bytes_per_sec: 0,
+            upload_bytes_per_sec: 128,
+            finished: true,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn bt_metrics_and_cli_rendering_include_uploaded_bytes() {
+        let torrent = sample_bt_torrent();
+        assert_eq!(
+            bt_metrics(std::slice::from_ref(&torrent)),
+            BtMetrics {
+                downloaded: 231169,
+                uploaded: 4096,
+                down_rate: 0,
+                up_rate: 128,
+            }
+        );
+        let rendered = format_bt_torrents(&[torrent.clone()]);
+        assert!(rendered.contains("bt: 1 torrents"), "{rendered}");
+        assert!(
+            rendered.contains("231169/231169 uploaded=4096 public.epub"),
+            "{rendered}"
+        );
+        assert_eq!(format_bt_torrents(&[]), "bt: 0 torrents\n");
+
+        let row = bt_row(torrent);
+        assert_eq!(row.uploaded_bytes, 4096);
+        assert_eq!(row.upload_bytes_per_sec, 128);
+    }
+
+    #[test]
+    fn status_transfer_lines_break_down_edk_and_bt() {
+        let lines = format_transfer_status(100, 200, 300, 400, 1000, 2000, 3000, 4000);
+        assert!(
+            lines.contains("Downloaded:300 (EDK: 100)(BT: 200)(Webcache: 0)"),
+            "{lines}"
+        );
+        assert!(
+            lines.contains("Uploaded:700 (EDK: 300)(BT: 400)"),
+            "{lines}"
+        );
+        assert!(
+            lines.contains("Download Speed:3000 (EDK: 1000)(BT: 2000)"),
+            "{lines}"
+        );
+        assert!(
+            lines.contains("Upload Speed:7000 (EDK: 3000)(BT: 4000)"),
+            "{lines}"
+        );
+        assert!(lines.contains("Avg. Down speed:1000"), "{lines}");
     }
 
     #[test]
