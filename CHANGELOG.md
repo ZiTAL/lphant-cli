@@ -15,6 +15,12 @@
   10 000 resultados.
 - **BitTorrent**: `add` usa `overwrite=true` para verificar y compartir
   ficheros ya completos sin fallar con `File exists`.
+- eDonkey: `SearchResultItem::size/sources/completed` aceptan valores enteros
+  compactos (`Uint8`/`Uint16`/`Uint32`/`Uint64`); los paquetes zlib que
+  exceden el tamaño máximo se rechazan en lugar de truncarse.
+- Tests: fixtures binarios de wire real (búsqueda eDonkey comprimida con tags
+  compactos, bootstrap Kad `0xE5`, `SEARCH_RES` con tag lists y firewall 0x58)
+  y pruebas de tramas truncadas/sobredimensionadas. Total: 234 tests.
 - Documentación/evaluación G4 actualizada (`analysis/g4-network-validation.md`).
 
 ## 0.5.0 — 2026-12-18

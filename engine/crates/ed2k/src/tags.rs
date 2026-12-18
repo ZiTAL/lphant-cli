@@ -362,6 +362,10 @@ mod tests {
         let bytes = [0x93, 0x02, b'a', b'b', b'c'];
         let tag = Tag::read(&mut std::io::Cursor::new(&bytes)).unwrap();
         assert_eq!(tag.value, TagValue::String("abc".into()));
+
+        // Truncated compact string / unknown tag type.
+        assert!(Tag::read(&mut std::io::Cursor::new(&[0x82, 0x01, 0x05, 0x00, b'a'])).is_err());
+        assert!(Tag::read(&mut std::io::Cursor::new(&[0x9F, 0x01])).is_err());
     }
 
     #[test]

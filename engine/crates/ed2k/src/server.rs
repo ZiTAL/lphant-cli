@@ -474,31 +474,33 @@ impl SearchResultItem {
         }
     }
 
-    pub fn size(&self) -> Option<u32> {
-        match self.tag_value(FileTag::Size)? {
-            TagValue::Uint32(size) => Some(*size),
+    fn uint_tag(&self, id: FileTag) -> Option<u32> {
+        match self.tag_value(id)? {
+            TagValue::Uint8(value) => Some(u32::from(*value)),
+            TagValue::Uint16(value) => Some(u32::from(*value)),
+            TagValue::Uint32(value) => Some(*value),
+            TagValue::Uint64(value) => u32::try_from(*value).ok(),
             _ => None,
         }
+    }
+
+    pub fn size(&self) -> Option<u32> {
+        self.uint_tag(FileTag::Size)
     }
 
     pub fn sources(&self) -> Option<u32> {
-        match self.tag_value(FileTag::Sources)? {
-            TagValue::Uint32(sources) => Some(*sources),
-            _ => None,
-        }
+        self.uint_tag(FileTag::Sources)
     }
 
     pub fn completed(&self) -> Option<u32> {
-        match self.tag_value(FileTag::Completed)? {
-            TagValue::Uint32(completed) => Some(*completed),
-            _ => None,
-        }
+        self.uint_tag(FileTag::Completed)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::ProtocolType;
 
     #[test]
     fn login_request_layout() {
@@ -629,6 +631,28 @@ mod tests {
         assert_eq!(items[0].name(), Some("file.bin"));
         assert_eq!(items[0].size(), Some(1000));
         assert_eq!(items[0].port, 5000);
+    }
+
+    #[test]
+    fn parses_packed_search_result_fixture() {
+        let bytes = include_bytes!("../tests/fixtures/packed_search_result.bin");
+        let mut input = Cursor::new(bytes.as_slice());
+        let packet = Packet::read(&mut input).unwrap();
+        assert_eq!(packet.protocol, ProtocolType::EDonkey);
+        assert_eq!(packet.command, ServerCommand::SearchResult as u8);
+
+        let items = SearchResultItem::parse_all(&packet.payload).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].hash, [0x11; 16]);
+        assert_eq!(items[0].port, 4662);
+        assert_eq!(items[0].name(), Some("sample.iso"));
+        assert_eq!(items[0].size(), Some(123456));
+        assert_eq!(items[0].sources(), Some(5));
+        assert_eq!(items[1].hash, [0x22; 16]);
+        assert_eq!(items[1].port, 5000);
+        assert_eq!(items[1].name(), Some("doc.pdf"));
+        assert_eq!(items[1].size(), Some(2048));
+        assert_eq!(items[1].sources(), None);
     }
 
     #[test]

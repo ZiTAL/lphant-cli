@@ -352,9 +352,12 @@ impl KadMessage {
         let payload: &[u8] = match bytes[0] {
             KAD_PROTOCOL => &bytes[2..],
             KAD_PROTOCOL_COMPRESSED => {
-                let mut decoder = ZlibDecoder::new(&bytes[2..]).take(MAX_PACKED_SIZE);
+                let mut decoder = ZlibDecoder::new(&bytes[2..]).take(MAX_PACKED_SIZE + 1);
                 let mut buffer = Vec::new();
                 decoder.read_to_end(&mut buffer)?;
+                if buffer.len() as u64 > MAX_PACKED_SIZE {
+                    return Err(invalid("packed kad packet exceeds maximum size"));
+                }
                 decompressed = buffer;
                 &decompressed
             }
@@ -675,6 +678,101 @@ mod tests {
         assert_eq!(&bytes[2..18], &[0xBB; 16]);
         assert_eq!(bytes[18], 1);
         assert_eq!(KadMessage::parse(&bytes).unwrap(), response);
+    }
+
+    #[test]
+    fn parses_bootstrap_fixture_zlib_and_contacts() {
+        let bytes = include_bytes!("../tests/fixtures/bootstrap_response_zlib.bin");
+        let message = KadMessage::parse(bytes).unwrap();
+        let KadMessage::BootstrapResponse {
+            sender_id,
+            tcp_port,
+            version,
+            contacts,
+        } = message
+        else {
+            panic!("expected BootstrapResponse");
+        };
+        assert_eq!(sender_id, id(0xAA));
+        assert_eq!(tcp_port, 4662);
+        assert_eq!(version, 8);
+        assert_eq!(contacts.len(), 2);
+        assert_eq!(contacts[0].id, id(0x01));
+        assert_eq!(contacts[0].socket_addr().to_string(), "192.168.0.7:4672");
+        assert_eq!(contacts[0].tcp_port, 4662);
+        assert_eq!(contacts[0].version, 8);
+        assert_eq!(contacts[1].id, id(0x02));
+        assert_eq!(contacts[1].socket_addr().to_string(), "10.0.0.5:15000");
+        assert_eq!(contacts[1].tcp_port, 15001);
+        assert_eq!(contacts[1].version, 9);
+    }
+
+    #[test]
+    fn parses_search_response_fixture_tag_lists() {
+        let bytes = include_bytes!("../tests/fixtures/search_response.bin");
+        let message = KadMessage::parse(bytes).unwrap();
+        let KadMessage::GetPeersResponse {
+            sender,
+            key,
+            values,
+        } = message
+        else {
+            panic!("expected GetPeersResponse");
+        };
+        assert_eq!(sender, id(0xAA));
+        assert_eq!(key, id(0xBB));
+        assert_eq!(values.len(), 2);
+        assert_eq!(
+            values[0],
+            KadValue::Keyword(KadKeyword::new([0x11; 16], "ubuntu.iso", 4096))
+        );
+        assert_eq!(
+            values[1],
+            KadValue::Source(KadSource::new(
+                u32::from_le_bytes([192, 168, 0, 9]),
+                4672,
+                4662,
+            ))
+        );
+        if let KadValue::Source(source) = &values[1] {
+            assert_eq!(source.socket_addr().to_string(), "192.168.0.9:4672");
+        }
+    }
+
+    #[test]
+    fn parses_firewall_fixture_and_rejects_oversized_or_truncated_frames() {
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let firewall = include_bytes!("../tests/fixtures/firewall_response.bin");
+        let KadMessage::FirewallResponse { ip } = KadMessage::parse(firewall).unwrap() else {
+            panic!("expected FirewallResponse");
+        };
+        assert_eq!(
+            std::net::Ipv4Addr::from(ip.to_le_bytes()).to_string(),
+            "91.116.161.248"
+        );
+
+        // Truncated compressed bootstrap response.
+        let boot = include_bytes!("../tests/fixtures/bootstrap_response_zlib.bin");
+        assert!(KadMessage::parse(&boot[..boot.len() - 1]).is_err());
+
+        // Compressed frame expanding past the 1 MB cap.
+        let huge = vec![0u8; (MAX_PACKED_SIZE as usize) + 1024];
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+        encoder.write_all(&huge).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut bomb = vec![0xE5, 0x09];
+        bomb.extend_from_slice(&compressed);
+        let error = KadMessage::parse(&bomb).unwrap_err();
+        assert!(error.to_string().contains("maximum size"));
+
+        // Search response announcing more than MAX_SEARCH_VALUES entries.
+        let mut huge_count = vec![0xE4, 0x3B];
+        huge_count.extend_from_slice(&[0u8; 32]);
+        huge_count.extend_from_slice(&((MAX_SEARCH_VALUES as u16) + 1).to_le_bytes());
+        assert!(KadMessage::parse(&huge_count).is_err());
     }
 
     #[test]

@@ -66,4 +66,6 @@ eDonkey (login/búsqueda real con paquetes comprimidos y tags compactos), Kad
 (bootstrap, firewall, keyword y fuentes con wire real) y BitTorrent
 (`.torrent`, magnet real y seeding local) quedan validados. Las correcciones
 necesarias para ello están en `engine/` y cubiertas por tests unitarios
-(`cargo test --workspace`).
+(`cargo test --workspace`). Los formatos capturados/saneados quedan fijados como
+fixtures binarios en `engine/crates/ed2k/tests/fixtures/` y
+`engine/crates/kad/tests/fixtures/` para evitar regresiones de wire.

@@ -53,10 +53,17 @@ impl Packet {
         let protocol = if header.protocol == ProtocolType::Packet {
             // OP_PACKEDPROT: zlib-compressed payload, e.g. large server
             // search result packets. Decompress transparently and treat it
-            // as a normal eDonkey packet.
-            let mut decoder = ZlibDecoder::new(payload.as_slice()).take(MAX_UNPACKED_PAYLOAD);
+            // as a normal eDonkey packet. Read one byte past the cap so an
+            // oversized stream is rejected instead of silently truncated.
+            let mut decoder = ZlibDecoder::new(payload.as_slice()).take(MAX_UNPACKED_PAYLOAD + 1);
             let mut unpacked = Vec::new();
             decoder.read_to_end(&mut unpacked)?;
+            if unpacked.len() as u64 > MAX_UNPACKED_PAYLOAD {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "packed packet exceeds maximum decompressed size",
+                ));
+            }
             payload = unpacked;
             ProtocolType::EDonkey
         } else {
@@ -143,5 +150,22 @@ mod tests {
         bytes.push(0x33);
         bytes.extend_from_slice(&[0x78, 0xDA, 0x00, 0x01]);
         assert!(Packet::read(&mut std::io::Cursor::new(&bytes)).is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_decompressed_payload() {
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+
+        let huge = vec![0u8; (MAX_UNPACKED_PAYLOAD as usize) + 1024];
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+        encoder.write_all(&huge).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut bytes = vec![ProtocolType::Packet as u8];
+        bytes.extend_from_slice(&((1 + compressed.len()) as u32).to_le_bytes());
+        bytes.push(0x33);
+        bytes.extend_from_slice(&compressed);
+        let error = Packet::read(&mut std::io::Cursor::new(&bytes)).unwrap_err();
+        assert!(error.to_string().contains("maximum decompressed"));
     }
 }
