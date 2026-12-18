@@ -776,23 +776,79 @@ fn redirect(stream: &mut TcpStream, location: &str, cookie: Option<&str>) -> io:
     stream.flush()
 }
 
-/// Inline page style shared by every template, lifted from the 1.09
-/// `servers.asp`/`uploads.asp` `<STYLE>` blocks (Arial 11px, `#D4D0CB`
-/// header cells with the bevelled borders).
-const PAGE_STYLE: &str = "<style>\
-TH{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#000000;background-color:#D4D0CB;border-top:1px solid #F1EFE2;border-right:1px solid #000000;border-bottom:1px solid #000000;border-left:1px solid #F1EFE2;}\
-TD{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#000000;padding:2px 4px 0px 4px;}\
-TR{background-color:#FFFFFF;}\
-.normal{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#000000;}\
-.active{font-weight:bold;}\
-.toolbar{background-color:#d4d0cb;padding:4px;font-family:Arial,Helvetica,sans-serif;font-size:11px;}\
-BODY{background-color:#FFFFFF;margin:0px;font-family:Arial,Helvetica,sans-serif;}\
-</style>";
+/// Inline stylesheet shared by every template. The routes, form field names
+/// and amuleweb page titles stay compatible with the 1.09/3.51 templates;
+/// the presentation uses a small neutral/accent system, a four-step type
+/// scale, 44 px controls and responsive tables for the webview.
+const PAGE_STYLE: &str = r#"<style>
+:root{--bg:#f3f5f7;--surface:#fff;--surface-subtle:#f7f9fb;--row-hover:#fafbfc;--ink:#1f2933;--muted:#5a6675;--line:#d7dee5;--accent:#1f4e79;--accent-strong:#173b5c;--accent-soft:#e8f0f8;--danger:#a12622;--danger-soft:#fdf2f2;--danger-line:#e3bcbc;--radius:12px;--radius-sm:8px;--shadow:0 1px 2px rgba(16,24,40,.06)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:16px;line-height:1.5}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+h1{margin:0 0 24px;font-size:28px;font-weight:700;line-height:1.2}
+h2{margin:0 0 16px;font-size:20px;font-weight:600;line-height:1.3}
+p{margin:0 0 16px}
+code{padding:2px 6px;border-radius:4px;background:var(--accent-soft);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:12px 24px;background:var(--surface);border-bottom:1px solid var(--line)}
+.toolbar nav{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.toolbar .brand{display:inline-flex;align-items:center;min-height:44px;margin-right:16px;padding:0 8px;color:var(--ink);font-size:20px;font-weight:700}
+.toolbar .brand:hover{text-decoration:none}
+.normal{display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;border-radius:var(--radius-sm);color:var(--muted);font-size:14px;font-weight:600}
+.normal:hover,.normal.active{background:var(--accent-soft);color:var(--accent);text-decoration:none}
+.toolbar a[href='/logout']{margin-left:auto}
+.shell{max-width:1120px;margin:0 auto;padding:32px 24px 48px}
+.lead{color:var(--muted)}
+.muted{color:var(--muted);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin:0 0 24px}
+.stat{padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
+.stat-label{display:block;margin-bottom:4px;color:var(--muted);font-size:14px;font-weight:600}
+.stat strong{display:block;overflow-wrap:anywhere;font-size:28px;line-height:1.1}
+.card{margin:0 0 24px;padding:24px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
+.card>:last-child{margin-bottom:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin:0 0 24px;padding:0;list-style:none}
+.tiles a{display:flex;min-height:112px;flex-direction:column;justify-content:space-between;gap:16px;padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow);color:var(--ink);font-size:16px;font-weight:600}
+.tiles a:hover{border-color:var(--accent);text-decoration:none}
+.tiles .count{color:var(--accent);font-size:28px;font-weight:700;line-height:1}
+.field{display:flex;flex:1 1 260px;flex-direction:column;gap:6px;min-width:0}
+.card>form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:0}
+label{display:block;color:var(--ink);font-size:14px;font-weight:600}
+input{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font:inherit;font-size:16px}
+input::placeholder{color:var(--muted)}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button{min-height:44px;padding:0 16px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--accent);color:var(--surface);font:inherit;font-size:16px;font-weight:600;cursor:pointer}
+button:hover{border-color:var(--accent-strong);background:var(--accent-strong)}
+button.secondary{border-color:var(--line);background:var(--surface);color:var(--ink)}
+button.secondary:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+button.danger{border-color:var(--danger-line);background:var(--surface);color:var(--danger)}
+button.danger:hover{border-color:var(--danger);background:var(--danger-soft)}
+.control{display:inline-flex;margin:0}
+.controls{display:flex;flex-wrap:wrap;gap:8px}
+.controls button{min-height:44px;padding:0 12px;font-size:14px}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
+table{width:100%;min-width:640px;border-collapse:collapse;font-size:14px}
+th,td{padding:12px 16px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{background:var(--surface-subtle);color:var(--muted);font-size:14px;font-weight:600;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.data-table tbody tr:hover{background:var(--row-hover)}
+.status-table{min-width:0}
+.status-table th{width:160px;white-space:normal}
+.status-table td{overflow-wrap:anywhere}
+.empty{padding:24px 16px;color:var(--muted);text-align:center}
+.error{margin:0 0 16px;color:var(--danger);font-weight:600}
+.login-wrap{display:grid;min-height:100vh;place-items:center;padding:24px}
+.login-card{width:min(100%,420px);padding:32px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
+.login-card h1{margin-bottom:8px}
+.login-card .lead{margin-bottom:24px}
+.login-card form{display:flex;flex-direction:column;align-items:stretch;gap:16px;margin:24px 0 0}
+.login-card .field{flex:none}
+.login-card button{width:100%}
+@media(max-width:640px){.toolbar{padding:8px 16px}.toolbar .brand{width:100%;margin:0}.toolbar a[href='/logout']{margin-left:0}.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}}
+</style>"#;
 
-/// Common amuleweb chrome (3.51 WelcomePage resume bar): toolbar nav to every
-/// page under its `.asp` name, on the `#d4d0cb` background of the 1.09
-/// templates. `refresh` mirrors the auto-reload `<meta>` of the 1.09
-/// `status.asp` (20 s) and `uploads.asp` (30 s) templates.
+/// Common amuleweb chrome: toolbar nav to every page under its `.asp` name.
+/// `refresh` mirrors the auto-reload `<meta>` of the 1.09 `status.asp`
+/// (20 s) and `uploads.asp` (30 s) templates.
 fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: &str) -> String {
     let links = [
         ("/WelcomePage.asp", "Home"),
@@ -816,7 +872,7 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
             format!("<a href=\"{href}\" class=\"{class}\">{label}</a>")
         })
         .collect::<Vec<_>>()
-        .join(" | ");
+        .join("");
     let refresh_meta = match refresh {
         Some((seconds, url)) => {
             format!("<meta http-equiv=\"Refresh\" content=\"{seconds};URL={url}\">")
@@ -824,57 +880,69 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
         None => String::new(),
     };
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title>{refresh_meta}{PAGE_STYLE}</head>\
-         <body><p class=\"toolbar\">{nav}</p>{content}</body></html>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>{}</title>{refresh_meta}{PAGE_STYLE}</head>\
+         <body><header class=\"toolbar\"><a class=\"brand\" href=\"/WelcomePage.asp\">lphant</a>\
+         <nav aria-label=\"Primary\">{nav}</nav></header>\
+         <main class=\"shell\">{content}</main></body></html>",
         escape(title)
     )
 }
 
-/// 1.09 `logon.asp` / 3.51 `LoginPage.asp`: centred form on `#d4d0cb`
-/// posting `Password` to `/LoginPage.asp`.
+/// 1.09 `logon.asp` / 3.51 `LoginPage.asp`: sign-in form posting `Password`
+/// to `/LoginPage.asp`.
 fn render_login(error: bool) -> String {
     let message = if error {
-        "<p style=\"color:red\">wrong password</p>"
+        "<p class=\"error\" role=\"alert\">Incorrect password. Try again.</p>"
     } else {
         ""
     };
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Login</title>{PAGE_STYLE}</head>\
-         <body bgcolor=\"#d4d0cb\"><center><h1>lphant login</h1>{message}\
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>Login</title>{PAGE_STYLE}</head>\
+         <body><main class=\"login-wrap\"><section class=\"login-card\">\
+         <h1>lphant</h1><p class=\"lead\">Sign in to manage your downloads.</p>{message}\
          <form method=\"post\" action=\"/LoginPage.asp\">\
-         <label>Password: <input type=\"password\" name=\"Password\" autofocus></label>\
-         <button type=\"submit\">login</button></form></center></body></html>"
+         <div class=\"field\"><label for=\"password\">Password</label>\
+         <input id=\"password\" type=\"password\" name=\"Password\" autocomplete=\"current-password\" autofocus></div>\
+         <button type=\"submit\">Sign in</button></form></section></main></body></html>"
     )
 }
 
 /// One `POST /control` button form (hidden structured fields).
 fn control_form(action: &str, index: usize, return_to: &str, label: &str) -> String {
+    let class = match action {
+        "cancel" | "bt-remove" => "danger",
+        _ => "secondary",
+    };
     format!(
         "<form method=\"post\" action=\"/control\" class=\"control\">\
          <input type=\"hidden\" name=\"action\" value=\"{action}\">\
          <input type=\"hidden\" name=\"index\" value=\"{index}\">\
          <input type=\"hidden\" name=\"return_to\" value=\"{return_to}\">\
-         <button type=\"submit\">{label}</button></form>"
+         <button type=\"submit\" class=\"{class}\">{label}</button></form>"
     )
 }
 
-/// `stop`/`resume`/`cancel` buttons for the download at `index`.
+/// `Stop`/`Resume`/`Cancel` buttons for the download at `index`.
 fn download_controls(index: usize) -> String {
     format!(
-        "{} {} {}",
-        control_form("stop", index, "/downloads", "stop"),
-        control_form("resume", index, "/downloads", "resume"),
-        control_form("cancel", index, "/downloads", "cancel")
+        "<div class=\"controls\">{} {} {}</div>",
+        control_form("stop", index, "/downloads", "Stop"),
+        control_form("resume", index, "/downloads", "Resume"),
+        control_form("cancel", index, "/downloads", "Cancel")
     )
 }
 
-/// `bt pause`/`bt resume`/`bt remove` buttons for torrent `id`.
+/// `Pause`/`Resume`/`Remove` buttons for torrent `id`.
 fn bt_controls(id: usize) -> String {
     format!(
-        "{} {} {}",
-        control_form("bt-pause", id, "/bittorrent", "pause"),
-        control_form("bt-resume", id, "/bittorrent", "resume"),
-        control_form("bt-remove", id, "/bittorrent", "remove")
+        "<div class=\"controls\">{} {} {}</div>",
+        control_form("bt-pause", id, "/bittorrent", "Pause"),
+        control_form("bt-resume", id, "/bittorrent", "Resume"),
+        control_form("bt-remove", id, "/bittorrent", "Remove")
     )
 }
 
@@ -886,32 +954,55 @@ fn control_notice(_state: &WebState) -> String {
 fn render_addlink_form() -> &'static str {
     "<form method=\"post\" action=\"/addlink\">\
      <input type=\"hidden\" name=\"op\" value=\"addelink\">\
-     <input name=\"elink\" size=\"60\" placeholder=\"ed2k://|file|...\">\
-     <button type=\"submit\">add link</button></form>"
+     <div class=\"field\"><label for=\"elink\">eDonkey link</label>\
+     <input id=\"elink\" name=\"elink\" type=\"text\" placeholder=\"ed2k://|file|...\"></div>\
+     <button type=\"submit\">Add link</button></form>"
 }
 
-/// 3.51 `WelcomePage` (`<title>Home</title>`): resume counts for the
-/// downloads/servers/uploads sections plus the addlink form.
+fn stat(label: &str, value: &str) -> String {
+    format!(
+        "<div class=\"stat\"><span class=\"stat-label\">{}</span><strong>{}</strong></div>",
+        escape(label),
+        escape(value)
+    )
+}
+
+/// 3.51 `WelcomePage` (`<title>Home</title>`): section tiles with counts and
+/// the addlink form.
 fn render_welcome(state: &WebState) -> String {
+    let kad = state
+        .kad
+        .as_ref()
+        .map(|kad| kad.nodes.to_string())
+        .unwrap_or_else(|| "Off".to_string());
+    let tiles = [
+        (
+            "/DownloadsPage.asp",
+            "Downloads",
+            state.downloads.len().to_string(),
+        ),
+        ("/ServersPage.asp", "Servers", state.servers.len().to_string()),
+        ("/UploadsPage.asp", "Uploads", state.uploads.len().to_string()),
+        ("/KadPage.asp", "Kad", kad),
+        (
+            "/BittorrentPage.asp",
+            "BitTorrent",
+            state.bittorrent.len().to_string(),
+        ),
+    ]
+    .iter()
+    .map(|(href, label, count)| {
+        format!(
+            "<li><a href=\"{href}\"><span>{label}</span><span class=\"count\">{count}</span></a></li>"
+        )
+    })
+    .collect::<String>();
     let content = format!(
         "<h1>lphant {}</h1>\
-         <ul>\
-         <li><a href=\"/DownloadsPage.asp\">Downloads</a> ({})</li>\
-         <li><a href=\"/ServersPage.asp\">Servers</a> ({})</li>\
-         <li><a href=\"/UploadsPage.asp\">Uploads</a> ({})</li>\
-         <li><a href=\"/StatusPage.asp\">Status</a></li>\
-         <li><a href=\"/KadPage.asp\">Kad</a> ({})</li>\
-         <li><a href=\"/BittorrentPage.asp\">BitTorrent</a> ({})</li>\
-         <li><a href=\"/ConfigurationPage.asp\">Config</a></li>\
-         <li><a href=\"/logout\">Logout</a></li>\
-         </ul>\
-         {}",
+         <p class=\"lead\">Manage downloads, servers, uploads, Kad and BitTorrent.</p>\
+         <ul class=\"tiles\">{tiles}</ul>\
+         <section class=\"card\"><h2>Add download link</h2>{}</section>",
         escape(&state.version),
-        state.downloads.len(),
-        state.servers.len(),
-        state.uploads.len(),
-        state.kad.as_ref().map(|kad| kad.nodes).unwrap_or(0),
-        state.bittorrent.len(),
         render_addlink_form()
     );
     page_shell("Home", "Home", None, &content)
@@ -920,16 +1011,20 @@ fn render_welcome(state: &WebState) -> String {
 fn render_status(state: &WebState) -> String {
     let kad = match &state.kad {
         Some(row) => format!("{} nodes", row.nodes),
-        None => "disabled".to_string(),
+        None => "Disabled".to_string(),
     };
     let content = format!(
-        "<h1>status</h1><p>version: {}</p><p>downloads: {}</p><p>servers: {}</p><p>uploads: {}</p><p>kad: {}</p><p>bittorrent: {} torrents</p>",
-        escape(&state.version),
-        state.downloads.len(),
-        state.servers.len(),
-        state.uploads.len(),
-        escape(&kad),
-        state.bittorrent.len()
+        "<h1>Status</h1><div class=\"grid\">\
+         {}{}{}{}{}{}</div>",
+        stat("Version", &state.version),
+        stat("Downloads", &state.downloads.len().to_string()),
+        stat("Servers", &state.servers.len().to_string()),
+        stat("Uploads", &state.uploads.len().to_string()),
+        stat("Kad", &kad),
+        stat(
+            "BitTorrent",
+            &format!("{} torrents", state.bittorrent.len())
+        )
     );
     page_shell("Status", "Status", Some((20, "/StatusPage.asp")), &content)
 }
@@ -953,24 +1048,24 @@ fn render_downloads(state: &WebState) -> String {
             speed_label(download.speed)
         ));
     }
-    let (header, colspan) = if controls {
-        (
-            "<tr><th>name</th><th>size</th><th>progress</th><th>speed</th><th>controls</th></tr>",
-            5,
-        )
+    let header = if controls {
+        "<tr><th>Name</th><th>Size</th><th>Progress</th><th>Speed</th><th>Controls</th></tr>"
     } else {
-        (
-            "<tr><th>name</th><th>size</th><th>progress</th><th>speed</th></tr>",
-            4,
-        )
+        "<tr><th>Name</th><th>Size</th><th>Progress</th><th>Speed</th></tr>"
     };
     if rows.is_empty() {
-        rows.push_str(&format!("<tr><td colspan=\"{colspan}\">(none)</td></tr>"));
+        let colspan = if controls { 5 } else { 4 };
+        rows.push_str(&format!(
+            "<tr><td class=\"empty\" colspan=\"{colspan}\">No downloads yet. Paste an eDonkey link above to start.</td></tr>"
+        ));
     }
     let form = render_addlink_form();
     let notice = control_notice(state);
-    let content =
-        format!("<h1>downloads</h1>{notice}{form}<table border=\"1\">{header}{rows}</table>");
+    let content = format!(
+        "<h1>Downloads</h1>{notice}\
+         <section class=\"card\"><h2>Add download link</h2>{form}</section>\
+         <div class=\"table-wrap\"><table class=\"data-table\"><thead>{header}</thead><tbody>{rows}</tbody></table></div>"
+    );
     page_shell("Downloads", "Downloads", None, &content)
 }
 
@@ -985,8 +1080,14 @@ fn render_servers(state: &WebState) -> String {
             server.files
         ));
     }
+    if rows.is_empty() {
+        rows.push_str("<tr><td class=\"empty\" colspan=\"4\">No servers loaded yet.</td></tr>");
+    }
     let content = format!(
-        "<h1>servers</h1><table border=\"1\"><tr><th>name</th><th>address</th><th>users</th><th>files</th></tr>{rows}</table>"
+        "<h1>Servers</h1>\
+         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <thead><tr><th>Name</th><th>Address</th><th>Users</th><th>Files</th></tr></thead>\
+         <tbody>{rows}</tbody></table></div>"
     );
     page_shell("Servers", "Servers", None, &content)
 }
@@ -1003,11 +1104,13 @@ fn render_uploads(state: &WebState) -> String {
         ));
     }
     if rows.is_empty() {
-        rows.push_str("<tr><td colspan=\"5\">(none)</td></tr>");
+        rows.push_str("<tr><td class=\"empty\" colspan=\"4\">No uploads in the queue.</td></tr>");
     }
     let content = format!(
-        "<h1>uploads</h1><table border=\"1\">\
-         <tr><th>peer</th><th>requested</th><th>granted</th><th>status</th></tr>{rows}</table>"
+        "<h1>Uploads</h1>\
+         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <thead><tr><th>Peer</th><th>Requested</th><th>Granted</th><th>Status</th></tr></thead>\
+         <tbody>{rows}</tbody></table></div>"
     );
     page_shell(
         "Uploads",
@@ -1022,16 +1125,16 @@ fn render_kad(state: &WebState) -> String {
         Some(row) => {
             if let Some(error) = &row.error {
                 format!(
-                    "<h1>kad</h1><p style=\"color:red\">error: {}</p>",
+                    "<h1>Kad</h1><div class=\"card\"><p class=\"error\" role=\"alert\">Kad error: {}</p></div>",
                     escape(error)
                 )
             } else {
                 format!(
-                    "<h1>kad</h1><table border=\"1\">\
-                     <tr><th>listening</th><td>{}</td></tr>\
-                     <tr><th>node id</th><td>{}</td></tr>\
-                     <tr><th>nodes</th><td>{}</td></tr>\
-                     <tr><th>value keys</th><td>{}</td></tr></table>",
+                    "<h1>Kad</h1><div class=\"table-wrap\"><table class=\"status-table\">\
+                     <tbody><tr><th>Listening</th><td>{}</td></tr>\
+                     <tr><th>Node ID</th><td>{}</td></tr>\
+                     <tr><th>Nodes</th><td>{}</td></tr>\
+                     <tr><th>Value keys</th><td>{}</td></tr></tbody></table></div>",
                     escape(&row.addr),
                     escape(&row.id),
                     row.nodes,
@@ -1039,7 +1142,7 @@ fn render_kad(state: &WebState) -> String {
                 )
             }
         }
-        None => "<h1>kad</h1><p>disabled (start lphant-engine with --kad-port)</p>".to_string(),
+        None => "<h1>Kad</h1><div class=\"card\"><p class=\"muted\">Kad is disabled. Start lphant-engine with <code>--kad-port</code> to enable it.</p></div>".to_string(),
     };
     page_shell("Kad", "Kad", Some((20, "/KadPage.asp")), &content)
 }
@@ -1048,8 +1151,9 @@ fn render_bt_add_form() -> &'static str {
     "<form method=\"post\" action=\"/control\">\
      <input type=\"hidden\" name=\"action\" value=\"bt-add\">\
      <input type=\"hidden\" name=\"return_to\" value=\"/bittorrent\">\
-     <input name=\"target\" size=\"60\" placeholder=\"magnet:... or .torrent path\">\
-     <button type=\"submit\">add torrent</button></form>"
+     <div class=\"field\"><label for=\"bt-target\">Magnet link or .torrent path</label>\
+     <input id=\"bt-target\" name=\"target\" type=\"text\" placeholder=\"magnet:... or .torrent path\"></div>\
+     <button type=\"submit\">Add torrent</button></form>"
 }
 
 fn render_bittorrent(state: &WebState) -> String {
@@ -1074,24 +1178,35 @@ fn render_bittorrent(state: &WebState) -> String {
             torrent.upload_bytes_per_sec
         ));
     }
-    let (header, colspan) = if controls {
-        (
-            "<tr><th>id</th><th>name</th><th>progress</th><th>uploaded</th><th>state</th><th>down B/s</th><th>up B/s</th><th>controls</th></tr>",
-            8,
-        )
+    let header = if controls {
+        "<tr><th>ID</th><th>Name</th><th>Progress</th><th>Uploaded</th><th>State</th><th>Down B/s</th><th>Up B/s</th><th>Controls</th></tr>"
     } else {
-        (
-            "<tr><th>id</th><th>name</th><th>progress</th><th>uploaded</th><th>state</th><th>down B/s</th><th>up B/s</th></tr>",
-            7,
-        )
+        "<tr><th>ID</th><th>Name</th><th>Progress</th><th>Uploaded</th><th>State</th><th>Down B/s</th><th>Up B/s</th></tr>"
     };
     if rows.is_empty() {
-        rows.push_str(&format!("<tr><td colspan=\"{colspan}\">(none)</td></tr>"));
+        let colspan = if controls { 8 } else { 7 };
+        let hint = if controls {
+            "No torrents yet. Add a magnet link or .torrent path above."
+        } else {
+            "No torrents yet."
+        };
+        rows.push_str(&format!(
+            "<tr><td class=\"empty\" colspan=\"{colspan}\">{hint}</td></tr>"
+        ));
     }
     let notice = control_notice(state);
-    let add_form = if controls { render_bt_add_form() } else { "" };
-    let content =
-        format!("<h1>bittorrent</h1>{notice}{add_form}<table border=\"1\">{header}{rows}</table>");
+    let add_form = if controls {
+        format!(
+            "<section class=\"card\"><h2>Add torrent</h2>{}</section>",
+            render_bt_add_form()
+        )
+    } else {
+        String::new()
+    };
+    let content = format!(
+        "<h1>BitTorrent</h1>{notice}{add_form}\
+         <div class=\"table-wrap\"><table class=\"data-table\"><thead>{header}</thead><tbody>{rows}</tbody></table></div>"
+    );
     page_shell(
         "BitTorrent",
         "BitTorrent",
@@ -1110,15 +1225,22 @@ fn render_config(state: &WebState) -> String {
         ));
     }
     if rows.is_empty() {
-        rows.push_str("<tr><td colspan=\"2\">(none)</td></tr>");
+        rows.push_str(
+            "<tr><td class=\"empty\" colspan=\"2\">No configuration values yet.</td></tr>",
+        );
     }
     let content = format!(
-        "<h1>config</h1>\
+        "<h1>Configuration</h1>\
+         <section class=\"card\"><h2>Edit setting</h2>\
          <form method=\"post\" action=\"/config\">\
-         <input name=\"key\" size=\"30\" placeholder=\"key\">\
-         <input name=\"value\" size=\"30\" placeholder=\"value\">\
-         <button type=\"submit\">save</button></form>\
-         <table border=\"1\"><tr><th>key</th><th>value</th></tr>{rows}</table>"
+         <div class=\"field\"><label for=\"config-key\">Key</label>\
+         <input id=\"config-key\" name=\"key\" type=\"text\" placeholder=\"Key\"></div>\
+         <div class=\"field\"><label for=\"config-value\">Value</label>\
+         <input id=\"config-value\" name=\"value\" type=\"text\" placeholder=\"Value\"></div>\
+         <button type=\"submit\">Save</button></form></section>\
+         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <thead><tr><th>Key</th><th>Value</th></tr></thead>\
+         <tbody>{rows}</tbody></table></div>"
     );
     page_shell("Configuration", "Config", None, &content)
 }
@@ -1375,9 +1497,9 @@ mod tests {
         // Integrated addlink form posting to /addlink with the elink field.
         assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
         assert!(response.contains("name=\"elink\""));
-        assert!(response.contains("add link"));
+        assert!(response.contains("Add link"));
         // Listing table: name / size / progress columns.
-        assert!(response.contains("<th>name</th><th>size</th><th>progress</th>"));
+        assert!(response.contains("<th>Name</th><th>Size</th><th>Progress</th>"));
         assert!(response.contains("<td>file.bin</td><td>200</td><td>25.0% (50 / 200)</td>"));
         // Zero-size download renders 100% and the name is HTML-escaped.
         assert!(response.contains("<td>a&lt;b&gt;.iso</td><td>0</td><td>100% (0 / 0)</td>"));
@@ -1453,7 +1575,9 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
         assert!(response.contains("name=\"elink\""));
-        assert!(response.contains("<tr><td colspan=\"5\">(none)</td></tr>"));
+        assert!(response.contains(
+            "<tr><td class=\"empty\" colspan=\"5\">No downloads yet. Paste an eDonkey link above to start.</td></tr>"
+        ));
     }
 
     #[test]
@@ -1604,7 +1728,7 @@ mod tests {
 
         let response = http_request(address, "GET", "/uploads", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<th>peer</th><th>requested</th><th>granted</th><th>status</th>"));
+        assert!(response.contains("<th>Peer</th><th>Requested</th><th>Granted</th><th>Status</th>"));
         assert!(response.contains("<td>peer-1</td><td>1000</td><td>0</td><td>waiting</td>"));
         assert!(response.contains("<td>a&lt;b&gt;</td><td>5000</td><td>250</td><td>uploading</td>"));
 
@@ -1615,7 +1739,7 @@ mod tests {
         ));
 
         let response = http_request(address, "GET", "/status", None, "");
-        assert!(response.contains("<p>uploads: 2</p>"));
+        assert!(response.contains("<span class=\"stat-label\">Uploads</span><strong>2</strong>"));
 
         worker.join().unwrap();
     }
@@ -1629,7 +1753,8 @@ mod tests {
         worker.join().unwrap().unwrap();
 
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<tr><td colspan=\"5\">(none)</td></tr>"));
+        assert!(response
+            .contains("<tr><td class=\"empty\" colspan=\"4\">No uploads in the queue.</td></tr>"));
     }
 
     #[test]
@@ -1678,15 +1803,22 @@ mod tests {
             );
             assert!(response.contains("name=\"Password\""), "{path}: {response}");
             assert!(
-                response.contains("bgcolor=\"#d4d0cb\""),
+                response.contains(
+                    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+                ),
+                "{path}: {response}"
+            );
+            assert!(
+                response.contains("<label for=\"password\">Password</label>"),
                 "{path}: {response}"
             );
         }
 
-        // Wrong password re-renders the form with an error, without a cookie.
+        // Wrong password re-renders the form with an alert, without a cookie.
         let response = http_request(address, "POST", "/LoginPage.asp", None, "Password=wrong");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("wrong password"));
+        assert!(response.contains("Incorrect password. Try again."));
+        assert!(response.contains("role=\"alert\""));
         assert!(!response.contains("Set-Cookie: lphant_session=ok"));
 
         // Correct password (3.51 field name) -> 302 to the welcome page.
@@ -1719,7 +1851,9 @@ mod tests {
                 "{path}: {response}"
             );
             assert!(
-                response.contains("<a href=\"/DownloadsPage.asp\">Downloads</a> (1)"),
+                response.contains(
+                    "<li><a href=\"/DownloadsPage.asp\"><span>Downloads</span><span class=\"count\">1</span></a></li>"
+                ),
                 "{path}: {response}"
             );
         }
@@ -1818,7 +1952,9 @@ mod tests {
         assert!(
             response.contains("<meta http-equiv=\"Refresh\" content=\"20;URL=/StatusPage.asp\">")
         );
-        assert!(response.contains("<p>downloads: 1</p><p>servers: 1</p><p>uploads: 1</p>"));
+        assert!(response.contains("<span class=\"stat-label\">Downloads</span><strong>1</strong>"));
+        assert!(response.contains("<span class=\"stat-label\">Servers</span><strong>1</strong>"));
+        assert!(response.contains("<span class=\"stat-label\">Uploads</span><strong>1</strong>"));
 
         // The clean names keep rendering the same templates.
         let response = http_request(address, "GET", "/servers", None, "");
@@ -2156,6 +2292,51 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_file(&socket_path);
+    }
+
+    #[test]
+    fn pages_share_accessible_responsive_shell() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        {
+            let state = server.state();
+            let mut state = state.write().unwrap();
+            state.downloads.push(DownloadRow {
+                name: "file.bin".into(),
+                size: 100,
+                progress: 50,
+                speed: 0,
+            });
+        }
+        let worker = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let _ = server.serve_once();
+            }
+        });
+
+        let downloads = http_request(address, "GET", "/downloads", None, "");
+        assert!(downloads
+            .contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"));
+        assert!(downloads.contains("@media(max-width:640px)"));
+        assert!(downloads.contains("min-height:44px"));
+        assert!(downloads.contains("<label for=\"elink\">eDonkey link</label>"));
+        assert!(downloads.contains("class=\"secondary\">Stop</button>"));
+        assert!(downloads.contains("class=\"danger\">Cancel</button>"));
+
+        let config = http_request(address, "GET", "/config", None, "");
+        assert!(config.contains("<label for=\"config-key\">Key</label>"));
+        assert!(config.contains("<label for=\"config-value\">Value</label>"));
+
+        let bittorrent = http_request(address, "GET", "/bittorrent", None, "");
+        assert!(
+            bittorrent.contains("<label for=\"bt-target\">Magnet link or .torrent path</label>")
+        );
+        assert!(bittorrent.contains("Add torrent"));
+
+        let servers = http_request(address, "GET", "/servers", None, "");
+        assert!(servers.contains("No servers loaded yet."));
+
+        worker.join().unwrap();
     }
 
     #[test]

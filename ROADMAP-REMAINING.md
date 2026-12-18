@@ -4,7 +4,7 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T34, G1–G5 completadas** (268 tests; versión `0.5.7`
+Estado actual: **T20–T34, G1–G5 completadas** (269 tests; versión `0.5.7`
 con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas
 malformadas, límites de memoria/tiempo, CI con `clippy -D warnings` y fallback
 Kad corregido). G4 se validó manualmente en red real el 2026-12-18 y se
