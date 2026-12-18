@@ -70,7 +70,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T28 — Timeout de conexión a peers en workers
 
-- [ ] Añadir `Ed2kConfig.peer_connect_timeout` (por defecto 5 s), pasarlo a
+- [x] Añadir `Ed2kConfig.peer_connect_timeout` (por defecto 5 s), pasarlo a
   `transfer_worker` y usar `ServerConnection::connect_timeout` al conectar con
   cada fuente.
 - Aceptación: test con `peer_connect_timeout` corto y una fuente no

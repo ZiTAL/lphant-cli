@@ -51,6 +51,8 @@ pub struct Ed2kConfig {
     pub listen_port: Option<u16>,
     /// Read timeout for peer transfers (bounds cancellation latency).
     pub peer_read_timeout: Duration,
+    /// TCP connect timeout for peer transfers.
+    pub peer_connect_timeout: Duration,
     /// Delay between transfer retry attempts.
     pub retry_delay: Duration,
 }
@@ -66,6 +68,7 @@ impl Ed2kConfig {
             reconnect_delay: Duration::from_secs(5),
             listen_port: None,
             peer_read_timeout: Duration::from_secs(10),
+            peer_connect_timeout: Duration::from_secs(5),
             retry_delay: Duration::from_secs(1),
         }
     }
@@ -978,6 +981,7 @@ fn session_loop(
                         let worker_transfers = Arc::clone(transfers);
                         let worker_commands = worker_commands.clone();
                         let read_timeout = config.peer_read_timeout;
+                        let connect_timeout = config.peer_connect_timeout;
                         let retry_delay = config.retry_delay;
                         let handle = thread::Builder::new()
                             .name(format!("lphant-transfer-{}", hex(&file_hash)))
@@ -992,6 +996,7 @@ fn session_loop(
                                     worker_transfers,
                                     worker_commands,
                                     read_timeout,
+                                    connect_timeout,
                                     retry_delay,
                                 )
                             })
@@ -1276,6 +1281,7 @@ fn transfer_worker(
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     commands: Sender<Command>,
     read_timeout: Duration,
+    connect_timeout: Duration,
     retry_delay: Duration,
 ) {
     let file_hash = download.file_hash;
@@ -1307,7 +1313,7 @@ fn transfer_worker(
                 return cancel_transfer(&events, &transfers, file_hash, &cancel);
             }
             let address = SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
-            let mut connection = match ServerConnection::connect(address) {
+            let mut connection = match ServerConnection::connect_timeout(address, connect_timeout) {
                 Ok(connection) => connection,
                 Err(error) => {
                     last_error = format!("{address}: {error}");
@@ -1829,6 +1835,68 @@ mod tests {
         drop(service);
         peer.join().unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn transfer_worker_bounds_peer_connect_timeout() {
+        let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = server_listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_millis(500));
+        });
+
+        let mut config = Ed2kConfig::new(server_addr);
+        assert_eq!(config.peer_connect_timeout, Duration::from_secs(5));
+        config.peer_connect_timeout = Duration::from_millis(50);
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+
+        let path = std::env::temp_dir().join(format!(
+            "lphant-connect-timeout-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let download = Download::new([0x11; 16], 100, vec![[0x11; 16]]);
+        let unreachable = Source {
+            ip: u32::from_le_bytes([192, 0, 2, 1]),
+            port: 9,
+        };
+        let started = Instant::now();
+        let count = service
+            .download(download, path.clone(), vec![unreachable], 1)
+            .expect("download command accepted");
+        assert_eq!(count, 1);
+
+        let mut failed = None;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && failed.is_none() {
+            for event in service.take_events() {
+                if let TransferEvent::Failed { error, .. } = event {
+                    failed = Some(error);
+                }
+            }
+            if failed.is_none() {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let error = failed.expect("worker must report failure for TEST-NET source");
+        assert!(error.contains("192.0.2.1:9"), "{error}");
+
+        drop(service);
+        server.join().unwrap();
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
