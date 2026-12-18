@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Kad: `lookup_values` avanza por hasta 64 contactos cercanos y consulta
+  lotes de 8 contactos no consultados, evitando quedarse bloqueado en ocho
+  nodos cercanos inalcanzables durante `kad searchkey` y `kad search`. Test
+  de regresión con contactos muertos más cercanos que el nodo vivo.
+- Regresión real 2026-12-18 sobre `0.5.6`: eDonkey, Kad y BitTorrent
+  revalidados contra red pública (EPUB de 231169 B, 100 resultados de keyword
+  y 4 fuentes Kad, seeding entrante 15/15 piezas en el puerto 51500); 268
+  tests.
+
 ## 0.5.6 — 2026-12-18
 
 ### Security / Robustness (auditoría T32–T34)

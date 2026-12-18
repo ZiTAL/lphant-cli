@@ -66,8 +66,8 @@ limpio y `ROADMAP_DONE`.
 ## Validación
 
 - `cargo fmt --all --check`: limpio.
-- `cargo test --workspace`: **267 tests** (bittorrent 34, cli 51+1, core 18,
-  ed2k 112, kad 33, web 18).
+- `cargo test --workspace`: **268 tests** (bittorrent 34, cli 51+1, core 18,
+  ed2k 112, kad 34, web 18).
 - `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
   vacíos, login y búsqueda de red.
 - `tests/all.sh`: ok (smoke, lifecycle, web, differential).
@@ -107,6 +107,12 @@ pendientes. El log completo está en `roadmap-loop.log`.
   dominio público por `91.116.161.248:51500` con SHA-256 correcto.
 - `0.5.4`: T26 (subida eDonkey con handshake real), T27 (`status`
   desconectado) y T28 (`peer_connect_timeout` en workers) integrados.
+- Regresión real sobre `0.5.6` (2026-12-18): eDonkey (EPUB de 231169 B al
+  100%), Kad (bootstrap/firewall, `kad searchkey` con 100 resultados y
+  `kad search` con 4 fuentes) y BitTorrent (seeding 100%, 3 nodos externos de
+  `check-host.net` y peer `vf2` con 15/15 piezas y 297 paquetes capturados).
+  Destapó y corrigió el fallback de `lookup_keywords` para saltar contactos
+  Kad inalcanzables, con test de regresión.
 
 ## Pendiente (gated)
 

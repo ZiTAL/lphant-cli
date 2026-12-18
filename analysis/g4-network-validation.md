@@ -70,7 +70,7 @@ cubrían los mocks iniciales:
 Tests nuevos/fijados: `block_request_uses_three_starts_then_three_ends`,
 `downloads_one_chunk_from_compressed_parts`, mocks de descarga con el
 handshake real, timeouts de conexión, fallback directo y subida con handshake
-real (112 tests en `lphant-ed2k`, 267 en total).
+real (112 tests en `lphant-ed2k`, 268 en total).
 
 ## Kad — OK
 
@@ -135,6 +135,41 @@ Se descargó `nodes.dat` v2 actual (161 contactos Kad2) y se validó:
     transferencia de datos usó NAT loopback; el alcance WAN quedó acreditado
     por los nodos externos de `check-host.net`.
 
+## Regresión real v0.5.6 — OK
+
+Repetición de humo el 2026-12-18 con `lphant-engine 0.5.6` y el arreglo Kad
+posterior descrito abajo; artefactos en `/tmp/opencode/g4/regression-056`.
+
+- **eDonkey**: conexión a `146.19.248.158:4325`, `search gutenberg` y descarga
+  del mismo EPUB de `[Gutenberg 14474]` (índice 44, 231169 B). Terminó
+  `Complete`, `PercentCompleted : 100`, hash eDonkey
+  `4152056EB61A3333D54AEB51BC442B8D`; `001.part` de 231169 B con cabecera
+  `PK\x03\x04` y SHA-256
+  `13398afb8774af7c0be222a1bb8468c8edfd98955edc4728da3d5afa1fe7269e`.
+- **Kad**: bootstrap con 7 contactos de `nodes.dat` (tabla de 42–69 nodos),
+  `kad firewall` → `UDP firewall open, external ip 91.116.161.248`. Tras
+  corregir el fallback, `kad searchkey 2a85d7a56b404d264a2a682dd1b68fa8`
+  (MD4 de `ubuntu` en orden de wire) devolvió 100 resultados reales y
+  `kad search 7ed697181b94e5f60762d4aaf492a68c` encontró 4 fuentes reales.
+  - **Corrección detectada por la regresión**: `lookup_values` limitaba la
+    segunda fase a los 8 contactos más cercanos y no avanzaba a los siguientes
+    si esos nodos no respondían. Ahora selecciona lotes de 8 contactos no
+    consultados recorriendo hasta 64 contactos cercanos. Test:
+    `iterative_keyword_lookup_falls_back_past_unresponsive_closest_nodes`.
+- **BitTorrent entrante público**: `--bt-port 51500` con el EPUB de dominio
+  público (`231169 B`, infohash `e1b035c2ff5eebf01e4e55b8c4b9cd7f8f48fb5e`,
+  15 piezas de 16 KiB) mostró `live 100.0% 231169/231169` y
+  `uploaded=231169` tras la transferencia.
+  - `check-host.net` petición `60c6684ek5f2` contra
+    `91.116.161.248:51500`: Austria `0.082 s`, Eslovenia `0.077 s`, Vietnam
+    `0.262 s` (todos conectados).
+  - Peer remoto en `vf2`: `REMOTE_DOWNLOAD_OK size=231169 pieces=15
+    sha256=13398afb8774af7c0be222a1bb8468c8edfd98955edc4728da3d5afa1fe7269e`.
+  - `tcpdump` capturó **297 paquetes**, con SYN entrante
+    `192.168.2.30.42082 > 10.8.0.6.51500` y handshake BitTorrent de 68 B.
+  - Artefactos: `/tmp/opencode/g4/regression-056/bt-inbound.pcap`,
+    `remote_peer.log`, `checkhost_results.json`.
+
 ## Resultado
 
 eDonkey (login/búsqueda real con paquetes comprimidos y tags compactos, más
@@ -143,7 +178,9 @@ zlib), Kad (bootstrap, firewall, keyword y fuentes con wire real) y BitTorrent
 (`.torrent`, magnet real, seeding local determinista y seeding entrante
 público con port-forward TCP `51500` verificado desde nodos externos y un peer
 `vf2`) quedan validados. Las correcciones necesarias están en `engine/` y
-cubiertas por tests (`cargo test --workspace`, 267 tests; `./tests/all.sh`
-OK). Los formatos capturados/saneados quedan fijados como fixtures binarios
+cubiertas por tests (`cargo test --workspace`, 268 tests; `./tests/all.sh`
+OK). La regresión real del 2026-12-18 sobre `0.5.6` revalidó los tres
+protocolos y corrigió el fallback de `lookup_keywords` en Kad. Los formatos
+capturados/saneados quedan fijados como fixtures binarios
 en `engine/crates/ed2k/tests/fixtures/` y `engine/crates/kad/tests/fixtures/`
 para evitar regresiones de wire.
