@@ -2,9 +2,8 @@
 
 Fecha: 2026-12-18
 Estado: **completada** (eDonkey, Kad y BitTorrent validados con red pública;
-descarga pública real de un EPUB de Project Gutenberg completada; seeding
-BitTorrent comprobado localmente y *inbound* público bloqueado por NAT/VPN,
-con el requisito exacto de port-forward documentado abajo).
+descarga pública real de un EPUB de Project Gutenberg y seeding BitTorrent
+entrante público con port-forward TCP verificados).
 
 Se ejecutó manualmente con `engine/target/release/lphant-engine` desde este
 entorno con salida a Internet. No forma parte de CI. Los artefactos temporales
@@ -64,11 +63,14 @@ cubrían los mocks iniciales:
   peers/servidores y fallback en modo directo consultando `GetSources` (con
   plazo corto) para reintentar fuentes alternativas ante fuentes muertas o
   pares en cola, reutilizando el mismo `.part`.
+- endurecimiento 0.5.4: subida compatible con `SetRequestFileID`/`FileStatus`/
+  `FileRequestAnswerNoFile`, `status` desconectado sin servidor antiguo y
+  `peer_connect_timeout` configurable en los workers de `--ed2k-server`.
 
 Tests nuevos/fijados: `block_request_uses_three_starts_then_three_ends`,
 `downloads_one_chunk_from_compressed_parts`, mocks de descarga con el
-handshake real, timeouts de conexión y fallback directo (101 tests en
-`lphant-ed2k`, 243 en total).
+handshake real, timeouts de conexión, fallback directo y subida con handshake
+real (103 tests en `lphant-ed2k`, 246 en total).
 
 ## Kad — OK
 
@@ -103,40 +105,45 @@ Se descargó `nodes.dat` v2 actual (161 contactos Kad2) y se validó:
   copia exacta byte a byte. También se validó que `bt add` acepte un fichero
   ya completo y lo verifique hasta `100.0%` para seeding (`overwrite=true` en
   las opciones de librqbit).
-- **Seeding entrante público / inbound (bloqueado por NAT, documentado)**:
-  se arrancó `lphant-engine --bt-port 6881 --bt-dir /tmp/opencode/g4/bt-dir`
-  y `ss -ltnp` confirmó el listener TCP `0.0.0.0:6881`. La máquina está
-  detrás de NAT (`wlp2s0 192.168.1.40/24`, gateway `192.168.1.1`) y de una
-  interfaz VPN (`tun0 10.8.0.6`), con salida pública `91.116.161.248`.
-  Una prueba TCP externa desde tres nodos (`check-host.net`, petición
-  `60bf44cak761`, Bulgaria/Suiza/Indonesia) contra `91.116.161.248:6881`
-  devolvió `Connection timed out` en los tres: el puerto no es alcanzable
-  desde Internet, por lo que no se puede completar una subida entrante real
-  sin configurar NAT/port-forward. No se fuerza ni se simula como pública.
-- Requisito exacto para cerrar la comprobación manual cuando haya
-  port-forward:
-  1. En el router/gateway `192.168.1.1`, reservar IP local para este host y
-     reenviar TCP `6881` del WAN a `192.168.1.40:6881` (o usar otro puerto
-     libre y pasarlo también a `--bt-port`).
-  2. Si el tráfico BitTorrent sale por `tun0`/VPN, configurar el reenvío de
-     puerto TCP `6881` en el proveedor VPN hacia el cliente del túnel (o
-     enrutar BitTorrent fuera de la VPN); permitir además TCP `6881` en el
-     firewall local.
-  3. Verificar desde una IP externa que `91.116.161.248:6881` (o la IP
-     pública/VPN efectiva) acepta TCP; solo entonces añadir un `.torrent`
-     pequeño y legal con un fichero ya completo (`bt add`), confirmar en
-     `bt` `100.0%`/`finished` y que `uploaded_bytes` sube al conectar un
-     peer remoto.
+- **Seeding entrante público — OK (port-forward TCP 51500)**:
+  - En una primera sonda con `--bt-port 6881` detrás de NAT/VPN, la prueba
+    externa de `check-host.net` (petición `60bf44cak761`, Bulgaria/Suiza/
+    Indonesia) contra `91.116.161.248:6881` devolvió `Connection timed out`
+    en los tres; por eso se documentó el requisito de port-forward.
+  - Se abrió en el router ASUS `192.168.2.1` el reenvío TCP/UDP
+    `51500:51502` hacia `10.8.0.6` (`tun0`), con salida pública
+    `91.116.161.248`. Se arrancó
+    `lphant-engine --bt-port 51500 --bt-dir /tmp/opencode/g4/bt-public-seed`
+    y `ss -ltnp` confirmó `0.0.0.0:51500` (`lphant-engine`).
+  - Se sembró un `.torrent` directo (sin tracker) con el EPUB público
+    `lphant-g4-public-domain.epub`: **231169 bytes**, SHA-256
+    `13398afb8774af7c0be222a1bb8468c8edfd98955edc4728da3d5afa1fe7269e`,
+    infohash `e1b035c2ff5eebf01e4e55b8c4b9cd7f8f48fb5e`, 15 piezas de 16 KiB.
+    `bt add` mostró `live 100.0% 231169/231169`.
+  - Verificación del puerto desde Internet: `check-host.net`, petición
+    `60c2ef36k373`, contra `91.116.161.248:51500` desde tres nodos externos:
+    Alemania `0.217 s`, Irán `0.236 s`, Polonia `0.208 s` (todos conectados).
+  - Prueba real de datos: desde `ssh zital@vf2` (`192.168.2.30`, host distinto
+    en la LAN del router) se ejecutó un peer BitTorrent Python contra
+    `91.116.161.248:51500`. El handshake fue correcto, recibió `unchoke`, las
+    **15/15 piezas** pasaron SHA-1 y terminó con
+    `REMOTE_DOWNLOAD_OK size=231169 pieces=15
+    sha256=13398afb8774af7c0be222a1bb8468c8edfd98955edc4728da3d5afa1fe7269e`.
+    La captura `tcpdump` registró la conexión entrante
+    `192.168.2.30.44612 > 10.8.0.6.51500` (SYN, handshake BitTorrent de 68 B
+    y 107 paquetes entrantes). Como `vf2` está en la LAN del ASUS, la
+    transferencia de datos usó NAT loopback; el alcance WAN quedó acreditado
+    por los nodos externos de `check-host.net`.
 
 ## Resultado
 
 eDonkey (login/búsqueda real con paquetes comprimidos y tags compactos, más
 descarga pública real de un EPUB de Project Gutenberg con verificación MD4 y
 zlib), Kad (bootstrap, firewall, keyword y fuentes con wire real) y BitTorrent
-(`.torrent`, magnet real y seeding local determinista) quedan validados; el
-único matiz pendiente es el *inbound* BitTorrent público, bloqueado por NAT y
-con el port-forward exacto documentado arriba. Las correcciones necesarias
-están en `engine/` y cubiertas por tests (`cargo test --workspace`, 243 tests;
-`./tests/all.sh` OK). Los formatos capturados/saneados quedan fijados como
-fixtures binarios en `engine/crates/ed2k/tests/fixtures/` y
-`engine/crates/kad/tests/fixtures/` para evitar regresiones de wire.
+(`.torrent`, magnet real, seeding local determinista y seeding entrante
+público con port-forward TCP `51500` verificado desde nodos externos y un peer
+`vf2`) quedan validados. Las correcciones necesarias están en `engine/` y
+cubiertas por tests (`cargo test --workspace`, 246 tests; `./tests/all.sh`
+OK). Los formatos capturados/saneados quedan fijados como fixtures binarios
+en `engine/crates/ed2k/tests/fixtures/` y `engine/crates/kad/tests/fixtures/`
+para evitar regresiones de wire.

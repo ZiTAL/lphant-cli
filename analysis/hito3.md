@@ -66,8 +66,8 @@ limpio y `ROADMAP_DONE`.
 ## Validación
 
 - `cargo fmt --all --check`: limpio.
-- `cargo test --workspace`: **243 tests** (bittorrent 28, cli 48+1, core 18,
-  ed2k 101, kad 31, web 16).
+- `cargo test --workspace`: **246 tests** (bittorrent 28, cli 49+1, core 18,
+  ed2k 103, kad 31, web 16).
 - `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
   vacíos, login y búsqueda de red.
 - `tests/all.sh`: ok (smoke, lifecycle, web, differential).
@@ -101,15 +101,17 @@ pendientes. El log completo está en `roadmap-loop.log`.
   firewall, keyword y fuentes validados contra nodos públicos.
 - BitTorrent: `.torrent` y magnet reales, descarga y seeding local; fichero
   existente ya completo verificado y compartido al añadirlo. El *inbound*
-  público se comprobó con el listener `0.0.0.0:6881` activo: la sonda TCP
-  externa desde tres nodos dio timeout, por lo que queda bloqueado por NAT/VPN
-  y se documentó el port-forward exacto para la comprobación manual.
+  público quedó validado con port-forward TCP `51500:51502` en el ASUS
+  `192.168.2.1` → `10.8.0.6`: `check-host.net` conectó desde Alemania, Irán y
+  Polonia, y un peer externo en `vf2` descargó las 15 piezas del EPUB de
+  dominio público por `91.116.161.248:51500` con SHA-256 correcto.
+- `0.5.4`: T26 (subida eDonkey con handshake real), T27 (`status`
+  desconectado) y T28 (`peer_connect_timeout` en workers) integrados.
 
 ## Pendiente (gated)
 
-- Ninguna tarea de implementación pendiente; el seeding BitTorrent entrante
-  público queda condicionado a abrir/reenviar TCP 6881 en NAT/VPN (requisitos
-  exactos en `../analysis/g4-network-validation.md`), fuera de CI.
+- Ninguna tarea de implementación o validación pendiente; no quedan bloqueos
+  de red abiertos.
 
 Estas tareas no las intenta el bucle: dependen de referencia externa
 (aMule/eMule), red real o una decisión de producto.

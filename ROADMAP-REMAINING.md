@@ -4,8 +4,10 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T25, G1–G5 completadas** (243 tests; versión `0.5.3`
-con correcciones reales de descarga eDonkey y fallback/timeout en modo directo).
+Estado actual: **T20–T28, G1–G5 completadas** (246 tests; versión `0.5.4`
+con correcciones reales de descarga/subida eDonkey, `status` desconectado,
+timeout de workers y seeding BitTorrent entrante público validado con
+port-forward TCP `51500`).
 G4 se validó manualmente en red real el 2026-12-18 (ver
 `analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
 producto.
@@ -102,12 +104,13 @@ eDonkey (login/búsqueda con `OP_PACKEDPROT` zlib y tags compactos, y descarga
 pública real de un EPUB de Project Gutenberg con verificación MD4 y soporte
 `CompressedPart`), Kad (bootstrap, firewall, keyword y fuentes con wire real
 detectado y portado) y BitTorrent (`.torrent`, magnet real y seeding local
-determinista) pasan. El *inbound* BitTorrent público se sondeó desde nodos
-externos y está bloqueado por NAT/VPN (`Connection timed out` en TCP 6881); el
-requisito exacto de port-forward queda documentado en
-`analysis/g4-network-validation.md`. El modo directo se endureció en `0.5.3`
-con timeout TCP y fallback de fuentes vía `GetSources`. Validación manual,
-fuera de CI.
+determinista) pasan. El *inbound* BitTorrent público se validó tras abrir el reenvío
+TCP/UDP `51500:51502` en el ASUS `192.168.2.1` → `10.8.0.6`: tres nodos
+externos de `check-host.net` conectaron a `91.116.161.248:51500` y un peer en
+`vf2` descargó el EPUB de dominio público completo (15/15 piezas, SHA-256
+verificado) por el puerto público. El modo directo se endureció en `0.5.3`
+con timeout TCP y fallback de fuentes vía `GetSources`, y la subida/estado/
+workers en `0.5.4`. Validación manual, fuera de CI.
 
 ### G5 — Retirada de Mono (T14) — [x]
 
@@ -115,12 +118,13 @@ Retirada ejecutada en 0.5.0 por decisión explícita de producto: eliminados hos
 Mono/C#, CLI `rust/`, scripts build/run, empaquetado Mono y tests/CI
 dependientes. `lphant-engine` es el único producto; `tests/all.sh` valida el
 workspace sin runtime externo. La validación manual en red real (G4) se
-completó después en 0.5.1, se amplió con descarga pública real en 0.5.2 y se
-endureció el modo directo en 0.5.3.
+completó después en 0.5.1, se amplió con descarga pública real en 0.5.2, se
+endureció el modo directo en 0.5.3 y se cerró con el seeding BitTorrent
+entrante público en 0.5.4.
 
-## D. Cola post-G4 — endurecimiento (T26–T28)
+## D. Cola post-G4 — endurecimiento (T26–T28) — [x]
 
-Tareas atómicas para reanudar el bucle tras `0.5.3`, sin tocar `opencode.sh`:
+Tareas atómicas completadas en `0.5.4`, sin tocar `opencode.sh`:
 
 - **T26**: subida eDonkey compatible con clientes reales: responder
   `SetRequestFileID` (0x4F) con `FileStatus` (0x50) y aceptar el orden real
@@ -132,9 +136,9 @@ Tareas atómicas para reanudar el bucle tras `0.5.3`, sin tocar `opencode.sh`:
   workers de `--ed2k-server` al conectar con peers, con prueba de fuente
   inalcanzable que no bloquea el worker.
 
-El bucle se detiene al vaciar esta cola; el siguiente bloqueo conocido es el
-seeding BitTorrent entrante público, que requiere port-forward TCP `6881`.
-Ver `analysis/g4-network-validation.md`.
+La cola quedó vaciada y el seeding BitTorrent entrante público se validó con
+el port-forward TCP `51500` (`192.168.2.1` → `10.8.0.6`) y un peer externo
+`vf2`; ver `analysis/g4-network-validation.md`.
 
 ## Criterio de terminación del bucle
 

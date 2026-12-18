@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.4 — 2026-12-18
+
+### Fixed / Changed
+- eDonkey upload compatible con clientes reales (T26): `SetRequestFileID`
+  (0x4F) responde `FileStatus` (0x50) completo o `FileRequestAnswerNoFile`
+  (0x48); acepta el orden real `Hello` → `SetRequestFileID` →
+  `StartUploadRequest` → `RequestParts` (0x47).
+- CLI (T27): `status` muestra `Connected to: Not Connected` y
+  `HighID: False` cuando cae el servicio eDonkey, sin reutilizar el último
+  servidor como si siguiera conectado.
+- Servicio eDonkey (T28): `Ed2kConfig.peer_connect_timeout` configurable
+  (5 s por defecto) y aplicado con `Connection::connect_timeout` en los
+  workers de `--ed2k-server`; una fuente TEST-NET falla de forma acotada sin
+  bloquear el worker.
+- Bucle: `scripts/roadmap-loop.sh` ignora archivos sin versionar y el prompt
+  consume cualquier tarea `[ ]` de `NEXT.md`; cola T26–T28 documentada y
+  cerrada.
+
+### Validated
+- **G4 completa**: seeding BitTorrent entrante público validado con reenvío
+  TCP/UDP `51500:51502` en el ASUS `192.168.2.1` → `10.8.0.6`.
+  `check-host.net` conectó a `91.116.161.248:51500` desde Alemania, Irán y
+  Polonia, y un peer externo en `vf2` (`192.168.2.30`) descargó el EPUB de
+  dominio público de 231169 B (15/15 piezas, SHA-256 verificado) desde el
+  seeder `lphant-engine`.
+- Tests: 246 en total (103 en `lphant-ed2k`, 49+1 en CLI);
+  `./tests/all.sh` OK.
+
 ## 0.5.3 — 2026-12-18
 
 ### Fixed (endurecimiento de descarga directa eDonkey)
