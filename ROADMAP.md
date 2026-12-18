@@ -206,7 +206,8 @@ Estado: **en curso**. Ver `analysis/hito1.md` y `engine/README.md`.
 - [x] Tests con servidor mock en localhost (login + búsqueda).
 - [x] LowID (límite 0x01000000 y reintento tras HighID) y callback del
   servidor (`CallBackRequest` 0x1C / `CallBackRequested` 0x35).
-- [ ] `FileRequest`/`FileState`.
+- [x] `FileRequest`/`FileState` (0x58/0x50; verificado con los tests mock del
+  downloader).
 
 Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 
