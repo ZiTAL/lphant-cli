@@ -1,13 +1,18 @@
 //! Blocking TCP connection to an eDonkey server or peer.
 
 use std::io;
-use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::time::{Duration, Instant};
 
+use crate::client::{parse_found_sources, Source};
 use crate::packet::Packet;
+use crate::protocol::ServerCommand;
 use crate::server::{
     CallbackRequest, GetServerListRequest, GetSourcesRequest, LoginRequest, SearchRequest,
 };
+
+/// Default TCP connect timeout used by [`Connection::connect`].
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Connection {
     stream: TcpStream,
@@ -20,9 +25,51 @@ pub type PeerConnection = Connection;
 
 impl Connection {
     pub fn connect(addr: impl ToSocketAddrs) -> io::Result<Self> {
-        let stream = TcpStream::connect(addr)?;
-        let _ = stream.set_nodelay(true);
-        Ok(Self { stream })
+        Self::connect_timeout(addr, DEFAULT_CONNECT_TIMEOUT)
+    }
+
+    /// Connects with a bounded timeout across all resolved addresses.
+    pub fn connect_timeout(addr: impl ToSocketAddrs, timeout: Duration) -> io::Result<Self> {
+        let addresses: Vec<SocketAddr> = addr.to_socket_addrs()?.collect();
+        if addresses.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "no socket addresses to connect",
+            ));
+        }
+
+        let deadline = Instant::now() + timeout;
+        let mut last_error: Option<(SocketAddr, io::Error)> = None;
+        for address in addresses {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("connect to {address} timed out"),
+                ));
+            }
+            match TcpStream::connect_timeout(&address, remaining) {
+                Ok(stream) => {
+                    let _ = stream.set_nodelay(true);
+                    return Ok(Self { stream });
+                }
+                Err(error) => last_error = Some((address, error)),
+            }
+        }
+
+        let (address, error) = last_error.expect("non-empty address list");
+        let kind = if matches!(
+            error.kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+        ) {
+            io::ErrorKind::TimedOut
+        } else {
+            error.kind()
+        };
+        Err(io::Error::new(
+            kind,
+            format!("connect to {address}: {error}"),
+        ))
     }
 
     pub fn from_stream(stream: TcpStream) -> Self {
@@ -55,6 +102,57 @@ impl Connection {
 
     pub fn get_sources(&mut self, file_hash: &[u8; 16]) -> io::Result<()> {
         self.send(&GetSourcesRequest::new(*file_hash).to_packet())
+    }
+
+    /// Asks the server for file sources and waits up to `timeout` for a
+    /// matching `FoundSources` reply. An empty result on timeout is not an
+    /// error so callers can keep their previous source list.
+    pub fn request_sources(
+        &mut self,
+        file_hash: &[u8; 16],
+        timeout: Duration,
+    ) -> io::Result<Vec<Source>> {
+        self.get_sources(file_hash)?;
+        let previous_timeout = self.stream.read_timeout().ok().flatten();
+        let _ = self.set_read_timeout(Some(timeout));
+        let deadline = Instant::now() + timeout;
+        let mut sources = Vec::new();
+        let result = loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break Ok(sources);
+            }
+            let _ = self.set_read_timeout(Some(remaining));
+            match self.recv() {
+                Ok(packet) if packet.command == ServerCommand::FoundSources as u8 => {
+                    match parse_found_sources(&packet.payload) {
+                        Ok(entries) => {
+                            for entry in entries {
+                                if entry.file_hash == *file_hash {
+                                    sources.extend(entry.sources);
+                                }
+                            }
+                            if !sources.is_empty() {
+                                break Ok(sources);
+                            }
+                        }
+                        Err(error) => break Err(error),
+                    }
+                }
+                Ok(_) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    break Ok(sources);
+                }
+                Err(error) => break Err(error),
+            }
+        };
+        let _ = self.set_read_timeout(previous_timeout);
+        result
     }
 
     /// Asks the server to arrange a callback for a LowID client
@@ -286,5 +384,96 @@ mod tests {
 
         std::fs::remove_file(&path).ok();
         peer.join().unwrap();
+    }
+
+    struct NoAddresses;
+
+    impl ToSocketAddrs for NoAddresses {
+        type Iter = std::iter::Empty<SocketAddr>;
+
+        fn to_socket_addrs(&self) -> io::Result<Self::Iter> {
+            Ok(std::iter::empty())
+        }
+    }
+
+    #[test]
+    fn connect_timeout_reaches_local_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let _ = listener.accept().unwrap();
+        });
+        let connection = Connection::connect_timeout(addr, Duration::from_secs(1)).unwrap();
+        drop(connection);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn connect_rejects_empty_and_closed_targets() {
+        let error = Connection::connect_timeout(NoAddresses, Duration::from_secs(1))
+            .err()
+            .expect("empty address list must fail");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let error = Connection::connect_timeout(addr, Duration::from_secs(1))
+            .err()
+            .expect("closed port must fail");
+        assert!(error.to_string().contains(&addr.to_string()));
+    }
+
+    #[test]
+    fn connect_timeout_bounds_unreachable_target() {
+        let addr: SocketAddr = "192.0.2.1:9".parse().unwrap();
+        let started = Instant::now();
+        let error = Connection::connect_timeout(addr, Duration::from_millis(50))
+            .err()
+            .expect("unreachable target must fail");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(error.to_string().contains("192.0.2.1:9"));
+    }
+
+    #[test]
+    fn request_sources_parses_matching_found_sources() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hash = [0xAB; 16];
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ServerCommand::GetSources as u8);
+            assert_eq!(request.payload, hash);
+
+            // Ignore an unrelated packet before the actual reply.
+            Packet::new(ServerCommand::ServerMessage as u8, vec![0, 0])
+                .write(&mut stream)
+                .unwrap();
+            let mut payload = hash.to_vec();
+            payload.push(1);
+            payload.extend_from_slice(&u32::from_le_bytes([127, 0, 0, 9]).to_le_bytes());
+            payload.extend_from_slice(&5000u16.to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+        });
+
+        let mut connection = Connection::connect(addr).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let sources = connection
+            .request_sources(&hash, Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(
+            sources,
+            vec![Source {
+                ip: u32::from_le_bytes([127, 0, 0, 9]),
+                port: 5000,
+            }]
+        );
+        server.join().unwrap();
     }
 }

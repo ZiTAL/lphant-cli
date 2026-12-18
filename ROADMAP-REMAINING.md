@@ -4,8 +4,8 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T25, G1–G5 completadas** (236 tests; versión `0.5.2`
-con correcciones reales de descarga eDonkey).
+Estado actual: **T20–T25, G1–G5 completadas** (243 tests; versión `0.5.3`
+con correcciones reales de descarga eDonkey y fallback/timeout en modo directo).
 G4 se validó manualmente en red real el 2026-12-18 (ver
 `analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
 producto.
@@ -105,7 +105,9 @@ detectado y portado) y BitTorrent (`.torrent`, magnet real y seeding local
 determinista) pasan. El *inbound* BitTorrent público se sondeó desde nodos
 externos y está bloqueado por NAT/VPN (`Connection timed out` en TCP 6881); el
 requisito exacto de port-forward queda documentado en
-`analysis/g4-network-validation.md`. Validación manual, fuera de CI.
+`analysis/g4-network-validation.md`. El modo directo se endureció en `0.5.3`
+con timeout TCP y fallback de fuentes vía `GetSources`. Validación manual,
+fuera de CI.
 
 ### G5 — Retirada de Mono (T14) — [x]
 
@@ -113,7 +115,8 @@ Retirada ejecutada en 0.5.0 por decisión explícita de producto: eliminados hos
 Mono/C#, CLI `rust/`, scripts build/run, empaquetado Mono y tests/CI
 dependientes. `lphant-engine` es el único producto; `tests/all.sh` valida el
 workspace sin runtime externo. La validación manual en red real (G4) se
-completó después en 0.5.1 y se amplió con descarga pública real en 0.5.2.
+completó después en 0.5.1, se amplió con descarga pública real en 0.5.2 y se
+endureció el modo directo en 0.5.3.
 
 ## Criterio de terminación del bucle
 

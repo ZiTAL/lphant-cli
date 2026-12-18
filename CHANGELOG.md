@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.3 — 2026-12-18
+
+### Fixed (endurecimiento de descarga directa eDonkey)
+- Timeout TCP acotado en `Connection::connect_timeout` (10 s por defecto, 5 s
+  para peers en modo directo), con error claro que incluye `ip:puerto`.
+- `Connection::request_sources` con plazo acotado para consultar `GetSources`
+  y leer respuestas `FoundSources` sin bloquear la sesión.
+- `download <n>` directo reintenta fuentes alternativas ante fuentes muertas,
+  timeouts, pares en cola (`QueueRanking`) o cortes de conexión; reutiliza el
+  mismo `.part` y mantiene el fallo rápido en errores de datos/hash.
+- Tests nuevos de timeout/resolución de conexión, `GetSources` y fallback
+  directo tras fuente muerta o peer en cola. Total: 243 tests (101 en
+  `lphant-ed2k`, 48+1 en CLI); `./tests/all.sh` OK.
+
 ## 0.5.2 — 2026-12-18
 
 ### Fixed (descarga pública eDonkey real)

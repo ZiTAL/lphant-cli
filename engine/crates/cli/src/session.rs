@@ -50,6 +50,10 @@ const UPLOADS_TABLE_BORDER: &str =
 const UPLOADS_TABLE_HEADER: &str =
     "| User name        | File Name                       |   uploaded |     Speed |";
 
+const DIRECT_PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const DIRECT_PEER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const DIRECT_SOURCE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Network services started by the engine.
 #[derive(Debug, Clone, Default)]
 pub struct ServiceConfig {
@@ -729,10 +733,21 @@ impl Session {
             ));
         }
 
-        let address = SocketAddrV4::new(Ipv4Addr::from(item.ip.to_le_bytes()), item.port);
-        let mut connection =
-            ServerConnection::connect(address).map_err(|error| error.to_string())?;
-        let _ = connection.set_read_timeout(Some(Duration::from_secs(10)));
+        let mut sources = vec![Source {
+            ip: item.ip,
+            port: item.port,
+        }];
+        for result in &self.search_results {
+            if result.hash == download.file_hash {
+                let source = Source {
+                    ip: result.ip,
+                    port: result.port,
+                };
+                if !sources.contains(&source) {
+                    sources.push(source);
+                }
+            }
+        }
 
         let path = match &self.download_dir {
             Some(dir) => self
@@ -742,8 +757,62 @@ impl Session {
             None => std::env::temp_dir().join(format!("lphant-{}.part", hex(&download.file_hash))),
         };
         let mut store = PartFileStore::open(&path).map_err(|error| error.to_string())?;
-        let fetched = download_from_peer(&mut connection, &mut download, &mut store)
-            .map_err(|error| error.to_string())?;
+
+        let mut fetched = None;
+        let mut last_error = None;
+        let mut looked_up_sources = false;
+        let mut index = 0;
+        while index < sources.len() {
+            let source = sources[index];
+            let address = SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
+            let mut connect_failed = false;
+            let result =
+                match ServerConnection::connect_timeout(address, DIRECT_PEER_CONNECT_TIMEOUT) {
+                    Ok(mut connection) => {
+                        let _ = connection.set_read_timeout(Some(DIRECT_PEER_READ_TIMEOUT));
+                        download_from_peer(&mut connection, &mut download, &mut store)
+                    }
+                    Err(error) => {
+                        connect_failed = true;
+                        Err(error)
+                    }
+                };
+            match result {
+                Ok(count) => {
+                    fetched = Some((count, address));
+                    break;
+                }
+                Err(error) => {
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        return Err(error.to_string());
+                    }
+                    let retryable = connect_failed || is_retryable_peer_error(&error);
+                    last_error = Some(format!("{address}: {error}"));
+                    if !retryable {
+                        return Err(last_error.expect("error message set"));
+                    }
+                }
+            }
+            index += 1;
+            if index == sources.len() && !looked_up_sources {
+                looked_up_sources = true;
+                if let Some(connection) = self.connection.as_mut() {
+                    if let Ok(extra) = connection
+                        .request_sources(&download.file_hash, DIRECT_SOURCE_LOOKUP_TIMEOUT)
+                    {
+                        for source in extra {
+                            if !sources.contains(&source) {
+                                sources.push(source);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let (fetched, address) = match fetched {
+            Some(result) => result,
+            None => return Err(last_error.unwrap_or_else(|| "no sources".to_string())),
+        };
         self.credits.record_download(fetched as u64);
         let complete = download.is_complete();
         // The direct path allocated a bare `.part` before the download was
@@ -1967,6 +2036,21 @@ fn now_secs() -> u32 {
         .unwrap_or(0)
 }
 
+fn is_retryable_peer_error(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::TimedOut
+            | io::ErrorKind::WouldBlock
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::NotFound
+            | io::ErrorKind::NotConnected
+    )
+}
+
 fn transfer_attempts(download: &Download) -> usize {
     match download.down_priority {
         lphant_ed2k::download::PRIORITY_HIGH => 2,
@@ -2068,8 +2152,8 @@ mod tests {
     use super::*;
     use lphant_core::md4::md4;
     use lphant_ed2k::{
-        AcceptUploadRequest, BlockRequest, ClientCommand, ClientHello, FileStatus, FileTag, Packet,
-        SendingPart, Tag, TagId, TagValue, UploadPeer,
+        AcceptUploadRequest, BlockRequest, ClientCommand, ClientCommandExt, ClientHello,
+        FileStatus, FileTag, Packet, ProtocolType, SendingPart, Tag, TagId, TagValue, UploadPeer,
     };
     use lphant_kad::KadKeyword;
     use std::net::TcpListener;
@@ -2244,7 +2328,7 @@ mod tests {
         server.join().unwrap();
     }
 
-    fn accept_download_peer(stream: &mut std::net::TcpStream, hash: [u8; 16]) {
+    fn peer_hello_and_file_status(stream: &mut std::net::TcpStream, hash: [u8; 16]) {
         assert_eq!(
             Packet::read(stream).unwrap().command,
             ClientCommand::Hello as u8
@@ -2273,11 +2357,39 @@ mod tests {
         .to_packet(ClientCommand::FileState as u8)
         .write(stream)
         .unwrap();
+    }
+
+    fn accept_download_peer(stream: &mut std::net::TcpStream, hash: [u8; 16]) {
+        peer_hello_and_file_status(stream, hash);
         assert_eq!(
             Packet::read(stream).unwrap().command,
             ClientCommand::StartUploadRequest as u8
         );
         AcceptUploadRequest.to_packet().write(stream).unwrap();
+    }
+
+    fn spawn_queued_peer(hash: [u8; 16], rank: u16) -> (SocketAddr, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            peer_hello_and_file_status(&mut stream, hash);
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::StartUploadRequest as u8
+            );
+            let mut payload = rank.to_le_bytes().to_vec();
+            payload.extend_from_slice(&[0u8; 10]);
+            Packet::with_protocol(
+                ClientCommandExt::QueueRanking as u8,
+                ProtocolType::EMule,
+                payload,
+            )
+            .write(&mut stream)
+            .unwrap();
+            thread::sleep(Duration::from_millis(20));
+        });
+        (addr, handle)
     }
 
     fn spawn_mock_peer(data: Vec<u8>, hash: [u8; 16]) -> (SocketAddr, thread::JoinHandle<()>) {
@@ -2319,6 +2431,7 @@ mod tests {
     fn spawn_source_server(
         peer: SocketAddr,
         hash: [u8; 16],
+        keepalive: Duration,
     ) -> (SocketAddr, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -2345,7 +2458,7 @@ mod tests {
             Packet::new(ServerCommand::FoundSources as u8, payload)
                 .write(&mut stream)
                 .unwrap();
-            thread::sleep(Duration::from_secs(3));
+            thread::sleep(keepalive);
         });
         (addr, handle)
     }
@@ -2355,7 +2468,7 @@ mod tests {
         let data: Vec<u8> = (0..20_000).map(|i| (i * 31 + 7) as u8).collect();
         let hash = md4(&data);
         let (peer_addr, peer) = spawn_mock_peer(data.clone(), hash);
-        let (server_addr, server) = spawn_source_server(peer_addr, hash);
+        let (server_addr, server) = spawn_source_server(peer_addr, hash, Duration::from_secs(3));
 
         let dir = unique_path("transfer");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2986,6 +3099,121 @@ mod tests {
         assert!(!dir.join("002.part.met").exists());
 
         peer.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn direct_download_falls_back_to_found_source() {
+        let data: Vec<u8> = (0..10_000).map(|i| (i * 17 + 9) as u8).collect();
+        let hash = md4(&data);
+        let (peer_addr, peer) = spawn_mock_peer(data.clone(), hash);
+        let (server_addr, server) = spawn_source_server(peer_addr, hash, Duration::from_millis(50));
+
+        let dead_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_addr = dead_listener.local_addr().unwrap();
+        drop(dead_listener);
+
+        let item = SearchResultItem {
+            hash,
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: dead_addr.port(),
+            tags: vec![
+                Tag::new(TagId::Id(1), TagValue::String("fallback.bin".into())),
+                Tag::new(TagId::Id(2), TagValue::Uint32(data.len() as u32)),
+            ],
+        };
+        let server_entry = ServerMetEntry {
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: server_addr.port(),
+            tags: Vec::new(),
+        };
+        let dir = unique_path("direct-fallback");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut session = Session::new(Config::new("0.02"), vec![server_entry]);
+        session.download_dir = Some(dir.clone());
+        session.connect_to(0).unwrap();
+        session.set_search_results(vec![item]);
+
+        let message = session.download(0).unwrap();
+        assert!(message.contains("complete: true"), "{message}");
+        assert!(message.contains(&peer_addr.to_string()), "{message}");
+        assert_eq!(session.downloads.len(), 1);
+        assert_eq!(std::fs::read(dir.join("001.part")).unwrap(), data);
+        assert!(dir.join("001.part.met").exists());
+        assert!(!dir.join("002.part").exists());
+
+        drop(session);
+        peer.join().unwrap();
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn direct_download_tries_next_source_after_queued_peer() {
+        let data: Vec<u8> = (0..10_000).map(|i| (i * 19 + 5) as u8).collect();
+        let hash = md4(&data);
+        let (peer_addr, peer) = spawn_mock_peer(data.clone(), hash);
+        let (queued_addr, queued) = spawn_queued_peer(hash, 7);
+        let (server_addr, server) = spawn_source_server(peer_addr, hash, Duration::from_millis(50));
+
+        let item = SearchResultItem {
+            hash,
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: queued_addr.port(),
+            tags: vec![
+                Tag::new(TagId::Id(1), TagValue::String("queued.bin".into())),
+                Tag::new(TagId::Id(2), TagValue::Uint32(data.len() as u32)),
+            ],
+        };
+        let server_entry = ServerMetEntry {
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: server_addr.port(),
+            tags: Vec::new(),
+        };
+        let dir = unique_path("direct-queued");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut session = Session::new(Config::new("0.02"), vec![server_entry]);
+        session.download_dir = Some(dir.clone());
+        session.connect_to(0).unwrap();
+        session.set_search_results(vec![item]);
+
+        let message = session.download(0).unwrap();
+        assert!(message.contains("complete: true"), "{message}");
+        assert!(message.contains(&peer_addr.to_string()), "{message}");
+        assert_eq!(std::fs::read(dir.join("001.part")).unwrap(), data);
+
+        drop(session);
+        queued.join().unwrap();
+        peer.join().unwrap();
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn direct_download_reports_queued_peer_without_alternatives() {
+        let data: Vec<u8> = (0..1000).map(|i| (i * 11 + 3) as u8).collect();
+        let hash = md4(&data);
+        let (queued_addr, queued) = spawn_queued_peer(hash, 42);
+        let item = SearchResultItem {
+            hash,
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: queued_addr.port(),
+            tags: vec![
+                Tag::new(TagId::Id(1), TagValue::String("only-queued.bin".into())),
+                Tag::new(TagId::Id(2), TagValue::Uint32(data.len() as u32)),
+            ],
+        };
+        let dir = unique_path("direct-queued-only");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.download_dir = Some(dir.clone());
+        session.set_search_results(vec![item]);
+
+        let error = session.download(0).unwrap_err();
+        assert!(error.contains("peer queued at position 42"), "{error}");
+        assert!(session.downloads.is_empty());
+
+        queued.join().unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }
 

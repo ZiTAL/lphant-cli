@@ -66,8 +66,8 @@ limpio y `ROADMAP_DONE`.
 ## Validación
 
 - `cargo fmt --all --check`: limpio.
-- `cargo test --workspace`: **236 tests** (bittorrent 28, cli 45+1, core 18,
-  ed2k 97, kad 31, web 16).
+- `cargo test --workspace`: **243 tests** (bittorrent 28, cli 48+1, core 18,
+  ed2k 101, kad 31, web 16).
 - `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
   vacíos, login y búsqueda de red.
 - `tests/all.sh`: ok (smoke, lifecycle, web, differential).

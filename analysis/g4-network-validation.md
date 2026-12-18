@@ -60,10 +60,15 @@ cubrían los mocks iniciales:
   ante pares ocupados y, en modo directo con `--download-dir`, escritura del
   `.part.met` junto al `.part` ya creado para no duplicar el fichero como
   `002.part` vacío.
+- endurecimiento posterior (0.5.3): timeout TCP acotado para conexiones a
+  peers/servidores y fallback en modo directo consultando `GetSources` (con
+  plazo corto) para reintentar fuentes alternativas ante fuentes muertas o
+  pares en cola, reutilizando el mismo `.part`.
 
 Tests nuevos/fijados: `block_request_uses_three_starts_then_three_ends`,
-`downloads_one_chunk_from_compressed_parts` y mocks de descarga con el
-handshake real (97 tests en `lphant-ed2k`, 236 en total).
+`downloads_one_chunk_from_compressed_parts`, mocks de descarga con el
+handshake real, timeouts de conexión y fallback directo (101 tests en
+`lphant-ed2k`, 243 en total).
 
 ## Kad — OK
 
@@ -131,7 +136,7 @@ zlib), Kad (bootstrap, firewall, keyword y fuentes con wire real) y BitTorrent
 (`.torrent`, magnet real y seeding local determinista) quedan validados; el
 único matiz pendiente es el *inbound* BitTorrent público, bloqueado por NAT y
 con el port-forward exacto documentado arriba. Las correcciones necesarias
-están en `engine/` y cubiertas por tests (`cargo test --workspace`, 236 tests;
+están en `engine/` y cubiertas por tests (`cargo test --workspace`, 243 tests;
 `./tests/all.sh` OK). Los formatos capturados/saneados quedan fijados como
 fixtures binarios en `engine/crates/ed2k/tests/fixtures/` y
 `engine/crates/kad/tests/fixtures/` para evitar regresiones de wire.
