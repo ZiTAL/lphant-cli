@@ -801,4 +801,43 @@ mod tests {
             assert!(with_crumbs.write(&mut Vec::new()).is_err());
         }
     }
+
+    #[test]
+    fn random_and_truncated_part_met_never_panics() {
+        let mut state = 0x0BAD_F00Du32;
+        for first in [
+            0u8,
+            PART_MET_MAGIC_EMULE,
+            PART_MET_MAGIC_EDONKEY_NEW,
+            PART_MET_MAGIC_EDONKEY_OLD_ALIAS,
+        ] {
+            for length in 0..128u32 {
+                for _ in 0..4 {
+                    let mut bytes = Vec::with_capacity(length as usize);
+                    if length > 0 {
+                        bytes.push(first);
+                    }
+                    for _ in 1..length {
+                        state ^= state << 13;
+                        state ^= state >> 17;
+                        state ^= state << 5;
+                        bytes.push(state as u8);
+                    }
+                    let _ = PartFile::parse(&bytes);
+                }
+            }
+        }
+        // A tag blob claiming >1 MiB must fail without trying to allocate it.
+        let mut oversized = vec![PART_MET_MAGIC_EMULE];
+        oversized.extend_from_slice(&0u32.to_le_bytes());
+        oversized.extend_from_slice(&[0u8; 16]);
+        oversized.extend_from_slice(&0u16.to_le_bytes());
+        oversized.extend_from_slice(&1u32.to_le_bytes());
+        oversized.push(0x07);
+        oversized.extend_from_slice(&1u16.to_le_bytes());
+        oversized.push(0x01);
+        oversized.extend_from_slice(&u32::MAX.to_le_bytes());
+        let error = PartFile::parse(&oversized).unwrap_err();
+        assert!(error.to_string().contains("exceeds maximum"), "{error}");
+    }
 }

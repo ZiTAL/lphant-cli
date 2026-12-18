@@ -730,4 +730,27 @@ mod tests {
         assert!(!initialized.should_retry(4663, 4672));
         assert_eq!(initialized.remaining(), 0);
     }
+
+    #[test]
+    fn random_and_truncated_server_payloads_never_panic() {
+        let mut state = 0xFEED_1234u32;
+        for length in 0..96u32 {
+            for _ in 0..8 {
+                let mut bytes = Vec::with_capacity(length as usize);
+                for _ in 0..length {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    bytes.push(state as u8);
+                }
+                let _ = IdChange::parse(&bytes);
+                let _ = ServerIdent::parse(&bytes);
+                let _ = ServerMessage::parse(&bytes);
+                let _ = parse_server_list(&bytes);
+                let _ = CallbackResponse::parse(&bytes);
+                let _ = SearchResultItem::parse_all(&bytes);
+                let _ = crate::client::parse_found_sources(&bytes);
+            }
+        }
+    }
 }

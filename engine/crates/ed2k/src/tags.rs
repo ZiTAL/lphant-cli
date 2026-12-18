@@ -23,6 +23,7 @@ pub const TAG_BSOB: u8 = 0x0A;
 pub const TAG_UINT64: u8 = 0x0B;
 const TAG_STR1: u8 = 0x11;
 const TAG_STR16: u8 = 0x20;
+const MAX_TAG_BLOB: usize = 1_000_000;
 
 /// The 6-byte eDonkey packet header.
 ///
@@ -168,6 +169,12 @@ impl Tag {
             }
             TAG_BLOB => {
                 let len = read_u32(reader)? as usize;
+                if len > MAX_TAG_BLOB {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("tag blob length {len} exceeds maximum {MAX_TAG_BLOB}"),
+                    ));
+                }
                 let mut bytes = vec![0u8; len];
                 reader.read_exact(&mut bytes)?;
                 TagValue::Blob(bytes)
@@ -376,5 +383,32 @@ mod tests {
         assert_eq!(bytes, vec![0xC5, 0x01, 0x00, 0x00, 0x00, 0xE3]);
         let read = DonkeyHeader::read(&mut std::io::Cursor::new(&bytes)).unwrap();
         assert_eq!(read, header);
+    }
+
+    #[test]
+    fn oversized_blob_tag_is_rejected_before_allocation() {
+        let mut bytes = vec![TAG_BLOB];
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.push(0x01);
+        bytes.extend_from_slice(&(MAX_TAG_BLOB as u32 + 1).to_le_bytes());
+        let error = Tag::read(&mut std::io::Cursor::new(bytes)).unwrap_err();
+        assert!(error.to_string().contains("exceeds maximum"), "{error}");
+    }
+
+    #[test]
+    fn random_and_truncated_tag_bytes_never_panic() {
+        let mut state = 0x1234_5678u32;
+        for length in 0..64u32 {
+            for _ in 0..8 {
+                let mut bytes = Vec::with_capacity(length as usize);
+                for _ in 0..length {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    bytes.push(state as u8);
+                }
+                let _ = Tag::read(&mut std::io::Cursor::new(bytes));
+            }
+        }
     }
 }

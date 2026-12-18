@@ -247,8 +247,9 @@ impl KadMessage {
             }
             Self::FindNodeResponse { target, contacts } => {
                 out.extend_from_slice(&target.0);
-                out.push(u8::try_from(contacts.len()).expect("too many FindNode contacts"));
-                for contact in contacts {
+                let count = contacts.len().min(usize::from(u8::MAX));
+                out.push(count as u8);
+                for contact in contacts.iter().take(count) {
                     contact.write_to(&mut out);
                 }
             }
@@ -261,12 +262,9 @@ impl KadMessage {
                 out.extend_from_slice(&sender_id.0);
                 out.extend_from_slice(&tcp_port.to_le_bytes());
                 out.push(*version);
-                out.extend_from_slice(
-                    &u16::try_from(contacts.len())
-                        .expect("too many Bootstrap contacts")
-                        .to_le_bytes(),
-                );
-                for contact in contacts {
+                let count = contacts.len().min(usize::from(u16::MAX));
+                out.extend_from_slice(&(count as u16).to_le_bytes());
+                for contact in contacts.iter().take(count) {
                     contact.write_to(&mut out);
                 }
             }
@@ -286,12 +284,9 @@ impl KadMessage {
             } => {
                 out.extend_from_slice(&sender.0);
                 out.extend_from_slice(&key.0);
-                out.extend_from_slice(
-                    &u16::try_from(values.len())
-                        .expect("too many search values")
-                        .to_le_bytes(),
-                );
-                for value in values {
+                let count = values.len().min(usize::from(u16::MAX));
+                out.extend_from_slice(&(count as u16).to_le_bytes());
+                for value in values.iter().take(count) {
                     out.extend_from_slice(&value.answer_id().0);
                     write_tag_list(&mut out, &value.tags(true));
                 }
@@ -308,12 +303,9 @@ impl KadMessage {
             }
             Self::PublishKeyword { key, entries } => {
                 out.extend_from_slice(&key.0);
-                out.extend_from_slice(
-                    &u16::try_from(entries.len())
-                        .expect("too many keyword entries")
-                        .to_le_bytes(),
-                );
-                for entry in entries {
+                let count = entries.len().min(usize::from(u16::MAX));
+                out.extend_from_slice(&(count as u16).to_le_bytes());
+                for entry in entries.iter().take(count) {
                     out.extend_from_slice(&entry.file_hash);
                     let value = KadValue::Keyword(entry.clone());
                     write_tag_list(&mut out, &value.tags(false));
@@ -912,5 +904,41 @@ mod tests {
         assert!(KadMessage::parse(&[0xE4, 0x21, 0, 0]).is_err());
         assert!(KadMessage::parse(&[0xE4, 0x29, 1]).is_err());
         assert!(KadMessage::parse(&[0xE4, 0x4B, 0]).is_err());
+    }
+
+    #[test]
+    fn random_malformed_kad_packets_never_panic() {
+        let mut state = 0xCAFE_BABEu32;
+        for first in [KAD_PROTOCOL, KAD_PROTOCOL_COMPRESSED, 0, 0xFF] {
+            for length in 0..96u32 {
+                for _ in 0..6 {
+                    let mut bytes = Vec::with_capacity(length as usize);
+                    bytes.push(first);
+                    for _ in 1..length {
+                        state ^= state << 13;
+                        state ^= state >> 17;
+                        state ^= state << 5;
+                        bytes.push(state as u8);
+                    }
+                    let _ = KadMessage::parse(&bytes);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn find_node_response_clamps_contact_count() {
+        let message = KadMessage::FindNodeResponse {
+            target: id(0x11),
+            contacts: (0..300u32)
+                .map(|i| contact(i as u8, [192, 168, 0, i as u8], 4672))
+                .collect(),
+        };
+        let encoded = message.to_bytes();
+        let parsed = KadMessage::parse(&encoded).unwrap();
+        match parsed {
+            KadMessage::FindNodeResponse { contacts, .. } => assert_eq!(contacts.len(), 255),
+            other => panic!("unexpected message: {other:?}"),
+        }
     }
 }

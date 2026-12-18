@@ -247,8 +247,9 @@ fn write_tag(out: &mut Vec<u8>, tag: &KadTag) {
 
 /// Writes a Kad tag list (`count:u8` followed by tags).
 pub(crate) fn write_tag_list(out: &mut Vec<u8>, tags: &[KadTag]) {
-    out.push(u8::try_from(tags.len()).expect("too many kad tags"));
-    for tag in tags {
+    let count = tags.len().min(usize::from(u8::MAX));
+    out.push(count as u8);
+    for tag in tags.iter().take(count) {
         write_tag(out, tag);
     }
 }

@@ -289,6 +289,16 @@ fn download_chunk(
                         ),
                     ));
                 }
+                let max_compressed = block_len.saturating_add(1024);
+                if part.compressed_size as usize > max_compressed {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "compressed block size {} exceeds maximum {max_compressed}",
+                            part.compressed_size
+                        ),
+                    ));
+                }
                 let block = compressed.get_or_insert_with(|| CompressedBlock {
                     start: part.start,
                     compressed_size: part.compressed_size as usize,
@@ -702,6 +712,83 @@ mod tests {
         assert!(download.is_complete());
         assert_eq!(store.read_at(0, data.len()).unwrap(), data);
         std::fs::remove_file(&path).ok();
+        drop(connection);
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_oversized_compressed_block() {
+        let data: Vec<u8> = (0..1000).map(|i| (i * 7 + 3) as u8).collect();
+        let chunk_hash = md4(&data);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::Hello as u8
+            );
+            ClientHello {
+                user_hash: [0x44; 16],
+                user_id: 0,
+                tcp_port: 4662,
+                user_name: "peer".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: true,
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::SetRequestFileID as u8
+            );
+            FileStatus {
+                file_hash: Some(chunk_hash),
+                chunks: vec![true],
+            }
+            .to_packet(ClientCommand::FileState as u8)
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::StartUploadRequest as u8
+            );
+            AcceptUploadRequest.to_packet().write(&mut stream).unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::RequestParts as u8
+            );
+            CompressedPart {
+                file_hash: chunk_hash,
+                start: 0,
+                compressed_size: u32::MAX,
+                data: vec![0x78],
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "lphant-compressed-oversize-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut store = PartFileStore::open(&path).unwrap();
+        let mut download = Download::new(chunk_hash, data.len() as u64, vec![chunk_hash]);
+        let error = download_from_peer(&mut connection, &mut download, &mut store).unwrap_err();
+        assert!(error.to_string().contains("exceeds maximum"), "{error}");
+        let _ = std::fs::remove_file(path);
         drop(connection);
         peer.join().unwrap();
     }

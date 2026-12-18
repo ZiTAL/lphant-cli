@@ -371,13 +371,16 @@ impl SendingPart {
         file_hash.copy_from_slice(&payload[..16]);
         let start = u32::from_le_bytes(payload[16..20].try_into().unwrap());
         let end = u32::from_le_bytes(payload[20..24].try_into().unwrap());
-        let data = payload[24..].to_vec();
-        if data.len() != (end - start) as usize {
+        let expected = end.checked_sub(start).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "SendingPart end precedes start")
+        })?;
+        if payload.len() - 24 != expected as usize {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "SendingPart data length does not match range",
             ));
         }
+        let data = payload[24..].to_vec();
         Ok(Self {
             file_hash,
             start,
@@ -749,6 +752,17 @@ fn decode_chunks(cursor: &mut Cursor<&[u8]>) -> io::Result<Vec<bool>> {
             "unreasonable chunk count",
         ));
     }
+    let remaining = cursor
+        .get_ref()
+        .len()
+        .saturating_sub(cursor.position() as usize);
+    let required = count.div_ceil(8);
+    if remaining < required {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "truncated chunk bitfield",
+        ));
+    }
     let mut chunks = Vec::with_capacity(count);
     while chunks.len() < count {
         let byte = read_u8(cursor)?;
@@ -1001,5 +1015,48 @@ mod tests {
         );
 
         assert!(CancelTransfer::parse(&[0x42; 16]).is_err());
+    }
+
+    #[test]
+    fn sending_part_rejects_reversed_range() {
+        let mut payload = vec![0xAA; 16];
+        payload.extend_from_slice(&100u32.to_le_bytes());
+        payload.extend_from_slice(&50u32.to_le_bytes());
+        let error = SendingPart::parse(&payload).unwrap_err();
+        assert!(error.to_string().contains("end precedes start"), "{error}");
+    }
+
+    #[test]
+    fn truncated_chunk_bitfield_is_rejected_before_allocation() {
+        let mut payload = vec![0xAA; 16];
+        payload.extend_from_slice(&65_535u16.to_le_bytes());
+        let error = FileStatus::parse(&payload, true).unwrap_err();
+        assert!(error.to_string().contains("chunk bitfield"), "{error}");
+    }
+
+    #[test]
+    fn random_and_truncated_client_payloads_never_panic() {
+        let mut state = 0xDEAD_BEEFu32;
+        for length in 0..80u32 {
+            for _ in 0..8 {
+                let mut bytes = Vec::with_capacity(length as usize);
+                for _ in 0..length {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    bytes.push(state as u8);
+                }
+                let _ = HelloInfo::parse(&bytes, false);
+                let _ = HelloInfo::parse(&bytes, true);
+                let _ = FileRequest::parse(&bytes);
+                let _ = FileStatus::parse(&bytes, true);
+                let _ = BlockRequest::parse(&bytes);
+                let _ = SendingPart::parse(&bytes);
+                let _ = CompressedPart::parse(&bytes);
+                let _ = HashSetResponse::parse(&bytes);
+                let _ = StartUploadRequest::parse(&bytes);
+                let _ = ReaskAck::parse_udp(&bytes);
+            }
+        }
     }
 }

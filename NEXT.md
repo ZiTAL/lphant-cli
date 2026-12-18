@@ -110,7 +110,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T32 — Robustez de parsers eDonkey y Kad
 
-- [ ] Auditar código de producción de `crates/ed2k/src` y `crates/kad/src`
+- [x] Auditar código de producción de `crates/ed2k/src` y `crates/kad/src`
   (`unwrap`/`expect`, índices de slice, longitudes de paquete, asignaciones
   guiadas por red) y añadir tests deterministas de paquetes truncados,
   oversized y aleatorios; corregir cualquier panic, desbordamiento o
