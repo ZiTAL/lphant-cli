@@ -20,7 +20,7 @@ LOG="$ROOT/roadmap-loop.log"
 REPORT="$ROOT/roadmap-loop-report.md"
 PROMPT="$ROOT/scripts/roadmap-loop-prompt.md"
 
-if [[ -n "$(git status --porcelain)" ]]; then
+if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
     echo "working tree is dirty; commit or stash before starting the loop" | tee -a "$LOG"
     exit 1
 fi
@@ -58,8 +58,8 @@ write_report() {
         echo '```'
         echo
         echo "## Tareas gated (no ejecutadas)"
-        echo 'G1–G5 requieren referencia externa, red real o decisión de retirada'
-        echo 'de Mono. Ver ROADMAP-REMAINING.md.'
+        echo 'G1–G5 completadas; el inbound BitTorrent público requiere'
+        echo 'port-forward TCP 6881 (ver analysis/g4-network-validation.md).'
     } >"$REPORT"
 }
 

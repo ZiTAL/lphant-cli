@@ -1,11 +1,11 @@
 Eres el agente build del port Lphant a Rust. Repo: /home/projects/lphant-cli.
 
-Objetivo: cerrar la cola T20–T25 de `NEXT.md`, UNA tarea atómica por
-iteración. El contexto y los criterios están en `ROADMAP-REMAINING.md`.
+Objetivo: cerrar la cola de `NEXT.md`, UNA tarea atómica por iteración.
+El contexto y los criterios están en `ROADMAP-REMAINING.md`.
 
 Pasos obligatorios:
 1. Lee `ROADMAP-REMAINING.md` y `NEXT.md`. Elige la PRIMERA tarea sin marcar
-   (`- [ ]`) de la sección T20–T25.
+   (`- [ ]`) de `NEXT.md`.
 2. Impleméntala en `engine/` con tests. Cambios mínimos y consistentes con el
    código existente.
 3. Ejecuta `cargo fmt --all` y `cargo test --workspace` dentro de `engine/`.
@@ -17,14 +17,15 @@ Pasos obligatorios:
 5. Si no puedes completarla en esta iteración:
    - imprime exactamente `TASK_BLOCKED: <id>: <motivo>`,
    - no dejes el árbol sucio (commit o revierte).
-6. Si no quedan tareas sin marcar en T20–T25, imprime exactamente
+6. Si no quedan tareas sin marcar en `NEXT.md`, imprime exactamente
    `ROADMAP_DONE`.
 
 Reglas:
-- No toques las tareas G1–G5 de `ROADMAP-REMAINING.md`.
-- No toques `vendor/`, `reference/` ni ficheros ajenos al port.
+- No toques `opencode.sh`, `vendor/`, `reference/` ni ficheros ajenos al port.
+- No inventes tareas: trabaja solo sobre la primera `- [ ]` de `NEXT.md`.
 - No uses comandos git destructivos ni reescribas historia.
 - No hagas preguntas: decide, documenta y sigue.
-- Si una tarea depende de red real, impleméntala con mocks locales y tests; si
-  aun así no es viable, `TASK_BLOCKED` con el motivo.
+- Si una tarea requiere intervención manual o red que no está disponible,
+  imprime `TASK_BLOCKED` con el motivo sin dejar el árbol sucio.
+- No hagas release/tag automáticamente; el bucle solo deja commits en la rama.
 - No lances otro bucle ni procesos `opencode` desde dentro de la iteración.

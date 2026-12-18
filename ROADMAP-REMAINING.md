@@ -118,8 +118,26 @@ workspace sin runtime externo. La validación manual en red real (G4) se
 completó después en 0.5.1, se amplió con descarga pública real en 0.5.2 y se
 endureció el modo directo en 0.5.3.
 
+## D. Cola post-G4 — endurecimiento (T26–T28)
+
+Tareas atómicas para reanudar el bucle tras `0.5.3`, sin tocar `opencode.sh`:
+
+- **T26**: subida eDonkey compatible con clientes reales: responder
+  `SetRequestFileID` (0x4F) con `FileStatus` (0x50) y aceptar el orden real
+  `Hello` → `SetRequestFileID` → `StartUploadRequest` → `RequestParts`.
+- **T27**: `status` no debe mostrar el último servidor como conectado cuando
+  el servicio eDonkey está caído; `HighID: False` y `Connected to: Not
+  Connected` hasta nueva conexión.
+- **T28**: `Ed2kConfig.peer_connect_timeout` configurable y aplicado por los
+  workers de `--ed2k-server` al conectar con peers, con prueba de fuente
+  inalcanzable que no bloquea el worker.
+
+El bucle se detiene al vaciar esta cola; el siguiente bloqueo conocido es el
+seeding BitTorrent entrante público, que requiere port-forward TCP `6881`.
+Ver `analysis/g4-network-validation.md`.
+
 ## Criterio de terminación del bucle
 
-El bucle termina cuando no queden tareas `- [ ]` en `NEXT.md` (T20–T25).
+El bucle termina cuando no queden tareas `- [ ]` en `NEXT.md` (T20–T28).
 Después escribe un informe con commits, tests y la lista B pendiente. No
 intenta G1–G5: requieren decisión/referencia y se reportan como bloqueadas.
