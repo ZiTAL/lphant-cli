@@ -62,7 +62,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T27 — `status` desconectado
 
-- [ ] Corregir `Session::render_status` para que con el servicio eDonkey
+- [x] Corregir `Session::render_status` para que con el servicio eDonkey
   desconectado muestre `Connected to: Not Connected` y `HighID: False` aunque
   conserve el último `server_name`/`server`.
 - Aceptación: test con mock que conecta, identifica el servidor, cierra la

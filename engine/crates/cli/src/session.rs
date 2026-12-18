@@ -1534,14 +1534,18 @@ impl Session {
         let (server, high_id) = match &self.ed2k {
             Some(service) => {
                 let status = service.status();
-                (
-                    status
-                        .server_name
-                        .clone()
-                        .or_else(|| status.server.map(|addr| addr.to_string()))
-                        .unwrap_or_else(|| "Not Connected".to_string()),
-                    status.high_id,
-                )
+                if status.connected {
+                    (
+                        status
+                            .server_name
+                            .clone()
+                            .or_else(|| status.server.map(|addr| addr.to_string()))
+                            .unwrap_or_else(|| "Not Connected".to_string()),
+                        status.high_id,
+                    )
+                } else {
+                    ("Not Connected".to_string(), false)
+                }
             }
             None => (
                 self.connected_server
@@ -2323,6 +2327,68 @@ mod tests {
         session.downloads.add(download);
         let sources = session.render_sources(0, false);
         assert!(sources.contains("10.0.0.1:5000"), "{sources}");
+
+        drop(session);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn status_reports_not_connected_after_service_disconnect() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut ident = vec![0u8; 30];
+            ident.extend_from_slice(&10u16.to_le_bytes());
+            ident.extend_from_slice(b"MockServer");
+            ident.extend_from_slice(&0u32.to_le_bytes());
+            ident.extend_from_slice(&0u16.to_le_bytes());
+            Packet::new(ServerCommand::ServerIdent as u8, ident)
+                .write(&mut stream)
+                .unwrap();
+            let mut id = 0x7F00_0001u32.to_le_bytes().to_vec();
+            id.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, id)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_millis(100));
+        });
+
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.config.set("TCPPort", "ushort", Value::UShort(0));
+        session.start_services(&ServiceConfig {
+            ed2k_server: Some(addr),
+            ..ServiceConfig::default()
+        });
+
+        let connected = session.ed2k.as_ref().expect("ed2k service").status();
+        let _ = connected;
+        for _ in 0..250 {
+            let status = session.ed2k.as_ref().unwrap().status();
+            if status.connected && status.client_id.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let status = session.handle(Command::Status);
+        assert!(status.contains("MockServer"), "{status}");
+        assert!(status.contains("HighID: True"), "{status}");
+
+        for _ in 0..250 {
+            if !session.ed2k.as_ref().unwrap().status().connected {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let status = session.handle(Command::Status);
+        assert!(
+            status.starts_with("Connected to: Not Connected (Files: 0"),
+            "{status}"
+        );
+        assert!(status.contains("HighID: False"), "{status}");
+        assert!(!status.contains("MockServer"), "{status}");
 
         drop(session);
         server.join().unwrap();
