@@ -27,7 +27,8 @@ use crate::download::{Download, PRIORITY_NORMAL};
 use crate::downloader::download_from_peer_cancellable;
 use crate::protocol::{ClientCommand, ServerCommand};
 use crate::server::{
-    parse_server_list, IdChange, LoginRequest, SearchResultItem, ServerIdent, ServerListEntry,
+    is_high_id, parse_server_list, CallbackResponse, IdChange, LoginRequest, LowIdRetryHelper,
+    SearchResultItem, ServerIdent, ServerListEntry,
 };
 use crate::tags::{TagId, TagValue};
 use crate::upload::{CreditLedger, UploadPeer, UploadQueue, UploadSlot};
@@ -39,6 +40,8 @@ pub struct Ed2kConfig {
     pub server: SocketAddr,
     /// TCP port advertised to the server and other clients.
     pub tcp_port: u16,
+    /// UDP port tracked by the LowID retry helper.
+    pub udp_port: u16,
     pub nick: String,
     pub user_hash: [u8; 16],
     /// Delay between reconnection attempts.
@@ -56,6 +59,7 @@ impl Ed2kConfig {
         Self {
             server,
             tcp_port: 4662,
+            udp_port: 4672,
             nick: "lphant-engine".to_string(),
             user_hash: [0u8; 16],
             reconnect_delay: Duration::from_secs(5),
@@ -148,6 +152,10 @@ enum Command {
     },
     ServerList {
         reply: SyncSender<io::Result<Vec<ServerListEntry>>>,
+    },
+    Callback {
+        client_id: u32,
+        reply: SyncSender<io::Result<CallbackResponse>>,
     },
     Download {
         download: Download,
@@ -466,6 +474,24 @@ impl Ed2kService {
         }
     }
 
+    /// Asks the server for a callback address for LowID `client_id`
+    /// (`CallBackRequest`, 0x1C) and waits for `CallBackRequested` (0x35).
+    pub fn request_callback(
+        &self,
+        client_id: u32,
+        timeout: Duration,
+    ) -> io::Result<CallbackResponse> {
+        let (reply, response) = mpsc::sync_channel(1);
+        self.send(Command::Callback { client_id, reply })?;
+        match response.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "callback request timed out",
+            )),
+        }
+    }
+
     fn send(&self, command: Command) -> io::Result<()> {
         self.commands
             .send(command)
@@ -656,6 +682,7 @@ fn run(
 ) {
     let mut server = config.server;
     let mut wanted = true;
+    let mut low_id_retry = LowIdRetryHelper::new(0, config.tcp_port, config.udp_port);
 
     while !stop.load(Ordering::Relaxed) {
         if !wanted {
@@ -672,6 +699,9 @@ fn run(
                     let _ = reply.send(Err(not_connected()));
                 }
                 Ok(Command::ServerList { reply }) => {
+                    let _ = reply.send(Err(not_connected()));
+                }
+                Ok(Command::Callback { reply, .. }) => {
                     let _ = reply.send(Err(not_connected()));
                 }
                 Ok(Command::Download { reply, .. }) => {
@@ -727,6 +757,7 @@ fn run(
             &stop,
             &mut server,
             &mut wanted,
+            &mut low_id_retry,
         );
         update(&status, |status| {
             status.connected = false;
@@ -779,6 +810,9 @@ fn wait_before_retry(
             Ok(Command::ServerList { reply }) => {
                 let _ = reply.send(Err(not_connected()));
             }
+            Ok(Command::Callback { reply, .. }) => {
+                let _ = reply.send(Err(not_connected()));
+            }
             Ok(Command::Download { reply, .. }) => {
                 let _ = reply.send(Err(not_connected()));
             }
@@ -806,6 +840,7 @@ fn session_loop(
     stop: &AtomicBool,
     server: &mut SocketAddr,
     wanted: &mut bool,
+    low_id_retry: &mut LowIdRetryHelper,
 ) -> Option<String> {
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -827,21 +862,43 @@ fn session_loop(
                     return None;
                 }
                 Command::Search { query, reply } => {
-                    let result = run_search(connection, status, &query, stop);
+                    let result = run_search(connection, status, &query, stop, low_id_retry, config);
+                    let retry = result.as_ref().err().is_some_and(is_low_id_retry_error);
                     let _ = reply.send(result);
+                    if retry {
+                        return Some("retrying connection after low ID".to_string());
+                    }
                 }
                 Command::Sources { file_hash, reply } => {
-                    let result = run_sources(connection, status, &file_hash, stop);
+                    let result =
+                        run_sources(connection, status, &file_hash, stop, low_id_retry, config);
+                    let retry = result.as_ref().err().is_some_and(is_low_id_retry_error);
                     if let Ok(found) = &result {
                         if !found.is_empty() {
                             lock(sources).insert(file_hash, found.clone());
                         }
                     }
                     let _ = reply.send(result);
+                    if retry {
+                        return Some("retrying connection after low ID".to_string());
+                    }
                 }
                 Command::ServerList { reply } => {
-                    let result = run_server_list(connection, status, stop);
+                    let result = run_server_list(connection, status, stop, low_id_retry, config);
+                    let retry = result.as_ref().err().is_some_and(is_low_id_retry_error);
                     let _ = reply.send(result);
+                    if retry {
+                        return Some("retrying connection after low ID".to_string());
+                    }
+                }
+                Command::Callback { client_id, reply } => {
+                    let result =
+                        run_callback(connection, status, client_id, stop, low_id_retry, config);
+                    let retry = result.as_ref().err().is_some_and(is_low_id_retry_error);
+                    let _ = reply.send(result);
+                    if retry {
+                        return Some("retrying connection after low ID".to_string());
+                    }
                 }
                 Command::Download {
                     download,
@@ -854,7 +911,14 @@ fn session_loop(
                     let mut peers = initial_sources;
                     peers.extend(lock(sources).get(&file_hash).cloned().unwrap_or_default());
                     if peers.is_empty() {
-                        match run_sources(connection, status, &file_hash, stop) {
+                        match run_sources(
+                            connection,
+                            status,
+                            &file_hash,
+                            stop,
+                            low_id_retry,
+                            config,
+                        ) {
                             Ok(found) => {
                                 if !found.is_empty() {
                                     lock(sources).insert(file_hash, found.clone());
@@ -862,7 +926,11 @@ fn session_loop(
                                 peers = found;
                             }
                             Err(error) => {
+                                let retry = is_low_id_retry_error(&error);
                                 let _ = reply.send(Err(error));
+                                if retry {
+                                    return Some("retrying connection after low ID".to_string());
+                                }
                                 continue;
                             }
                         }
@@ -914,7 +982,17 @@ fn session_loop(
         }
 
         match connection.recv() {
-            Ok(packet) => handle_packet(packet.command, &packet.payload, status),
+            Ok(packet) => {
+                if handle_packet(
+                    packet.command,
+                    &packet.payload,
+                    status,
+                    low_id_retry,
+                    config,
+                ) {
+                    return Some("retrying connection after low ID".to_string());
+                }
+            }
             Err(error) if is_timeout(&error) => {}
             Err(error) => return Some(format!("connection {server}: {error}")),
         }
@@ -926,6 +1004,8 @@ fn run_search(
     status: &Mutex<Ed2kStatus>,
     query: &str,
     stop: &AtomicBool,
+    low_id_retry: &mut LowIdRetryHelper,
+    config: &Ed2kConfig,
 ) -> io::Result<Vec<SearchResultItem>> {
     connection.search(query)?;
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -952,11 +1032,16 @@ fn run_search(
                     }
                     idle_deadline = Some(Instant::now() + Duration::from_millis(300));
                 }
-                Some(ServerCommand::IDChange) => {
-                    handle_packet(packet.command, &packet.payload, status)
-                }
-                Some(ServerCommand::ServerIdent) => {
-                    handle_packet(packet.command, &packet.payload, status)
+                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent) => {
+                    if handle_packet(
+                        packet.command,
+                        &packet.payload,
+                        status,
+                        low_id_retry,
+                        config,
+                    ) {
+                        return Err(low_id_retry_error());
+                    }
                 }
                 _ => {}
             },
@@ -980,6 +1065,8 @@ fn run_sources(
     status: &Mutex<Ed2kStatus>,
     file_hash: &[u8; 16],
     stop: &AtomicBool,
+    low_id_retry: &mut LowIdRetryHelper,
+    config: &Ed2kConfig,
 ) -> io::Result<Vec<Source>> {
     connection.get_sources(file_hash)?;
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -998,7 +1085,15 @@ fn run_sources(
                     }
                 }
                 Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent) => {
-                    handle_packet(packet.command, &packet.payload, status)
+                    if handle_packet(
+                        packet.command,
+                        &packet.payload,
+                        status,
+                        low_id_retry,
+                        config,
+                    ) {
+                        return Err(low_id_retry_error());
+                    }
                 }
                 _ => {}
             },
@@ -1013,6 +1108,8 @@ fn run_server_list(
     connection: &mut ServerConnection,
     status: &Mutex<Ed2kStatus>,
     stop: &AtomicBool,
+    low_id_retry: &mut LowIdRetryHelper,
+    config: &Ed2kConfig,
 ) -> io::Result<Vec<ServerListEntry>> {
     connection.get_server_list()?;
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -1023,7 +1120,15 @@ fn run_server_list(
                     return parse_server_list(&packet.payload);
                 }
                 Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent) => {
-                    handle_packet(packet.command, &packet.payload, status)
+                    if handle_packet(
+                        packet.command,
+                        &packet.payload,
+                        status,
+                        low_id_retry,
+                        config,
+                    ) {
+                        return Err(low_id_retry_error());
+                    }
                 }
                 _ => {}
             },
@@ -1034,6 +1139,46 @@ fn run_server_list(
     Err(io::Error::new(
         io::ErrorKind::TimedOut,
         "server list timed out",
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_callback(
+    connection: &mut ServerConnection,
+    status: &Mutex<Ed2kStatus>,
+    client_id: u32,
+    stop: &AtomicBool,
+    low_id_retry: &mut LowIdRetryHelper,
+    config: &Ed2kConfig,
+) -> io::Result<CallbackResponse> {
+    connection.request_callback(client_id)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
+        match connection.recv() {
+            Ok(packet) => match ServerCommand::from_u8(packet.command) {
+                Some(ServerCommand::CallBackRequested) => {
+                    return CallbackResponse::parse(&packet.payload);
+                }
+                Some(ServerCommand::IDChange) | Some(ServerCommand::ServerIdent) => {
+                    if handle_packet(
+                        packet.command,
+                        &packet.payload,
+                        status,
+                        low_id_retry,
+                        config,
+                    ) {
+                        return Err(low_id_retry_error());
+                    }
+                }
+                _ => {}
+            },
+            Err(error) if is_timeout(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "callback timed out",
     ))
 }
 
@@ -1237,14 +1382,39 @@ fn finish_transfer(
     }
 }
 
-fn handle_packet(command: u8, payload: &[u8], status: &Mutex<Ed2kStatus>) {
+fn handle_packet(
+    command: u8,
+    payload: &[u8],
+    status: &Mutex<Ed2kStatus>,
+    low_id_retry: &mut LowIdRetryHelper,
+    config: &Ed2kConfig,
+) -> bool {
     match ServerCommand::from_u8(command) {
         Some(ServerCommand::IDChange) => {
             if let Ok(change) = IdChange::parse(payload) {
-                update(status, |status| {
-                    status.client_id = Some(change.id);
-                    status.high_id = change.id != 0 && change.id & 0xFF00_0000 != 0;
-                });
+                if change.id == 0 {
+                    update(status, |status| {
+                        status.client_id = Some(0);
+                        status.high_id = false;
+                    });
+                } else if is_high_id(change.id) {
+                    low_id_retry.got_high_id(config.tcp_port, config.udp_port);
+                    update(status, |status| {
+                        status.client_id = Some(change.id);
+                        status.high_id = true;
+                    });
+                } else if low_id_retry.should_retry(config.tcp_port, config.udp_port) {
+                    update(status, |status| {
+                        status.last_error =
+                            Some(format!("low id {}; retrying connection", change.id));
+                    });
+                    return true;
+                } else {
+                    update(status, |status| {
+                        status.client_id = Some(change.id);
+                        status.high_id = false;
+                    });
+                }
             }
         }
         Some(ServerCommand::ServerIdent) => {
@@ -1254,6 +1424,17 @@ fn handle_packet(command: u8, payload: &[u8], status: &Mutex<Ed2kStatus>) {
         }
         _ => {}
     }
+    false
+}
+
+const LOW_ID_RETRY_MESSAGE: &str = "retry connection after low id";
+
+fn low_id_retry_error() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionAborted, LOW_ID_RETRY_MESSAGE)
+}
+
+fn is_low_id_retry_error(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::ConnectionAborted && error.to_string() == LOW_ID_RETRY_MESSAGE
 }
 
 fn is_timeout(error: &io::Error) -> bool {
@@ -2092,6 +2273,118 @@ mod tests {
         peer.join().unwrap();
         server.join().unwrap();
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn reports_low_id_at_the_limit() {
+        let low_id_limit = crate::server::LOW_ID_LIMIT;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = low_id_limit.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_millis(300));
+        });
+
+        let service = Ed2kService::start(Ed2kConfig::new(addr)).unwrap();
+        assert!(wait_for(|| service.status().client_id == Some(low_id_limit)));
+        let status = service.status();
+        assert!(status.connected);
+        assert!(!status.high_id);
+        drop(service);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn retries_low_id_after_a_previous_high_id() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for index in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let login = Packet::read(&mut stream).unwrap();
+                assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+                let id: u32 = if index == 0 { 0x7F00_0001 } else { 5 };
+                let mut payload = id.to_le_bytes().to_vec();
+                payload.extend_from_slice(&0u32.to_le_bytes());
+                Packet::new(ServerCommand::IDChange as u8, payload)
+                    .write(&mut stream)
+                    .unwrap();
+                if index == 0 {
+                    thread::sleep(Duration::from_millis(40));
+                } else if index < 4 {
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(1)))
+                        .unwrap();
+                    let mut byte = [0u8; 1];
+                    let _ = std::io::Read::read(&mut stream, &mut byte);
+                } else {
+                    thread::sleep(Duration::from_millis(200));
+                }
+            }
+            5
+        });
+
+        let mut config = Ed2kConfig::new(addr);
+        config.reconnect_delay = Duration::from_millis(10);
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| {
+            let status = service.status();
+            status.client_id == Some(5) && !status.high_id
+        }));
+        assert!(service.status().connected);
+        assert_eq!(server.join().unwrap(), 5);
+        drop(service);
+    }
+
+    #[test]
+    fn requests_callback_from_mock_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ServerCommand::CallBackRequest as u8);
+            assert_eq!(request.command, 0x1C);
+            assert_eq!(request.payload, 0x00AB_CDEFu32.to_le_bytes());
+
+            let response = CallbackResponse {
+                ip: u32::from_le_bytes([127, 0, 0, 9]),
+                port: 5000,
+            };
+            response.to_packet().write(&mut stream).unwrap();
+            thread::sleep(Duration::from_millis(150));
+        });
+
+        let service = Ed2kService::start(Ed2kConfig::new(addr)).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+        let callback = service
+            .request_callback(0x00AB_CDEF, Duration::from_secs(3))
+            .expect("callback");
+        assert_eq!(
+            callback,
+            CallbackResponse {
+                ip: u32::from_le_bytes([127, 0, 0, 9]),
+                port: 5000,
+            }
+        );
+        assert_eq!(callback.socket_addr().to_string(), "127.0.0.9:5000");
+        drop(service);
+        server.join().unwrap();
     }
 
     #[test]

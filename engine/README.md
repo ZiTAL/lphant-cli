@@ -66,6 +66,9 @@ bt pause 0
 
 `kad search` busca fuentes por hash de fichero y `kad searchkey` busca
 ficheros publicados bajo un hash de keyword (`KADEMLIA2_SEARCH_KEY_REQ`).
+El servicio eDonkey distingue HighID/LowID (con reintentos tras un HighID) y
+expone `request_callback` para el callback del servidor (`CallBackRequest`
+0x1C / `CallBackRequested` 0x35).
 Con `--ed2k-server`, `addlink` arranca la descarga en segundo plano: el CLI
 sigue respondiendo y `files`/`status` reflejan el progreso. `stop` cancela el
 worker, `resume` lo relanza y `cancel` lo elimina. El servicio abre además

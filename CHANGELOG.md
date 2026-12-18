@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.4 — 2026-12-18
+
+### Added
+- LowID de eDonkey: límite `LOW_ID_LIMIT` (0x01000000) y
+  `LowIdRetryHelper`, que rechaza un LowID tras un HighID hasta tres veces
+  (`MAX_LOW_ID_RETRIES`) antes de aceptarlo.
+- `CallBackRequest` (0x1C) y `CallBackRequested` (0x35) con wire exacto
+  (`id:u32 LE`; `ip:u32 LE + port:u16 LE`), `Connection::request_callback` y
+  `Ed2kService::request_callback`.
+- `IdChange::is_high_id`/`is_low_id` y estado `Ed2kStatus.high_id` corregido
+  según el límite real de Lphant.
+- Tests de wire, helper de reintentos, LowID en el servicio, callback contra
+  servidor mock y reintento tras un HighID previo.
+
 ## 0.4.3 — 2026-12-18
 
 ### Added

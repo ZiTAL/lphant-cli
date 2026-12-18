@@ -4,8 +4,8 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T25, G1 y G2 completadas** (engine 0.4.3, 233 tests).
-Quedan las tareas B bloqueadas (G3–G5).
+Estado actual: **T20–T25, G1–G3 completadas** (engine 0.4.4, 238 tests).
+Quedan las tareas B bloqueadas (G4–G5).
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -83,10 +83,14 @@ eMule/aMule); la validación contra nodos reales queda en G4.
 `KADEMLIA_FIREWALLED_RES` (0x51) implementados con `kad firewall` y test de
 dos nodos. La validación contra red real queda en G4.
 
-### G3 — LowID y callback
+### G3 — LowID y callback — [x]
 
-El callback request/ack (0x1C/0x35) y la gestión de LowID dependen del
-servidor real; no hay entorno automatizable fiable.
+`LOW_ID_LIMIT` (0x01000000) y `LowIdRetryHelper` (hasta tres reintentos tras
+un HighID), `IdChange::is_high_id`/`is_low_id` y `Ed2kStatus.high_id`
+corregidos; `CallBackRequest` (0x1C, `id:u32 LE`) y `CallBackRequested`
+(0x35, `ip:u32 LE + port:u16 LE`) implementados con
+`Connection::request_callback` y `Ed2kService::request_callback`. Validado
+con servidor mock y reintentos locales; la red real queda en G4.
 
 ### G4 — Validación en red real
 

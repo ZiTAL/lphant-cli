@@ -5,7 +5,9 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use crate::packet::Packet;
-use crate::server::{GetServerListRequest, GetSourcesRequest, LoginRequest, SearchRequest};
+use crate::server::{
+    CallbackRequest, GetServerListRequest, GetSourcesRequest, LoginRequest, SearchRequest,
+};
 
 pub struct Connection {
     stream: TcpStream,
@@ -53,6 +55,13 @@ impl Connection {
 
     pub fn get_sources(&mut self, file_hash: &[u8; 16]) -> io::Result<()> {
         self.send(&GetSourcesRequest::new(*file_hash).to_packet())
+    }
+
+    /// Asks the server to arrange a callback for a LowID client
+    /// (`CallBackRequest`, 0x1C); the server answers with
+    /// `CallBackRequested` (0x35) carrying the routable address.
+    pub fn request_callback(&mut self, client_id: u32) -> io::Result<()> {
+        self.send(&CallbackRequest::new(client_id).to_packet())
     }
 
     /// Asks the server for its server list (`GetServerList`, 0x14); the

@@ -52,11 +52,22 @@ limpio y `ROADMAP_DONE`.
   la respuesta y `kad firewall` muestra `UDP open` o timeout.
 - Test entre dos nodos locales.
 
+## G3 — LowID y callback
+
+- Límite `LOW_ID_LIMIT` (0x01000000) y `LowIdRetryHelper` fiel a Lphant 1.01:
+  un LowID tras un HighID se rechaza hasta tres veces antes de aceptarlo.
+- `IdChange::is_high_id`/`is_low_id`, `Ed2kStatus.high_id` corregido y
+  reintento de conexión en el bucle del servicio.
+- `CallBackRequest` (0x1C) y `CallBackRequested` (0x35) con round-trip de
+  bytes, `Connection::request_callback` y `Ed2kService::request_callback`.
+- Tests con servidor mock: callback, LowID en el límite y reintento tras un
+  HighID previo.
+
 ## Validación
 
 - `cargo fmt --all --check`: limpio.
-- `cargo test --workspace`: **233 tests** (bittorrent 27, cli 45+1, core 18,
-  ed2k 84, kad 42, web 16).
+- `cargo test --workspace`: **238 tests** (bittorrent 27, cli 45+1, core 18,
+  ed2k 89, kad 42, web 16).
 - `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
   vacíos, login y búsqueda de red.
 - `tests/all.sh`: ok (smoke, lifecycle, web, differential).
@@ -69,7 +80,6 @@ pendientes. El log completo está en `roadmap-loop.log`.
 
 ## Pendiente (gated)
 
-- **G3** LowID/callback.
 - **G4** validación en red real (eDonkey/Kad/BT, magnet/seeding).
 - **G5** retirada de Mono (T14), solo con G1–G4 cerrados.
 

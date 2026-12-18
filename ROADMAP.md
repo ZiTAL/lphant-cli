@@ -204,6 +204,8 @@ Estado: **en curso**. Ver `analysis/hito1.md` y `engine/README.md`.
 - [x] Hello cliente/cliente (`ClientHello`/`HelloInfo`).
 - [x] `server.met` (118 servidores reales de 1.09).
 - [x] Tests con servidor mock en localhost (login + búsqueda).
+- [x] LowID (límite 0x01000000 y reintento tras HighID) y callback del
+  servidor (`CallBackRequest` 0x1C / `CallBackRequested` 0x35).
 - [ ] `FileRequest`/`FileState`.
 
 Criterio cumplido: login + búsqueda contra el mock devuelven resultados.

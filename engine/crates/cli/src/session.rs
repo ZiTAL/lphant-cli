@@ -235,6 +235,7 @@ impl Session {
         if let Some(server) = ed2k_server {
             let mut config = Ed2kConfig::new(server);
             config.tcp_port = self.config.get_ushort("TCPPort").unwrap_or(4662);
+            config.udp_port = self.config.get_ushort("UDPPort").unwrap_or(4672);
             config.listen_port = Some(config.tcp_port);
             match Ed2kService::start(config) {
                 Ok(service) => {

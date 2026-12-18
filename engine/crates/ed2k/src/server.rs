@@ -4,10 +4,85 @@
 //! `CServerSearchResults` and `CServerRequestSearch`.
 
 use std::io::{self, Cursor, Read};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 
 use crate::packet::Packet;
 use crate::protocol::{FileTag, ServerCommand};
 use crate::tags::{read_u16, read_u32, Tag, TagId, TagValue};
+
+/// Highest user ID still considered a LowID (`Protocol.LowIDLimit` in
+/// Lphant 1.01): high IDs are strictly greater than this limit.
+pub const LOW_ID_LIMIT: u32 = 16_777_216;
+/// Number of reconnect attempts when a previously HighID session gets a
+/// LowID (`Protocol.MaxRetriesLowID` in Lphant 1.01).
+pub const MAX_LOW_ID_RETRIES: u8 = 3;
+
+/// Whether `id` is a HighID (routable, strictly above [`LOW_ID_LIMIT`]).
+pub fn is_high_id(id: u32) -> bool {
+    id > LOW_ID_LIMIT
+}
+
+/// Whether `id` is a LowID (server-assigned, non-zero and at most
+/// [`LOW_ID_LIMIT`]).
+pub fn is_low_id(id: u32) -> bool {
+    id != 0 && id <= LOW_ID_LIMIT
+}
+
+/// Tracks whether a server should be retried after a LowID, mirroring
+/// Lphant 1.01 `CLowIDRetryHelper`.
+///
+/// If a previous session ended with a HighID, the next LowID is declined
+/// up to [`MAX_LOW_ID_RETRIES`] times (closing the connection to retry),
+/// unless the configured ports changed. A fresh session starts with no
+/// retries and accepts the first LowID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LowIdRetryHelper {
+    remaining: u8,
+    tcp_port: u16,
+    udp_port: u16,
+}
+
+impl LowIdRetryHelper {
+    pub fn new(last_id: u32, tcp_port: u16, udp_port: u16) -> Self {
+        if is_high_id(last_id) {
+            Self {
+                remaining: MAX_LOW_ID_RETRIES,
+                tcp_port,
+                udp_port,
+            }
+        } else {
+            Self {
+                remaining: 0,
+                tcp_port,
+                udp_port,
+            }
+        }
+    }
+
+    /// Decides whether to decline the LowID and retry the connection.
+    pub fn should_retry(&mut self, tcp_port: u16, udp_port: u16) -> bool {
+        if self.remaining == 0 {
+            return false;
+        }
+        if self.tcp_port != tcp_port || self.udp_port != udp_port {
+            self.remaining = 0;
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+
+    /// Records a HighID and refills the retry budget.
+    pub fn got_high_id(&mut self, tcp_port: u16, udp_port: u16) {
+        self.remaining = MAX_LOW_ID_RETRIES;
+        self.tcp_port = tcp_port;
+        self.udp_port = udp_port;
+    }
+
+    pub fn remaining(&self) -> u8 {
+        self.remaining
+    }
+}
 
 const MAX_ITEMS: usize = 10_000;
 const MAX_TEXT: usize = 65_536;
@@ -93,6 +168,91 @@ impl IdChange {
             tcp_flags,
             main_port,
         })
+    }
+
+    pub fn is_high_id(&self) -> bool {
+        is_high_id(self.id)
+    }
+
+    pub fn is_low_id(&self) -> bool {
+        is_low_id(self.id)
+    }
+}
+
+/// `CallBackRequest` (server command 0x1C): ask the server to mediate a
+/// callback for a LowID client. The payload is the client's user ID
+/// (`u32 LE`), matching Lphant `CServerRequestCallback`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallbackRequest {
+    pub client_id: u32,
+}
+
+impl CallbackRequest {
+    pub fn new(client_id: u32) -> Self {
+        Self { client_id }
+    }
+
+    pub fn to_packet(&self) -> Packet {
+        Packet::new(
+            ServerCommand::CallBackRequest as u8,
+            self.client_id.to_le_bytes().to_vec(),
+        )
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() != 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "CallbackRequest payload must be 4 bytes, got {}",
+                    payload.len()
+                ),
+            ));
+        }
+        Ok(Self {
+            client_id: u32::from_le_bytes(payload.try_into().unwrap()),
+        })
+    }
+}
+
+/// `CallBackRequested` (server command 0x35): the server's answer to a
+/// [`CallbackRequest`], carrying the routable IPv4 address and TCP port
+/// to connect to. Lphant `CServerCallbackResponse` reads exactly 6 bytes
+/// (`ip:u32 LE`, `port:u16 LE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallbackResponse {
+    pub ip: u32,
+    pub port: u16,
+}
+
+impl CallbackResponse {
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() != 6 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "CallbackResponse payload must be 6 bytes, got {}",
+                    payload.len()
+                ),
+            ));
+        }
+        Ok(Self {
+            ip: u32::from_le_bytes(payload[..4].try_into().unwrap()),
+            port: u16::from_le_bytes(payload[4..6].try_into().unwrap()),
+        })
+    }
+
+    pub fn to_packet(&self) -> Packet {
+        let mut payload = self.ip.to_le_bytes().to_vec();
+        payload.extend_from_slice(&self.port.to_le_bytes());
+        Packet::new(ServerCommand::CallBackRequested as u8, payload)
+    }
+
+    pub fn socket_addr(&self) -> SocketAddr {
+        SocketAddr::V4(SocketAddrV4::new(
+            Ipv4Addr::from(self.ip.to_le_bytes()),
+            self.port,
+        ))
     }
 }
 
@@ -464,5 +624,64 @@ mod tests {
         assert_eq!(items[0].name(), Some("file.bin"));
         assert_eq!(items[0].size(), Some(1000));
         assert_eq!(items[0].port, 5000);
+    }
+
+    #[test]
+    fn callback_request_and_response_wire() {
+        let request = CallbackRequest::new(0x1234_5678);
+        let packet = request.to_packet();
+        assert_eq!(packet.command, ServerCommand::CallBackRequest as u8);
+        assert_eq!(packet.command, 0x1C);
+        assert_eq!(packet.payload, 0x1234_5678u32.to_le_bytes());
+        assert_eq!(CallbackRequest::parse(&packet.payload).unwrap(), request);
+        assert!(CallbackRequest::parse(&[1, 2, 3]).is_err());
+
+        let response = CallbackResponse {
+            ip: u32::from_le_bytes([127, 0, 0, 9]),
+            port: 5000,
+        };
+        let packet = response.to_packet();
+        assert_eq!(packet.command, ServerCommand::CallBackRequested as u8);
+        assert_eq!(packet.command, 0x35);
+        assert_eq!(packet.payload, [127, 0, 0, 9, 0x88, 0x13]);
+        assert_eq!(CallbackResponse::parse(&packet.payload).unwrap(), response);
+        assert_eq!(response.socket_addr().to_string(), "127.0.0.9:5000");
+        assert!(CallbackResponse::parse(&[0; 5]).is_err());
+        assert!(CallbackResponse::parse(&[0; 7]).is_err());
+    }
+
+    #[test]
+    fn low_id_limit_and_retry_helper() {
+        assert!(is_low_id(1));
+        assert!(is_low_id(LOW_ID_LIMIT));
+        assert!(!is_high_id(LOW_ID_LIMIT));
+        assert!(is_high_id(LOW_ID_LIMIT + 1));
+        assert!(!is_low_id(0));
+        assert!(!is_high_id(0));
+
+        let change = IdChange::parse(&LOW_ID_LIMIT.to_le_bytes()).unwrap();
+        assert!(change.is_low_id());
+        assert!(!change.is_high_id());
+        let high = IdChange::parse(&(LOW_ID_LIMIT + 1).to_le_bytes()).unwrap();
+        assert!(high.is_high_id());
+
+        // Fresh session accepts the first LowID.
+        let mut helper = LowIdRetryHelper::new(0, 4662, 4672);
+        assert_eq!(helper.remaining(), 0);
+        assert!(!helper.should_retry(4662, 4672));
+
+        // After a HighID, decline the next three LowIDs, then accept.
+        helper.got_high_id(4662, 4672);
+        assert_eq!(helper.remaining(), MAX_LOW_ID_RETRIES);
+        assert!(helper.should_retry(4662, 4672));
+        assert!(helper.should_retry(4662, 4672));
+        assert!(helper.should_retry(4662, 4672));
+        assert!(!helper.should_retry(4662, 4672));
+
+        // Changing ports cancels the retry budget.
+        let mut initialized = LowIdRetryHelper::new(0x7F00_0001, 4662, 4672);
+        assert_eq!(initialized.remaining(), MAX_LOW_ID_RETRIES);
+        assert!(!initialized.should_retry(4663, 4672));
+        assert_eq!(initialized.remaining(), 0);
     }
 }

@@ -12,7 +12,7 @@ interfaz web del propio kernel (estilo amuleweb) se activa desde la CLI.
 
 El objetivo del proyecto es sustituir el host Mono por un motor nativo en Rust.
 El workspace `engine/` contiene eDonkey, Kad, BitTorrent (librqbit), web y el
-binario `lphant-engine`, con 233 tests y una suite diferencial contra el kernel
+binario `lphant-engine`, con 238 tests y una suite diferencial contra el kernel
 3.51 verificado:
 
 ```bash
