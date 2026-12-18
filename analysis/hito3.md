@@ -78,10 +78,17 @@ limpio y `ROADMAP_DONE`.
 `roadmap-loop-report.md` (ignorado por git) resume commits, HEAD y tareas
 pendientes. El log completo está en `roadmap-loop.log`.
 
+## G5 — Retirada de Mono
+
+- Ejecutada en 0.5.0 por decisión de producto: retirados host Mono/C#, CLI
+  `rust/`, `build.sh`/`run.sh`, empaquetado Mono y tests/CI dependientes.
+- `tests/all.sh` valida `engine/` sin Mono; `reference/`, `decompiled/` y
+  `analysis/` quedan como documentación histórica.
+
 ## Pendiente (gated)
 
-- **G4** validación en red real (eDonkey/Kad/BT, magnet/seeding).
-- **G5** retirada de Mono (T14), solo con G1–G4 cerrados.
+- **G4** validación en red real (eDonkey/Kad/BT, magnet/seeding), manual y
+  fuera de CI.
 
 Estas tareas no las intenta el bucle: dependen de referencia externa
 (aMule/eMule), red real o una decisión de producto.

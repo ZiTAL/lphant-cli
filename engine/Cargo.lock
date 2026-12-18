@@ -1733,7 +1733,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lphant-bittorrent"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "librqbit",
@@ -1742,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "lphant-cli-engine"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "lphant-bittorrent",
  "lphant-core",
@@ -1753,7 +1753,7 @@ dependencies = [
 
 [[package]]
 name = "lphant-core"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "md-5",
  "quick-xml 0.42.0",
@@ -1761,18 +1761,18 @@ dependencies = [
 
 [[package]]
 name = "lphant-ed2k"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "lphant-core",
 ]
 
 [[package]]
 name = "lphant-kad"
-version = "0.4.4"
+version = "0.5.0"
 
 [[package]]
 name = "lphant-web"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "lphant-core",
 ]

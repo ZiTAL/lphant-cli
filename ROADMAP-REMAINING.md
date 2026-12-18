@@ -4,8 +4,9 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T25, G1–G3 completadas** (engine 0.4.4, 238 tests).
-Quedan las tareas B bloqueadas (G4–G5).
+Estado actual: **T20–T25, G1–G3 y G5 completadas** (engine 0.5.0, 238 tests).
+Queda G4 (validación manual en red real, fuera de CI). G5 se ejecutó por
+decisión explícita de producto antes de completar G4.
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -97,10 +98,13 @@ con servidor mock y reintentos locales; la red real queda en G4.
 Conectar a servidores eDonkey/Kad/BT públicos, magnet real y seeding. Es
 manual y depende de la red; debe quedar fuera de CI.
 
-### G5 — Retirada de Mono (T14)
+### G5 — Retirada de Mono (T14) — [x]
 
-Solo cuando G1–G4 y los diferenciales de red estén cerrados y verificados.
-Si no hay paridad real, se mantiene el host Mono.
+Retirada ejecutada en 0.5.0 por decisión explícita de producto (G4 no
+ejecutado): eliminados host Mono/C#, CLI `rust/`, scripts build/run, empaquetado
+Mono y tests/CI dependientes. `lphant-engine` es el único producto;
+`tests/all.sh` valida el workspace sin runtime externo. Queda pendiente la
+validación manual en red real (G4).
 
 ## Criterio de terminación del bucle
 

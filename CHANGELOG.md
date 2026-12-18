@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 — 2026-12-18
+
+### Removed
+- Retirada completa del host Mono/C# (`src/LphantCli`), la CLI envoltorio
+  `rust/`, los scripts `build.sh`/`run.sh`, el empaquetado Mono
+  (`tools/package.sh`, `tools/lib/Mono.Cecil.dll`) y los tests dependientes de
+  Mono/oráculo (`tests/smoke.sh`, `lifecycle.sh`, `web.sh`, `differential.sh`,
+  `compare_wire.py`, `mock_ed2k_server.py`).
+- El job de CI que instalaba Mono y compilaba el host; CI queda solo para el
+  workspace Rust `engine/`.
+
+### Changed
+- `lphant-engine` es el único producto; `tests/all.sh` ejecuta
+  `cargo fmt --all --check`, `cargo test --workspace` y el build de release sin
+  runtime externo.
+- README raíz y `engine/README.md` actualizados; `reference/`, `decompiled/` y
+  `analysis/` se conservan como documentación histórica.
+- Versión del workspace `engine/` a `0.5.0`.
+
 ## 0.4.4 — 2026-12-18
 
 ### Added

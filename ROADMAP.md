@@ -1,7 +1,8 @@
 # Roadmap — lphant-cli
 
-> Trabajo pendiente y bucle de cierre: ver `ROADMAP-REMAINING.md` y
-> `scripts/roadmap-loop.sh`.
+> Estado actual (2026-12-18): host Mono/C# retirado en 0.5.0; el producto es
+> el workspace Rust `engine/`. Ver `ROADMAP-REMAINING.md` y
+> `scripts/roadmap-loop.sh` para el trabajo pendiente/bloqueado.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
 - Release: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.3.0>
@@ -297,5 +298,5 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   red contra el oráculo (búsqueda byte a byte).
 - [x] Release v0.4.0 del motor Rust: versión `0.4.0`, CI de `engine/`,
   apagado limpio y velocidades reales.
-- [ ] Paquete sin Mono: requiere paridad funcional completa con 3.51
-  (Kad/BT/web y ciclo de red) antes de retirar el host Mono.
+- [x] Paquete sin Mono: host Mono/C#, CLI envoltorio, empaquetado Mono, CI y
+  tests dependientes retirados en 0.5.0; `lphant-engine` es el único producto.

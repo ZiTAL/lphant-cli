@@ -4,7 +4,7 @@ Reescritura del motor en Rust para eliminar Mono. El objetivo es un binario
 Rust que hable eDonkey/Kad/BitTorrent y sirva el front-end web, sin reescribir
 nada en C#.
 
-## Estado (Hito 1, en curso)
+## Estado
 
 | Crate | Contenido | Estado |
 |---|---|---|
@@ -117,9 +117,9 @@ generados por el kernel 3.51 (`001.part.met`, 123 bytes) tras añadir
 `ed2k://|file|test.txt|100|0123456789ABCDEF0123456789ABCDEF|/`. Los tests
 `parses_real_lphant_351_part_met` y
 `download_writer_matches_real_lphant_351_bytes` fijan esos bytes y comprueban
-nombre, tamaño, hash, tags y escritura byte a byte. `tests/differential.sh`
-repite la comparación contra el oráculo en vivo junto con `status`, la ayuda,
-`setpass` y los mensajes de cola vacía.
+nombre, tamaño, hash, tags y escritura byte a byte. Las comparaciones
+diferenciales contra el oráculo 3.51 se hicieron durante el desarrollo antes de
+la retirada de Mono; los fixtures congelados siguen en los tests del workspace.
 
 El parser de `config.xml` se validó con el `config.xml` real generado por el
 kernel 3.51 (`crates/core/tests/fixtures/lphant351-config.xml`): 55
@@ -137,16 +137,11 @@ cargo build --release --workspace
 ./scripts/package.sh   # dist/lphant-engine-YYYYMMDD.tar.gz
 ```
 
-El motor **aún no sustituye** al host Mono 3.51: la paridad funcional no está
-completa (T14 bloqueada). Kad/BitTorrent/web ya se arrancan desde
-`lphant-engine`, pero faltan los comandos de sesión (`setconfig`, `setpass`,
-`priority`, `stop/resume`, `sources`, `fileinfo`, `addlink`…) y los tests
-diferenciales contra el oráculo.
+El host Mono/C# fue retirado en `0.5.0`: `lphant-engine` es el único producto y
+se construye, prueba y empaqueta sin Mono. La validación pendiente es la de red
+pública real (G4), manual y fuera de CI.
 
 ## Siguiente sub-paso
 
-- Integrar Kad/BitTorrent/web en `lphant-engine` y validar contra el oráculo.
-- Completar los comandos del CLI que aún devuelven `not implemented`:
-  `setconfig`, `setpass`, `priority`, `stop/resume`, `sources`, `fileinfo`,
-  `addlink`, etc.
-- Tests diferenciales y retirada de Mono (T14).
+- Validación manual en red real (G4): servidores eDonkey/Kad/BT públicos,
+  magnet real y seeding, bajo supervisión.
