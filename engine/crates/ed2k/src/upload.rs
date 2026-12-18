@@ -33,6 +33,8 @@ pub struct UploadPeer {
     /// usually inherited from `SharedFile.priority`). Defaults to
     /// `PRIORITY_NORMAL` for peers built with [`UploadPeer::new`].
     pub priority: u8,
+    /// File being requested when known, used to report its origin network.
+    pub file_hash: Option<[u8; 16]>,
 }
 
 impl UploadPeer {
@@ -42,6 +44,7 @@ impl UploadPeer {
             user_name: user_name.into(),
             requested,
             priority: PRIORITY_NORMAL,
+            file_hash: None,
         }
     }
 
@@ -56,12 +59,19 @@ impl UploadPeer {
             user_name: user_name.into(),
             requested,
             priority,
+            file_hash: None,
         }
     }
 
     /// Sets the upload priority of the requested file.
     pub fn with_priority(mut self, priority: u8) -> Self {
         self.priority = priority;
+        self
+    }
+
+    /// Associates the requested file hash, when known.
+    pub fn with_file_hash(mut self, file_hash: [u8; 16]) -> Self {
+        self.file_hash = Some(file_hash);
         self
     }
 }

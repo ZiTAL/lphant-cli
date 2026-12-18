@@ -28,8 +28,10 @@ use lphant_ed2k::{
     parse_server_list, CreditLedger, Download, IdChange, LoginRequest, SearchResultItem,
     ServerCommand, ServerConnection, ServerIdent, ServerListEntry, UploadQueue,
 };
-use lphant_kad::{KadService, KadSource, KadValue, NodeId};
-use lphant_web::{BtRow, DownloadRow, KadRow, ServerRow, UploadRow, WebServer, WebState};
+use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
+use lphant_web::{
+    BtRow, DownloadRow, KadRow, Network, SearchRow, ServerRow, UploadRow, WebServer, WebState,
+};
 
 use crate::command::{
     help_text, BtAction, Command, FilesFilter, KadAction, PriorityTarget, SearchSort,
@@ -83,6 +85,11 @@ pub struct Session {
     connection: Option<ServerConnection>,
     connected_server: Option<String>,
     search_results: Vec<SearchResultItem>,
+    ed2k_search_error: Option<String>,
+    kad_search_results: Vec<KadKeyword>,
+    kad_search_error: Option<String>,
+    /// Discovery network recorded for each queued download.
+    download_origins: HashMap<[u8; 16], Network>,
     /// Path of the loaded `config.xml`, so `setconfig`/`setpass` can persist.
     config_path: Option<PathBuf>,
     /// Path of the loaded `server.met`, so learned servers can persist.
@@ -129,6 +136,10 @@ impl Session {
             connection: None,
             connected_server: None,
             search_results: Vec::new(),
+            ed2k_search_error: None,
+            kad_search_results: Vec::new(),
+            kad_search_error: None,
+            download_origins: HashMap::new(),
             config_path: None,
             server_met_path: None,
             server_priorities: Vec::new(),
@@ -367,6 +378,7 @@ impl Session {
                     size: download.size,
                     progress: download.progress_bytes(),
                     speed: self.speed_for(&download.file_hash),
+                    network: self.network_for_download(&download.file_hash),
                 })
                 .collect(),
             ..Default::default()
@@ -381,20 +393,29 @@ impl Session {
                 files: server.files().unwrap_or(0),
             })
             .collect();
-        for peer in self.uploads.waiting() {
+        let (waiting, active) = match &self.ed2k {
+            Some(service) => service.uploads(),
+            None => (
+                self.uploads.waiting().to_vec(),
+                self.uploads.active().to_vec(),
+            ),
+        };
+        for peer in waiting {
             state.uploads.push(UploadRow {
                 peer_name: peer.user_name.clone(),
                 requested: peer.requested,
                 granted: 0,
                 status: "waiting".to_string(),
+                network: self.upload_network(peer.file_hash),
             });
         }
-        for slot in self.uploads.active() {
+        for slot in active {
             state.uploads.push(UploadRow {
                 peer_name: slot.peer.user_name.clone(),
                 requested: slot.peer.requested,
                 granted: slot.granted,
                 status: "uploading".to_string(),
+                network: self.upload_network(slot.peer.file_hash),
             });
         }
         state.config = self
@@ -428,7 +449,43 @@ impl Session {
             .as_ref()
             .map(|session| session.list().into_iter().map(bt_row).collect())
             .unwrap_or_default();
+        state.ed2k_search_results = self
+            .search_results
+            .iter()
+            .map(|item| SearchRow {
+                name: item.name().unwrap_or("(unnamed)").to_string(),
+                size: u64::from(item.size().unwrap_or(0)),
+                hash: hex(&item.hash),
+                sources: item.sources().unwrap_or(0),
+            })
+            .collect();
+        state.ed2k_search_error = self.ed2k_search_error.clone();
+        state.kad_search_results = self
+            .kad_search_results
+            .iter()
+            .map(|keyword| SearchRow {
+                name: keyword.name.clone(),
+                size: keyword.size,
+                hash: hex(&keyword.file_hash),
+                sources: 0,
+            })
+            .collect();
+        state.kad_search_error = self.kad_search_error.clone();
         state
+    }
+
+    fn network_for_download(&self, file_hash: &[u8; 16]) -> Network {
+        self.download_origins
+            .get(file_hash)
+            .copied()
+            .unwrap_or(Network::Ed2k)
+    }
+
+    fn upload_network(&self, file_hash: Option<[u8; 16]>) -> Network {
+        match file_hash.map(|hash| self.network_for_download(&hash)) {
+            Some(Network::Kad) => Network::Kad,
+            _ => Network::Ed2k,
+        }
     }
 
     fn refresh_web(&self) {
@@ -548,10 +605,17 @@ impl Session {
                 Ok(message) => message,
                 Err(error) => format!("connect: {error}\n"),
             },
-            Command::Search { query } => match self.search(&query) {
-                Ok(results) => self.render_results(&results),
-                Err(error) => format!("search: {error}\n"),
-            },
+            Command::Search { query } => {
+                self.search_results.clear();
+                self.ed2k_search_error = None;
+                match self.search(&query) {
+                    Ok(results) => self.render_results(&results),
+                    Err(error) => {
+                        self.ed2k_search_error = Some(error.clone());
+                        format!("search: {error}\n")
+                    }
+                }
+            }
             Command::Download { index } => match self.download(index) {
                 Ok(message) => message,
                 Err(error) => format!("download: {error}\n"),
@@ -665,6 +729,7 @@ impl Session {
                 .search(query, Duration::from_secs(5))
                 .map_err(|error| error.to_string())?;
             self.search_results = results.clone();
+            self.ed2k_search_error = None;
             return Ok(results);
         }
 
@@ -703,6 +768,7 @@ impl Session {
         }
 
         self.search_results = results.clone();
+        self.ed2k_search_error = None;
         Ok(results)
     }
 
@@ -727,6 +793,8 @@ impl Session {
             let name = download.name.clone();
             let size = download.size;
             self.downloads.add(download.clone());
+            self.download_origins
+                .insert(download.file_hash, Network::Ed2k);
             self.persist_downloads()?;
             let attempts = transfer_attempts(&download);
             let sources = self.start_transfer(&download, initial, attempts)?;
@@ -836,12 +904,71 @@ impl Session {
             file.flush().map_err(|error| error.to_string())?;
             std::fs::rename(&tmp_path, &met_path).map_err(|error| error.to_string())?;
         }
+        let file_hash = download.file_hash;
         self.downloads.add(download);
+        self.download_origins.insert(file_hash, Network::Ed2k);
         self.persist_downloads()?;
 
         Ok(format!(
             "downloaded {fetched} chunk(s) from {address} (complete: {complete})\n"
         ))
+    }
+
+    /// Queues an eDonkey download discovered through a Kad keyword result and
+    /// resolves its initial sources through the Kad DHT.
+    pub fn download_kad(&mut self, index: usize) -> Result<String, String> {
+        let keyword = self
+            .kad_search_results
+            .get(index)
+            .cloned()
+            .ok_or_else(|| "invalid Kad search result index".to_string())?;
+        if self.downloads.find_by_hash(&keyword.file_hash).is_some() {
+            return Err(format!("{} is already in the queue", keyword.name));
+        }
+        let Some(service) = &self.kad else {
+            return Err("Kad is disabled".to_string());
+        };
+        let sources = service
+            .lookup_sources(NodeId(keyword.file_hash), Duration::from_secs(5))
+            .map_err(|error| error.to_string())?;
+        let initial_sources: Vec<Source> = sources
+            .into_iter()
+            .filter_map(|source| {
+                let port = if source.tcp_port != 0 {
+                    source.tcp_port
+                } else {
+                    source.udp_port
+                };
+                (port != 0).then_some(Source {
+                    ip: source.ip,
+                    port,
+                })
+            })
+            .collect();
+        let chunk_hashes = if keyword.size > 0 && keyword.size <= lphant_core::ed2k::PART_SIZE {
+            vec![keyword.file_hash]
+        } else {
+            Vec::new()
+        };
+        let mut download = Download::new(keyword.file_hash, keyword.size, chunk_hashes);
+        download.name = keyword.name.clone();
+        let file_hash = download.file_hash;
+        let name = download.name.clone();
+        let size = download.size;
+        self.downloads.add(download.clone());
+        self.download_origins.insert(file_hash, Network::Kad);
+        self.persist_downloads()?;
+        if self.ed2k.is_some() {
+            let attempts = transfer_attempts(&download);
+            let count = self.start_transfer(&download, initial_sources, attempts)?;
+            Ok(format!(
+                "queued {name} ({size} bytes) from Kad with {count} source(s)\n"
+            ))
+        } else {
+            Ok(format!(
+                "Added {name} ({size} bytes) from Kad to the download queue; eDonkey service disabled\n"
+            ))
+        }
     }
 
     pub fn render_files(&self, filter: FilesFilter) -> String {
@@ -1186,6 +1313,7 @@ impl Session {
         let Some(download) = self.downloads.remove(index) else {
             return "cancel: invalid file index\n".to_string();
         };
+        self.download_origins.remove(&file_hash);
         let _ = self.persist_downloads();
         format!("cancelled {}\n", download.name)
     }
@@ -1335,6 +1463,7 @@ impl Session {
         let mut download = Download::new(hash, size, chunk_hashes);
         download.name = name.clone();
         self.downloads.add(download.clone());
+        self.download_origins.insert(hash, Network::Ed2k);
         if let Err(error) = self.persist_downloads() {
             return format!("addlink: {error}\n");
         }
@@ -1696,17 +1825,24 @@ impl Session {
                 }
             }
             KadAction::SearchKeyword(key) => {
-                let Some(service) = &self.kad else {
-                    return self.render_kad();
-                };
+                self.kad_search_results.clear();
+                self.kad_search_error = None;
                 let Some(key) = NodeId::from_hex(&key) else {
-                    return "kad searchkey: key must be 32 hex characters\n".to_string();
+                    let message = "key must be 32 hex characters".to_string();
+                    self.kad_search_error = Some(message.clone());
+                    return format!("kad searchkey: {message}\n");
+                };
+                let Some(service) = &self.kad else {
+                    let message = "Kad is disabled".to_string();
+                    self.kad_search_error = Some(message.clone());
+                    return format!("kad searchkey: {message}\n");
                 };
                 match service.lookup_keywords(key, Duration::from_secs(5)) {
                     Ok(keywords) if keywords.is_empty() => {
                         format!("kad: no keywords found for {}\n", key.hex())
                     }
                     Ok(keywords) => {
+                        self.kad_search_results = keywords.clone();
                         let mut out = format!(
                             "kad: {} keyword result(s) for {}\n",
                             keywords.len(),
@@ -1723,9 +1859,16 @@ impl Session {
                         }
                         out
                     }
-                    Err(error) => format!("kad searchkey: {error}\n"),
+                    Err(error) => {
+                        self.kad_search_error = Some(error.to_string());
+                        format!("kad searchkey: {error}\n")
+                    }
                 }
             }
+            KadAction::Download(index) => match self.download_kad(index) {
+                Ok(message) => message,
+                Err(error) => format!("kad download: {error}\n"),
+            },
             KadAction::Publish { key, ip, tcp, udp } => {
                 let Some(service) = &self.kad else {
                     return self.render_kad();
@@ -2070,6 +2213,11 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.config = snapshot.config;
     target.kad = snapshot.kad;
     target.bittorrent = snapshot.bittorrent;
+    target.ed2k_search_results = snapshot.ed2k_search_results;
+    target.ed2k_search_error = snapshot.ed2k_search_error;
+    target.kad_search_results = snapshot.kad_search_results;
+    target.kad_search_error = snapshot.kad_search_error;
+    target.search_pending = None;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -2246,7 +2394,9 @@ mod tests {
         let snapshot = session.web_snapshot();
         assert_eq!(snapshot.downloads.len(), 1);
         assert_eq!(snapshot.downloads[0].size, 100);
+        assert_eq!(snapshot.downloads[0].network, Network::Ed2k);
         assert_eq!(snapshot.uploads[0].status, "waiting");
+        assert_eq!(snapshot.uploads[0].network, Network::Ed2k);
         assert!(snapshot
             .config
             .iter()
@@ -2887,6 +3037,95 @@ mod tests {
             out,
             "kad: 1 keyword result(s) for bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n  keyword.bin size=4096 hash=42424242424242424242424242424242\n"
         );
+    }
+
+    #[test]
+    fn web_snapshot_marks_network_origin_and_uploads() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        let mut download = Download::new([0xAB; 16], 100, vec![]);
+        download.name = "kad.bin".into();
+        session.downloads.add(download);
+        session.download_origins.insert([0xAB; 16], Network::Kad);
+        session
+            .uploads
+            .enqueue(UploadPeer::new([1; 16], "kad-peer", 100).with_file_hash([0xAB; 16]));
+        session
+            .uploads
+            .enqueue(UploadPeer::new([2; 16], "ed2k-peer", 100).with_file_hash([0xCD; 16]));
+        session.uploads.grant_next();
+        session
+            .kad_search_results
+            .push(KadKeyword::new([0x42; 16], "keyword.bin", 4096));
+
+        let snapshot = session.web_snapshot();
+        assert_eq!(snapshot.downloads[0].network, Network::Kad);
+        let kad_upload = snapshot
+            .uploads
+            .iter()
+            .find(|upload| upload.peer_name == "kad-peer")
+            .unwrap();
+        assert_eq!(kad_upload.network, Network::Kad);
+        let ed2k_upload = snapshot
+            .uploads
+            .iter()
+            .find(|upload| upload.peer_name == "ed2k-peer")
+            .unwrap();
+        assert_eq!(ed2k_upload.network, Network::Ed2k);
+        assert_eq!(snapshot.kad_search_results.len(), 1);
+        assert_eq!(snapshot.kad_search_results[0].name, "keyword.bin");
+        assert_eq!(snapshot.kad_search_results[0].size, 4096);
+    }
+
+    #[test]
+    fn download_from_kad_result_marks_origin_and_resolves_sources() {
+        let a = KadService::start(NodeId([0x71; 16]), "127.0.0.1:0").unwrap();
+        let b = KadService::start(NodeId([0x72; 16]), "127.0.0.1:0").unwrap();
+        a.bootstrap(b.local_addr()).unwrap();
+        for _ in 0..100 {
+            if a.status().nodes >= 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let file_hash = [0x42; 16];
+        let source = KadSource::new(u32::from_le_bytes([127, 0, 0, 1]), 4672, 4662);
+        a.publish(NodeId(file_hash), KadValue::Source(source))
+            .unwrap();
+        for _ in 0..100 {
+            if b.status().value_keys >= 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.kad = Some(Arc::new(a));
+        session
+            .kad_search_results
+            .push(KadKeyword::new(file_hash, "kad.bin", 1000));
+        let out = session.handle(Command::Kad(KadAction::Download(0)));
+        assert!(out.contains("Added kad.bin"), "{out}");
+        let snapshot = session.web_snapshot();
+        assert_eq!(snapshot.downloads.len(), 1);
+        assert_eq!(snapshot.downloads[0].name, "kad.bin");
+        assert_eq!(snapshot.downloads[0].network, Network::Kad);
+    }
+
+    #[test]
+    fn search_errors_are_exposed_in_web_snapshot() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        let out = session.handle(Command::Search {
+            query: "ubuntu".into(),
+        });
+        assert!(out.starts_with("search:"), "{out}");
+        let snapshot = session.web_snapshot();
+        assert!(snapshot.ed2k_search_error.is_some());
+        assert!(snapshot.ed2k_search_results.is_empty());
+
+        let out = session.handle(Command::Kad(KadAction::SearchKeyword("bad".into())));
+        assert!(out.contains("32 hex"), "{out}");
+        let snapshot = session.web_snapshot();
+        assert!(snapshot.kad_search_error.is_some());
     }
 
     #[test]

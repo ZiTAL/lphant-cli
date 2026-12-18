@@ -746,7 +746,8 @@ fn handle_upload_peer(
                 };
                 let mut uploads = lock(uploads);
                 uploads.enqueue_with_priority(
-                    UploadPeer::new(user_hash, user_name.clone(), shared_file.size),
+                    UploadPeer::new(user_hash, user_name.clone(), shared_file.size)
+                        .with_file_hash(shared_file.file_hash),
                     shared_file.priority,
                 );
                 uploads.grant_next();

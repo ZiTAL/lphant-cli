@@ -9,6 +9,41 @@ const MAX_HEADER_LINE: usize = 8 * 1024;
 const MAX_HEADERS: usize = 100;
 const MAX_REQUEST_BODY: usize = 1024 * 1024;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Network {
+    #[default]
+    Ed2k,
+    Kad,
+    Torrent,
+}
+
+impl Network {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Ed2k => "ed2k",
+            Self::Kad => "kad",
+            Self::Torrent => "torrent",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ed2k => "eDonkey",
+            Self::Kad => "Kad",
+            Self::Torrent => "Torrent",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "ed2k" | "edonkey" => Some(Self::Ed2k),
+            "kad" | "kademlia" => Some(Self::Kad),
+            "torrent" | "bittorrent" | "bt" => Some(Self::Torrent),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DownloadRow {
     pub name: String,
@@ -16,6 +51,7 @@ pub struct DownloadRow {
     pub progress: u64,
     /// Current download speed in bytes/second.
     pub speed: u64,
+    pub network: Network,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,6 +73,16 @@ pub struct UploadRow {
     pub requested: u64,
     pub granted: u64,
     pub status: String,
+    pub network: Network,
+}
+
+/// One search result shown by `/search` (eDonkey server or Kad keyword).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchRow {
+    pub name: String,
+    pub size: u64,
+    pub hash: String,
+    pub sources: u32,
 }
 
 /// Kad node status shown by `/kad`.
@@ -76,6 +122,14 @@ pub struct WebState {
     pub config: Vec<(String, String)>,
     pub kad: Option<KadRow>,
     pub bittorrent: Vec<BtRow>,
+    pub ed2k_search_query: String,
+    pub ed2k_search_results: Vec<SearchRow>,
+    pub ed2k_search_error: Option<String>,
+    pub kad_search_query: String,
+    pub kad_search_results: Vec<SearchRow>,
+    pub kad_search_error: Option<String>,
+    /// Search engine waiting for the foreground REPL queue, if any.
+    pub search_pending: Option<Network>,
     /// Unix control socket of the daemon that `POST /control` forwards
     /// commands to. `None` in the foreground, where commands are queued in
     /// [`WebState::pending_commands`] for the REPL loop. Kept as a plain
@@ -98,6 +152,13 @@ impl Default for WebState {
             config: Vec::new(),
             kad: None,
             bittorrent: Vec::new(),
+            ed2k_search_query: String::new(),
+            ed2k_search_results: Vec::new(),
+            ed2k_search_error: None,
+            kad_search_query: String::new(),
+            kad_search_results: Vec::new(),
+            kad_search_error: None,
+            search_pending: None,
             control_socket: None,
             pending_commands: Vec::new(),
         }
@@ -290,27 +351,41 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     if request.path == "/control" {
         return handle_control(&mut stream, &request, state);
     }
+    if is_search_path(&request.path) && request.method == "POST" {
+        return handle_search_submit(&mut stream, &request, state);
+    }
+    if request.path == "/search-download" && request.method == "POST" {
+        return handle_search_download(&mut stream, &request, state);
+    }
 
     let state = state
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut html = |body: String| respond(&mut stream, 200, "text/html; charset=utf-8", &body);
-    if is_welcome_path(&request.path) {
-        html(render_welcome(&state))
-    } else if is_status_path(&request.path) {
+    let network_filter =
+        request_param(&request, &["network"]).and_then(|value| Network::parse(&value));
+    if is_search_path(&request.path) {
+        html(render_search(&state))
+    } else if is_welcome_path(&request.path)
+        || is_downloads_path(&request.path)
+        || is_uploads_path(&request.path)
+        || is_kad_path(&request.path)
+        || is_bittorrent_path(&request.path)
+    {
+        let filter = network_filter.or_else(|| {
+            if is_kad_path(&request.path) {
+                Some(Network::Kad)
+            } else if is_bittorrent_path(&request.path) {
+                Some(Network::Torrent)
+            } else {
+                None
+            }
+        });
+        html(render_home(&state, filter))
+    } else if is_status_path(&request.path) || is_servers_path(&request.path) {
         html(render_status(&state))
-    } else if is_downloads_path(&request.path) {
-        html(render_downloads(&state))
-    } else if is_servers_path(&request.path) {
-        html(render_servers(&state))
-    } else if is_uploads_path(&request.path) {
-        html(render_uploads(&state))
     } else if is_config_path(&request.path) {
         html(render_config(&state))
-    } else if is_kad_path(&request.path) {
-        html(render_kad(&state))
-    } else if is_bittorrent_path(&request.path) {
-        html(render_bittorrent(&state))
     } else if request.path == "/api/status" {
         respond(
             &mut stream,
@@ -371,6 +446,152 @@ fn handle_control(
             &format!("control socket error: {error}\n"),
         ),
     }
+}
+
+/// Handles `POST /search`: validates the query and forwards an eDonkey
+/// server search or a Kad keyword lookup (MD4 in wire order).
+fn handle_search_submit(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    const MAX_QUERY_CHARS: usize = 200;
+    let engine = request_param(request, &["engine"])
+        .and_then(|value| Network::parse(&value))
+        .filter(|network| matches!(network, Network::Ed2k | Network::Kad));
+    let query = request_param(request, &["query"])
+        .map(|value| value.trim().to_string())
+        .filter(|value| {
+            !value.is_empty()
+                && value.chars().count() <= MAX_QUERY_CHARS
+                && !value.chars().any(char::is_control)
+        });
+    let (Some(engine), Some(query)) = (engine, query) else {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "bad search request\n",
+        );
+    };
+    let command = match engine {
+        Network::Ed2k => format!("search {query}"),
+        Network::Kad => format!("kad searchkey {}", kad_keyword_key(&query)),
+        Network::Torrent => unreachable!(),
+    };
+    let socket = {
+        let mut state = state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match engine {
+            Network::Ed2k => {
+                state.ed2k_search_query = query;
+                state.ed2k_search_results.clear();
+                state.ed2k_search_error = None;
+            }
+            Network::Kad => {
+                state.kad_search_query = query;
+                state.kad_search_results.clear();
+                state.kad_search_error = None;
+            }
+            Network::Torrent => unreachable!(),
+        }
+        state.search_pending = Some(engine);
+        state.control_socket.clone()
+    };
+    if let Some(socket) = socket {
+        let result = forward_control_command(&socket, &command);
+        let mut state = state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.search_pending = None;
+        if let Err(error) = result {
+            let message = format!("control socket error: {error}");
+            match engine {
+                Network::Ed2k => state.ed2k_search_error = Some(message),
+                Network::Kad => state.kad_search_error = Some(message),
+                Network::Torrent => unreachable!(),
+            }
+        }
+    } else {
+        state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pending_commands
+            .push(command);
+    }
+    redirect(stream, "/search", None)
+}
+
+/// Handles the Download button of a search result (`POST /search-download`).
+fn handle_search_download(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    let engine = request_param(request, &["engine"])
+        .and_then(|value| Network::parse(&value))
+        .filter(|network| matches!(network, Network::Ed2k | Network::Kad));
+    let index =
+        request_param(request, &["index"]).and_then(|value| value.trim().parse::<usize>().ok());
+    let (Some(engine), Some(index)) = (engine, index) else {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "bad download result request\n",
+        );
+    };
+    let command = match engine {
+        Network::Ed2k => format!("download {index}"),
+        Network::Kad => format!("kad download {index}"),
+        Network::Torrent => unreachable!(),
+    };
+    let socket = state
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .control_socket
+        .clone();
+    if let Some(socket) = socket {
+        match forward_control_command(&socket, &command) {
+            Ok(reply) if reply.starts_with("download:") || reply.starts_with("kad download:") => {
+                return respond(stream, 400, "text/plain; charset=utf-8", &reply);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                return respond(
+                    stream,
+                    502,
+                    "text/plain; charset=utf-8",
+                    &format!("download failed: {error}\n"),
+                );
+            }
+        }
+    } else {
+        state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pending_commands
+            .push(command);
+    }
+    redirect(stream, &format!("/?network={}", engine.key()), None)
+}
+
+/// Computes the Kad keyword target: MD4 of the UTF-8 keyword with each
+/// 32-bit word in little-endian wire order.
+fn kad_keyword_key(query: &str) -> String {
+    let digest = lphant_core::md4::md4(query.as_bytes());
+    let mut bytes = [0u8; 16];
+    for index in 0..4 {
+        let base = index * 4;
+        bytes[base..base + 4].copy_from_slice(&[
+            digest[base + 3],
+            digest[base + 2],
+            digest[base + 1],
+            digest[base],
+        ]);
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Builds the daemon command line for a `/control` request, either from a
@@ -469,7 +690,7 @@ fn forward_control_command(socket: &Path, command: &str) -> io::Result<String> {
     {
         use std::os::unix::net::UnixStream;
         let mut stream = UnixStream::connect(socket)?;
-        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_read_timeout(Some(Duration::from_secs(12)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         stream.write_all(command.as_bytes())?;
         stream.write_all(b"\n")?;
@@ -663,6 +884,10 @@ fn is_welcome_path(path: &str) -> bool {
     )
 }
 
+fn is_search_path(path: &str) -> bool {
+    matches!(path, "/search" | "/SearchPage.asp" | "/SearchPage.html")
+}
+
 fn is_downloads_path(path: &str) -> bool {
     matches!(
         path,
@@ -836,6 +1061,13 @@ tr:last-child td{border-bottom:0}
 .status-table td{overflow-wrap:anywhere}
 .empty{padding:24px 16px;color:var(--muted);text-align:center}
 .error{margin:0 0 16px;color:var(--danger);font-weight:600}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 24px}
+.filter{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font-size:14px;font-weight:600}
+.filter:hover{border-color:var(--accent);text-decoration:none}
+.filter.active{border-color:var(--accent);background:var(--accent);color:var(--surface)}
+.forms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 24px}
+.forms-grid .card{margin:0}
+.badge{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:14px;font-weight:600;white-space:nowrap}
 .login-wrap{display:grid;min-height:100vh;place-items:center;padding:24px}
 .login-card{width:min(100%,420px);padding:32px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
 .login-card h1{margin-bottom:8px}
@@ -851,14 +1083,10 @@ tr:last-child td{border-bottom:0}
 /// (20 s) and `uploads.asp` (30 s) templates.
 fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: &str) -> String {
     let links = [
-        ("/WelcomePage.asp", "Home"),
-        ("/DownloadsPage.asp", "Downloads"),
-        ("/ServersPage.asp", "Servers"),
-        ("/UploadsPage.asp", "Uploads"),
-        ("/StatusPage.asp", "Status"),
-        ("/KadPage.asp", "Kad"),
-        ("/BittorrentPage.asp", "BitTorrent"),
-        ("/ConfigurationPage.asp", "Config"),
+        ("/", "Home"),
+        ("/search", "Search"),
+        ("/config", "Config"),
+        ("/status", "Status"),
         ("/logout", "Logout"),
     ];
     let nav = links
@@ -883,7 +1111,7 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{}</title>{refresh_meta}{PAGE_STYLE}</head>\
-         <body><header class=\"toolbar\"><a class=\"brand\" href=\"/WelcomePage.asp\">lphant</a>\
+         <body><header class=\"toolbar\"><a class=\"brand\" href=\"/\">lphant</a>\
          <nav aria-label=\"Primary\">{nav}</nav></header>\
          <main class=\"shell\">{content}</main></body></html>",
         escape(title)
@@ -946,11 +1174,6 @@ fn bt_controls(id: usize) -> String {
     )
 }
 
-/// Foreground notice paragraph (empty in daemon mode).
-fn control_notice(_state: &WebState) -> String {
-    String::new()
-}
-
 fn render_addlink_form() -> &'static str {
     "<form method=\"post\" action=\"/addlink\">\
      <input type=\"hidden\" name=\"op\" value=\"addelink\">\
@@ -967,170 +1190,17 @@ fn stat(label: &str, value: &str) -> String {
     )
 }
 
-/// 3.51 `WelcomePage` (`<title>Home</title>`): section tiles with counts and
-/// the addlink form.
-fn render_welcome(state: &WebState) -> String {
-    let kad = state
-        .kad
-        .as_ref()
-        .map(|kad| kad.nodes.to_string())
-        .unwrap_or_else(|| "Off".to_string());
-    let tiles = [
-        (
-            "/DownloadsPage.asp",
-            "Downloads",
-            state.downloads.len().to_string(),
-        ),
-        ("/ServersPage.asp", "Servers", state.servers.len().to_string()),
-        ("/UploadsPage.asp", "Uploads", state.uploads.len().to_string()),
-        ("/KadPage.asp", "Kad", kad),
-        (
-            "/BittorrentPage.asp",
-            "BitTorrent",
-            state.bittorrent.len().to_string(),
-        ),
-    ]
-    .iter()
-    .map(|(href, label, count)| {
-        format!(
-            "<li><a href=\"{href}\"><span>{label}</span><span class=\"count\">{count}</span></a></li>"
-        )
-    })
-    .collect::<String>();
-    let content = format!(
-        "<h1>lphant {}</h1>\
-         <p class=\"lead\">Manage downloads, servers, uploads, Kad and BitTorrent.</p>\
-         <ul class=\"tiles\">{tiles}</ul>\
-         <section class=\"card\"><h2>Add download link</h2>{}</section>",
-        escape(&state.version),
-        render_addlink_form()
-    );
-    page_shell("Home", "Home", None, &content)
-}
-
-fn render_status(state: &WebState) -> String {
-    let kad = match &state.kad {
-        Some(row) => format!("{} nodes", row.nodes),
-        None => "Disabled".to_string(),
-    };
-    let content = format!(
-        "<h1>Status</h1><div class=\"grid\">\
-         {}{}{}{}{}{}</div>",
-        stat("Version", &state.version),
-        stat("Downloads", &state.downloads.len().to_string()),
-        stat("Servers", &state.servers.len().to_string()),
-        stat("Uploads", &state.uploads.len().to_string()),
-        stat("Kad", &kad),
-        stat(
-            "BitTorrent",
-            &format!("{} torrents", state.bittorrent.len())
-        )
-    );
-    page_shell("Status", "Status", Some((20, "/StatusPage.asp")), &content)
-}
-
-fn render_downloads(state: &WebState) -> String {
-    let controls = state.control_enabled();
-    let mut rows = String::new();
-    for (index, download) in state.downloads.iter().enumerate() {
-        let actions = if controls {
-            format!("<td>{}</td>", download_controls(index))
-        } else {
-            String::new()
-        };
-        rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td>{actions}</tr>",
-            escape(&download.name),
-            download.size,
-            percent(download.progress, download.size),
-            download.progress,
-            download.size,
-            speed_label(download.speed)
-        ));
-    }
-    let header = if controls {
-        "<tr><th>Name</th><th>Size</th><th>Progress</th><th>Speed</th><th>Controls</th></tr>"
-    } else {
-        "<tr><th>Name</th><th>Size</th><th>Progress</th><th>Speed</th></tr>"
-    };
-    if rows.is_empty() {
-        let colspan = if controls { 5 } else { 4 };
-        rows.push_str(&format!(
-            "<tr><td class=\"empty\" colspan=\"{colspan}\">No downloads yet. Paste an eDonkey link above to start.</td></tr>"
-        ));
-    }
-    let form = render_addlink_form();
-    let notice = control_notice(state);
-    let content = format!(
-        "<h1>Downloads</h1>{notice}\
-         <section class=\"card\"><h2>Add download link</h2>{form}</section>\
-         <div class=\"table-wrap\"><table class=\"data-table\"><thead>{header}</thead><tbody>{rows}</tbody></table></div>"
-    );
-    page_shell("Downloads", "Downloads", None, &content)
-}
-
-fn render_servers(state: &WebState) -> String {
-    let mut rows = String::new();
-    for server in &state.servers {
-        rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            escape(&server.name),
-            escape(&server.address),
-            server.users,
-            server.files
-        ));
-    }
-    if rows.is_empty() {
-        rows.push_str("<tr><td class=\"empty\" colspan=\"4\">No servers loaded yet.</td></tr>");
-    }
-    let content = format!(
-        "<h1>Servers</h1>\
-         <div class=\"table-wrap\"><table class=\"data-table\">\
-         <thead><tr><th>Name</th><th>Address</th><th>Users</th><th>Files</th></tr></thead>\
-         <tbody>{rows}</tbody></table></div>"
-    );
-    page_shell("Servers", "Servers", None, &content)
-}
-
-fn render_uploads(state: &WebState) -> String {
-    let mut rows = String::new();
-    for upload in &state.uploads {
-        rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            escape(&upload.peer_name),
-            upload.requested,
-            upload.granted,
-            escape(&upload.status)
-        ));
-    }
-    if rows.is_empty() {
-        rows.push_str("<tr><td class=\"empty\" colspan=\"4\">No uploads in the queue.</td></tr>");
-    }
-    let content = format!(
-        "<h1>Uploads</h1>\
-         <div class=\"table-wrap\"><table class=\"data-table\">\
-         <thead><tr><th>Peer</th><th>Requested</th><th>Granted</th><th>Status</th></tr></thead>\
-         <tbody>{rows}</tbody></table></div>"
-    );
-    page_shell(
-        "Uploads",
-        "Uploads",
-        Some((30, "/UploadsPage.asp")),
-        &content,
-    )
-}
-
-fn render_kad(state: &WebState) -> String {
-    let content = match &state.kad {
+fn render_kad_details(state: &WebState) -> String {
+    match &state.kad {
         Some(row) => {
             if let Some(error) = &row.error {
                 format!(
-                    "<h1>Kad</h1><div class=\"card\"><p class=\"error\" role=\"alert\">Kad error: {}</p></div>",
+                    "<p class=\"error\" role=\"alert\">Kad error: {}</p>",
                     escape(error)
                 )
             } else {
                 format!(
-                    "<h1>Kad</h1><div class=\"table-wrap\"><table class=\"status-table\">\
+                    "<div class=\"table-wrap\"><table class=\"status-table\">\
                      <tbody><tr><th>Listening</th><td>{}</td></tr>\
                      <tr><th>Node ID</th><td>{}</td></tr>\
                      <tr><th>Nodes</th><td>{}</td></tr>\
@@ -1142,77 +1212,329 @@ fn render_kad(state: &WebState) -> String {
                 )
             }
         }
-        None => "<h1>Kad</h1><div class=\"card\"><p class=\"muted\">Kad is disabled. Start lphant-engine with <code>--kad-port</code> to enable it.</p></div>".to_string(),
-    };
-    page_shell("Kad", "Kad", Some((20, "/KadPage.asp")), &content)
+        None => "<p class=\"muted\">Kad is disabled. Start lphant-engine with <code>--kad-port</code> to enable it.</p>".to_string(),
+    }
 }
 
-fn render_bt_add_form() -> &'static str {
-    "<form method=\"post\" action=\"/control\">\
-     <input type=\"hidden\" name=\"action\" value=\"bt-add\">\
-     <input type=\"hidden\" name=\"return_to\" value=\"/bittorrent\">\
-     <div class=\"field\"><label for=\"bt-target\">Magnet link or .torrent path</label>\
-     <input id=\"bt-target\" name=\"target\" type=\"text\" placeholder=\"magnet:... or .torrent path\"></div>\
-     <button type=\"submit\">Add torrent</button></form>"
+fn network_badge(network: Network) -> String {
+    format!("<span class=\"badge\">{}</span>", escape(network.label()))
 }
 
-fn render_bittorrent(state: &WebState) -> String {
+fn filter_matches(filter: Option<Network>, network: Network) -> bool {
+    filter.is_none_or(|selected| selected == network)
+}
+
+fn render_home(state: &WebState, filter: Option<Network>) -> String {
+    let filters = [
+        ("all", "All", None),
+        ("ed2k", "eDonkey", Some(Network::Ed2k)),
+        ("kad", "Kad", Some(Network::Kad)),
+        ("torrent", "Torrent", Some(Network::Torrent)),
+    ];
+    let filter_nav = filters
+        .iter()
+        .map(|(key, label, value)| {
+            let active = if *value == filter { " active" } else { "" };
+            let href = if *key == "all" {
+                "/".to_string()
+            } else {
+                format!("/?network={key}")
+            };
+            format!("<a href=\"{href}\" class=\"filter{active}\">{label}</a>")
+        })
+        .collect::<String>();
     let controls = state.control_enabled();
-    let mut rows = String::new();
+    let mut downloads = String::new();
+    for (index, download) in state.downloads.iter().enumerate() {
+        if !filter_matches(filter, download.network) {
+            continue;
+        }
+        let actions = if controls {
+            format!("<td>{}</td>", download_controls(index))
+        } else {
+            String::new()
+        };
+        let state_label = if download.size > 0 && download.progress >= download.size {
+            "complete"
+        } else {
+            "active"
+        };
+        downloads.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td><td>{}</td><td>—</td>{actions}</tr>",
+            escape(&download.name),
+            network_badge(download.network),
+            download.size,
+            percent(download.progress, download.size),
+            download.progress,
+            download.size,
+            speed_label(download.speed),
+            state_label
+        ));
+    }
     for torrent in &state.bittorrent {
+        if !filter_matches(filter, Network::Torrent) {
+            continue;
+        }
         let actions = if controls {
             format!("<td>{}</td>", bt_controls(torrent.id))
         } else {
             String::new()
         };
-        rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>{actions}</tr>",
-            torrent.id,
+        downloads.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td><td>{}</td><td>{}</td>{actions}</tr>",
             escape(&torrent.name),
+            network_badge(Network::Torrent),
+            torrent.total_bytes,
             percent(torrent.progress_bytes, torrent.total_bytes),
             torrent.progress_bytes,
             torrent.total_bytes,
-            torrent.uploaded_bytes,
+            speed_label(torrent.download_bytes_per_sec),
             escape(&torrent.state),
-            torrent.download_bytes_per_sec,
-            torrent.upload_bytes_per_sec
+            torrent.uploaded_bytes
         ));
     }
-    let header = if controls {
-        "<tr><th>ID</th><th>Name</th><th>Progress</th><th>Uploaded</th><th>State</th><th>Down B/s</th><th>Up B/s</th><th>Controls</th></tr>"
-    } else {
-        "<tr><th>ID</th><th>Name</th><th>Progress</th><th>Uploaded</th><th>State</th><th>Down B/s</th><th>Up B/s</th></tr>"
-    };
-    if rows.is_empty() {
-        let colspan = if controls { 8 } else { 7 };
-        let hint = if controls {
-            "No torrents yet. Add a magnet link or .torrent path above."
-        } else {
-            "No torrents yet."
+    let download_colspan = if controls { 8 } else { 7 };
+    if downloads.is_empty() {
+        let message = match filter {
+            None => "No downloads yet. Add an eDonkey link or a torrent above.".to_string(),
+            Some(network) => format!("No {} downloads yet.", network.label()),
         };
-        rows.push_str(&format!(
-            "<tr><td class=\"empty\" colspan=\"{colspan}\">{hint}</td></tr>"
+        downloads.push_str(&format!(
+            "<tr><td class=\"empty\" colspan=\"{download_colspan}\">{}</td></tr>",
+            escape(&message)
         ));
     }
-    let notice = control_notice(state);
-    let add_form = if controls {
-        format!(
+    let download_header = if controls {
+        "<tr><th>Name</th><th>Network</th><th>Size</th><th>Progress</th><th>Speed</th><th>State</th><th>Uploaded</th><th>Controls</th></tr>"
+    } else {
+        "<tr><th>Name</th><th>Network</th><th>Size</th><th>Progress</th><th>Speed</th><th>State</th><th>Uploaded</th></tr>"
+    };
+
+    let mut uploads = String::new();
+    for upload in &state.uploads {
+        if !filter_matches(filter, upload.network) {
+            continue;
+        }
+        uploads.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            escape(&upload.peer_name),
+            network_badge(upload.network),
+            upload.granted,
+            upload.requested,
+            escape(&upload.status)
+        ));
+    }
+    for torrent in &state.bittorrent {
+        if !filter_matches(filter, Network::Torrent) {
+            continue;
+        }
+        uploads.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>—</td><td>{}</td></tr>",
+            escape(&torrent.name),
+            network_badge(Network::Torrent),
+            torrent.uploaded_bytes,
+            escape(&torrent.state)
+        ));
+    }
+    if uploads.is_empty() {
+        let message = match filter {
+            None => "No uploads right now.".to_string(),
+            Some(network) => format!("No {} uploads right now.", network.label()),
+        };
+        uploads.push_str(&format!(
+            "<tr><td class=\"empty\" colspan=\"5\">{}</td></tr>",
+            escape(&message)
+        ));
+    }
+
+    let show_addlink = filter.is_none_or(|network| matches!(network, Network::Ed2k | Network::Kad));
+    let show_torrent = filter.is_none_or(|network| network == Network::Torrent);
+    let mut forms = String::new();
+    if show_addlink {
+        forms.push_str(&format!(
+            "<section class=\"card\"><h2>Add eDonkey/Kad link</h2>{}</section>",
+            render_addlink_form()
+        ));
+    }
+    if show_torrent {
+        forms.push_str(&format!(
             "<section class=\"card\"><h2>Add torrent</h2>{}</section>",
             render_bt_add_form()
+        ));
+    }
+    let forms = if forms.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"forms-grid\">{forms}</div>")
+    };
+    let kad_panel = if filter == Some(Network::Kad) {
+        format!(
+            "<section class=\"card\"><h2>Kad network</h2>{}</section>",
+            render_kad_details(state)
         )
     } else {
         String::new()
     };
+
     let content = format!(
-        "<h1>BitTorrent</h1>{notice}{add_form}\
-         <div class=\"table-wrap\"><table class=\"data-table\"><thead>{header}</thead><tbody>{rows}</tbody></table></div>"
+        "<h1>Home</h1>\
+         <nav class=\"filters\" aria-label=\"Network filter\">{filter_nav}</nav>\
+         {forms}{kad_panel}\
+         <section class=\"card\"><h2>Downloads</h2>\
+         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <thead>{download_header}</thead><tbody>{downloads}</tbody></table></div></section>\
+         <section class=\"card\"><h2>Uploads</h2>\
+         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <thead><tr><th>Peer / Torrent</th><th>Network</th><th>Uploaded</th><th>Requested</th><th>Status</th></tr></thead>\
+         <tbody>{uploads}</tbody></table></div></section>"
     );
-    page_shell(
-        "BitTorrent",
-        "BitTorrent",
-        Some((20, "/BittorrentPage.asp")),
-        &content,
-    )
+    page_shell("Home", "Home", None, &content)
+}
+
+fn render_search_results(state: &WebState, network: Network) -> String {
+    let (query, results, error, pending) = match network {
+        Network::Ed2k => (
+            &state.ed2k_search_query,
+            &state.ed2k_search_results,
+            &state.ed2k_search_error,
+            state.search_pending == Some(Network::Ed2k),
+        ),
+        Network::Kad => (
+            &state.kad_search_query,
+            &state.kad_search_results,
+            &state.kad_search_error,
+            state.search_pending == Some(Network::Kad),
+        ),
+        Network::Torrent => return String::new(),
+    };
+    let mut out = String::new();
+    if pending {
+        out.push_str("<p class=\"muted\" role=\"status\">Searching…</p>");
+    }
+    if let Some(error) = error {
+        out.push_str(&format!(
+            "<p class=\"error\" role=\"alert\">Search error: {}</p>",
+            escape(error)
+        ));
+    }
+    if results.is_empty() {
+        if !pending && error.is_none() && !query.is_empty() {
+            out.push_str("<p class=\"muted\">No results.</p>");
+        }
+        return out;
+    }
+    let sources = if network == Network::Ed2k {
+        "<th>Sources</th>"
+    } else {
+        ""
+    };
+    let mut rows = String::new();
+    for (index, row) in results.iter().enumerate() {
+        let sources = if network == Network::Ed2k {
+            format!("<td>{}</td>", row.sources)
+        } else {
+            String::new()
+        };
+        rows.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td>{sources}<td>{}</td><td>             <form method=\"post\" action=\"/search-download\" class=\"control\">             <input type=\"hidden\" name=\"engine\" value=\"{}\">             <input type=\"hidden\" name=\"index\" value=\"{index}\">             <button type=\"submit\" class=\"secondary\">Download</button></form></td></tr>",
+            escape(&row.name),
+            row.size,
+            escape(&row.hash),
+            network.key()
+        ));
+    }
+    out.push_str(&format!(
+        "<div class=\"table-wrap\"><table class=\"data-table\">\
+         <thead><tr><th>Name</th><th>Size</th>{sources}<th>Hash</th><th>Action</th></tr></thead>\
+         <tbody>{rows}</tbody></table></div>"
+    ));
+    out
+}
+
+fn render_search(state: &WebState) -> String {
+    let refresh = state.search_pending.is_some().then_some((2, "/search"));
+    let kad_note = if state.kad.is_none() {
+        "<p class=\"muted\">Kad is disabled. Start lphant-engine with <code>--kad-port</code> to use Kad search.</p>"
+    } else {
+        ""
+    };
+    let ed2k_results = render_search_results(state, Network::Ed2k);
+    let kad_results = render_search_results(state, Network::Kad);
+    let content = format!(
+        "<h1>Search</h1>\
+         <section class=\"card\"><h2>eDonkey server search</h2>\
+         <form method=\"post\" action=\"/search\">\
+         <input type=\"hidden\" name=\"engine\" value=\"ed2k\">\
+         <div class=\"field\"><label for=\"ed2k-query\">File name or keyword</label>\
+         <input id=\"ed2k-query\" name=\"query\" type=\"text\" value=\"{}\" placeholder=\"ubuntu\" required></div>\
+         <button type=\"submit\">Search eDonkey</button></form>{ed2k_results}</section>\
+         <section class=\"card\"><h2>Kad keyword search</h2>{kad_note}\
+         <form method=\"post\" action=\"/search\">\
+         <input type=\"hidden\" name=\"engine\" value=\"kad\">\
+         <div class=\"field\"><label for=\"kad-query\">Keyword</label>\
+         <input id=\"kad-query\" name=\"query\" type=\"text\" value=\"{}\" placeholder=\"ubuntu\" required></div>\
+         <button type=\"submit\">Search Kad</button></form>{kad_results}</section>",
+        escape(&state.ed2k_search_query),
+        escape(&state.kad_search_query)
+    );
+    page_shell("Search", "Search", refresh, &content)
+}
+
+fn render_status(state: &WebState) -> String {
+    let kad = match &state.kad {
+        Some(row) => format!("{} nodes", row.nodes),
+        None => "Disabled".to_string(),
+    };
+    let mut servers = String::new();
+    for server in &state.servers {
+        servers.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            escape(&server.name),
+            escape(&server.address),
+            server.users,
+            server.files
+        ));
+    }
+    if servers.is_empty() {
+        servers.push_str("<tr><td class=\"empty\" colspan=\"4\">No servers loaded yet.</td></tr>");
+    }
+    let content = format!(
+        "<h1>Status</h1><div class=\"grid\">\
+         {}{}{}{}{}{}</div>\
+         <section class=\"card\"><h2>Kad</h2>{}</section>\
+         <section class=\"card\"><h2>BitTorrent</h2>\
+         <p class=\"muted\">{} torrent(s), uploaded {} bytes.</p></section>\
+         <section class=\"card\"><h2>Servers</h2>\
+         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <thead><tr><th>Name</th><th>Address</th><th>Users</th><th>Files</th></tr></thead>\
+         <tbody>{servers}</tbody></table></div></section>",
+        stat("Version", &state.version),
+        stat("Downloads", &state.downloads.len().to_string()),
+        stat("Servers", &state.servers.len().to_string()),
+        stat("Uploads", &state.uploads.len().to_string()),
+        stat("Kad", &kad),
+        stat(
+            "BitTorrent",
+            &format!("{} torrents", state.bittorrent.len())
+        ),
+        render_kad_details(state),
+        state.bittorrent.len(),
+        state
+            .bittorrent
+            .iter()
+            .map(|torrent| torrent.uploaded_bytes)
+            .sum::<u64>()
+    );
+    page_shell("Status", "Status", Some((20, "/status")), &content)
+}
+
+fn render_bt_add_form() -> &'static str {
+    "<form method=\"post\" action=\"/control\">\
+     <input type=\"hidden\" name=\"action\" value=\"bt-add\">\
+     <input type=\"hidden\" name=\"return_to\" value=\"/\">\
+     <div class=\"field\"><label for=\"bt-target\">Magnet link or .torrent path</label>\
+     <input id=\"bt-target\" name=\"target\" type=\"text\" placeholder=\"magnet:... or .torrent path\" required></div>\
+     <button type=\"submit\" class=\"secondary\">Add torrent</button></form>"
 }
 
 fn render_config(state: &WebState) -> String {
@@ -1408,6 +1730,7 @@ mod tests {
                 size: 100,
                 progress: 50,
                 speed: 0,
+                network: Network::Ed2k,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -1480,12 +1803,14 @@ mod tests {
                 size: 200,
                 progress: 50,
                 speed: 0,
+                network: Network::Ed2k,
             });
             state.downloads.push(DownloadRow {
                 name: "a<b>.iso".into(),
                 size: 0,
                 progress: 0,
                 speed: 0,
+                network: Network::Ed2k,
             });
         }
 
@@ -1498,11 +1823,14 @@ mod tests {
         assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
         assert!(response.contains("name=\"elink\""));
         assert!(response.contains("Add link"));
-        // Listing table: name / size / progress columns.
-        assert!(response.contains("<th>Name</th><th>Size</th><th>Progress</th>"));
-        assert!(response.contains("<td>file.bin</td><td>200</td><td>25.0% (50 / 200)</td>"));
+        // Listing table: name / network / size / progress columns.
+        assert!(response.contains("<th>Name</th><th>Network</th><th>Size</th><th>Progress</th>"));
+        assert!(response.contains("<td>file.bin</td>"));
+        assert!(response.contains("<td>200</td>"));
+        assert!(response.contains("25.0% (50 / 200)"));
         // Zero-size download renders 100% and the name is HTML-escaped.
-        assert!(response.contains("<td>a&lt;b&gt;.iso</td><td>0</td><td>100% (0 / 0)</td>"));
+        assert!(response.contains("<td>a&lt;b&gt;.iso</td>"));
+        assert!(response.contains("100% (0 / 0)"));
     }
 
     #[test]
@@ -1576,7 +1904,7 @@ mod tests {
         assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
         assert!(response.contains("name=\"elink\""));
         assert!(response.contains(
-            "<tr><td class=\"empty\" colspan=\"5\">No downloads yet. Paste an eDonkey link above to start.</td></tr>"
+            "<tr><td class=\"empty\" colspan=\"8\">No downloads yet. Add an eDonkey link or a torrent above.</td></tr>"
         ));
     }
 
@@ -1711,12 +2039,14 @@ mod tests {
                 requested: 1_000,
                 granted: 0,
                 status: "waiting".into(),
+                network: Network::Ed2k,
             });
             state.uploads.push(UploadRow {
                 peer_name: "a<b>".into(),
                 requested: 5_000,
                 granted: 250,
                 status: "uploading".into(),
+                network: Network::Ed2k,
             });
         }
 
@@ -1728,9 +2058,15 @@ mod tests {
 
         let response = http_request(address, "GET", "/uploads", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<th>Peer</th><th>Requested</th><th>Granted</th><th>Status</th>"));
-        assert!(response.contains("<td>peer-1</td><td>1000</td><td>0</td><td>waiting</td>"));
-        assert!(response.contains("<td>a&lt;b&gt;</td><td>5000</td><td>250</td><td>uploading</td>"));
+        assert!(response.contains(
+            "<th>Peer / Torrent</th><th>Network</th><th>Uploaded</th><th>Requested</th><th>Status</th>"
+        ));
+        assert!(response.contains(
+            "<td>peer-1</td><td><span class=\"badge\">eDonkey</span></td><td>0</td><td>1000</td><td>waiting</td>"
+        ));
+        assert!(response.contains(
+            "<td>a&lt;b&gt;</td><td><span class=\"badge\">eDonkey</span></td><td>250</td><td>5000</td><td>uploading</td>"
+        ));
 
         let response = http_request(address, "GET", "/api/status", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
@@ -1754,7 +2090,7 @@ mod tests {
 
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response
-            .contains("<tr><td class=\"empty\" colspan=\"4\">No uploads in the queue.</td></tr>"));
+            .contains("<tr><td class=\"empty\" colspan=\"5\">No uploads right now.</td></tr>"));
     }
 
     #[test]
@@ -1770,6 +2106,7 @@ mod tests {
                 size: 200,
                 progress: 50,
                 speed: 0,
+                network: Network::Ed2k,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -1839,23 +2176,30 @@ mod tests {
                 "{path}: {response}"
             );
             assert!(
-                response.contains("<a href=\"/WelcomePage.asp\" class=\"normal active\">Home</a>"),
+                response.contains("<a href=\"/\" class=\"normal active\">Home</a>"),
                 "{path}: {response}"
             );
             assert!(
-                response.contains("<a href=\"/DownloadsPage.asp\""),
+                response.contains("<a href=\"/search\" class=\"normal\">Search</a>"),
                 "{path}: {response}"
             );
             assert!(
-                response.contains("<a href=\"/ConfigurationPage.asp\""),
+                response.contains("<a href=\"/config\" class=\"normal\">Config</a>"),
                 "{path}: {response}"
             );
             assert!(
-                response.contains(
-                    "<li><a href=\"/DownloadsPage.asp\"><span>Downloads</span><span class=\"count\">1</span></a></li>"
-                ),
+                response.contains("<a href=\"/status\" class=\"normal\">Status</a>"),
                 "{path}: {response}"
             );
+            assert!(
+                response.contains("<a href=\"/logout\" class=\"normal\">Logout</a>"),
+                "{path}: {response}"
+            );
+            assert!(
+                response.contains("<a href=\"/?network=ed2k\" class=\"filter\">eDonkey</a>"),
+                "{path}: {response}"
+            );
+            assert!(response.contains("<td>file.bin</td>"), "{path}: {response}");
         }
 
         // Unauthenticated .asp pages bounce to the login form, like `/`.
@@ -1889,6 +2233,7 @@ mod tests {
                 size: 200,
                 progress: 50,
                 speed: 0,
+                network: Network::Ed2k,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -1901,6 +2246,7 @@ mod tests {
                 requested: 1_000,
                 granted: 250,
                 status: "uploading".into(),
+                network: Network::Ed2k,
             });
             state.config = vec![("Language".into(), "en-US".into())];
         }
@@ -1911,32 +2257,30 @@ mod tests {
             }
         });
 
-        // DownloadsPage.asp: title, active nav, addlink form (with the 3.51
-        // `op=addelink` marker) and the seeded row.
+        // DownloadsPage.asp: Home alias with nav, addlink form (3.51
+        // `op=addelink`) and the seeded download row.
         let response = http_request(address, "GET", "/DownloadsPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Downloads</title>"));
-        assert!(response
-            .contains("<a href=\"/DownloadsPage.asp\" class=\"normal active\">Downloads</a>"));
+        assert!(response.contains("<title>Home</title>"));
+        assert!(response.contains("<a href=\"/\" class=\"normal active\">Home</a>"));
         assert!(response.contains("<input type=\"hidden\" name=\"op\" value=\"addelink\">"));
-        assert!(response.contains("<td>file.bin</td><td>200</td><td>25.0% (50 / 200)</td>"));
+        assert!(response.contains("<td>file.bin</td>"));
+        assert!(response.contains("25.0% (50 / 200)"));
 
-        // ServersPage.asp renders the seeded server row.
+        // ServersPage.asp is now the Status tab with the servers table.
         let response = http_request(address, "GET", "/ServersPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Servers</title>"));
+        assert!(response.contains("<title>Status</title>"));
         assert!(response.contains(
             "<td>Razorback 2.0</td><td>195.245.244.243:4661</td><td>1000</td><td>2000</td>"
         ));
 
-        // UploadsPage.asp auto-refreshes every 30 s (1.09 `uploads.asp`).
+        // UploadsPage.asp is a Home alias with the upload queue row.
         let response = http_request(address, "GET", "/UploadsPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Uploads</title>"));
-        assert!(
-            response.contains("<meta http-equiv=\"Refresh\" content=\"30;URL=/UploadsPage.asp\">")
-        );
-        assert!(response.contains("<td>peer-1</td><td>1000</td><td>250</td><td>uploading</td>"));
+        assert!(response.contains("<title>Home</title>"));
+        assert!(response.contains("<td>peer-1</td>"));
+        assert!(response.contains("<td>250</td><td>1000</td><td>uploading</td>"));
 
         // ConfigurationPage.asp renders the editable config state.
         let response = http_request(address, "GET", "/ConfigurationPage.asp", None, "");
@@ -1945,13 +2289,11 @@ mod tests {
         assert!(response.contains("<form method=\"post\" action=\"/config\">"));
         assert!(response.contains("<td>Language</td><td>en-US</td>"));
 
-        // StatusPage.asp auto-refreshes every 20 s (1.09 `status.asp`).
+        // StatusPage.asp auto-refreshes every 20 s and summarizes the state.
         let response = http_request(address, "GET", "/StatusPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<title>Status</title>"));
-        assert!(
-            response.contains("<meta http-equiv=\"Refresh\" content=\"20;URL=/StatusPage.asp\">")
-        );
+        assert!(response.contains("<meta http-equiv=\"Refresh\" content=\"20;URL=/status\">"));
         assert!(response.contains("<span class=\"stat-label\">Downloads</span><strong>1</strong>"));
         assert!(response.contains("<span class=\"stat-label\">Servers</span><strong>1</strong>"));
         assert!(response.contains("<span class=\"stat-label\">Uploads</span><strong>1</strong>"));
@@ -2078,6 +2420,7 @@ mod tests {
                 size: 100,
                 progress: 10,
                 speed: 0,
+                network: Network::Ed2k,
             });
             state.bittorrent.push(BtRow {
                 id: 0,
@@ -2180,6 +2523,7 @@ mod tests {
                 size: 100,
                 progress: 10,
                 speed: 0,
+                network: Network::Ed2k,
             });
             state.bittorrent.push(BtRow {
                 id: 3,
@@ -2295,6 +2639,181 @@ mod tests {
     }
 
     #[test]
+    fn home_filters_and_search_workflows() {
+        assert_eq!(
+            kad_keyword_key("ubuntu"),
+            "2a85d7a56b404d264a2a682dd1b68fa8"
+        );
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        {
+            let mut state = state.write().unwrap();
+            state.downloads.push(DownloadRow {
+                name: "ed2k.bin".into(),
+                size: 100,
+                progress: 25,
+                speed: 0,
+                network: Network::Ed2k,
+            });
+            state.downloads.push(DownloadRow {
+                name: "kad.bin".into(),
+                size: 200,
+                progress: 50,
+                speed: 0,
+                network: Network::Kad,
+            });
+            state.uploads.push(UploadRow {
+                peer_name: "peer-ed2k".into(),
+                requested: 10,
+                granted: 5,
+                status: "uploading".into(),
+                network: Network::Ed2k,
+            });
+            state.uploads.push(UploadRow {
+                peer_name: "peer-kad".into(),
+                requested: 20,
+                granted: 15,
+                status: "uploading".into(),
+                network: Network::Kad,
+            });
+            state.bittorrent.push(BtRow {
+                id: 2,
+                name: "torrent.bin".into(),
+                state: "live".into(),
+                progress_bytes: 6,
+                total_bytes: 12,
+                uploaded_bytes: 2048,
+                info_hash: "aa".into(),
+                download_bytes_per_sec: 1024,
+                upload_bytes_per_sec: 8,
+                finished: false,
+            });
+        }
+        let worker = std::thread::spawn(move || {
+            for _ in 0..13 {
+                let _ = server.serve_once();
+            }
+        });
+
+        let home = http_request(address, "GET", "/", None, "");
+        assert!(home.contains("<a href=\"/\" class=\"normal active\">Home</a>"));
+        assert!(home.contains("<a href=\"/search\" class=\"normal\">Search</a>"));
+        assert!(home.contains("<a href=\"/config\" class=\"normal\">Config</a>"));
+        assert!(home.contains("<a href=\"/status\" class=\"normal\">Status</a>"));
+        assert!(home.contains("<a href=\"/logout\" class=\"normal\">Logout</a>"));
+        assert!(home.contains("<a href=\"/?network=ed2k\" class=\"filter\">eDonkey</a>"));
+        assert!(home.contains("<a href=\"/?network=kad\" class=\"filter\">Kad</a>"));
+        assert!(home.contains("<a href=\"/?network=torrent\" class=\"filter\">Torrent</a>"));
+        assert!(home.contains("ed2k.bin"));
+        assert!(home.contains("kad.bin"));
+        assert!(home.contains("torrent.bin"));
+        assert!(home.contains("peer-ed2k"));
+        assert!(home.contains("peer-kad"));
+
+        let kad = http_request(address, "GET", "/?network=kad", None, "");
+        assert!(kad.contains("kad.bin"));
+        assert!(kad.contains("peer-kad"));
+        assert!(kad.contains("Kad network"));
+        assert!(!kad.contains("<td>ed2k.bin</td>"));
+        assert!(!kad.contains("<td>torrent.bin</td>"));
+        let torrent = http_request(address, "GET", "/?network=torrent", None, "");
+        assert!(torrent.contains("torrent.bin"));
+        assert!(!torrent.contains("<td>kad.bin</td>"));
+        assert!(!torrent.contains("<td>peer-kad</td>"));
+        let ed2k = http_request(address, "GET", "/?network=ed2k", None, "");
+        assert!(ed2k.contains("ed2k.bin"));
+        assert!(!ed2k.contains("<td>kad.bin</td>"));
+        let fallback = http_request(address, "GET", "/?network=bogus", None, "");
+        assert!(fallback.contains("kad.bin"));
+        assert!(fallback.contains("torrent.bin"));
+
+        let search = http_request(address, "GET", "/search", None, "");
+        assert!(search.contains("<title>Search</title>"));
+        assert!(search.contains("<a href=\"/search\" class=\"normal active\">Search</a>"));
+        assert!(search.contains("<input type=\"hidden\" name=\"engine\" value=\"ed2k\">"));
+        assert!(search.contains("<input type=\"hidden\" name=\"engine\" value=\"kad\">"));
+        assert!(search.contains("<label for=\"ed2k-query\">File name or keyword</label>"));
+        assert!(search.contains("<label for=\"kad-query\">Keyword</label>"));
+
+        let response = http_request(address, "POST", "/search", None, "engine=ed2k&query=ubuntu");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /search"));
+        let response = http_request(address, "POST", "/search", None, "engine=kad&query=ubuntu");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        {
+            let mut guard = state.write().unwrap();
+            assert_eq!(
+                guard.pending_commands,
+                vec![
+                    "search ubuntu".to_string(),
+                    "kad searchkey 2a85d7a56b404d264a2a682dd1b68fa8".to_string()
+                ]
+            );
+            assert_eq!(guard.ed2k_search_query, "ubuntu");
+            assert_eq!(guard.kad_search_query, "ubuntu");
+            guard.pending_commands.clear();
+            guard.search_pending = None;
+            guard.ed2k_search_results = vec![SearchRow {
+                name: "found<1>".into(),
+                size: 123,
+                hash: "aa".into(),
+                sources: 4,
+            }];
+            guard.kad_search_results = vec![SearchRow {
+                name: "kad-file".into(),
+                size: 456,
+                hash: "bb".into(),
+                sources: 0,
+            }];
+        }
+        let results = http_request(address, "GET", "/search", None, "");
+        assert!(results.contains("found&lt;1&gt;"));
+        assert!(results.contains("kad-file"));
+        assert!(results.contains("<td>4</td>"));
+        assert!(results.contains("action=\"/search-download\""));
+        assert!(results.contains("name=\"engine\" value=\"ed2k\""));
+        assert!(results.contains("name=\"index\" value=\"0\""));
+        let response = http_request(
+            address,
+            "POST",
+            "/search-download",
+            None,
+            "engine=ed2k&index=0",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /?network=ed2k"));
+        let response = http_request(
+            address,
+            "POST",
+            "/search-download",
+            None,
+            "engine=kad&index=0",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /?network=kad"));
+        {
+            let guard = state.read().unwrap();
+            assert_eq!(
+                guard.pending_commands,
+                vec!["download 0".to_string(), "kad download 0".to_string()]
+            );
+        }
+        let bad = http_request(address, "POST", "/search", None, "engine=nope&query=x");
+        assert!(bad.starts_with("HTTP/1.1 400"));
+        let bad = http_request(
+            address,
+            "POST",
+            "/search-download",
+            None,
+            "engine=ed2k&index=no",
+        );
+        assert!(bad.starts_with("HTTP/1.1 400"));
+
+        worker.join().unwrap();
+    }
+
+    #[test]
     fn pages_share_accessible_responsive_shell() {
         let server = WebServer::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
@@ -2306,6 +2825,7 @@ mod tests {
                 size: 100,
                 progress: 50,
                 speed: 0,
+                network: Network::Ed2k,
             });
         }
         let worker = std::thread::spawn(move || {
@@ -2337,6 +2857,70 @@ mod tests {
         assert!(servers.contains("No servers loaded yet."));
 
         worker.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn search_handlers_forward_to_daemon_socket() {
+        let (socket_path, received, mock) = spawn_mock_control_socket(4);
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        server.state().write().unwrap().control_socket = Some(socket_path.clone());
+        let worker = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let _ = server.serve_once();
+            }
+        });
+        let cookie = None;
+
+        let response = http_request(
+            address,
+            "POST",
+            "/search",
+            cookie,
+            "engine=ed2k&query=ubuntu",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /search"), "{response}");
+        let response = http_request(
+            address,
+            "POST",
+            "/search",
+            cookie,
+            "engine=kad&query=ubuntu",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        let response = http_request(
+            address,
+            "POST",
+            "/search-download",
+            cookie,
+            "engine=ed2k&index=0",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /?network=ed2k"), "{response}");
+        let response = http_request(
+            address,
+            "POST",
+            "/search-download",
+            cookie,
+            "engine=kad&index=0",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /?network=kad"), "{response}");
+
+        worker.join().unwrap();
+        mock.join().unwrap();
+        assert_eq!(
+            received.lock().unwrap().as_slice(),
+            [
+                "search ubuntu",
+                "kad searchkey 2a85d7a56b404d264a2a682dd1b68fa8",
+                "download 0",
+                "kad download 0",
+            ]
+        );
+        let _ = std::fs::remove_file(&socket_path);
     }
 
     #[test]

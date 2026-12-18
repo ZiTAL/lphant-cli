@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Web UI: five-tab shell (`Home`, `Search`, `Config`, `Status`, `Logout`);
+  Home stacks Downloads and Uploads with network filters
+  (`All`/`eDonkey`/`Kad`/`Torrent`), network badges, combined torrent rows and
+  Kad status on the Kad filter. Legacy `.asp` routes remain aliases.
+- Search page: eDonkey server search and Kad keyword search (MD4 wire order)
+  with escaped result tables and Download actions; Kad-origin downloads are
+  tracked as `kad`, eDonkey link/server downloads as `ed2k`.
+- Tests: 274 in total (bittorrent 34, cli 54+1, core 18, ed2k 112, kad 34,
+  web 21).
+
 ## 0.5.7 — 2026-12-18
 
 Release parche con el arreglo de búsqueda Kad validado en la regresión real.

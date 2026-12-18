@@ -38,6 +38,8 @@ pub enum KadAction {
     Lookup(String),
     /// Iterative keyword lookup (`KADEMLIA2_SEARCH_KEY_REQ`).
     SearchKeyword(String),
+    /// Download one of the last keyword results.
+    Download(usize),
     /// Expire stale nodes and ping the oldest node of each bucket.
     Refresh,
     /// UDP firewall probe against the closest known contact.
@@ -319,6 +321,7 @@ fn parse_kad(rest: &str) -> Result<KadAction, ParseError> {
             }
             KadAction::SearchKeyword(key.to_string())
         }
+        "download" => KadAction::Download(parse_usize(tail)?),
         "publish" => {
             let mut parts = tail.split_whitespace();
             let (Some(key), Some(ip), Some(tcp), Some(udp)) =
@@ -609,6 +612,10 @@ mod tests {
             Ok(Command::Kad(KadAction::SearchKeyword(
                 "0123456789abcdef0123456789abcdef".into()
             )))
+        );
+        assert_eq!(
+            parse("kad download 3"),
+            Ok(Command::Kad(KadAction::Download(3)))
         );
         assert_eq!(parse("bt"), Ok(Command::BitTorrent(BtAction::List)));
         assert_eq!(
