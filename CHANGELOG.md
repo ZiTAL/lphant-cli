@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.2 — 2026-12-18
+
+### Fixed (descarga pública eDonkey real)
+- Cliente-cliente eDonkey: handshake `Hello`/`HelloAnswer` y
+  `SetRequestFileID` (0x4F) antes de `StartUploadRequest`; `RequestParts` con
+  el layout legacy real (hash + tres `start` y tres `end`); soporte de
+  `CompressedPart` (`0xC5 0x40`) con zlib y detección de `QueueRanking`.
+- Descarga directa con `--download-dir`: se escribe el `.part.met` junto al
+  `.part` ya creado para que la cola lo reutilice sin crear un `002.part`
+  vacío.
+- Tests de wire/compresión y mocks de descarga con handshake real (97 en
+  `lphant-ed2k`, 236 en total; `./tests/all.sh` OK).
+- Validación G4 ampliada: descarga pública de un EPUB de Project Gutenberg
+  completada y *inbound* BitTorrent sondeado/documentado como bloqueado por
+  NAT/VPN.
+
 ## 0.5.1 — 2026-12-18
 
 ### Fixed / Changed (validación G4 en red real)

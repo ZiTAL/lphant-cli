@@ -66,8 +66,8 @@ limpio y `ROADMAP_DONE`.
 ## Validación
 
 - `cargo fmt --all --check`: limpio.
-- `cargo test --workspace`: **234 tests** (bittorrent 28, cli 45+1, core 18,
-  ed2k 95, kad 31, web 16).
+- `cargo test --workspace`: **236 tests** (bittorrent 28, cli 45+1, core 18,
+  ed2k 97, kad 31, web 16).
 - `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
   vacíos, login y búsqueda de red.
 - `tests/all.sh`: ok (smoke, lifecycle, web, differential).
@@ -89,17 +89,27 @@ pendientes. El log completo está en `roadmap-loop.log`.
 
 - Ejecutada el 2026-12-18 (ver `../analysis/g4-network-validation.md`).
 - eDonkey: login/búsqueda pública con paquetes comprimidos `OP_PACKEDPROT`
-  (zlib), tags compactos y recorte seguro de resultados.
+  (zlib), tags compactos y recorte seguro de resultados; descarga pública real
+  de `[Gutenberg 14474] The Chemical History of a Candle` (231169 bytes, MD4
+  verificado, EPUB/ZIP válido) desde un par eDonkey real. La prueba destapó y
+  corrigió el handshake cliente-cliente (`Hello`/`SetRequestFileID` 0x4F),
+  el orden real de `RequestParts` (tres inicios y tres finales), el soporte de
+  `CompressedPart` (zlib `C5 0x40`) y la persistencia directa del
+  `.part.met` sin duplicar `002.part`.
 - Kad: wire real aMule/eMule Kad2 portado (contactos, bootstrap, ping/pong,
   `KADEMLIA2_REQ/RES`, firewall 0x58, tag lists, zlib 0xE5); bootstrap,
   firewall, keyword y fuentes validados contra nodos públicos.
 - BitTorrent: `.torrent` y magnet reales, descarga y seeding local; fichero
-  existente ya completo verificado y compartido al añadirlo.
+  existente ya completo verificado y compartido al añadirlo. El *inbound*
+  público se comprobó con el listener `0.0.0.0:6881` activo: la sonda TCP
+  externa desde tres nodos dio timeout, por lo que queda bloqueado por NAT/VPN
+  y se documentó el port-forward exacto para la comprobación manual.
 
 ## Pendiente (gated)
 
-- Ninguna tarea de implementación pendiente; validación publica de seeding
-  entrante queda como comprobación manual fuera de CI.
+- Ninguna tarea de implementación pendiente; el seeding BitTorrent entrante
+  público queda condicionado a abrir/reenviar TCP 6881 en NAT/VPN (requisitos
+  exactos en `../analysis/g4-network-validation.md`), fuera de CI.
 
 Estas tareas no las intenta el bucle: dependen de referencia externa
 (aMule/eMule), red real o una decisión de producto.

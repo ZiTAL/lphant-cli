@@ -7,7 +7,7 @@ use std::io::{self, Cursor, Read};
 use lphant_core::md4::md4;
 
 use crate::packet::Packet;
-use crate::protocol::{ClientCommand, ClientCommandExtUdp, ProtocolType};
+use crate::protocol::{ClientCommand, ClientCommandExt, ClientCommandExtUdp, ProtocolType};
 use crate::tags::{read_u16, read_u32, read_u8, Tag, TagId, TagValue};
 
 const MAX_TAGS: usize = 1_000;
@@ -142,7 +142,40 @@ impl HelloInfo {
     }
 }
 
-/// `FileRequest` (client command 0x58): hash + optional chunk bitfield.
+/// `SetRequestFileID` (client command 0x4F): ask the peer to select a shared
+/// file and report its `FileStatus` (0x50).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetRequestFileId {
+    pub file_hash: [u8; 16],
+}
+
+impl SetRequestFileId {
+    pub fn to_packet(&self) -> Packet {
+        Packet::new(
+            ClientCommand::SetRequestFileID as u8,
+            self.file_hash.to_vec(),
+        )
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() != 16 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "SetRequestFileID payload must be 16 bytes, got {}",
+                    payload.len()
+                ),
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(payload);
+        Ok(Self { file_hash })
+    }
+}
+
+/// `FileRequest` (client command 0x58): hash + optional extended request
+/// metadata. Real eMule/aMule peers use `SetRequestFileID` (0x4F) for the
+/// plain download status exchange.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileRequest {
     pub file_hash: [u8; 16],
@@ -218,11 +251,16 @@ pub struct BlockRequest {
 }
 
 impl BlockRequest {
+    /// Legacy `OP_REQUESTPARTS` wire layout: `hash:16`, then all three
+    /// `start:u32 LE` fields, then all three `end:u32 LE` fields.
     pub fn to_packet(&self) -> Packet {
         let mut payload = self.file_hash.to_vec();
         for index in 0..3 {
-            let (start, end) = self.blocks.get(index).copied().unwrap_or((0, 0));
+            let (start, _) = self.blocks.get(index).copied().unwrap_or((0, 0));
             payload.extend_from_slice(&start.to_le_bytes());
+        }
+        for index in 0..3 {
+            let (_, end) = self.blocks.get(index).copied().unwrap_or((0, 0));
             payload.extend_from_slice(&end.to_le_bytes());
         }
         Packet::new(ClientCommand::RequestParts as u8, payload)
@@ -240,14 +278,67 @@ impl BlockRequest {
 
         let mut blocks = Vec::new();
         for index in 0..3 {
-            let offset = 16 + index * 8;
-            let start = u32::from_le_bytes(payload[offset..offset + 4].try_into().unwrap());
-            let end = u32::from_le_bytes(payload[offset + 4..offset + 8].try_into().unwrap());
+            let start_offset = 16 + index * 4;
+            let end_offset = 28 + index * 4;
+            let start =
+                u32::from_le_bytes(payload[start_offset..start_offset + 4].try_into().unwrap());
+            let end = u32::from_le_bytes(payload[end_offset..end_offset + 4].try_into().unwrap());
             if end > start {
                 blocks.push((start, end));
             }
         }
         Ok(Self { file_hash, blocks })
+    }
+}
+
+/// `CompressedPart` (eMule extended command 0x40): one fragment of a
+/// zlib-compressed block. `start` is the original uncompressed block offset
+/// and `compressed_size` is the total compressed size of the whole block;
+/// concatenating every fragment's `data` yields one zlib stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompressedPart {
+    pub file_hash: [u8; 16],
+    pub start: u32,
+    pub compressed_size: u32,
+    pub data: Vec<u8>,
+}
+
+impl CompressedPart {
+    pub fn to_packet(&self) -> Packet {
+        let mut payload = self.file_hash.to_vec();
+        payload.extend_from_slice(&self.start.to_le_bytes());
+        payload.extend_from_slice(&self.compressed_size.to_le_bytes());
+        payload.extend_from_slice(&self.data);
+        Packet::with_protocol(
+            ClientCommandExt::CompressedPart as u8,
+            ProtocolType::EMule,
+            payload,
+        )
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() < 24 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "CompressedPart shorter than 24 bytes",
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(&payload[..16]);
+        let start = u32::from_le_bytes(payload[16..20].try_into().unwrap());
+        let compressed_size = u32::from_le_bytes(payload[20..24].try_into().unwrap());
+        if compressed_size == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "CompressedPart has zero compressed size",
+            ));
+        }
+        Ok(Self {
+            file_hash,
+            start,
+            compressed_size,
+            data: payload[24..].to_vec(),
+        })
     }
 }
 
@@ -715,6 +806,21 @@ mod tests {
         assert_eq!(info.name(), Some("tester (Lphant.com)"));
         assert_eq!(info.server_ip, hello.server_ip);
         assert_eq!(info.server_port, hello.server_port);
+    }
+
+    #[test]
+    fn block_request_uses_three_starts_then_three_ends() {
+        let request = BlockRequest {
+            file_hash: [0xAA; 16],
+            blocks: vec![(0, 100), (200, 300)],
+        };
+        let packet = request.to_packet();
+        let mut expected = vec![0xAA; 16];
+        for value in [0u32, 200, 0, 100, 300, 0] {
+            expected.extend_from_slice(&value.to_le_bytes());
+        }
+        assert_eq!(packet.payload, expected);
+        assert_eq!(BlockRequest::parse(&packet.payload).unwrap(), request);
     }
 
     #[test]

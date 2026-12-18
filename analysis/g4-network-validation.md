@@ -2,7 +2,9 @@
 
 Fecha: 2026-12-18
 Estado: **completada** (eDonkey, Kad y BitTorrent validados con red pública;
-seeding comprobado localmente de forma determinista).
+descarga pública real de un EPUB de Project Gutenberg completada; seeding
+BitTorrent comprobado localmente y *inbound* público bloqueado por NAT/VPN,
+con el requisito exacto de port-forward documentado abajo).
 
 Se ejecutó manualmente con `engine/target/release/lphant-engine` desde este
 entorno con salida a Internet. No forma parte de CI. Los artefactos temporales
@@ -23,6 +25,45 @@ se conectó con éxito a varios servidores públicos (`eMule Sunrise`,
   La búsqueda devuelve resultados reales; si el recuento anunciado supera el
   límite de 10 000, se devuelve el prefijo seguro parseado en vez de fallar.
 - Ver `engine/crates/ed2k/src/packet.rs`, `tags.rs`, `server.rs`.
+
+### Descarga pública real — OK
+
+Se descargó un fichero pequeño y de dominio público desde un par real de la
+red eDonkey:
+
+- Servidor público: `146.19.248.158:4325` (entrada de `server.met`), arrancado
+  con `--ed2k-server`; búsqueda real `search gutenberg` y descarga en segundo
+  plano con `--download-dir /tmp/opencode/g4/ed2k-dl-service`.
+- Fichero: `[Gutenberg 14474] _ The Chemical History of a Candle - Faraday,
+  Michael.epub` — **231169 bytes**, hash eDonkey
+  `4152056EB61A3333D54AEB51BC442B8D`.
+- La descarga pasó de `0%` (`running`) a `100%` (`Complete`, `Transfer: idle`)
+  en ~0,5 s; el par público observado fue `146.70.65.229:36845` (origen
+  publicado en los resultados de búsqueda; también se comprobó la misma
+  transferencia con el par directamente).
+- Artefacto: `/tmp/opencode/g4/ed2k-dl-service/001.part` + `001.part.met`;
+  el `.part` empieza por `PK\x03\x04` (EPUB/ZIP válido, `mimetype =
+  application/epub+zip`) y su SHA-256 es
+  `13398afb8774af7c0be222a1bb8468c8edfd98955edc4728da3d5afa1fe7269e`.
+  No se versiona el EPUB en el repo.
+
+Esta prueba real destapó y corrigió varios huecos del cliente eDonkey que no
+cubrían los mocks iniciales:
+
+- handshake cliente-cliente `Hello`/`HelloAnswer` y `SetRequestFileID` (0x4F,
+  no 0x58) antes de entrar en la cola de subida;
+- `RequestParts` con el layout legacy real: hash + tres `start` y luego tres
+  `end` (antes iban intercalados);
+- soporte de `CompressedPart` (eMule `0xC5 0x40`) con fragmentos de un flujo
+  zlib y escritura de los bytes descomprimidos;
+- detección de `QueueRanking` (`peer queued at position N`) para fallar rápido
+  ante pares ocupados y, en modo directo con `--download-dir`, escritura del
+  `.part.met` junto al `.part` ya creado para no duplicar el fichero como
+  `002.part` vacío.
+
+Tests nuevos/fijados: `block_request_uses_three_starts_then_three_ends`,
+`downloads_one_chunk_from_compressed_parts` y mocks de descarga con el
+handshake real (97 tests en `lphant-ed2k`, 236 en total).
 
 ## Kad — OK
 
@@ -56,16 +97,41 @@ Se descargó `nodes.dat` v2 actual (161 contactos Kad2) y se validó:
   `100.0%` (`live`) y un segundo `lphant-engine` descargó desde el primero la
   copia exacta byte a byte. También se validó que `bt add` acepte un fichero
   ya completo y lo verifique hasta `100.0%` para seeding (`overwrite=true` en
-  las opciones de librqbit). El seeding desde una IP pública no se puede
-  comprobar de forma fiable desde este entorno NAT; queda como validación
-  manual de red (G4).
+  las opciones de librqbit).
+- **Seeding entrante público / inbound (bloqueado por NAT, documentado)**:
+  se arrancó `lphant-engine --bt-port 6881 --bt-dir /tmp/opencode/g4/bt-dir`
+  y `ss -ltnp` confirmó el listener TCP `0.0.0.0:6881`. La máquina está
+  detrás de NAT (`wlp2s0 192.168.1.40/24`, gateway `192.168.1.1`) y de una
+  interfaz VPN (`tun0 10.8.0.6`), con salida pública `91.116.161.248`.
+  Una prueba TCP externa desde tres nodos (`check-host.net`, petición
+  `60bf44cak761`, Bulgaria/Suiza/Indonesia) contra `91.116.161.248:6881`
+  devolvió `Connection timed out` en los tres: el puerto no es alcanzable
+  desde Internet, por lo que no se puede completar una subida entrante real
+  sin configurar NAT/port-forward. No se fuerza ni se simula como pública.
+- Requisito exacto para cerrar la comprobación manual cuando haya
+  port-forward:
+  1. En el router/gateway `192.168.1.1`, reservar IP local para este host y
+     reenviar TCP `6881` del WAN a `192.168.1.40:6881` (o usar otro puerto
+     libre y pasarlo también a `--bt-port`).
+  2. Si el tráfico BitTorrent sale por `tun0`/VPN, configurar el reenvío de
+     puerto TCP `6881` en el proveedor VPN hacia el cliente del túnel (o
+     enrutar BitTorrent fuera de la VPN); permitir además TCP `6881` en el
+     firewall local.
+  3. Verificar desde una IP externa que `91.116.161.248:6881` (o la IP
+     pública/VPN efectiva) acepta TCP; solo entonces añadir un `.torrent`
+     pequeño y legal con un fichero ya completo (`bt add`), confirmar en
+     `bt` `100.0%`/`finished` y que `uploaded_bytes` sube al conectar un
+     peer remoto.
 
 ## Resultado
 
-eDonkey (login/búsqueda real con paquetes comprimidos y tags compactos), Kad
-(bootstrap, firewall, keyword y fuentes con wire real) y BitTorrent
-(`.torrent`, magnet real y seeding local) quedan validados. Las correcciones
-necesarias para ello están en `engine/` y cubiertas por tests unitarios
-(`cargo test --workspace`). Los formatos capturados/saneados quedan fijados como
+eDonkey (login/búsqueda real con paquetes comprimidos y tags compactos, más
+descarga pública real de un EPUB de Project Gutenberg con verificación MD4 y
+zlib), Kad (bootstrap, firewall, keyword y fuentes con wire real) y BitTorrent
+(`.torrent`, magnet real y seeding local determinista) quedan validados; el
+único matiz pendiente es el *inbound* BitTorrent público, bloqueado por NAT y
+con el port-forward exacto documentado arriba. Las correcciones necesarias
+están en `engine/` y cubiertas por tests (`cargo test --workspace`, 236 tests;
+`./tests/all.sh` OK). Los formatos capturados/saneados quedan fijados como
 fixtures binarios en `engine/crates/ed2k/tests/fixtures/` y
 `engine/crates/kad/tests/fixtures/` para evitar regresiones de wire.

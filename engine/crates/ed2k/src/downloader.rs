@@ -1,13 +1,18 @@
-//! Sequential block downloader for a single peer.
+//! Sequential block downloader for a single eDonkey peer.
 
-use std::io;
+use std::io::{self, Read};
 
+use flate2::read::ZlibDecoder;
+use lphant_core::md4::md4;
 use lphant_core::partfile::PartFileStore;
 
-use crate::client::{BlockRequest, FileRequest, HashSetRequest, HashSetResponse, SendingPart};
+use crate::client::{
+    AcceptUploadRequest, BlockRequest, ClientHello, CompressedPart, FileStatus, HashSetRequest,
+    HashSetResponse, SendingPart, SetRequestFileId, StartUploadRequest,
+};
 use crate::connection::Connection;
 use crate::download::Download;
-use crate::protocol::{ClientCommand, BLOCK_SIZE};
+use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, BLOCK_SIZE};
 
 /// Requests the file from a peer and writes the received blocks into `store`.
 /// Returns the number of chunks that were fetched in this call.
@@ -40,20 +45,47 @@ pub fn download_from_peer_cancellable(
     mut on_chunk: impl FnMut(&Download),
     should_stop: impl Fn() -> bool,
 ) -> io::Result<usize> {
-    if download.chunk_count() > 1 && download.chunk_hashes.len() != download.chunk_count() {
-        request_hashset(connection, download)?;
+    if should_stop() {
+        return Err(cancelled());
     }
-    if download.chunk_count() == 1 && download.chunk_hashes.is_empty() {
-        download.chunk_hashes = vec![download.file_hash];
-    }
+    // Real eMule/aMule peers expect a client-to-client Hello first.
+    let hello = ClientHello {
+        user_hash: md4(b"lphant-engine"),
+        user_id: 0,
+        tcp_port: 4662,
+        user_name: "lphant-engine".to_string(),
+        udp_port: 0,
+        server_ip: 0,
+        server_port: 0,
+        response: false,
+    };
+    connection.send(&hello.to_packet())?;
+    wait_for_hello_answer(connection)?;
 
     connection.send(
-        &FileRequest {
+        &SetRequestFileId {
             file_hash: download.file_hash,
-            chunk_status: None,
         }
         .to_packet(),
     )?;
+    wait_for_file_status(connection, download)?;
+
+    if download.chunk_count() == 1 && download.chunk_hashes.is_empty() {
+        download.chunk_hashes = vec![download.file_hash];
+    }
+    if download.chunk_count() > 1 && download.chunk_hashes.len() != download.chunk_count() {
+        request_hashset(connection, download)?;
+    }
+
+    // Join the peer's upload queue. Real peers answer AcceptUploadRequest
+    // once a slot is granted (or an eMule QueueRanking while waiting).
+    connection.send(
+        &StartUploadRequest {
+            file_hash: download.file_hash,
+        }
+        .to_packet(),
+    )?;
+    wait_for_upload_slot(connection, download)?;
 
     let mut fetched = 0;
     for index in 0..download.chunk_count() {
@@ -70,6 +102,95 @@ pub fn download_from_peer_cancellable(
     Ok(fetched)
 }
 
+fn wait_for_hello_answer(connection: &mut Connection) -> io::Result<()> {
+    loop {
+        let packet = connection.recv()?;
+        if packet.command == ClientCommand::HelloAnswer as u8 {
+            return Ok(());
+        }
+        if matches!(
+            ClientCommand::from_u8(packet.command),
+            Some(ClientCommand::CancelTransfer)
+        ) {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "peer cancelled handshake",
+            ));
+        }
+    }
+}
+
+fn wait_for_file_status(
+    connection: &mut Connection,
+    download: &Download,
+) -> io::Result<FileStatus> {
+    loop {
+        let packet = connection.recv()?;
+        match ClientCommand::from_u8(packet.command) {
+            Some(ClientCommand::FileState) => {
+                let status = FileStatus::parse(&packet.payload, true)?;
+                if status.file_hash == Some(download.file_hash) {
+                    return Ok(status);
+                }
+            }
+            Some(ClientCommand::FileRequestAnswerNoFile) => {
+                return Err(no_file_error());
+            }
+            Some(ClientCommand::CancelTransfer) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "peer cancelled transfer",
+                ));
+            }
+            Some(ClientCommand::HelloAnswer) => {}
+            _ => {}
+        }
+    }
+}
+
+fn wait_for_upload_slot(connection: &mut Connection, download: &Download) -> io::Result<()> {
+    loop {
+        let packet = connection.recv()?;
+        if packet.protocol == ProtocolType::EMule
+            && packet.command == ClientCommandExt::QueueRanking as u8
+        {
+            let rank = packet
+                .payload
+                .get(..2)
+                .map(|bytes| u16::from_le_bytes(bytes.try_into().unwrap()))
+                .unwrap_or(0);
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                format!("peer queued at position {rank}"),
+            ));
+        }
+        match ClientCommand::from_u8(packet.command) {
+            Some(ClientCommand::AcceptUploadRequest) => {
+                AcceptUploadRequest::parse(&packet.payload)?;
+                return Ok(());
+            }
+            Some(ClientCommand::FileRequestAnswerNoFile) => return Err(no_file_error()),
+            Some(ClientCommand::CancelTransfer) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "peer cancelled transfer",
+                ));
+            }
+            Some(ClientCommand::FileState) => {
+                let status = FileStatus::parse(&packet.payload, true)?;
+                if status.file_hash.is_some() && status.file_hash != Some(download.file_hash) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "peer switched file during handshake",
+                    ));
+                }
+            }
+            Some(ClientCommand::HelloAnswer) | Some(ClientCommand::Hello) | None => {}
+            _ => {}
+        }
+    }
+}
+
 /// Requests and verifies the hashset for a multi-chunk download.
 pub fn request_hashset(connection: &mut Connection, download: &mut Download) -> io::Result<()> {
     connection.send(
@@ -81,6 +202,16 @@ pub fn request_hashset(connection: &mut Connection, download: &mut Download) -> 
 
     loop {
         let packet = connection.recv()?;
+        match ClientCommand::from_u8(packet.command) {
+            Some(ClientCommand::FileRequestAnswerNoFile) => return Err(no_file_error()),
+            Some(ClientCommand::CancelTransfer) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "peer cancelled transfer",
+                ));
+            }
+            _ => {}
+        }
         if packet.command != ClientCommand::HashSetAnswer as u8 {
             continue;
         }
@@ -105,6 +236,16 @@ pub fn request_hashset(connection: &mut Connection, download: &mut Download) -> 
     }
 }
 
+fn no_file_error() -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, "peer does not have file")
+}
+
+struct CompressedBlock {
+    start: u32,
+    compressed_size: usize,
+    data: Vec<u8>,
+}
+
 fn download_chunk(
     connection: &mut Connection,
     download: &mut Download,
@@ -120,23 +261,95 @@ fn download_chunk(
             return Err(cancelled());
         }
         let block_end = (offset + BLOCK_SIZE).min(end);
-        connection.send(
-            &BlockRequest {
-                file_hash: download.file_hash,
-                blocks: vec![(offset as u32, block_end as u32)],
-            }
-            .to_packet(),
-        )?;
+        let block_len = (block_end - offset) as usize;
+        let block_request = BlockRequest {
+            file_hash: download.file_hash,
+            blocks: vec![(offset as u32, block_end as u32)],
+        };
+        connection.send(&block_request.to_packet())?;
 
         let mut received_until = offset;
+        let mut compressed: Option<CompressedBlock> = None;
         while received_until < block_end {
             let packet = connection.recv()?;
+
+            if packet.protocol == ProtocolType::EMule
+                && packet.command == ClientCommandExt::CompressedPart as u8
+            {
+                let part = CompressedPart::parse(&packet.payload)?;
+                if part.file_hash != download.file_hash {
+                    continue;
+                }
+                if part.start != offset as u32 && compressed.is_none() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "compressed block starts at {}, requested {}",
+                            part.start, offset
+                        ),
+                    ));
+                }
+                let block = compressed.get_or_insert_with(|| CompressedBlock {
+                    start: part.start,
+                    compressed_size: part.compressed_size as usize,
+                    data: Vec::with_capacity(part.compressed_size as usize),
+                });
+                if block.start != part.start
+                    || block.compressed_size != part.compressed_size as usize
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "inconsistent compressed block fragments",
+                    ));
+                }
+                block.data.extend_from_slice(&part.data);
+                if block.data.len() > block.compressed_size {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "compressed block exceeded declared size",
+                    ));
+                }
+                if block.data.len() == block.compressed_size {
+                    let data = decompress_block(&block.data, block_len)?;
+                    store.write_at(offset, &data)?;
+                    download.receive(offset as u64, block_end as u64);
+                    received_until = block_end;
+                }
+                continue;
+            }
+
+            match ClientCommand::from_u8(packet.command) {
+                Some(ClientCommand::AcceptUploadRequest) => {
+                    // Some peers grant the slot after our first part request;
+                    // resend it so they serve the block.
+                    connection.send(&block_request.to_packet())?;
+                    let _ = AcceptUploadRequest::parse(&packet.payload);
+                    continue;
+                }
+                Some(ClientCommand::CancelTransfer) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        "peer cancelled transfer",
+                    ));
+                }
+                Some(ClientCommand::FileRequestAnswerNoFile) => return Err(no_file_error()),
+                _ => {}
+            }
             if packet.command != ClientCommand::SendingPart as u8 {
                 continue;
             }
             let part = SendingPart::parse(&packet.payload)?;
             if part.file_hash != download.file_hash {
                 continue;
+            }
+            if part.start < offset as u32 || part.end > block_end as u32 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "uncompressed part [{}, {}) outside requested block [{offset}, {block_end})",
+                        part.start, part.end
+                    ),
+                ));
             }
             store.write_at(part.start as u64, &part.data)?;
             download.receive(part.start as u64, part.end as u64);
@@ -154,6 +367,22 @@ fn download_chunk(
         ));
     }
     Ok(())
+}
+
+fn decompress_block(compressed: &[u8], expected: usize) -> io::Result<Vec<u8>> {
+    let decoder = ZlibDecoder::new(compressed);
+    let mut data = Vec::with_capacity(expected);
+    decoder.take(expected as u64 + 1).read_to_end(&mut data)?;
+    if data.len() != expected {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "compressed block decompressed to {} bytes, expected {expected}",
+                data.len()
+            ),
+        ));
+    }
+    Ok(data)
 }
 
 fn cancelled() -> io::Error {
@@ -182,9 +411,23 @@ mod tests {
         let peer = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
 
+            let hello = Packet::read(&mut stream).unwrap();
+            assert_eq!(hello.command, ClientCommand::Hello as u8);
+            ClientHello {
+                user_hash: [0x11; 16],
+                user_id: 0,
+                tcp_port: 4662,
+                user_name: "peer".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: true,
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
             let request = Packet::read(&mut stream).unwrap();
-            assert_eq!(request.command, ClientCommand::FileRequest as u8);
-
+            assert_eq!(request.command, ClientCommand::SetRequestFileID as u8);
             FileStatus {
                 file_hash: Some(chunk_hash),
                 chunks: vec![true],
@@ -192,6 +435,9 @@ mod tests {
             .to_packet(ClientCommand::FileState as u8)
             .write(&mut stream)
             .unwrap();
+            let start = Packet::read(&mut stream).unwrap();
+            assert_eq!(start.command, ClientCommand::StartUploadRequest as u8);
+            AcceptUploadRequest.to_packet().write(&mut stream).unwrap();
 
             loop {
                 let request = match Packet::read(&mut stream) {
@@ -267,6 +513,30 @@ mod tests {
         let peer = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
 
+            let hello = Packet::read(&mut stream).unwrap();
+            assert_eq!(hello.command, ClientCommand::Hello as u8);
+            ClientHello {
+                user_hash: [0x22; 16],
+                user_id: 0,
+                tcp_port: 4662,
+                user_name: "peer".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: true,
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ClientCommand::SetRequestFileID as u8);
+            FileStatus {
+                file_hash: Some(file_hash),
+                chunks: vec![true, true],
+            }
+            .to_packet(ClientCommand::FileState as u8)
+            .write(&mut stream)
+            .unwrap();
             let request = Packet::read(&mut stream).unwrap();
             assert_eq!(request.command, ClientCommand::HashSetRequest as u8);
             let mut payload = file_hash.to_vec();
@@ -276,16 +546,9 @@ mod tests {
             Packet::new(ClientCommand::HashSetAnswer as u8, payload)
                 .write(&mut stream)
                 .unwrap();
-
-            let request = Packet::read(&mut stream).unwrap();
-            assert_eq!(request.command, ClientCommand::FileRequest as u8);
-            FileStatus {
-                file_hash: Some(file_hash),
-                chunks: vec![true, true],
-            }
-            .to_packet(ClientCommand::FileState as u8)
-            .write(&mut stream)
-            .unwrap();
+            let start = Packet::read(&mut stream).unwrap();
+            assert_eq!(start.command, ClientCommand::StartUploadRequest as u8);
+            AcceptUploadRequest.to_packet().write(&mut stream).unwrap();
 
             loop {
                 let request = match Packet::read(&mut stream) {
@@ -342,6 +605,100 @@ mod tests {
             data[(PART_SIZE as usize) - 50..(PART_SIZE as usize) + 50].to_vec()
         );
 
+        std::fs::remove_file(&path).ok();
+        drop(connection);
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn downloads_one_chunk_from_compressed_parts() {
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let data: Vec<u8> = (0..20_000).map(|i| (i * 13 + 5) as u8).collect();
+        let data_len = data.len() as u32;
+        let chunk_hash = md4(&data);
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&data).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let split = compressed.len() / 2;
+        let first = compressed[..split].to_vec();
+        let second = compressed[split..].to_vec();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::Hello as u8
+            );
+            ClientHello {
+                user_hash: [0x33; 16],
+                user_id: 0,
+                tcp_port: 4662,
+                user_name: "peer".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: true,
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::SetRequestFileID as u8
+            );
+            FileStatus {
+                file_hash: Some(chunk_hash),
+                chunks: vec![true],
+            }
+            .to_packet(ClientCommand::FileState as u8)
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::StartUploadRequest as u8
+            );
+            AcceptUploadRequest.to_packet().write(&mut stream).unwrap();
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ClientCommand::RequestParts as u8);
+            let request = BlockRequest::parse(&request.payload).unwrap();
+            assert_eq!(request.blocks, vec![(0, data_len)]);
+            let total = (first.len() + second.len()) as u32;
+            for part in [first, second] {
+                CompressedPart {
+                    file_hash: chunk_hash,
+                    start: 0,
+                    compressed_size: total,
+                    data: part,
+                }
+                .to_packet()
+                .write(&mut stream)
+                .unwrap();
+            }
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "lphant-compressed-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut store = PartFileStore::open(&path).unwrap();
+        let mut download = Download::new(chunk_hash, data.len() as u64, vec![chunk_hash]);
+        let fetched = download_from_peer(&mut connection, &mut download, &mut store).unwrap();
+        assert_eq!(fetched, 1);
+        assert!(download.is_complete());
+        assert_eq!(store.read_at(0, data.len()).unwrap(), data);
         std::fs::remove_file(&path).ok();
         drop(connection);
         peer.join().unwrap();

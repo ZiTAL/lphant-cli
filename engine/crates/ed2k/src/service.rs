@@ -1461,12 +1461,48 @@ fn update(status: &Mutex<Ed2kStatus>, f: impl FnOnce(&mut Ed2kStatus)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::{BlockRequest, SendingPart};
+    use crate::client::{BlockRequest, ClientHello, FileStatus, SendingPart};
     use crate::packet::Packet;
     use crate::protocol::{ClientCommand, ServerCommand};
     use crate::server::SearchRequest;
     use crate::tags::{Tag, TagId, TagValue};
     use std::net::TcpListener;
+
+    fn accept_download_peer(stream: &mut std::net::TcpStream, hash: [u8; 16]) {
+        assert_eq!(
+            Packet::read(stream).unwrap().command,
+            ClientCommand::Hello as u8
+        );
+        ClientHello {
+            user_hash: [0x44; 16],
+            user_id: 0,
+            tcp_port: 4662,
+            user_name: "peer".to_string(),
+            udp_port: 0,
+            server_ip: 0,
+            server_port: 0,
+            response: true,
+        }
+        .to_packet()
+        .write(stream)
+        .unwrap();
+        assert_eq!(
+            Packet::read(stream).unwrap().command,
+            ClientCommand::SetRequestFileID as u8
+        );
+        FileStatus {
+            file_hash: Some(hash),
+            chunks: vec![true],
+        }
+        .to_packet(ClientCommand::FileState as u8)
+        .write(stream)
+        .unwrap();
+        assert_eq!(
+            Packet::read(stream).unwrap().command,
+            ClientCommand::StartUploadRequest as u8
+        );
+        AcceptUploadRequest.to_packet().write(stream).unwrap();
+    }
 
     fn wait_for<F: Fn() -> bool>(condition: F) -> bool {
         for _ in 0..250 {
@@ -1674,6 +1710,7 @@ mod tests {
         let peer_data = data.clone();
         let peer = thread::spawn(move || {
             let (mut stream, _) = peer_listener.accept().unwrap();
+            accept_download_peer(&mut stream, hash);
             loop {
                 let request = match Packet::read(&mut stream) {
                     Ok(packet) => packet,
@@ -1909,6 +1946,7 @@ mod tests {
         let peer_data = data.clone();
         let peer = thread::spawn(move || {
             let (mut stream, _) = peer_listener.accept().unwrap();
+            accept_download_peer(&mut stream, hash);
             loop {
                 let request = match Packet::read(&mut stream) {
                     Ok(packet) => packet,
@@ -2005,6 +2043,7 @@ mod tests {
         let peer_data = data.clone();
         let peer = thread::spawn(move || {
             let (mut stream, _) = peer_listener.accept().unwrap();
+            accept_download_peer(&mut stream, hash);
             loop {
                 let request = match Packet::read(&mut stream) {
                     Ok(packet) => packet,

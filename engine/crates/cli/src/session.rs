@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io;
+use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -745,6 +746,25 @@ impl Session {
             .map_err(|error| error.to_string())?;
         self.credits.record_download(fetched as u64);
         let complete = download.is_complete();
+        // The direct path allocated a bare `.part` before the download was
+        // added to the queue. Write its `.part.met` beside it first so
+        // `persist_downloads` reuses that stem instead of allocating a
+        // second, empty `.part`.
+        if let Some(dir) = &self.download_dir {
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .ok_or_else(|| format!("invalid part path {}", path.display()))?;
+            let tmp_path = dir.join(format!("{stem}.part.met.tmp"));
+            let met_path = dir.join(format!("{stem}.part.met"));
+            let mut file = std::fs::File::create(&tmp_path).map_err(|error| error.to_string())?;
+            download
+                .to_part_file(now_secs(), Vec::new())
+                .write(&mut file)
+                .map_err(|error| error.to_string())?;
+            file.flush().map_err(|error| error.to_string())?;
+            std::fs::rename(&tmp_path, &met_path).map_err(|error| error.to_string())?;
+        }
         self.downloads.add(download);
         self.persist_downloads()?;
 
@@ -2048,8 +2068,8 @@ mod tests {
     use super::*;
     use lphant_core::md4::md4;
     use lphant_ed2k::{
-        BlockRequest, ClientCommand, FileStatus, FileTag, Packet, SendingPart, Tag, TagId,
-        TagValue, UploadPeer,
+        AcceptUploadRequest, BlockRequest, ClientCommand, ClientHello, FileStatus, FileTag, Packet,
+        SendingPart, Tag, TagId, TagValue, UploadPeer,
     };
     use lphant_kad::KadKeyword;
     use std::net::TcpListener;
@@ -2224,11 +2244,48 @@ mod tests {
         server.join().unwrap();
     }
 
+    fn accept_download_peer(stream: &mut std::net::TcpStream, hash: [u8; 16]) {
+        assert_eq!(
+            Packet::read(stream).unwrap().command,
+            ClientCommand::Hello as u8
+        );
+        ClientHello {
+            user_hash: [0x55; 16],
+            user_id: 0,
+            tcp_port: 4662,
+            user_name: "peer".to_string(),
+            udp_port: 0,
+            server_ip: 0,
+            server_port: 0,
+            response: true,
+        }
+        .to_packet()
+        .write(stream)
+        .unwrap();
+        assert_eq!(
+            Packet::read(stream).unwrap().command,
+            ClientCommand::SetRequestFileID as u8
+        );
+        FileStatus {
+            file_hash: Some(hash),
+            chunks: vec![true],
+        }
+        .to_packet(ClientCommand::FileState as u8)
+        .write(stream)
+        .unwrap();
+        assert_eq!(
+            Packet::read(stream).unwrap().command,
+            ClientCommand::StartUploadRequest as u8
+        );
+        AcceptUploadRequest.to_packet().write(stream).unwrap();
+    }
+
     fn spawn_mock_peer(data: Vec<u8>, hash: [u8; 16]) -> (SocketAddr, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
+            accept_download_peer(&mut stream, hash);
             loop {
                 let request = match Packet::read(&mut stream) {
                     Ok(packet) => packet,
@@ -2872,15 +2929,7 @@ mod tests {
         let peer_data = data.clone();
         let peer = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let _request = Packet::read(&mut stream).unwrap();
-
-            FileStatus {
-                file_hash: Some(hash),
-                chunks: vec![true],
-            }
-            .to_packet(ClientCommand::FileState as u8)
-            .write(&mut stream)
-            .unwrap();
+            accept_download_peer(&mut stream, hash);
 
             loop {
                 let request = match Packet::read(&mut stream) {
@@ -2921,6 +2970,9 @@ mod tests {
         };
 
         let mut session = Session::new(Config::new("0.02"), Vec::new());
+        let dir = unique_path("direct-download");
+        std::fs::create_dir_all(&dir).unwrap();
+        session.download_dir = Some(dir.clone());
         session.set_search_results(vec![item]);
 
         let message = session.download(0).unwrap();
@@ -2928,8 +2980,13 @@ mod tests {
         assert_eq!(session.downloads.len(), 1);
         assert!(session.downloads.get(0).unwrap().is_complete());
         assert_eq!(session.downloads.get(0).unwrap().name, "file.bin");
+        assert_eq!(std::fs::read(dir.join("001.part")).unwrap(), data);
+        assert!(dir.join("001.part.met").exists());
+        assert!(!dir.join("002.part").exists());
+        assert!(!dir.join("002.part.met").exists());
 
         peer.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn unique_path(tag: &str) -> PathBuf {
