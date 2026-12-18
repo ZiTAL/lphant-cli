@@ -140,6 +140,15 @@ La cola quedó vaciada y el seeding BitTorrent entrante público se validó con
 el port-forward TCP `51500` (`192.168.2.1` → `10.8.0.6`) y un peer externo
 `vf2`; ver `analysis/g4-network-validation.md`.
 
+## E. Cola post-v0.5.4 — pulido (T29–T31)
+
+- **T29**: métricas BitTorrent reales (`uploaded_bytes`, totales y velocidad
+  BT) en `bt`, `status` y `/api/status`.
+- **T30**: subida eDonkey con `HashSetRequest`/`HashSetAnswer` y
+  `RequestFileName`/`FileRequestAnswer`.
+- **T31**: limpieza final de documentación/enlaces, `cargo clippy` y release
+  `0.5.5`.
+
 ## Criterio de terminación del bucle
 
 El bucle termina cuando no queden tareas `- [ ]` en `NEXT.md` (T20–T28).

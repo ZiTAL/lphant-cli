@@ -1,4 +1,4 @@
-# NEXT — cola del bucle de cierre (T20–T28)
+# NEXT — cola del bucle de cierre (T20–T31)
 
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
@@ -76,3 +76,31 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 - Aceptación: test con `peer_connect_timeout` corto y una fuente no
   enrutable/TEST-NET que el worker termina con `TransferEvent::Failed` en
   menos de 2 s sin bloquear el hilo del servidor.
+
+
+## Post-v0.5.4 — pulido (T29–T31)
+
+### T29 — Métricas BitTorrent reales
+
+- [ ] Exponer `uploaded_bytes` real de cada torrent en `bt`, en `status`
+  (totales `Downloaded`/`Uploaded` con desglose `EDK`/`BT` y velocidad BT) y
+  en el snapshot/web `/api/status`, eliminando los `(BT: 0)` fijos.
+- Aceptación: tests de render CLI, snapshot web y JSON con bytes BT reales.
+
+### T30 — Subida eDonkey más completa
+
+- [ ] En `handle_upload_peer`, responder también `HashSetRequest` (0x51) con
+  `HashSetAnswer` (0x52) y `RequestFileName` (0x58) con
+  `FileRequestAnswer` (0x59), manteniendo `FileRequestAnswerNoFile` (0x48)
+  para hashes no compartidos.
+- Aceptación: peer mock eMule-style recibe nombre y hashset correctos
+  (single-chunk count 0; multi-chunk MD4 por parte) sin romper el flujo
+  `Hello` → `SetRequestFileID` → `StartUploadRequest` → `RequestParts`.
+
+### T31 — Limpieza final y calidad
+
+- [ ] Actualizar `ROADMAP.md` (enlaces/estados obsoletos), READMEs y
+  `CHANGELOG.md` a `0.5.5`; ejecutar `cargo clippy --workspace --all-targets`
+  y corregir avisos razonables; `./tests/all.sh` completo.
+- Aceptación: documentación sin referencias obsoletas de release/estado,
+  clippy limpio o justificado, y suite completa en verde.
