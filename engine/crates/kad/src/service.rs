@@ -265,8 +265,8 @@ impl KadService {
                     break;
                 }
                 let mut batch = Vec::new();
-                for contact in node.closest(&key, 16) {
-                    if queried.len() >= 8 {
+                for contact in node.closest(&key, 64) {
+                    if batch.len() >= 8 {
                         break;
                     }
                     if queried.insert(contact.id) {
@@ -412,6 +412,73 @@ mod tests {
             .lookup_sources(key, Duration::from_millis(200))
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn iterative_keyword_lookup_falls_back_past_unresponsive_closest_nodes() {
+        let key = NodeId([0x10; 16]);
+        let dead: Vec<KadContact> = (1..=8u8)
+            .map(|index| {
+                let mut id = [0x10u8; 16];
+                id[15] = index;
+                KadContact::new(
+                    NodeId(id),
+                    u32::from_le_bytes([127, 0, 0, 1]),
+                    65_000 + index as u16,
+                    4662,
+                    8,
+                )
+            })
+            .collect();
+
+        let b = KadService::start(id(0xE0), "127.0.0.1:0").unwrap();
+        let b_addr = b.local_addr();
+        let mut contacts = dead;
+        contacts.push(KadContact::new(
+            id(0xE0),
+            u32::from_le_bytes([127, 0, 0, 1]),
+            b_addr.port(),
+            4662,
+            8,
+        ));
+
+        let fake = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        fake.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let fake_addr = fake.local_addr().unwrap();
+        let fake_thread = thread::spawn(move || {
+            let mut buffer = [0u8; 2048];
+            let (length, from) = fake.recv_from(&mut buffer).unwrap();
+            assert_eq!(
+                KadMessage::parse(&buffer[..length]).unwrap(),
+                KadMessage::BootstrapRequest
+            );
+            let response = KadMessage::BootstrapResponse {
+                sender_id: id(0x90),
+                tcp_port: 4662,
+                version: 8,
+                contacts,
+            };
+            fake.send_to(&response.to_bytes(), from).unwrap();
+        });
+
+        let a = KadService::start(id(0x80), "127.0.0.1:0").unwrap();
+        a.bootstrap(fake_addr).unwrap();
+        assert!(wait_for(|| a.status().nodes >= 9));
+        fake_thread.join().unwrap();
+
+        let keyword = KadKeyword::new([0x42; 16], "fallback.bin", 4096);
+        b.with_node(|node| {
+            let _ = node.handle(
+                KadMessage::PublishKeyword {
+                    key,
+                    entries: vec![keyword.clone()],
+                },
+                fake_addr,
+            );
+        });
+
+        let keywords = a.lookup_keywords(key, Duration::from_secs(3)).unwrap();
+        assert_eq!(keywords, vec![keyword]);
     }
 
     #[test]
