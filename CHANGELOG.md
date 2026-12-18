@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.3 — 2026-12-18
+
+### Added
+- Búsqueda por keyword de Kad: `KADEMLIA2_SEARCH_KEY_REQ` (0x33), con
+  respuesta `KADEMLIA2_SEARCH_RES` (0x3B) y valores `KadKeyword`.
+- `KadNode::search_key`, `KadService::search_keys` y búsqueda iterativa
+  `KadService::lookup_keywords` (cuatro rondas sobre contactos cercanos).
+- `kad searchkey <key-hex>` en el CLI para listar ficheros publicados bajo
+  un hash de keyword.
+- Tests de wire exacto (0x33), handler, dos nodos locales y render del CLI.
+
 ## 0.4.2 — 2026-12-11
 
 ### Added

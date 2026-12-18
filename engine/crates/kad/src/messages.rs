@@ -11,6 +11,10 @@
 //! GetPeers is the Kad2 source search (`KADEMLIA2_SEARCH_SOURCE_REQ`
 //! 0x34, answered by `KADEMLIA2_SEARCH_RES` 0x3B): ask for the sources
 //! published under a file key, and also learn the closest contacts.
+//! SearchKey is the Kad2 keyword search (`KADEMLIA2_SEARCH_KEY_REQ`
+//! 0x33): ask for the [`KadValue::Keyword`] values published under a
+//! keyword hash, answered by the same `KADEMLIA2_SEARCH_RES` (0x3B)
+//! response layout as a source search.
 //! Publish is `KADEMLIA2_PUBLISH_KEY_REQ` (0x43) or
 //! `KADEMLIA2_PUBLISH_SOURCE_REQ` (0x44) depending on the value kind,
 //! answered by `KADEMLIA2_PUBLISH_RES` (0x4B). Store is not a Kad2
@@ -56,9 +60,11 @@ pub enum KadOpcode {
     BootstrapResponse = 0x09,
     FindNodeRequest = 0x21,
     FindNodeResponse = 0x29,
+    /// `KADEMLIA2_SEARCH_KEY_REQ`: search values under a keyword hash.
+    SearchKeyRequest = 0x33,
     /// `KADEMLIA2_SEARCH_SOURCE_REQ`: get the sources for a key.
     SearchSourceRequest = 0x34,
-    /// `KADEMLIA2_SEARCH_RES`: answer to a source search.
+    /// `KADEMLIA2_SEARCH_RES`: answer to a source or keyword search.
     SearchResponse = 0x3B,
     /// `KADEMLIA2_PUBLISH_KEY_REQ`: publish a file under a keyword.
     PublishKeyRequest = 0x43,
@@ -83,6 +89,7 @@ impl KadOpcode {
             0x09 => Self::BootstrapResponse,
             0x21 => Self::FindNodeRequest,
             0x29 => Self::FindNodeResponse,
+            0x33 => Self::SearchKeyRequest,
             0x34 => Self::SearchSourceRequest,
             0x3B => Self::SearchResponse,
             0x43 => Self::PublishKeyRequest,
@@ -192,8 +199,14 @@ pub enum KadMessage {
     /// a file hash in Kad2 terms). The answer is
     /// [`KadMessage::GetPeersResponse`].
     GetPeers { sender: NodeId, key: NodeId },
-    /// Answer to [`KadMessage::GetPeers`]: the replier, the stored
-    /// values for `key`, and the contacts closest to `key` it knows.
+    /// Ask a node for the values published under `key` (a keyword
+    /// hash in Kad2 terms, `KADEMLIA2_SEARCH_KEY_REQ`). The answer is
+    /// the same `KADEMLIA2_SEARCH_RES` layout as a source search:
+    /// [`KadMessage::GetPeersResponse`].
+    SearchKey { sender: NodeId, key: NodeId },
+    /// Answer to [`KadMessage::GetPeers`] or [`KadMessage::SearchKey`]:
+    /// the replier, the stored values for `key`, and the contacts closest
+    /// to `key` it knows.
     GetPeersResponse {
         sender: NodeId,
         key: NodeId,
@@ -244,6 +257,7 @@ impl KadMessage {
             Self::BootstrapRequest { .. } => KadOpcode::BootstrapRequest,
             Self::BootstrapResponse { .. } => KadOpcode::BootstrapResponse,
             Self::GetPeers { .. } => KadOpcode::SearchSourceRequest,
+            Self::SearchKey { .. } => KadOpcode::SearchKeyRequest,
             Self::GetPeersResponse { .. } => KadOpcode::SearchResponse,
             Self::Publish {
                 value: KadValue::Source(_),
@@ -304,6 +318,11 @@ impl KadMessage {
             }
             Self::GetPeers { sender, key } => {
                 out.push(KadOpcode::SearchSourceRequest as u8);
+                out.extend_from_slice(&sender.0);
+                out.extend_from_slice(&key.0);
+            }
+            Self::SearchKey { sender, key } => {
+                out.push(KadOpcode::SearchKeyRequest as u8);
                 out.extend_from_slice(&sender.0);
                 out.extend_from_slice(&key.0);
             }
@@ -446,6 +465,19 @@ impl KadMessage {
                     )));
                 }
                 Self::GetPeers {
+                    sender: NodeId(payload[..ID_SIZE].try_into().unwrap()),
+                    key: NodeId(payload[ID_SIZE..].try_into().unwrap()),
+                }
+            }
+            KadOpcode::SearchKeyRequest => {
+                if payload.len() != 2 * ID_SIZE {
+                    return Err(invalid(format!(
+                        "SearchKey payload must be {} bytes, got {}",
+                        2 * ID_SIZE,
+                        payload.len()
+                    )));
+                }
+                Self::SearchKey {
                     sender: NodeId(payload[..ID_SIZE].try_into().unwrap()),
                     key: NodeId(payload[ID_SIZE..].try_into().unwrap()),
                 }
@@ -661,6 +693,29 @@ pub fn handle_get_peers(
     key: &NodeId,
     contact_count: usize,
 ) -> KadMessage {
+    search_response(store, table, sender, key, contact_count)
+}
+
+/// Answers a keyword search (`KADEMLIA2_SEARCH_KEY_REQ`) for `key` with
+/// the same `KADEMLIA2_SEARCH_RES` layout as [`handle_get_peers`]: every
+/// value stored under the keyword hash plus the closest contacts.
+pub fn handle_search_key(
+    store: &ValueStore,
+    table: &RoutingTable,
+    sender: NodeId,
+    key: &NodeId,
+    contact_count: usize,
+) -> KadMessage {
+    search_response(store, table, sender, key, contact_count)
+}
+
+fn search_response(
+    store: &ValueStore,
+    table: &RoutingTable,
+    sender: NodeId,
+    key: &NodeId,
+    contact_count: usize,
+) -> KadMessage {
     KadMessage::GetPeersResponse {
         sender,
         key: *key,
@@ -733,6 +788,7 @@ fn opcode_name(message: &KadMessage) -> &'static str {
         KadMessage::BootstrapRequest { .. } => "BootstrapRequest",
         KadMessage::BootstrapResponse { .. } => "BootstrapResponse",
         KadMessage::GetPeers { .. } => "GetPeers",
+        KadMessage::SearchKey { .. } => "SearchKey",
         KadMessage::GetPeersResponse { .. } => "GetPeersResponse",
         KadMessage::Publish { .. } => "Publish",
         KadMessage::PublishResponse { .. } => "PublishResponse",
@@ -961,6 +1017,21 @@ mod tests {
         assert_eq!(message.opcode(), KadOpcode::SearchSourceRequest);
         assert_eq!(message.to_bytes(), expected);
         assert_eq!(KadMessage::parse(&expected).unwrap(), message);
+    }
+
+    #[test]
+    fn search_key_round_trip_exact_bytes() {
+        let message = KadMessage::SearchKey {
+            sender: id(0xAA),
+            key: id(0xBB),
+        };
+        let mut expected = vec![0xE4, 0x33];
+        expected.extend_from_slice(&[0xAA; 16]);
+        expected.extend_from_slice(&[0xBB; 16]);
+        assert_eq!(message.opcode(), KadOpcode::SearchKeyRequest);
+        assert_eq!(message.to_bytes(), expected);
+        assert_eq!(KadMessage::parse(&expected).unwrap(), message);
+        assert!(KadMessage::parse(&[0xE4, 0x33, 0xAA]).is_err());
     }
 
     #[test]
@@ -1220,5 +1291,31 @@ mod tests {
         let ping = KadMessage::Ping { sender: id(0xAA) };
         assert!(handle_publish(local, &mut store, &ping).is_err());
         assert!(apply_get_peers_response(&mut asker_table, &mut asker_store, &ping, 50).is_err());
+    }
+
+    #[test]
+    fn handle_search_key_returns_keyword_values() {
+        let key = id(0x10);
+        let close = contact(0x11, [10, 0, 0, 1], 4672);
+        let mut table = RoutingTable::new(NodeId::default(), 8);
+        seed_routing_table(&mut table, &[close.clone()], 10);
+        let mut store = ValueStore::new();
+        store.store(key, keyword_value());
+
+        let response = handle_search_key(&store, &table, id(0xEE), &key, 2);
+        let KadMessage::GetPeersResponse {
+            sender,
+            key: answered_key,
+            values,
+            contacts,
+        } = response.clone()
+        else {
+            panic!("expected GetPeersResponse, got {response:?}");
+        };
+        assert_eq!(sender, id(0xEE));
+        assert_eq!(answered_key, key);
+        assert_eq!(values, vec![keyword_value()]);
+        assert_eq!(contacts, vec![close]);
+        assert_eq!(KadMessage::parse(&response.to_bytes()).unwrap(), response);
     }
 }

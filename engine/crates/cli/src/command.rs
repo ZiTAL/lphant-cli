@@ -36,6 +36,8 @@ pub enum KadAction {
     GetPeers(String),
     /// Iterative source lookup (four rounds over the closest nodes).
     Lookup(String),
+    /// Iterative keyword lookup (`KADEMLIA2_SEARCH_KEY_REQ`).
+    SearchKeyword(String),
     /// Expire stale nodes and ping the oldest node of each bucket.
     Refresh,
     /// UDP firewall probe against the closest known contact.
@@ -310,6 +312,13 @@ fn parse_kad(rest: &str) -> Result<KadAction, ParseError> {
             }
             KadAction::Lookup(key.to_string())
         }
+        "searchkey" | "keyword" => {
+            let key = tail.trim();
+            if key.is_empty() {
+                return Err(ParseError::MissingArgument("kad searchkey <key-hex>"));
+            }
+            KadAction::SearchKeyword(key.to_string())
+        }
         "publish" => {
             let mut parts = tail.split_whitespace();
             let (Some(key), Some(ip), Some(tcp), Some(udp)) =
@@ -545,7 +554,7 @@ sted [<n>]|[/all] : stop the edk sources of a hybrid file, 'n' is the index, or 
 stbt [<n>]|[/all] : stop the bittorrent sources of a hybrid file, 'n' is the index, or stop all files
 uploads : display uploads
 shared : display your shared files
-kad [status|bootstrap <ip:port>|refresh|firewall|getpeers <key-hex>|search <key-hex>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
+kad [status|bootstrap <ip:port>|refresh|firewall|getpeers <key-hex>|search <key-hex>|searchkey <key-hex>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
 bt [list|add <file.torrent|magnet>|pause <n>|resume <n>|remove <n> [/delete]] : BitTorrent
 "
 }
@@ -592,6 +601,12 @@ mod tests {
         assert_eq!(
             parse("kad search 0123456789abcdef0123456789abcdef"),
             Ok(Command::Kad(KadAction::Lookup(
+                "0123456789abcdef0123456789abcdef".into()
+            )))
+        );
+        assert_eq!(
+            parse("kad searchkey 0123456789abcdef0123456789abcdef"),
+            Ok(Command::Kad(KadAction::SearchKeyword(
                 "0123456789abcdef0123456789abcdef".into()
             )))
         );

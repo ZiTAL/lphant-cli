@@ -1602,6 +1602,37 @@ impl Session {
                     Err(error) => format!("kad search: {error}\n"),
                 }
             }
+            KadAction::SearchKeyword(key) => {
+                let Some(service) = &self.kad else {
+                    return self.render_kad();
+                };
+                let Some(key) = NodeId::from_hex(&key) else {
+                    return "kad searchkey: key must be 32 hex characters\n".to_string();
+                };
+                match service.lookup_keywords(key, Duration::from_secs(5)) {
+                    Ok(keywords) if keywords.is_empty() => {
+                        format!("kad: no keywords found for {}\n", key.hex())
+                    }
+                    Ok(keywords) => {
+                        let mut out = format!(
+                            "kad: {} keyword result(s) for {}\n",
+                            keywords.len(),
+                            key.hex()
+                        );
+                        for keyword in keywords {
+                            let _ = writeln!(
+                                out,
+                                "  {} size={} hash={}",
+                                keyword.name,
+                                keyword.size,
+                                hex(&keyword.file_hash)
+                            );
+                        }
+                        out
+                    }
+                    Err(error) => format!("kad searchkey: {error}\n"),
+                }
+            }
             KadAction::Publish { key, ip, tcp, udp } => {
                 let Some(service) = &self.kad else {
                     return self.render_kad();
@@ -2019,6 +2050,7 @@ mod tests {
         BlockRequest, ClientCommand, FileStatus, FileTag, Packet, SendingPart, Tag, TagId,
         TagValue, UploadPeer,
     };
+    use lphant_kad::KadKeyword;
     use std::net::TcpListener;
     use std::thread;
 
@@ -2455,6 +2487,54 @@ mod tests {
         assert_eq!(
             session.handle(Command::Kad(KadAction::Firewall)),
             "kad firewall: no known nodes\n"
+        );
+        assert_eq!(
+            session.handle(Command::Kad(KadAction::SearchKeyword("bad".to_string()))),
+            "kad searchkey: key must be 32 hex characters\n"
+        );
+    }
+
+    #[test]
+    fn kad_searchkey_renders_keyword_results() {
+        let mut a = Session::new(Config::new("0.02"), Vec::new());
+        let mut b = Session::new(Config::new("0.02"), Vec::new());
+        a.kad = Some(Arc::new(
+            KadService::start(NodeId([0x71; 16]), "127.0.0.1:0").unwrap(),
+        ));
+        b.kad = Some(Arc::new(
+            KadService::start(NodeId([0x72; 16]), "127.0.0.1:0").unwrap(),
+        ));
+        let b_addr = b.kad.as_ref().unwrap().local_addr();
+        let bootstrap = a.handle(Command::Kad(KadAction::Bootstrap(b_addr.to_string())));
+        assert!(bootstrap.contains("bootstrap sent"), "{bootstrap}");
+        for _ in 0..100 {
+            if a.kad.as_ref().unwrap().status().nodes >= 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(a.kad.as_ref().unwrap().status().nodes >= 1);
+
+        let key = NodeId([0xBB; 16]);
+        let keyword = KadKeyword::new([0x42; 16], "keyword.bin", 4096);
+        assert!(
+            a.kad
+                .as_ref()
+                .unwrap()
+                .publish(key, KadValue::Keyword(keyword))
+                .unwrap()
+                >= 1
+        );
+        for _ in 0..100 {
+            if b.kad.as_ref().unwrap().status().value_keys >= 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let out = a.handle(Command::Kad(KadAction::SearchKeyword(key.hex())));
+        assert_eq!(
+            out,
+            "kad: 1 keyword result(s) for bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n  keyword.bin size=4096 hash=42424242424242424242424242424242\n"
         );
     }
 

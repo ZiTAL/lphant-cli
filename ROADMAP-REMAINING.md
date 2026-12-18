@@ -4,8 +4,8 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T25 completadas** por `scripts/roadmap-loop.sh` (rama
-`roadmap-completion`, 222 tests). Quedan las tareas B (G1–G5).
+Estado actual: **T20–T25, G1 y G2 completadas** (engine 0.4.3, 233 tests).
+Quedan las tareas B bloqueadas (G3–G5).
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -69,11 +69,13 @@ Cada tarea es atómica: una iteración del bucle, tests y commit.
 
 ## B. Bloqueado por referencia/red (no entra en el bucle)
 
-### G1 — Búsqueda por keyword de Kad
+### G1 — Búsqueda por keyword de Kad — [x]
 
-Requiere el wire exacto de `KADEMLIA2_SEARCH_KEY_REQ` (0x33) y las tag lists
-de eMule/aMule. Antes hay que vendorizar `aMule/src/kademlia` o fijar el
-formato; hoy solo está la búsqueda de fuentes (0x34).
+`KADEMLIA2_SEARCH_KEY_REQ` (0x33) implementado con `KadMessage::SearchKey`,
+respuesta compartida `KADEMLIA2_SEARCH_RES` (0x3B) con `KadValue::Keyword`,
+búsqueda iterativa `KadService::lookup_keywords` y `kad searchkey <key-hex>`.
+Formato de valores fijado según el modelo del crate (sin tag lists de
+eMule/aMule); la validación contra nodos reales queda en G4.
 
 ### G2 — Firewall de Kad — [x]
 

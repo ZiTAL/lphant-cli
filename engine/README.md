@@ -56,6 +56,7 @@ kad status
 kad bootstrap 1.2.3.4:4672
 kad getpeers <32-hex>
 kad search <32-hex>
+kad searchkey <32-hex>
 kad refresh
 bt add /path/file.torrent
 bt add "magnet:?xt=urn:btih:..."
@@ -63,6 +64,8 @@ bt
 bt pause 0
 ```
 
+`kad search` busca fuentes por hash de fichero y `kad searchkey` busca
+ficheros publicados bajo un hash de keyword (`KADEMLIA2_SEARCH_KEY_REQ`).
 Con `--ed2k-server`, `addlink` arranca la descarga en segundo plano: el CLI
 sigue respondiendo y `files`/`status` reflejan el progreso. `stop` cancela el
 worker, `resume` lo relanza y `cancel` lo elimina. El servicio abre además

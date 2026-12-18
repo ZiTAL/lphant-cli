@@ -35,6 +35,15 @@ limpio y `ROADMAP_DONE`.
   directo al socket.
 - Test web de cola en primer plano y test CLI de `take_web_commands`.
 
+## G1 — Búsqueda por keyword de Kad
+
+- `KADEMLIA2_SEARCH_KEY_REQ` (0x33) con wire exacto `sender | key` y
+  round-trip de bytes; la respuesta reutiliza `KADEMLIA2_SEARCH_RES` (0x3B).
+- `KadNode::search_key` y `KadService::lookup_keywords` convierten la
+  búsqueda en iterativa (cuatro rondas) y filtran valores `KadKeyword`.
+- `kad searchkey <key-hex>` muestra nombre, tamaño y hash de cada fichero
+  publicado; test con dos nodos locales y test de render del CLI.
+
 ## G2 — Firewall UDP de Kad
 
 - Mensajes `KADEMLIA_FIREWALLED_REQ` (0x50), `KADEMLIA_FIREWALLED2_REQ`
@@ -46,8 +55,8 @@ limpio y `ROADMAP_DONE`.
 ## Validación
 
 - `cargo fmt --all --check`: limpio.
-- `cargo test --workspace`: **228 tests** (bittorrent 27, cli 44+1, core 18,
-  ed2k 84, kad 38, web 16).
+- `cargo test --workspace`: **233 tests** (bittorrent 27, cli 45+1, core 18,
+  ed2k 84, kad 42, web 16).
 - `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
   vacíos, login y búsqueda de red.
 - `tests/all.sh`: ok (smoke, lifecycle, web, differential).
@@ -60,8 +69,6 @@ pendientes. El log completo está en `roadmap-loop.log`.
 
 ## Pendiente (gated)
 
-- **G1** búsqueda por keyword de Kad.
-- **G2** firewall de Kad.
 - **G3** LowID/callback.
 - **G4** validación en red real (eDonkey/Kad/BT, magnet/seeding).
 - **G5** retirada de Mono (T14), solo con G1–G4 cerrados.

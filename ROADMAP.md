@@ -275,7 +275,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Búsqueda iterativa de fuentes (`kad search`) con rondas y test de dos nodos.
 - [x] Refresco de buckets (expirado + ping de nodos antiguos) y `kad refresh`.
 - [x] Firewall UDP (`KADEMLIA_FIREWALLED_REQ/RES`) y `kad firewall`.
-- [ ] Búsqueda por keyword (resto de `CKademlia`).
+- [x] Búsqueda por keyword (`KADEMLIA2_SEARCH_KEY_REQ` 0x33) y `kad searchkey`.
 
 ### M8 — BitTorrent (integración) 🚧
 

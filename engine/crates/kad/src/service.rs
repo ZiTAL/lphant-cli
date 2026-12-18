@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use crate::id::NodeId;
 use crate::messages::{KadContact, KadMessage};
 use crate::node::KadNode;
-use crate::values::{KadSource, KadValue};
+use crate::values::{KadKeyword, KadSource, KadValue};
 
 /// How often the background loop expires nodes and pings stale buckets.
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(60);
@@ -159,6 +159,19 @@ impl KadService {
         })
     }
 
+    /// Asks the closest known contacts for the keyword values stored
+    /// under `key` (`KADEMLIA2_SEARCH_KEY_REQ`). Returns how many requests
+    /// were sent.
+    pub fn search_keys(&self, key: NodeId) -> io::Result<usize> {
+        self.with_node(|node| {
+            let contacts = node.closest(&key, 8);
+            for contact in &contacts {
+                node.search_key(&key, contact)?;
+            }
+            Ok(contacts.len())
+        })
+    }
+
     /// Iterative source lookup (`KADEMLIA2_SEARCH_SOURCE_REQ`).
     ///
     /// Starts from up to eight of the closest known contacts, sends
@@ -167,8 +180,39 @@ impl KadService {
     /// The receive loop is paused for the duration of the call (the node
     /// mutex is held), so the answers are collected here.
     pub fn lookup_sources(&self, key: NodeId, timeout: Duration) -> io::Result<Vec<KadSource>> {
+        let values = self.lookup_values(key, timeout, false)?;
+        Ok(values
+            .into_iter()
+            .filter_map(|value| match value {
+                KadValue::Source(source) => Some(source),
+                KadValue::Keyword(_) => None,
+            })
+            .collect())
+    }
+
+    /// Iterative keyword lookup (`KADEMLIA2_SEARCH_KEY_REQ`).
+    ///
+    /// Mirrors [`Self::lookup_sources`] with `SearchKey` requests and
+    /// returns only the [`KadKeyword`] values found under `key`.
+    pub fn lookup_keywords(&self, key: NodeId, timeout: Duration) -> io::Result<Vec<KadKeyword>> {
+        let values = self.lookup_values(key, timeout, true)?;
+        Ok(values
+            .into_iter()
+            .filter_map(|value| match value {
+                KadValue::Keyword(keyword) => Some(keyword),
+                KadValue::Source(_) => None,
+            })
+            .collect())
+    }
+
+    fn lookup_values(
+        &self,
+        key: NodeId,
+        timeout: Duration,
+        keywords: bool,
+    ) -> io::Result<Vec<KadValue>> {
         self.with_node(|node| {
-            let mut sources: Vec<KadSource> = Vec::new();
+            let mut values: Vec<KadValue> = Vec::new();
             let mut queried: HashSet<NodeId> = HashSet::new();
             let deadline = Instant::now() + timeout;
 
@@ -186,19 +230,29 @@ impl KadService {
                     break;
                 }
                 for contact in &batch {
-                    node.get_peers(&key, contact)?;
+                    if keywords {
+                        node.search_key(&key, contact)?;
+                    } else {
+                        node.get_peers(&key, contact)?;
+                    }
                 }
 
                 let round_deadline = (Instant::now() + Duration::from_millis(500)).min(deadline);
                 while Instant::now() < round_deadline {
                     match node.receive()? {
                         Some((message, from)) => {
-                            if let KadMessage::GetPeersResponse { values, .. } = &message {
-                                for value in values {
-                                    if let KadValue::Source(source) = value {
-                                        if !sources.contains(source) {
-                                            sources.push(*source);
-                                        }
+                            if let KadMessage::GetPeersResponse {
+                                values: returned, ..
+                            } = &message
+                            {
+                                for value in returned {
+                                    let wanted = if keywords {
+                                        value.is_keyword()
+                                    } else {
+                                        value.is_source()
+                                    };
+                                    if wanted && !values.contains(value) {
+                                        values.push(value.clone());
                                     }
                                 }
                             }
@@ -216,7 +270,7 @@ impl KadService {
                     break;
                 }
             }
-            Ok(sources)
+            Ok(values)
         })
     }
 
@@ -292,6 +346,26 @@ mod tests {
 
         let sources = a.lookup_sources(key, Duration::from_secs(2)).unwrap();
         assert!(sources.contains(&source), "{sources:?}");
+    }
+
+    #[test]
+    fn iterative_keyword_lookup_finds_a_published_file() {
+        let a = KadService::start(id(0x71), "127.0.0.1:0").unwrap();
+        let b = KadService::start(id(0x72), "127.0.0.1:0").unwrap();
+        let key = id(0xBB);
+        let keyword = KadKeyword::new([0x42; 16], "keyword.bin", 4096);
+
+        a.bootstrap(b.local_addr()).unwrap();
+        assert!(wait_for(|| a.status().nodes >= 1));
+        assert!(a.publish(key, KadValue::Keyword(keyword.clone())).unwrap() >= 1);
+        assert!(wait_for(|| b.status().value_keys >= 1));
+
+        let keywords = a.lookup_keywords(key, Duration::from_secs(2)).unwrap();
+        assert_eq!(keywords, vec![keyword]);
+        assert!(a
+            .lookup_sources(key, Duration::from_millis(200))
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

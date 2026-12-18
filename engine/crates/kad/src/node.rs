@@ -168,6 +168,16 @@ impl KadNode {
         )
     }
 
+    pub fn search_key(&self, key: &NodeId, contact: &KadContact) -> io::Result<()> {
+        self.send(
+            &KadMessage::SearchKey {
+                sender: self.local_id,
+                key: *key,
+            },
+            contact.socket_addr(),
+        )
+    }
+
     pub fn publish(&self, key: &NodeId, value: KadValue, contact: &KadContact) -> io::Result<()> {
         self.send(
             &KadMessage::Publish {
@@ -229,7 +239,7 @@ impl KadNode {
                     contacts: self.closest_contacts(&sender, 20),
                 })
             }
-            KadMessage::GetPeers { sender, key } => {
+            KadMessage::GetPeers { sender, key } | KadMessage::SearchKey { sender, key } => {
                 self.learn_id(sender, from);
                 Some(KadMessage::GetPeersResponse {
                     sender: self.local_id,
@@ -402,6 +412,35 @@ mod tests {
         let (response, _) = a.receive().unwrap().expect("get peers response");
         match response {
             KadMessage::GetPeersResponse { values, .. } => assert_eq!(values, vec![value]),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn publish_keyword_and_search_key() {
+        let a = KadNode::bind(id(0x01), "127.0.0.1:0").unwrap();
+        let mut b = KadNode::bind(id(0x02), "127.0.0.1:0").unwrap();
+        let b_contact = contact(&b);
+        let key = id(0xBB);
+        let keyword = KadValue::Keyword(crate::values::KadKeyword::new(
+            [0x42; 16],
+            "keyword.bin",
+            4096,
+        ));
+
+        a.publish(&key, keyword.clone(), &b_contact).unwrap();
+        let (message, from) = b.receive().unwrap().expect("publish");
+        b.handle(message, from).unwrap();
+        let (response, _) = a.receive().unwrap().expect("publish response");
+        assert!(matches!(response, KadMessage::PublishResponse { .. }));
+
+        a.search_key(&key, &b_contact).unwrap();
+        let (message, from) = b.receive().unwrap().expect("search key");
+        assert!(matches!(message, KadMessage::SearchKey { .. }));
+        b.handle(message, from).unwrap();
+        let (response, _) = a.receive().unwrap().expect("search key response");
+        match response {
+            KadMessage::GetPeersResponse { values, .. } => assert_eq!(values, vec![keyword]),
             other => panic!("unexpected {other:?}"),
         }
     }
