@@ -4,12 +4,13 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T34, G1–G5 completadas** (268 tests; versión `0.5.6`
+Estado actual: **T20–T34, G1–G5 completadas** (268 tests; versión `0.5.7`
 con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas
-malformadas, límites de memoria/tiempo y CI con `clippy -D warnings`).
-G4 se validó manualmente en red real el 2026-12-18 y se regresó sobre `0.5.6`
-(ver `analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita
-de producto.
+malformadas, límites de memoria/tiempo, CI con `clippy -D warnings` y fallback
+Kad corregido). G4 se validó manualmente en red real el 2026-12-18 y se
+regresó sobre `0.5.6` (arreglo publicado en `0.5.7`; ver
+`analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
+producto.
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -114,7 +115,8 @@ La regresión real sobre `0.5.6` (2026-12-18) completó eDonkey, Kad (bootstrap,
 firewall, 100 resultados de keyword y 4 fuentes) y BitTorrent (seeding 100%,
 3 nodos externos de `check-host.net`, peer `vf2` 15/15 piezas y 297 paquetes);
 destapó y corrigió el fallback de `lookup_keywords` para saltar contactos Kad
-inalcanzables, con test de regresión (268 tests).
+inalcanzables (arreglo publicado en `0.5.7`), con test de regresión (268
+tests).
 
 ### G5 — Retirada de Mono (T14) — [x]
 

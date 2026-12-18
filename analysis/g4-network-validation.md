@@ -138,7 +138,8 @@ Se descargó `nodes.dat` v2 actual (161 contactos Kad2) y se validó:
 ## Regresión real v0.5.6 — OK
 
 Repetición de humo el 2026-12-18 con `lphant-engine 0.5.6` y el arreglo Kad
-posterior descrito abajo; artefactos en `/tmp/opencode/g4/regression-056`.
+posterior descrito abajo (publicado en `0.5.7`); artefactos en
+`/tmp/opencode/g4/regression-056`.
 
 - **eDonkey**: conexión a `146.19.248.158:4325`, `search gutenberg` y descarga
   del mismo EPUB de `[Gutenberg 14474]` (índice 44, 231169 B). Terminó

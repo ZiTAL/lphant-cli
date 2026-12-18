@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.7 — 2026-12-18
+
+Release parche con el arreglo de búsqueda Kad validado en la regresión real.
 
 ### Fixed
 - Kad: `lookup_values` avanza por hasta 64 contactos cercanos y consulta

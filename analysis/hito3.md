@@ -112,7 +112,7 @@ pendientes. El log completo está en `roadmap-loop.log`.
   `kad search` con 4 fuentes) y BitTorrent (seeding 100%, 3 nodos externos de
   `check-host.net` y peer `vf2` con 15/15 piezas y 297 paquetes capturados).
   Destapó y corrigió el fallback de `lookup_keywords` para saltar contactos
-  Kad inalcanzables, con test de regresión.
+  Kad inalcanzables (publicado en `0.5.7`), con test de regresión.
 
 ## Pendiente (gated)
 

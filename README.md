@@ -11,7 +11,8 @@ tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
-en `0.5.5`, se auditó la robustez de red en `0.5.6` y se regresó en red real.
+en `0.5.5`, se auditó la robustez de red en `0.5.6` y se corrigió el fallback
+de búsqueda Kad en `0.5.7` tras la regresión real.
 
 ## Uso
 
@@ -74,7 +75,8 @@ ejecución.
   trackers públicos reales (login/búsqueda eDonkey, bootstrap/firewall/keyword/
   fuentes Kad, descarga pública real de un EPUB de Project Gutenberg,
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
-  port-forward TCP `51500`; ver `analysis/g4-network-validation.md`).
+  port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
+  publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
 
 Ver `ROADMAP.md`, `ROADMAP-REMAINING.md` y `analysis/hito3.md`.
 
