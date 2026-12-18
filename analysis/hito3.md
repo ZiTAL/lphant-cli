@@ -87,8 +87,9 @@ pendientes. El log completo está en `roadmap-loop.log`.
 
 ## Pendiente (gated)
 
-- **G4** validación en red real (eDonkey/Kad/BT, magnet/seeding), manual y
-  fuera de CI.
+- **G4** validación en red real: ejecutada parcialmente el 2026-12-18 (ver
+  `../analysis/g4-network-validation.md`). eDonkey y BitTorrent OK; Kad real
+  bloqueado por diferencias del wire público frente al modelo local.
 
 Estas tareas no las intenta el bucle: dependen de referencia externa
 (aMule/eMule), red real o una decisión de producto.

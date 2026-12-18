@@ -93,10 +93,14 @@ corregidos; `CallBackRequest` (0x1C, `id:u32 LE`) y `CallBackRequested`
 `Connection::request_callback` y `Ed2kService::request_callback`. Validado
 con servidor mock y reintentos locales; la red real queda en G4.
 
-### G4 — Validación en red real
+### G4 — Validación en red real — parcial
 
-Conectar a servidores eDonkey/Kad/BT públicos, magnet real y seeding. Es
-manual y depende de la red; debe quedar fuera de CI.
+Ejecutada el 2026-12-18; evidencia en `analysis/g4-network-validation.md`.
+eDonkey (login/búsqueda) y BitTorrent (magnet real, descarga y seeding local)
+pasan. Kad real queda bloqueado: el wire público difiere del modelo local
+(`BOOTSTRAP_RES`, `PONG`, `FIREWALLED_RES` 0x58, `KADEMLIA2_REQ`/tag lists);
+hace falta portar el wire real de eMule/aMule antes de completar G4. Es manual
+y queda fuera de CI.
 
 ### G5 — Retirada de Mono (T14) — [x]
 
