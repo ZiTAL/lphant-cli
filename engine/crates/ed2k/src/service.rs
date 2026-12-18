@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io;
+use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use lphant_core::ed2k::PART_SIZE;
+use lphant_core::md4::md4;
 use lphant_core::partfile::PartFileStore;
 
 use crate::client::{
@@ -576,6 +578,47 @@ fn no_file_packet(file_hash: [u8; 16]) -> Packet {
     )
 }
 
+fn file_name_answer_packet(shared: &SharedFile) -> Packet {
+    let mut payload = shared.file_hash.to_vec();
+    let mut bytes = shared.name.as_bytes();
+    if bytes.len() > u16::MAX as usize {
+        bytes = &bytes[..u16::MAX as usize];
+    }
+    payload.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
+    payload.extend_from_slice(bytes);
+    Packet::new(ClientCommand::FileRequestAnswer as u8, payload)
+}
+
+fn hashset_answer_packet(shared: &SharedFile) -> io::Result<Packet> {
+    let mut payload = shared.file_hash.to_vec();
+    if shared.size <= PART_SIZE {
+        payload.extend_from_slice(&0u16.to_le_bytes());
+        return Ok(Packet::new(ClientCommand::HashSetAnswer as u8, payload));
+    }
+    let count = (shared.size + PART_SIZE - 1) / PART_SIZE;
+    if count > u16::MAX as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file has too many eDonkey parts for a hashset",
+        ));
+    }
+    let mut file = File::open(&shared.path)?;
+    let mut remaining = shared.size;
+    let mut hashes = Vec::with_capacity(count as usize);
+    while remaining > 0 {
+        let len = remaining.min(PART_SIZE) as usize;
+        let mut data = vec![0u8; len];
+        file.read_exact(&mut data)?;
+        hashes.push(md4(&data));
+        remaining -= len as u64;
+    }
+    payload.extend_from_slice(&(hashes.len() as u16).to_le_bytes());
+    for hash in hashes {
+        payload.extend_from_slice(&hash);
+    }
+    Ok(Packet::new(ClientCommand::HashSetAnswer as u8, payload))
+}
+
 fn handle_upload_peer(
     stream: std::net::TcpStream,
     config: &Ed2kConfig,
@@ -644,6 +687,40 @@ fn handle_upload_peer(
                         break;
                     }
                 } else if connection.send(&no_file_packet(set.file_hash)).is_err() {
+                    break;
+                }
+            }
+            Some(ClientCommand::FileRequest) => {
+                if packet.payload.len() < 16 {
+                    break;
+                }
+                let mut file_hash = [0u8; 16];
+                file_hash.copy_from_slice(&packet.payload[..16]);
+                if let Some(shared_file) = lock(shared).get(&file_hash).cloned() {
+                    if connection
+                        .send(&file_name_answer_packet(&shared_file))
+                        .is_err()
+                    {
+                        break;
+                    }
+                } else if connection.send(&no_file_packet(file_hash)).is_err() {
+                    break;
+                }
+            }
+            Some(ClientCommand::HashSetRequest) => {
+                if packet.payload.len() != 16 {
+                    break;
+                }
+                let mut file_hash = [0u8; 16];
+                file_hash.copy_from_slice(&packet.payload);
+                if let Some(shared_file) = lock(shared).get(&file_hash).cloned() {
+                    let Ok(answer) = hashset_answer_packet(&shared_file) else {
+                        break;
+                    };
+                    if connection.send(&answer).is_err() {
+                        break;
+                    }
+                } else if connection.send(&no_file_packet(file_hash)).is_err() {
                     break;
                 }
             }
@@ -1496,7 +1573,7 @@ fn update(status: &Mutex<Ed2kStatus>, f: impl FnOnce(&mut Ed2kStatus)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::{BlockRequest, ClientHello, FileStatus, SendingPart};
+    use crate::client::{BlockRequest, ClientHello, FileStatus, HashSetResponse, SendingPart};
     use crate::packet::Packet;
     use crate::protocol::{ClientCommand, ServerCommand};
     use crate::server::SearchRequest;
@@ -1949,6 +2026,25 @@ mod tests {
             let answer = connection.recv().unwrap();
             assert_eq!(answer.command, ClientCommand::HelloAnswer as u8);
 
+            let name_request = Packet::new(ClientCommand::FileRequest as u8, hash.to_vec());
+            connection.send(&name_request).unwrap();
+            let name_answer = connection.recv().unwrap();
+            assert_eq!(name_answer.command, ClientCommand::FileRequestAnswer as u8);
+            assert_eq!(&name_answer.payload[..16], &hash);
+            let name_len = u16::from_le_bytes(name_answer.payload[16..18].try_into().unwrap());
+            assert_eq!(
+                &name_answer.payload[18..18 + name_len as usize],
+                b"shared.bin"
+            );
+
+            let hashset_request = Packet::new(ClientCommand::HashSetRequest as u8, hash.to_vec());
+            connection.send(&hashset_request).unwrap();
+            let hashset_answer = connection.recv().unwrap();
+            assert_eq!(hashset_answer.command, ClientCommand::HashSetAnswer as u8);
+            let hashset = HashSetResponse::parse(&hashset_answer.payload).unwrap();
+            assert_eq!(hashset.file_hash, hash);
+            assert_eq!(hashset.hashes, vec![hash]);
+
             let set = SetRequestFileId { file_hash: hash }.to_packet();
             connection.send(&set).unwrap();
             let status_packet = connection.recv().unwrap();
@@ -2024,16 +2120,57 @@ mod tests {
                 connection.recv().unwrap().command,
                 ClientCommand::HelloAnswer as u8
             );
-            connection
-                .send(&SetRequestFileId { file_hash: missing }.to_packet())
-                .unwrap();
-            let reply = connection.recv().unwrap();
-            assert_eq!(reply.command, ClientCommand::FileRequestAnswerNoFile as u8);
-            assert_eq!(reply.payload, missing);
+            for request in [
+                SetRequestFileId { file_hash: missing }.to_packet(),
+                Packet::new(ClientCommand::HashSetRequest as u8, missing.to_vec()),
+                Packet::new(ClientCommand::FileRequest as u8, missing.to_vec()),
+            ] {
+                connection.send(&request).unwrap();
+                let reply = connection.recv().unwrap();
+                assert_eq!(reply.command, ClientCommand::FileRequestAnswerNoFile as u8);
+                assert_eq!(reply.payload, missing);
+            }
         });
 
         peer.join().unwrap();
         drop(service);
+    }
+
+    #[test]
+    fn hashset_answer_for_multi_chunk_file_contains_part_hashes() {
+        let first = vec![0x11u8; PART_SIZE as usize];
+        let second = vec![0x22u8; 1000];
+        let mut data = first.clone();
+        data.extend_from_slice(&second);
+        let first_hash = md4(&first);
+        let second_hash = md4(&second);
+        let mut joined = first_hash.to_vec();
+        joined.extend_from_slice(&second_hash);
+        let file_hash = md4(&joined);
+
+        let path = std::env::temp_dir().join(format!(
+            "lphant-hashset-multi-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, &data).unwrap();
+        let shared = SharedFile {
+            file_hash,
+            name: "multi.bin".into(),
+            size: data.len() as u64,
+            path: path.clone(),
+            priority: PRIORITY_NORMAL,
+        };
+        let packet = hashset_answer_packet(&shared).unwrap();
+        assert_eq!(packet.command, ClientCommand::HashSetAnswer as u8);
+        let parsed = HashSetResponse::parse(&packet.payload).unwrap();
+        assert_eq!(parsed.file_hash, file_hash);
+        assert_eq!(parsed.hashes, vec![first_hash, second_hash]);
+        assert!(parsed.verify());
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

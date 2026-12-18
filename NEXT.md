@@ -89,7 +89,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T30 — Subida eDonkey más completa
 
-- [ ] En `handle_upload_peer`, responder también `HashSetRequest` (0x51) con
+- [x] En `handle_upload_peer`, responder también `HashSetRequest` (0x51) con
   `HashSetAnswer` (0x52) y `RequestFileName` (0x58) con
   `FileRequestAnswer` (0x59), manteniendo `FileRequestAnswerNoFile` (0x48)
   para hashes no compartidos.
