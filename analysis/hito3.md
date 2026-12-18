@@ -66,8 +66,8 @@ limpio y `ROADMAP_DONE`.
 ## Validación
 
 - `cargo fmt --all --check`: limpio.
-- `cargo test --workspace`: **238 tests** (bittorrent 27, cli 45+1, core 18,
-  ed2k 89, kad 42, web 16).
+- `cargo test --workspace`: **229 tests** (bittorrent 28, cli 45+1, core 18,
+  ed2k 93, kad 28, web 16).
 - `tests/differential.sh`: status, ayuda, setpass, `.part.met`, mensajes
   vacíos, login y búsqueda de red.
 - `tests/all.sh`: ok (smoke, lifecycle, web, differential).
@@ -85,11 +85,21 @@ pendientes. El log completo está en `roadmap-loop.log`.
 - `tests/all.sh` valida `engine/` sin Mono; `reference/`, `decompiled/` y
   `analysis/` quedan como documentación histórica.
 
+## G4 — Validación en red real
+
+- Ejecutada el 2026-12-18 (ver `../analysis/g4-network-validation.md`).
+- eDonkey: login/búsqueda pública con paquetes comprimidos `OP_PACKEDPROT`
+  (zlib), tags compactos y recorte seguro de resultados.
+- Kad: wire real aMule/eMule Kad2 portado (contactos, bootstrap, ping/pong,
+  `KADEMLIA2_REQ/RES`, firewall 0x58, tag lists, zlib 0xE5); bootstrap,
+  firewall, keyword y fuentes validados contra nodos públicos.
+- BitTorrent: `.torrent` y magnet reales, descarga y seeding local; fichero
+  existente ya completo verificado y compartido al añadirlo.
+
 ## Pendiente (gated)
 
-- **G4** validación en red real: ejecutada parcialmente el 2026-12-18 (ver
-  `../analysis/g4-network-validation.md`). eDonkey y BitTorrent OK; Kad real
-  bloqueado por diferencias del wire público frente al modelo local.
+- Ninguna tarea de implementación pendiente; validación publica de seeding
+  entrante queda como comprobación manual fuera de CI.
 
 Estas tareas no las intenta el bucle: dependen de referencia externa
 (aMule/eMule), red real o una decisión de producto.

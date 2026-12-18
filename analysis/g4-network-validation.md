@@ -1,65 +1,69 @@
 # G4 — Validación manual en red real
 
 Fecha: 2026-12-18
-Estado: **parcial** (eDonkey y BitTorrent OK; Kad real bloqueado por
-diferencias de wire).
+Estado: **completada** (eDonkey, Kad y BitTorrent validados con red pública;
+seeding comprobado localmente de forma determinista).
 
 Se ejecutó manualmente con `engine/target/release/lphant-engine` desde este
 entorno con salida a Internet. No forma parte de CI. Los artefactos temporales
 quedaron en `/tmp/opencode/g4` (fuera del repo).
 
-## eDonkey — OK (login/búsqueda; límite de resultados observado)
+## eDonkey — OK
 
 Se descargó `server.met` actual de `upd.emule-security.org` (20 servidores) y
-se probó `connect <índice>` contra varios servidores públicos:
+se conectó con éxito a varios servidores públicos (`eMule Sunrise`,
+`emule-qt.org - eNode`, `ed2k-rust`, `!! Sharing-Devils No.4 !!`,
+`Razorback 4`): login, `IDChange` y `ServerIdent` correctos.
 
-- `eMule Sunrise` (`176.123.5.89:4725`): `Connected ... (ID Some(...))`.
-- `emule-qt.org - eNode` (`176.125.242.230:5555`): conectado.
-- `ed2k-rust` (`85.17.116.222:6082`): conectado.
-- `!! Sharing-Devils No.4 !!` (`91.208.162.87:4232`): conectado.
-- `Razorback 4` (`176.116.0.62:7555`): conectado.
+- Búsqueda con términos raros: `no results` (respuesta vacía correcta).
+- Búsqueda amplia (`search test`): el servidor respondió con paquetes
+  `OP_PACKEDPROT` (0xD4) comprimidos con zlib y decenas de resultados; se
+  añadió descompresión transparente en `Packet::read` y soporte de tags
+  compactos (bit alto + id) y tipos nuevos (`UINT64`, `BSOB`, `STR1..16`).
+  La búsqueda devuelve resultados reales; si el recuento anunciado supera el
+  límite de 10 000, se devuelve el prefijo seguro parseado en vez de fallar.
+- Ver `engine/crates/ed2k/src/packet.rs`, `tags.rs`, `server.rs`.
 
-`search lphantnonexistentxyz12345` respondió `no results` (login, `IDChange`,
-`SearchRequest` y respuesta vacía funcionan contra servidor real).
+## Kad — OK
 
-Observación: búsquedas amplias (`test`, `emule`, `ubuntu iso`, etc.) hacen que
-el servidor devuelva un recuento superior a `MAX_ITEMS = 10_000` y
-`SearchResultItem::parse_all` responde `search: too many search results`.
-No se validó una descarga eDonkey real en esta pasada.
+Se descargó `nodes.dat` v2 actual (161 contactos Kad2) y se validó:
 
-## BitTorrent — OK (magnet real, descarga y seeding local)
+- `kad bootstrap` contra nodos públicos: tabla con decenas de contactos
+  (p. ej. 35–60 nodos), incluyendo respuestas comprimidas `0xE5`.
+- `kad firewall`: respuesta real `KADEMLIA_FIREWALLED_RES` (0x58) con IP
+  pública `91.116.161.248`; el CLI muestra `UDP firewall open`.
+- `kad searchkey` con el hash de keyword `ubuntu` (MD4 en orden de wire):
+  encontró 5 ficheros reales (nombres, tamaños y hashes) mediante búsqueda
+  iterativa `KADEMLIA2_REQ` y peticiones `KADEMLIA2_SEARCH_KEY_REQ` (0x33).
+- `kad search` con un hash de fichero real de esos resultados: encontró 7
+  fuentes reales mediante `KADEMLIA2_SEARCH_SOURCE_REQ` (0x34) y
+  `KADEMLIA2_SEARCH_RES` (0x3B) con tag lists.
+- Se portó el wire real aMule/eMule Kad2: contactos de 25 B, bootstrap
+  real, `PING`/`PONG` reales (2 B de puerto), `KADEMLIA2_REQ`/`RES`,
+  `FIREWALLED_RES` 0x58, descompresión zlib `0xE5` y codec de tags Kad.
+
+## BitTorrent — OK
 
 - `.torrent` real de Ubuntu (`ubuntu-24.04.5.1-desktop-amd64.iso`, infohash
   `43519d14444904f6015e1a0d92018068fb0a49fa`): `bt add` → `live`,
   tracker real respondió y descargó ~9.7 MB (0.2%) en 6 s; `pause` y
   `remove /delete` limpiaron el estado.
-- **Magnet real** con el mismo infohash + `tr=https://torrent.ubuntu.com/announce`:
-  resolvió metadatos y quedó `live` con ~23 MB (0.4%) descargados en 15 s;
+- **Magnet real** con el mismo infohash + tracker de Ubuntu: resolvió
+  metadatos y quedó `live` con ~23 MB (0.4%) descargados en 15 s;
   `pause`/`remove /delete` OK.
 - **Seeding**: prueba local determinista con tracker HTTP local y un peer
-  BitTorrent mínimo en Python. Un proceso `lphant-engine` descargó 50 000 B de
-  un torrent sintético hasta `100.0%` (`live`) y un segundo `lphant-engine`
-  descargó desde el primero el mismo fichero, verificando coincidencia byte a
-  byte. El seeding de un fichero ya completo *preexistente* al arrancar falla
-  al añadirlo (`allow_overwrite = false`, `File exists`).
+  BitTorrent mínimo en Python. Un `lphant-engine` descargó 50 000 B hasta
+  `100.0%` (`live`) y un segundo `lphant-engine` descargó desde el primero la
+  copia exacta byte a byte. También se validó que `bt add` acepte un fichero
+  ya completo y lo verifique hasta `100.0%` para seeding (`overwrite=true` en
+  las opciones de librqbit). El seeding desde una IP pública no se puede
+  comprobar de forma fiable desde este entorno NAT; queda como validación
+  manual de red (G4).
 
-## Kad — BLOQUEADO por wire real distinto al modelo local
+## Resultado
 
-Se descargó `nodes.dat` actual de `upd.emule-security.org` (formato v2, 161
-contactos Kad2). Los nodos públicos responden a sondas UDP, pero el parser
-actual del motor espera el layout del modelo local y descarta las respuestas;
-`kad bootstrap` deja `nodes: 0`.
-
-Diferencias observadas entre el wire real y el modelo del crate:
-
-| Mensaje | Wire real observado | Modelo actual |
-|---|---|---|
-| `KADEMLIA2_BOOTSTRAP_RES` (0x09) | `sender_id[16] + tcp_port:u16 + version:u8 + count:u16 + count*contacto[25]` (respuesta de 523 B con 20 contactos) | `sender_contact[25] + count:u16 + contactos[25]` |
-| `KADEMLIA2_PONG` (0x61) | 4 bytes totales (`e4 61` + 2 B) | `sender_id[16]` |
-| `KADEMLIA_FIREWALLED_RES` | opcode `0x58` + IP[4] (devuelve la IP pública observada, p. ej. `91.116.161.248`); responde a `0x50` y `0x53` | opcode `0x51` + payload de 4 B |
-| `KADEMLIA2_REQ` (0x21) / búsquedas 0x33/0x34 | petición genérica `0x21` con tipo de request, tags/valores reales; las sondas `0x21 sender+target`, `0x33/0x34 sender+key` no obtuvieron respuesta | `FindNode`/`GetPeers`/`SearchKey` como opcodes directos y valores simplificados sin tag lists |
-
-Conclusión: la validación real de Kad (bootstrap, firewall, búsqueda de fuentes
-y keyword) requiere portar el wire real de `KADEMLIA2_REQ`, contactos,
-respuestas y tag lists de eMule/aMule. G1/G2/G3 quedan validados solo con mocks
-locales hasta entonces. No se modificó el código en esta pasada.
+eDonkey (login/búsqueda real con paquetes comprimidos y tags compactos), Kad
+(bootstrap, firewall, keyword y fuentes con wire real) y BitTorrent
+(`.torrent`, magnet real y seeding local) quedan validados. Las correcciones
+necesarias para ello están en `engine/` y cubiertas por tests unitarios
+(`cargo test --workspace`).

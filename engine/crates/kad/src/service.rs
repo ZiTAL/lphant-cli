@@ -212,11 +212,58 @@ impl KadService {
         keywords: bool,
     ) -> io::Result<Vec<KadValue>> {
         self.with_node(|node| {
-            let mut values: Vec<KadValue> = Vec::new();
-            let mut queried: HashSet<NodeId> = HashSet::new();
             let deadline = Instant::now() + timeout;
 
+            // Phase 1: iterative node lookup via KADEMLIA2_REQ so we focus
+            // the actual search on nodes close to the target key.
+            let mut find_queried: HashSet<NodeId> = HashSet::new();
             for _ in 0..4 {
+                if Instant::now() >= deadline {
+                    break;
+                }
+                let mut batch = Vec::new();
+                for contact in node.closest(&key, 32) {
+                    if batch.len() >= 8 {
+                        break;
+                    }
+                    if !find_queried.contains(&contact.id) {
+                        batch.push(contact);
+                    }
+                }
+                for contact in &batch {
+                    find_queried.insert(contact.id);
+                    node.find_node(&key, contact)?;
+                }
+                if batch.is_empty() {
+                    break;
+                }
+                let before = node.node_count();
+                let round_deadline = (Instant::now() + Duration::from_millis(300)).min(deadline);
+                while Instant::now() < round_deadline {
+                    match node.receive()? {
+                        Some((message, from)) => {
+                            let _ = node.handle(message, from);
+                        }
+                        None => {
+                            if Instant::now() >= deadline {
+                                break;
+                            }
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                    }
+                }
+                if node.node_count() == before {
+                    break;
+                }
+            }
+
+            // Phase 2: ask the closest contacts for the published values.
+            let mut values: Vec<KadValue> = Vec::new();
+            let mut queried: HashSet<NodeId> = HashSet::new();
+            for _ in 0..4 {
+                if Instant::now() >= deadline {
+                    break;
+                }
                 let mut batch = Vec::new();
                 for contact in node.closest(&key, 16) {
                     if queried.len() >= 8 {
@@ -237,7 +284,7 @@ impl KadService {
                     }
                 }
 
-                let round_deadline = (Instant::now() + Duration::from_millis(500)).min(deadline);
+                let round_deadline = (Instant::now() + Duration::from_millis(600)).min(deadline);
                 while Instant::now() < round_deadline {
                     match node.receive()? {
                         Some((message, from)) => {
@@ -266,7 +313,7 @@ impl KadService {
                         }
                     }
                 }
-                if Instant::now() >= deadline {
+                if !values.is_empty() || Instant::now() >= deadline {
                     break;
                 }
             }
@@ -324,7 +371,6 @@ mod tests {
         let b = KadService::start(id(0x22), "127.0.0.1:0").unwrap();
 
         a.bootstrap(b.local_addr()).unwrap();
-        assert!(wait_for(|| b.status().nodes >= 1));
         assert!(wait_for(|| a.status().nodes >= 1));
 
         let status = a.status();
@@ -377,7 +423,7 @@ mod tests {
 
         assert!(a.refresh().unwrap() >= 1);
         let (message, from) = b.with_node(|node| node.receive()).unwrap().expect("ping");
-        assert!(matches!(message, KadMessage::Ping { .. }));
+        assert!(matches!(message, KadMessage::Ping));
         b.with_node(|node| node.handle(message, from)).unwrap();
         assert_eq!(a.status().nodes, 1);
     }

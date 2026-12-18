@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.1 — 2026-12-18
+
+### Fixed / Changed (validación G4 en red real)
+- **Kad wire real eMule/aMule**: contactos de 25 B con IP little-endian,
+  bootstrap real, ping/pong reales, `KADEMLIA2_REQ`/`RES`, búsqueda
+  source/keyword 0x34/0x33, respuestas `SEARCH_RES` con tag lists, publish
+  source/keyword, firewall `0x58` y descompresión zlib `0xE5`.
+  `KadService` hace búsqueda iterativa de nodos y luego consulta los más
+  cercanos.
+- **eDonkey**: descompresión transparente de `OP_PACKEDPROT` (0xD4, zlib) en
+  `Packet::read`, tags compactos con bit alto, `UINT64`/`BSOB`/`STR1..16` y
+  devolución del prefijo seguro cuando una búsqueda supera el límite de
+  10 000 resultados.
+- **BitTorrent**: `add` usa `overwrite=true` para verificar y compartir
+  ficheros ya completos sin fallar con `File exists`.
+- Documentación/evaluación G4 actualizada (`analysis/g4-network-validation.md`).
+
 ## 0.5.0 — 2026-12-18
 
 ### Removed

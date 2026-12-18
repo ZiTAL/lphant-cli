@@ -19,6 +19,10 @@ pub const TAG_BOOLARRAY: u8 = 0x06;
 pub const TAG_BLOB: u8 = 0x07;
 pub const TAG_UINT16: u8 = 0x08;
 pub const TAG_UINT8: u8 = 0x09;
+pub const TAG_BSOB: u8 = 0x0A;
+pub const TAG_UINT64: u8 = 0x0B;
+const TAG_STR1: u8 = 0x11;
+const TAG_STR16: u8 = 0x20;
 
 /// The 6-byte eDonkey packet header.
 ///
@@ -91,6 +95,7 @@ pub enum TagValue {
     Blob(Vec<u8>),
     Uint16(u16),
     Uint8(u8),
+    Uint64(u64),
 }
 
 impl TagValue {
@@ -105,6 +110,7 @@ impl TagValue {
             Self::Blob(_) => TAG_BLOB,
             Self::Uint16(_) => TAG_UINT16,
             Self::Uint8(_) => TAG_UINT8,
+            Self::Uint64(_) => TAG_UINT64,
         }
     }
 }
@@ -121,13 +127,18 @@ impl Tag {
     }
 
     pub fn read<R: Read>(reader: &mut R) -> io::Result<Self> {
-        let type_code = read_u8(reader)?;
-        let id_len = read_u16(reader)?;
-
-        let id = match id_len {
-            0 => TagId::None,
-            1 => TagId::Id(read_u8(reader)?),
-            count => TagId::Name(read_chars(reader, count as usize)?),
+        let raw_type = read_u8(reader)?;
+        let (type_code, id) = if raw_type & 0x80 != 0 {
+            // eMule compact form: type high bit set, name id directly follows.
+            (raw_type & 0x7F, TagId::Id(read_u8(reader)?))
+        } else {
+            let id_len = read_u16(reader)?;
+            let id = match id_len {
+                0 => TagId::None,
+                1 => TagId::Id(read_u8(reader)?),
+                count => TagId::Name(read_chars(reader, count as usize)?),
+            };
+            (raw_type, id)
         };
 
         let value = match type_code {
@@ -163,6 +174,23 @@ impl Tag {
             }
             TAG_UINT16 => TagValue::Uint16(read_u16(reader)?),
             TAG_UINT8 => TagValue::Uint8(read_u8(reader)?),
+            TAG_BSOB => {
+                let len = read_u8(reader)? as usize;
+                let mut bytes = vec![0u8; len];
+                reader.read_exact(&mut bytes)?;
+                TagValue::Blob(bytes)
+            }
+            TAG_UINT64 => {
+                let mut buffer = [0u8; 8];
+                reader.read_exact(&mut buffer)?;
+                TagValue::Uint64(u64::from_le_bytes(buffer))
+            }
+            code if (TAG_STR1..=TAG_STR16).contains(&code) => {
+                let len = (code - TAG_STR1 + 1) as usize;
+                let mut bytes = vec![0u8; len];
+                reader.read_exact(&mut bytes)?;
+                TagValue::String(String::from_utf8_lossy(&bytes).into_owned())
+            }
             other => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -212,6 +240,7 @@ impl Tag {
             }
             TagValue::Uint16(value) => writer.write_all(&value.to_le_bytes())?,
             TagValue::Uint8(value) => writer.write_all(&[*value])?,
+            TagValue::Uint64(value) => writer.write_all(&value.to_le_bytes())?,
         }
 
         Ok(())
@@ -308,10 +337,31 @@ mod tests {
             TagValue::Blob(vec![1, 2, 3, 4]),
             TagValue::Uint16(0xBEEF),
             TagValue::Uint8(0x7F),
+            TagValue::Uint64(u64::MAX - 1),
         ];
         for value in values {
             round_trip(&Tag::new(TagId::Id(0x10), value));
         }
+    }
+
+    #[test]
+    fn reads_compact_high_bit_tag_and_compressed_strings() {
+        // Compact string tag: type 0x82, id 0x01, then old string value.
+        let bytes = [0x82, 0x01, 0x05, 0x00, b'h', b'e', b'l', b'l', b'o'];
+        let tag = Tag::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(tag.id, TagId::Id(1));
+        assert_eq!(tag.value, TagValue::String("hello".into()));
+
+        // Compact uint32 tag: type 0x83, id 0x02, value LE.
+        let bytes = [0x83, 0x02, 0xD2, 0x04, 0x00, 0x00];
+        let tag = Tag::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(tag.id, TagId::Id(2));
+        assert_eq!(tag.value, TagValue::Uint32(1234));
+
+        // Compressed string type 0x93 -> STR3 with compact id 0x02.
+        let bytes = [0x93, 0x02, b'a', b'b', b'c'];
+        let tag = Tag::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(tag.value, TagValue::String("abc".into()));
     }
 
     #[test]

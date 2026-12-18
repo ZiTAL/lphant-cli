@@ -138,10 +138,6 @@ cargo build --release --workspace
 ```
 
 El host Mono/C# fue retirado en `0.5.0`: `lphant-engine` es el único producto y
-se construye, prueba y empaqueta sin Mono. La validación pendiente es la de red
-pública real (G4), manual y fuera de CI.
-
-## Siguiente sub-paso
-
-- Validación manual en red real (G4): servidores eDonkey/Kad/BT públicos,
-  magnet real y seeding, bajo supervisión.
+se construye, prueba y empaqueta sin Mono. La red pública real quedó validada
+en `0.5.1` (eDonkey, Kad, BitTorrent/magnet y seeding local); ver
+`../analysis/g4-network-validation.md`.

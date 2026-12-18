@@ -7,3 +7,4 @@ description = "eDonkey2000/eMule protocol constants for the Lphant Rust engine"
 
 [dependencies]
 lphant-core = { path = "../core" }
+flate2 = "1"

@@ -6,10 +6,13 @@
 
 use std::io::{self, Read, Write};
 
+use flate2::read::ZlibDecoder;
+
 use crate::protocol::ProtocolType;
 use crate::tags::DonkeyHeader;
 
 pub const MAX_PACKET_LENGTH: u32 = 200_000;
+const MAX_UNPACKED_PAYLOAD: u64 = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
@@ -47,8 +50,21 @@ impl Packet {
         let mut payload = vec![0u8; (header.length - 1) as usize];
         reader.read_exact(&mut payload)?;
 
+        let protocol = if header.protocol == ProtocolType::Packet {
+            // OP_PACKEDPROT: zlib-compressed payload, e.g. large server
+            // search result packets. Decompress transparently and treat it
+            // as a normal eDonkey packet.
+            let mut decoder = ZlibDecoder::new(payload.as_slice()).take(MAX_UNPACKED_PAYLOAD);
+            let mut unpacked = Vec::new();
+            decoder.read_to_end(&mut unpacked)?;
+            payload = unpacked;
+            ProtocolType::EDonkey
+        } else {
+            header.protocol
+        };
+
         Ok(Self {
-            protocol: header.protocol,
+            protocol,
             command: header.command,
             payload,
         })
@@ -97,6 +113,35 @@ mod tests {
     #[test]
     fn rejects_bad_length() {
         let bytes = [0xE3, 0x00, 0x00, 0x00, 0x00, 0x01];
+        assert!(Packet::read(&mut std::io::Cursor::new(&bytes)).is_err());
+    }
+
+    #[test]
+    fn reads_packed_zlib_packet() {
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+
+        let payload = b"search result payload".repeat(100);
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&payload).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut bytes = vec![ProtocolType::Packet as u8];
+        bytes.extend_from_slice(&((1 + compressed.len()) as u32).to_le_bytes());
+        bytes.push(0x33);
+        bytes.extend_from_slice(&compressed);
+
+        let packet = Packet::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(packet.protocol, ProtocolType::EDonkey);
+        assert_eq!(packet.command, 0x33);
+        assert_eq!(packet.payload, payload);
+    }
+
+    #[test]
+    fn rejects_truncated_packed_packet() {
+        let mut bytes = vec![ProtocolType::Packet as u8];
+        bytes.extend_from_slice(&5u32.to_le_bytes());
+        bytes.push(0x33);
+        bytes.extend_from_slice(&[0x78, 0xDA, 0x00, 0x01]);
         assert!(Packet::read(&mut std::io::Cursor::new(&bytes)).is_err());
     }
 }

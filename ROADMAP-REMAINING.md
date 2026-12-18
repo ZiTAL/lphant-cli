@@ -4,9 +4,10 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T25, G1–G3 y G5 completadas** (engine 0.5.0, 238 tests).
-Queda G4 (validación manual en red real, fuera de CI). G5 se ejecutó por
-decisión explícita de producto antes de completar G4.
+Estado actual: **T20–T25, G1–G5 completadas** (engine 0.5.1, 229 tests).
+G4 se validó manualmente en red real el 2026-12-18 (ver
+`analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
+producto.
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -93,22 +94,21 @@ corregidos; `CallBackRequest` (0x1C, `id:u32 LE`) y `CallBackRequested`
 `Connection::request_callback` y `Ed2kService::request_callback`. Validado
 con servidor mock y reintentos locales; la red real queda en G4.
 
-### G4 — Validación en red real — parcial
+### G4 — Validación en red real — [x]
 
 Ejecutada el 2026-12-18; evidencia en `analysis/g4-network-validation.md`.
-eDonkey (login/búsqueda) y BitTorrent (magnet real, descarga y seeding local)
-pasan. Kad real queda bloqueado: el wire público difiere del modelo local
-(`BOOTSTRAP_RES`, `PONG`, `FIREWALLED_RES` 0x58, `KADEMLIA2_REQ`/tag lists);
-hace falta portar el wire real de eMule/aMule antes de completar G4. Es manual
-y queda fuera de CI.
+eDonkey (login/búsqueda con `OP_PACKEDPROT` zlib y tags compactos), Kad
+(bootstrap, firewall, keyword y fuentes con wire real detectado y portado) y
+BitTorrent (`.torrent`, magnet real y seeding local determinista) pasan.
+Validación manual, fuera de CI.
 
 ### G5 — Retirada de Mono (T14) — [x]
 
-Retirada ejecutada en 0.5.0 por decisión explícita de producto (G4 no
-ejecutado): eliminados host Mono/C#, CLI `rust/`, scripts build/run, empaquetado
-Mono y tests/CI dependientes. `lphant-engine` es el único producto;
-`tests/all.sh` valida el workspace sin runtime externo. Queda pendiente la
-validación manual en red real (G4).
+Retirada ejecutada en 0.5.0 por decisión explícita de producto: eliminados host
+Mono/C#, CLI `rust/`, scripts build/run, empaquetado Mono y tests/CI
+dependientes. `lphant-engine` es el único producto; `tests/all.sh` valida el
+workspace sin runtime externo. La validación manual en red real (G4) se
+completó después en 0.5.1.
 
 ## Criterio de terminación del bucle
 

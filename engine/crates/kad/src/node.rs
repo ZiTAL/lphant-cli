@@ -1,14 +1,13 @@
 //! Blocking Kad2 UDP node: bootstrap, ping, find_node, get_peers and
-//! publish/store. The packet model follows eMule/aMule Kad2; the routing
-//! behaviour is a small, testable slice of aMule's `CKademlia`.
+//! publish. Wire formats mirror aMule/eMule Kad2.
 
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
 use crate::id::NodeId;
-use crate::messages::{KadContact, KadMessage};
-use crate::routing::{Node, RoutingTable};
+use crate::messages::{KadContact, KadMessage, KADEMLIA_VERSION, KAD_REQUEST_FIND_NODE};
+use crate::routing::RoutingTable;
 use crate::values::{KadValue, ValueStore};
 
 pub struct KadNode {
@@ -30,8 +29,6 @@ impl KadNode {
         })
     }
 
-    /// Switches the socket between blocking (with the 200 ms read timeout
-    /// used by [`KadNode::receive`]) and non-blocking mode.
     pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
         self.socket.set_nonblocking(nonblocking)
     }
@@ -57,40 +54,27 @@ impl KadNode {
         Ok(())
     }
 
-    /// Sends a bootstrap request straight to `addr` (no prior contact id
-    /// needed, which is what the CLI needs for a seed node).
     pub fn bootstrap_addr(&self, addr: SocketAddr) -> io::Result<()> {
-        self.send(
-            &KadMessage::BootstrapRequest {
-                sender: self.local_id,
-            },
-            addr,
-        )
+        self.send(&KadMessage::BootstrapRequest, addr)
     }
 
-    /// Contacts from the routing table closest to `target`.
     pub fn closest(&self, target: &NodeId, count: usize) -> Vec<KadContact> {
         self.closest_contacts(target, count)
     }
 
-    /// Number of nodes currently in the routing table.
     pub fn node_count(&self) -> usize {
         self.table.len()
     }
 
-    /// Number of keys with at least one stored value.
     pub fn value_key_count(&self) -> usize {
         self.store.len()
     }
 
-    /// Drops nodes not seen for `max_age` seconds.
     pub fn expire(&mut self, max_age: u64) -> usize {
         let before = now_secs().saturating_sub(max_age);
         self.table.expire(before)
     }
 
-    /// Sends a Kad UDP firewall probe to `contact` (our TCP port is
-    /// advertised in the payload).
     pub fn firewall_probe(&self, contact: &KadContact) -> io::Result<()> {
         let address = self.socket.local_addr()?;
         self.send(
@@ -101,8 +85,6 @@ impl KadNode {
         )
     }
 
-    /// Maintenance pass: expires stale nodes and pings the oldest node of
-    /// every non-empty bucket. Returns how many pings were sent.
     pub fn refresh(&mut self, max_age: u64) -> io::Result<usize> {
         self.expire(max_age);
         let contacts: Vec<KadContact> = self
@@ -128,71 +110,52 @@ impl KadNode {
     pub fn bootstrap(&self, contacts: &[KadContact]) -> io::Result<usize> {
         let mut sent = 0;
         for contact in contacts {
-            self.send(
-                &KadMessage::BootstrapRequest {
-                    sender: self.local_id,
-                },
-                contact.socket_addr(),
-            )?;
+            self.send(&KadMessage::BootstrapRequest, contact.socket_addr())?;
             sent += 1;
         }
         Ok(sent)
     }
 
     pub fn ping(&self, contact: &KadContact) -> io::Result<()> {
-        self.send(
-            &KadMessage::Ping {
-                sender: self.local_id,
-            },
-            contact.socket_addr(),
-        )
+        self.send(&KadMessage::Ping, contact.socket_addr())
     }
 
     pub fn find_node(&self, target: &NodeId, contact: &KadContact) -> io::Result<()> {
         self.send(
             &KadMessage::FindNode {
-                sender: self.local_id,
+                requested: KAD_REQUEST_FIND_NODE,
                 target: *target,
+                receiver: contact.id,
             },
             contact.socket_addr(),
         )
     }
 
     pub fn get_peers(&self, key: &NodeId, contact: &KadContact) -> io::Result<()> {
-        self.send(
-            &KadMessage::GetPeers {
-                sender: self.local_id,
-                key: *key,
-            },
-            contact.socket_addr(),
-        )
+        self.send(&KadMessage::GetPeers { key: *key }, contact.socket_addr())
     }
 
     pub fn search_key(&self, key: &NodeId, contact: &KadContact) -> io::Result<()> {
-        self.send(
-            &KadMessage::SearchKey {
-                sender: self.local_id,
-                key: *key,
-            },
-            contact.socket_addr(),
-        )
+        self.send(&KadMessage::SearchKey { key: *key }, contact.socket_addr())
     }
 
     pub fn publish(&self, key: &NodeId, value: KadValue, contact: &KadContact) -> io::Result<()> {
-        self.send(
-            &KadMessage::Publish {
-                sender: self.local_id,
+        let message = match value {
+            KadValue::Source(source) => KadMessage::PublishSource {
                 key: *key,
-                value,
+                source_id: self.local_id,
+                source,
             },
-            contact.socket_addr(),
-        )
+            KadValue::Keyword(keyword) => KadMessage::PublishKeyword {
+                key: *key,
+                entries: vec![keyword],
+            },
+        };
+        self.send(&message, contact.socket_addr())
     }
 
-    /// Receives one datagram. `Ok(None)` means timeout or an unparseable
-    /// packet.
     pub fn receive(&self) -> io::Result<Option<(KadMessage, SocketAddr)>> {
-        let mut buffer = [0u8; 4096];
+        let mut buffer = [0u8; 8192];
         match self.socket.recv_from(&mut buffer) {
             Ok((length, from)) => match KadMessage::parse(&buffer[..length]) {
                 Ok(message) => Ok(Some((message, from))),
@@ -210,74 +173,95 @@ impl KadNode {
         }
     }
 
-    /// Dispatches a received message, updates the routing table/value
-    /// store and returns/sends the matching reply.
     pub fn handle(
         &mut self,
         message: KadMessage,
         from: SocketAddr,
     ) -> io::Result<Option<KadMessage>> {
         let reply = match message {
-            KadMessage::Ping { .. } => Some(KadMessage::Pong {
-                sender: self.local_id,
-            }),
-            KadMessage::Pong { sender } => {
-                self.learn_id(sender, from);
+            KadMessage::Ping => Some(KadMessage::Pong { port: from.port() }),
+            KadMessage::Pong { .. } => None,
+            KadMessage::FindNode {
+                requested,
+                target,
+                receiver,
+            } => {
+                if receiver == self.local_id {
+                    let count = (requested & 0x1F) as usize;
+                    if count == 0 {
+                        None
+                    } else {
+                        Some(KadMessage::FindNodeResponse {
+                            target,
+                            contacts: self.closest_contacts(&target, count.min(32)),
+                        })
+                    }
+                } else {
+                    None
+                }
+            }
+            KadMessage::FindNodeResponse { contacts, .. } => {
+                for contact in contacts {
+                    self.learn_contact(contact);
+                }
                 None
             }
-            KadMessage::FindNode { sender, target } => {
-                self.learn_id(sender, from);
-                Some(KadMessage::FindNodeResponse {
-                    target,
-                    contacts: self.closest_contacts(&target, 20),
-                })
-            }
-            KadMessage::BootstrapRequest { sender } => {
-                self.learn_id(sender, from);
+            KadMessage::BootstrapRequest => {
+                let tcp_port = self.socket.local_addr().map(|addr| addr.port())?;
                 Some(KadMessage::BootstrapResponse {
-                    sender: self.self_contact()?,
-                    contacts: self.closest_contacts(&sender, 20),
+                    sender_id: self.local_id,
+                    tcp_port,
+                    version: KADEMLIA_VERSION,
+                    contacts: self.closest_contacts(&self.local_id, 20),
                 })
             }
-            KadMessage::GetPeers { sender, key } | KadMessage::SearchKey { sender, key } => {
-                self.learn_id(sender, from);
+            KadMessage::BootstrapResponse {
+                sender_id,
+                tcp_port,
+                version,
+                contacts,
+            } => {
+                if let Some(ip) = ip_from_addr(from) {
+                    let sender =
+                        KadContact::new(sender_id, ip, from.port(), tcp_port, version.max(1));
+                    self.learn_contact(sender);
+                }
+                for contact in contacts {
+                    self.learn_contact(contact);
+                }
+                None
+            }
+            KadMessage::GetPeers { key } | KadMessage::SearchKey { key } => {
                 Some(KadMessage::GetPeersResponse {
                     sender: self.local_id,
                     key,
                     values: self.store.get(&key).to_vec(),
-                    contacts: self.closest_contacts(&key, 20),
                 })
             }
-            KadMessage::Publish { sender, key, value }
-            | KadMessage::Store { sender, key, value } => {
-                self.learn_id(sender, from);
-                self.store.store(key, value);
-                Some(KadMessage::PublishResponse {
-                    sender: self.local_id,
-                    key,
-                })
-            }
-            KadMessage::BootstrapResponse { sender, contacts } => {
-                self.learn_contact(sender);
-                for contact in contacts {
-                    self.learn_contact(contact);
+            KadMessage::GetPeersResponse { .. } => None,
+            KadMessage::PublishSource {
+                key,
+                source_id: _,
+                mut source,
+            } => {
+                if source.ip == 0 {
+                    if let Some(ip) = ip_from_addr(from) {
+                        source.ip = ip;
+                    }
                 }
-                None
+                self.store.store(key, KadValue::Source(source));
+                Some(KadMessage::PublishResponse { key, load: 0 })
             }
-            KadMessage::FindNodeResponse { contacts, .. }
-            | KadMessage::GetPeersResponse { contacts, .. } => {
-                for contact in contacts {
-                    self.learn_contact(contact);
+            KadMessage::PublishKeyword { key, entries } => {
+                for entry in entries {
+                    self.store.store(key, KadValue::Keyword(entry));
                 }
-                None
+                Some(KadMessage::PublishResponse { key, load: 0 })
             }
             KadMessage::PublishResponse { .. } => None,
             KadMessage::FirewallRequest { .. } | KadMessage::Firewall2Request { .. } => {
-                // Report the IP the packet came from (little-endian wire
-                // convention, like the rest of the workspace).
-                let ip = match from.ip() {
-                    std::net::IpAddr::V4(ip) => u32::from_le_bytes(ip.octets()),
-                    std::net::IpAddr::V6(_) => return Ok(None),
+                let Some(ip) = ip_from_addr(from) else {
+                    return Ok(None);
                 };
                 Some(KadMessage::FirewallResponse { ip })
             }
@@ -288,28 +272,6 @@ impl KadNode {
             self.send(reply, from)?;
         }
         Ok(reply)
-    }
-
-    fn self_contact(&self) -> io::Result<KadContact> {
-        let address = self.socket.local_addr()?;
-        let std::net::SocketAddr::V4(address) = address else {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Kad node requires an IPv4 socket",
-            ));
-        };
-        let ip = u32::from_le_bytes(address.ip().octets());
-        Ok(KadContact::new(
-            self.local_id,
-            ip,
-            address.port(),
-            address.port(),
-            1,
-        ))
-    }
-
-    fn learn_id(&mut self, id: NodeId, from: SocketAddr) {
-        self.table.add(Node::new(id, from.to_string(), now_secs()));
     }
 
     fn learn_contact(&mut self, contact: KadContact) {
@@ -330,6 +292,13 @@ impl KadNode {
                 ))
             })
             .collect()
+    }
+}
+
+fn ip_from_addr(from: SocketAddr) -> Option<u32> {
+    match from.ip() {
+        std::net::IpAddr::V4(ip) => Some(u32::from_le_bytes(ip.octets())),
+        std::net::IpAddr::V6(_) => None,
     }
 }
 
@@ -358,7 +327,7 @@ mod tests {
             u32::from_le_bytes(addr.ip().octets()),
             addr.port(),
             addr.port(),
-            1,
+            8,
         )
     }
 
@@ -370,7 +339,7 @@ mod tests {
 
         a.bootstrap(&[b_contact]).unwrap();
         let (message, from) = b.receive().unwrap().expect("bootstrap");
-        assert!(matches!(message, KadMessage::BootstrapRequest { .. }));
+        assert!(matches!(message, KadMessage::BootstrapRequest));
         b.handle(message, from).unwrap();
 
         let (message, from) = a.receive().unwrap().expect("bootstrap response");
@@ -380,7 +349,7 @@ mod tests {
 
         a.ping(&b_contact).unwrap();
         let (message, from) = b.receive().unwrap().expect("ping");
-        assert!(matches!(message, KadMessage::Ping { .. }));
+        assert!(matches!(message, KadMessage::Ping));
         b.handle(message, from).unwrap();
 
         let (message, _) = a.receive().unwrap().expect("pong");

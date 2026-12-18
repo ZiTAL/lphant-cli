@@ -85,6 +85,8 @@ impl LowIdRetryHelper {
 }
 
 const MAX_ITEMS: usize = 10_000;
+/// Maximum number of search result items parsed from one packet.
+const MAX_SEARCH_RESULT_ITEMS: usize = 10_000;
 const MAX_TEXT: usize = 65_536;
 
 /// `LoginRequest` tag 32 (capabilities) as written by the 3.51 kernel
@@ -419,17 +421,20 @@ impl SearchResultItem {
     pub fn parse_all(payload: &[u8]) -> io::Result<Vec<Self>> {
         let mut cursor = Cursor::new(payload);
         let count = read_u32(&mut cursor)? as usize;
-        if count > MAX_ITEMS {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "too many search results",
-            ));
-        }
+        let limit = count.min(MAX_SEARCH_RESULT_ITEMS);
 
-        let mut items = Vec::with_capacity(count);
-        for _ in 0..count {
+        let mut items = Vec::with_capacity(limit);
+        for _ in 0..limit {
             let mut hash = [0u8; 16];
-            cursor.read_exact(&mut hash)?;
+            if let Err(error) = cursor.read_exact(&mut hash) {
+                // Real servers may announce a very large total count while
+                // the packet carries only a bounded batch of entries (or an
+                // older cap was reached). Return the safely parsed prefix.
+                if !items.is_empty() && error.kind() == io::ErrorKind::UnexpectedEof {
+                    break;
+                }
+                return Err(error);
+            }
             let ip = read_u32(&mut cursor)?;
             let port = read_u16(&mut cursor)?;
             let tag_count = read_u32(&mut cursor)? as usize;
@@ -624,6 +629,23 @@ mod tests {
         assert_eq!(items[0].name(), Some("file.bin"));
         assert_eq!(items[0].size(), Some(1000));
         assert_eq!(items[0].port, 5000);
+    }
+
+    #[test]
+    fn oversized_search_result_returns_safe_prefix() {
+        let mut payload = ((MAX_SEARCH_RESULT_ITEMS as u32) + 100)
+            .to_le_bytes()
+            .to_vec();
+        for index in 0..2u8 {
+            payload.extend_from_slice(&[index; 16]);
+            payload.extend_from_slice(&0x0102_0304u32.to_le_bytes());
+            payload.extend_from_slice(&5000u16.to_le_bytes());
+            payload.extend_from_slice(&0u32.to_le_bytes());
+        }
+        let items = SearchResultItem::parse_all(&payload).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].hash, [0u8; 16]);
+        assert_eq!(items[1].hash, [1u8; 16]);
     }
 
     #[test]

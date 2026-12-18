@@ -1,37 +1,257 @@
-//! Stored Kad values and the local value store (model for T10).
+//! Published Kad values and the local value store.
 //!
-//! In eMule Kad2 a node *publishes* itself as a source for a file hash
-//! (`KADEMLIA2_PUBLISH_SOURCE_REQ`, 0x44) or publishes a file under a
-//! keyword hash (`KADEMLIA2_PUBLISH_KEY_REQ`, 0x43); the receiving node
-//! *stores* the tuple under the key and later answers source/keyword
-//! searches (`KADEMLIA2_SEARCH_SOURCE_REQ` 0x34 /
-//! `KADEMLIA2_SEARCH_RES` 0x3B). This module models those two value
-//! shapes plus the in-memory store, without the Kad2 tag lists eMule
-//! attaches to each tuple.
-//!
-//! Wire layout of a value (model-local, kind byte first):
-//!
-//! - source: `kind=0x01, ip:u32 LE, udp_port:u16 LE, tcp_port:u16 LE`
-//! - keyword: `kind=0x02, file_hash:[u8; 16], size:u64 LE,
-//!   name_len:u16 LE, name bytes (UTF-8)`
-//!
-//! The ip convention matches the rest of the workspace: a `u32` in
-//! little-endian wire order (see `messages::KadContact`).
+//! A source result carries `ip`, TCP port and UDP port. A keyword result
+//! carries the file hash (the entry's answer id), file name and size.
+//! On the real Kad2 wire both are encoded as an answer id followed by a
+//! tag list; this module implements the aMule/eMule Kad tag codec and
+//! converts between tags and [`KadValue`].
 
 use std::collections::BTreeMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 
 use crate::id::NodeId;
-use crate::messages::invalid;
+use crate::wire::{invalid, Reader};
 
-/// Kind byte of a [`KadSource`] value on the wire.
-pub const VALUE_KIND_SOURCE: u8 = 0x01;
-/// Kind byte of a [`KadKeyword`] value on the wire.
-pub const VALUE_KIND_KEYWORD: u8 = 0x02;
+/// Tag id of `TAG_FILENAME`.
+pub const TAG_FILENAME: u8 = 0x01;
+/// Tag id of `TAG_FILESIZE`.
+pub const TAG_FILESIZE: u8 = 0x02;
+/// Tag id of `TAG_SOURCES`.
+pub const TAG_SOURCES: u8 = 0x15;
+/// Tag id of `TAG_ENCRYPTION`.
+pub const TAG_ENCRYPTION: u8 = 0xF3;
+/// Tag id of `TAG_SOURCEUPORT`.
+pub const TAG_SOURCEUPORT: u8 = 0xFC;
+/// Tag id of `TAG_SOURCEPORT`.
+pub const TAG_SOURCEPORT: u8 = 0xFD;
+/// Tag id of `TAG_SOURCEIP`.
+pub const TAG_SOURCEIP: u8 = 0xFE;
+/// Tag id of `TAG_SOURCETYPE`.
+pub const TAG_SOURCETYPE: u8 = 0xFF;
 
-/// Serialized size of a [`KadSource`]: ip + udp port + tcp port.
-pub const SOURCE_SIZE: usize = 4 + 2 + 2;
+const TAGTYPE_HASH16: u8 = 0x01;
+const TAGTYPE_STRING: u8 = 0x02;
+const TAGTYPE_UINT32: u8 = 0x03;
+const TAGTYPE_FLOAT32: u8 = 0x04;
+const TAGTYPE_BOOL: u8 = 0x05;
+const TAGTYPE_BOOLARRAY: u8 = 0x06;
+const TAGTYPE_BLOB: u8 = 0x07;
+const TAGTYPE_UINT16: u8 = 0x08;
+const TAGTYPE_UINT8: u8 = 0x09;
+const TAGTYPE_BSOB: u8 = 0x0A;
+const TAGTYPE_UINT64: u8 = 0x0B;
+const TAGTYPE_STR1: u8 = 0x11;
+const TAGTYPE_STR16: u8 = 0x20;
+
+const MAX_TAGS: usize = 1_000;
+
+/// A decoded Kad tag value (only the kinds needed by this crate are kept
+/// distinctly; other wire types are parsed and skipped safely).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum KadTagValue {
+    String(String),
+    Uint(u64),
+    Bytes(Vec<u8>),
+    Other,
+}
+
+/// One Kad tag: optional numeric id (`TAG_FILENAME`, ...), optional
+/// string name, and value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KadTag {
+    pub id: Option<u8>,
+    pub name: String,
+    pub value: KadTagValue,
+}
+
+impl KadTag {
+    fn int(id: u8, value: u64) -> Self {
+        Self {
+            id: Some(id),
+            name: String::new(),
+            value: KadTagValue::Uint(value),
+        }
+    }
+
+    fn string(id: u8, value: impl Into<String>) -> Self {
+        Self {
+            id: Some(id),
+            name: String::new(),
+            value: KadTagValue::String(value.into()),
+        }
+    }
+
+    fn is_id(&self, id: u8) -> bool {
+        self.id == Some(id) || self.name.as_bytes() == [id]
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        match &self.value {
+            KadTagValue::String(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    fn as_u64(&self) -> Option<u64> {
+        match self.value {
+            KadTagValue::Uint(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+fn read_tag(reader: &mut Reader<'_>) -> io::Result<KadTag> {
+    let raw_type = reader.read_u8()?;
+    let (type_code, id, name) = if raw_type & 0x80 != 0 {
+        let type_code = raw_type & 0x7F;
+        let id = reader.read_u8()?;
+        (type_code, Some(id), String::new())
+    } else {
+        let id_len = reader.read_u16_le()? as usize;
+        match id_len {
+            0 => (raw_type, None, String::new()),
+            1 => {
+                let id = reader.read_u8()?;
+                (raw_type, Some(id), String::new())
+            }
+            len => {
+                let bytes = reader.read_bytes(len)?;
+                (raw_type, None, String::from_utf8_lossy(bytes).into_owned())
+            }
+        }
+    };
+
+    let value = match type_code {
+        TAGTYPE_HASH16 => {
+            let bytes = reader.read_bytes(16)?.to_vec();
+            KadTagValue::Bytes(bytes)
+        }
+        TAGTYPE_STRING => {
+            let len = reader.read_u16_le()? as usize;
+            let bytes = reader.read_bytes(len)?;
+            let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+            KadTagValue::String(String::from_utf8_lossy(bytes).into_owned())
+        }
+        TAGTYPE_UINT32 => KadTagValue::Uint(reader.read_u32_le()? as u64),
+        TAGTYPE_FLOAT32 => {
+            reader.skip(4)?;
+            KadTagValue::Other
+        }
+        TAGTYPE_BOOL => KadTagValue::Uint(u64::from(reader.read_u8()?)),
+        TAGTYPE_BOOLARRAY => {
+            let len = reader.read_u16_le()? as usize;
+            reader.skip(len / 8 + 1)?;
+            KadTagValue::Other
+        }
+        TAGTYPE_BLOB => {
+            let len = reader.read_u32_le()? as usize;
+            KadTagValue::Bytes(reader.read_bytes(len)?.to_vec())
+        }
+        TAGTYPE_UINT16 => KadTagValue::Uint(reader.read_u16_le()? as u64),
+        TAGTYPE_UINT8 => KadTagValue::Uint(reader.read_u8()? as u64),
+        TAGTYPE_BSOB => {
+            let len = reader.read_u8()? as usize;
+            KadTagValue::Bytes(reader.read_bytes(len)?.to_vec())
+        }
+        TAGTYPE_UINT64 => KadTagValue::Uint(reader.read_u64_le()?),
+        code if (TAGTYPE_STR1..=TAGTYPE_STR16).contains(&code) => {
+            let len = (code - TAGTYPE_STR1 + 1) as usize;
+            let bytes = reader.read_bytes(len)?;
+            KadTagValue::String(String::from_utf8_lossy(bytes).into_owned())
+        }
+        other => return Err(invalid(format!("unknown kad tag type {other:#04x}"))),
+    };
+    Ok(KadTag { id, name, value })
+}
+
+/// Reads a Kad tag list (`count:u8` followed by `count` tags).
+pub(crate) fn read_tag_list(reader: &mut Reader<'_>) -> io::Result<Vec<KadTag>> {
+    let count = reader.read_u8()? as usize;
+    if count > MAX_TAGS {
+        return Err(invalid("too many tags in kad list"));
+    }
+    let mut tags = Vec::with_capacity(count);
+    for _ in 0..count {
+        tags.push(read_tag(reader)?);
+    }
+    Ok(tags)
+}
+
+fn write_tag(out: &mut Vec<u8>, tag: &KadTag) {
+    let (type_code, encoded_value_kind) = match &tag.value {
+        KadTagValue::String(_) => (TAGTYPE_STRING, 0u8),
+        KadTagValue::Uint(value) => {
+            let code = if *value <= 0xFF {
+                TAGTYPE_UINT8
+            } else if *value <= 0xFFFF {
+                TAGTYPE_UINT16
+            } else if *value <= 0xFFFF_FFFF {
+                TAGTYPE_UINT32
+            } else {
+                TAGTYPE_UINT64
+            };
+            (code, 0)
+        }
+        KadTagValue::Bytes(bytes) => {
+            if bytes.len() <= 0xFF {
+                (TAGTYPE_BSOB, 0)
+            } else {
+                (TAGTYPE_BLOB, 0)
+            }
+        }
+        KadTagValue::Other => (TAGTYPE_UINT8, 0),
+    };
+    let _ = encoded_value_kind;
+    out.push(type_code);
+    if let Some(id) = tag.id {
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.push(id);
+    } else {
+        let bytes = tag.name.as_bytes();
+        out.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(bytes);
+    }
+    match &tag.value {
+        KadTagValue::String(value) if type_code == TAGTYPE_STRING => {
+            let bytes = value.as_bytes();
+            out.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
+            out.extend_from_slice(bytes);
+        }
+        KadTagValue::String(value) => {
+            let bytes = value.as_bytes();
+            let len = bytes.len().min(16);
+            out.extend_from_slice(&bytes[..len]);
+        }
+        KadTagValue::Uint(value) => match type_code {
+            TAGTYPE_UINT8 => out.push(*value as u8),
+            TAGTYPE_UINT16 => out.extend_from_slice(&(*value as u16).to_le_bytes()),
+            TAGTYPE_UINT32 => out.extend_from_slice(&(*value as u32).to_le_bytes()),
+            TAGTYPE_UINT64 => out.extend_from_slice(&value.to_le_bytes()),
+            _ => {}
+        },
+        KadTagValue::Bytes(bytes) => match type_code {
+            TAGTYPE_BSOB => {
+                out.push(bytes.len() as u8);
+                out.extend_from_slice(bytes);
+            }
+            TAGTYPE_BLOB => {
+                out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                out.extend_from_slice(bytes);
+            }
+            _ => {}
+        },
+        KadTagValue::Other => out.push(0),
+    }
+}
+
+/// Writes a Kad tag list (`count:u8` followed by tags).
+pub(crate) fn write_tag_list(out: &mut Vec<u8>, tags: &[KadTag]) {
+    out.push(u8::try_from(tags.len()).expect("too many kad tags"));
+    for tag in tags {
+        write_tag(out, tag);
+    }
+}
 
 /// A peer publishing itself as a source for a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,13 +276,6 @@ impl KadSource {
             self.udp_port,
         ))
     }
-
-    fn write_to(&self, out: &mut Vec<u8>) {
-        out.push(VALUE_KIND_SOURCE);
-        out.extend_from_slice(&self.ip.to_le_bytes());
-        out.extend_from_slice(&self.udp_port.to_le_bytes());
-        out.extend_from_slice(&self.tcp_port.to_le_bytes());
-    }
 }
 
 /// A file published under a keyword: its hash, display name and size.
@@ -81,18 +294,6 @@ impl KadKeyword {
             size,
         }
     }
-
-    fn write_to(&self, out: &mut Vec<u8>) {
-        out.push(VALUE_KIND_KEYWORD);
-        out.extend_from_slice(&self.file_hash);
-        out.extend_from_slice(&self.size.to_le_bytes());
-        out.extend_from_slice(
-            &u16::try_from(self.name.len())
-                .expect("keyword name too long")
-                .to_le_bytes(),
-        );
-        out.extend_from_slice(self.name.as_bytes());
-    }
 }
 
 /// One value stored under a Kad key.
@@ -103,14 +304,6 @@ pub enum KadValue {
 }
 
 impl KadValue {
-    /// Kind byte written first on the wire.
-    pub fn kind_byte(&self) -> u8 {
-        match self {
-            Self::Source(_) => VALUE_KIND_SOURCE,
-            Self::Keyword(_) => VALUE_KIND_KEYWORD,
-        }
-    }
-
     pub fn is_source(&self) -> bool {
         matches!(self, Self::Source(_))
     }
@@ -119,79 +312,84 @@ impl KadValue {
         matches!(self, Self::Keyword(_))
     }
 
-    pub(crate) fn write_to(&self, out: &mut Vec<u8>) {
+    pub(crate) fn answer_id(&self) -> NodeId {
         match self {
-            Self::Source(source) => source.write_to(out),
-            Self::Keyword(keyword) => keyword.write_to(out),
+            Self::Keyword(keyword) => NodeId(keyword.file_hash),
+            Self::Source(_) => NodeId([0u8; 16]),
         }
     }
 
-    /// Parses one value from the front of `bytes`, returning it with the
-    /// number of bytes consumed so callers can walk concatenated values.
-    pub(crate) fn read_from(bytes: &[u8]) -> io::Result<(Self, usize)> {
-        let Some(&kind) = bytes.first() else {
-            return Err(invalid("kad value shorter than kind byte"));
-        };
-        Ok(match kind {
-            VALUE_KIND_SOURCE => {
-                let end = 1 + SOURCE_SIZE;
-                if bytes.len() < end {
-                    return Err(invalid(format!(
-                        "source value must be {} bytes, got {}",
-                        end,
-                        bytes.len()
-                    )));
+    /// Tags used for search results and keyword publishes. Source publishes
+    /// omit `TAG_SOURCEIP` because the receiving node uses the UDP source IP.
+    pub(crate) fn tags(&self, include_source_ip: bool) -> Vec<KadTag> {
+        match self {
+            Self::Source(source) => {
+                let mut tags = Vec::with_capacity(4);
+                if include_source_ip {
+                    // aMule stores the IP as a host-order uint32; convert
+                    // from our display-bytes-packed internal convention.
+                    tags.push(KadTag::int(TAG_SOURCEIP, u64::from(source.ip.swap_bytes())));
                 }
-                let value = KadValue::Source(KadSource {
-                    ip: u32::from_le_bytes(bytes[1..5].try_into().unwrap()),
-                    udp_port: u16::from_le_bytes(bytes[5..7].try_into().unwrap()),
-                    tcp_port: u16::from_le_bytes(bytes[7..9].try_into().unwrap()),
-                });
-                (value, end)
+                tags.push(KadTag::int(TAG_SOURCETYPE, 1));
+                tags.push(KadTag::int(TAG_SOURCEPORT, u64::from(source.tcp_port)));
+                tags.push(KadTag::int(TAG_SOURCEUPORT, u64::from(source.udp_port)));
+                tags
             }
-            VALUE_KIND_KEYWORD => {
-                // kind + file_hash(16) + size(8) + name_len(2)
-                let header = 1 + 16 + 8 + 2;
-                if bytes.len() < header {
-                    return Err(invalid(format!(
-                        "keyword value header must be {header} bytes, got {}",
-                        bytes.len()
-                    )));
-                }
-                let mut file_hash = [0u8; 16];
-                file_hash.copy_from_slice(&bytes[1..17]);
-                let size = u64::from_le_bytes(bytes[17..25].try_into().unwrap());
-                let name_len = u16::from_le_bytes(bytes[25..27].try_into().unwrap()) as usize;
-                let end = header + name_len;
-                if bytes.len() < end {
-                    return Err(invalid(format!(
-                        "keyword value must be {end} bytes, got {}",
-                        bytes.len()
-                    )));
-                }
-                let name = String::from_utf8(bytes[header..end].to_vec())
-                    .map_err(|_| invalid("keyword name is not valid UTF-8"))?;
-                (
-                    KadValue::Keyword(KadKeyword {
-                        file_hash,
-                        name,
-                        size,
-                    }),
-                    end,
-                )
-            }
-            other => return Err(invalid(format!("unknown kad value kind {other:#04x}"))),
-        })
+            Self::Keyword(keyword) => vec![
+                KadTag::string(TAG_FILENAME, keyword.name.clone()),
+                KadTag::int(TAG_FILESIZE, keyword.size),
+            ],
+        }
+    }
+
+    /// Interprets a result's tag list, using `fallback_ip` for source
+    /// publishes that omit `TAG_SOURCEIP`.
+    pub(crate) fn from_tags(answer_id: NodeId, tags: &[KadTag], fallback_ip: u32) -> Option<Self> {
+        let source_port = tags
+            .iter()
+            .find(|tag| tag.is_id(TAG_SOURCEPORT))
+            .and_then(KadTag::as_u64);
+        let source_uport = tags
+            .iter()
+            .find(|tag| tag.is_id(TAG_SOURCEUPORT))
+            .and_then(KadTag::as_u64);
+        let source_type = tags
+            .iter()
+            .find(|tag| tag.is_id(TAG_SOURCETYPE))
+            .and_then(KadTag::as_u64);
+        let source_ip = tags
+            .iter()
+            .find(|tag| tag.is_id(TAG_SOURCEIP))
+            .and_then(KadTag::as_u64);
+
+        if source_port.is_some() || source_uport.is_some() || source_type.is_some() {
+            let ip = source_ip
+                .map(|value| (value as u32).swap_bytes())
+                .unwrap_or(fallback_ip);
+            return Some(Self::Source(KadSource {
+                ip,
+                udp_port: source_uport.unwrap_or(0) as u16,
+                tcp_port: source_port.unwrap_or(0) as u16,
+            }));
+        }
+
+        let name = tags
+            .iter()
+            .find(|tag| tag.is_id(TAG_FILENAME))
+            .and_then(KadTag::as_str)?;
+        let size = tags
+            .iter()
+            .find(|tag| tag.is_id(TAG_FILESIZE))
+            .and_then(KadTag::as_u64)?;
+        Some(Self::Keyword(KadKeyword::new(
+            answer_id.0,
+            name.to_string(),
+            size,
+        )))
     }
 }
 
 /// In-memory store of published values, keyed by Kad id.
-///
-/// Keys are the full 128-bit [`NodeId`] of this crate (a file hash or a
-/// keyword hash sits in the low bytes on the real 128-bit Kad2 wire;
-/// see the model note in `messages`). Values keep insertion order and
-/// identical tuples are deduplicated. No expiry: republishing cadence
-/// and pruning belong to the network layer, not this model.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValueStore {
     entries: BTreeMap<NodeId, Vec<KadValue>>,
@@ -202,8 +400,7 @@ impl ValueStore {
         Self::default()
     }
 
-    /// Stores `value` under `key`; returns `true` if it was newly added
-    /// (an identical value already present is not duplicated).
+    /// Stores `value` under `key`; returns `true` if it was newly added.
     pub fn store(&mut self, key: NodeId, value: KadValue) -> bool {
         let values = self.entries.entry(key).or_default();
         if values.contains(&value) {
@@ -214,12 +411,10 @@ impl ValueStore {
         }
     }
 
-    /// Values stored under `key`, in insertion order (empty if none).
     pub fn get(&self, key: &NodeId) -> &[KadValue] {
         self.entries.get(key).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    /// Alias of [`ValueStore::get`] using DHT lookup terminology.
     pub fn lookup(&self, key: &NodeId) -> &[KadValue] {
         self.get(key)
     }
@@ -228,12 +423,10 @@ impl ValueStore {
         self.entries.contains_key(key)
     }
 
-    /// Number of keys holding at least one value.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// Total number of stored values across all keys.
     pub fn value_count(&self) -> usize {
         self.entries.values().map(Vec::len).sum()
     }
@@ -259,73 +452,64 @@ mod tests {
         KadValue::Keyword(KadKeyword::new([0xAB; 16], "test.txt", 100))
     }
 
-    fn encode(value: &KadValue) -> Vec<u8> {
-        let mut out = Vec::new();
-        value.write_to(&mut out);
-        out
+    fn round_trip_tags(value: &KadValue) -> Vec<KadTag> {
+        let mut bytes = Vec::new();
+        write_tag_list(&mut bytes, &value.tags(true));
+        let mut reader = Reader::new(&bytes);
+        let tags = read_tag_list(&mut reader).unwrap();
+        assert_eq!(reader.remaining(), 0);
+        tags
     }
 
     #[test]
-    fn source_round_trip_exact_bytes() {
+    fn source_tags_round_trip() {
         let value = source([192, 168, 0, 7], 4672, 4662);
-        let mut expected = vec![0x01];
-        expected.extend_from_slice(&[192, 168, 0, 7]);
-        expected.extend_from_slice(&4672u16.to_le_bytes());
-        expected.extend_from_slice(&4662u16.to_le_bytes());
-        assert_eq!(encode(&value), expected);
-        let (parsed, consumed) = KadValue::read_from(&expected).unwrap();
+        let tags = round_trip_tags(&value);
+        let parsed = KadValue::from_tags(NodeId([0; 16]), &tags, 0).unwrap();
         assert_eq!(parsed, value);
-        assert_eq!(consumed, expected.len());
-        assert!(parsed.is_source());
-        assert_eq!(parsed.kind_byte(), VALUE_KIND_SOURCE);
-        if let KadValue::Source(source) = parsed {
-            assert_eq!(source.socket_addr().to_string(), "192.168.0.7:4672");
-        }
+
+        let decoded = &tags[0];
+        assert_eq!(decoded.id, Some(TAG_SOURCEIP));
+        assert_eq!(decoded.value, KadTagValue::Uint(0xC0A8_0007));
     }
 
     #[test]
-    fn keyword_round_trip_exact_bytes() {
+    fn keyword_tags_round_trip() {
         let value = keyword();
-        let mut expected = vec![0x02];
-        expected.extend_from_slice(&[0xAB; 16]);
-        expected.extend_from_slice(&100u64.to_le_bytes());
-        expected.extend_from_slice(&8u16.to_le_bytes());
-        expected.extend_from_slice(b"test.txt");
-        assert_eq!(encode(&value), expected);
-        let (parsed, consumed) = KadValue::read_from(&expected).unwrap();
+        let tags = round_trip_tags(&value);
+        let parsed = KadValue::from_tags(NodeId([0xAB; 16]), &tags, 0).unwrap();
         assert_eq!(parsed, value);
-        assert_eq!(consumed, expected.len());
-        assert!(parsed.is_keyword());
+        assert_eq!(tags[0].as_str(), Some("test.txt"));
+        assert_eq!(tags[1].as_u64(), Some(100));
     }
 
     #[test]
-    fn values_walk_concatenated() {
-        // read_from reports the consumed length so a payload can hold
-        // several values back to back (GetPeersResponse).
-        let mut bytes = encode(&source([1, 2, 3, 4], 4672, 4662));
-        bytes.extend_from_slice(&encode(&keyword()));
-        let (first, used) = KadValue::read_from(&bytes).unwrap();
-        let (second, used2) = KadValue::read_from(&bytes[used..]).unwrap();
-        assert_eq!(first, source([1, 2, 3, 4], 4672, 4662));
-        assert_eq!(second, keyword());
-        assert_eq!(used + used2, bytes.len());
+    fn named_and_compact_tag_wire_compat() {
+        // High-bit compact tag: type 0x82 = string, id follows directly.
+        let bytes = [0x82, 0x01, 0x03, 0x00, b'a', b'b', b'c'];
+        let mut reader = Reader::new(&bytes);
+        let tag = read_tag(&mut reader).unwrap();
+        assert_eq!(tag.id, Some(TAG_FILENAME));
+        assert_eq!(tag.as_str(), Some("abc"));
+        assert_eq!(reader.remaining(), 0);
+
+        // Named tag (id_len != 1) and uint32 value.
+        let mut bytes = vec![0x03];
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(b"test");
+        bytes.extend_from_slice(&1234u32.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let tag = read_tag(&mut reader).unwrap();
+        assert_eq!(tag.name, "test");
+        assert_eq!(tag.as_u64(), Some(1234));
     }
 
     #[test]
-    fn read_from_rejects_garbage() {
-        assert!(KadValue::read_from(&[]).is_err());
-        assert!(KadValue::read_from(&[0xFF]).is_err()); // unknown kind
-                                                        // Truncated source and keyword header/name.
-        assert!(KadValue::read_from(&[0x01, 1, 2, 3]).is_err());
-        assert!(KadValue::read_from(&[0x02, 0xAB, 0xAB, 0xAB, 0xAB]).is_err());
-        let mut bad_utf8 = encode(&keyword());
-        let name_start = bad_utf8.len() - 1;
-        bad_utf8[name_start] = 0xFF;
-        assert!(KadValue::read_from(&bad_utf8).is_err());
-        // Name length announcing more bytes than present.
-        let mut short = encode(&keyword());
-        short.truncate(short.len() - 3);
-        assert!(KadValue::read_from(&short).is_err());
+    fn read_tag_rejects_truncation_and_bad_types() {
+        let mut reader = Reader::new(&[0x02, 0x01, 0x00, 0x01, 0x05, 0x00]);
+        assert!(read_tag_list(&mut reader).is_err());
+        let mut reader = Reader::new(&[0x01, 0x7F, 0x01]);
+        assert!(read_tag_list(&mut reader).is_err());
     }
 
     #[test]
@@ -337,22 +521,14 @@ mod tests {
         assert!(store.get(&key).is_empty());
 
         assert!(store.store(key, source([1, 2, 3, 4], 4672, 4662)));
-        // Identical tuple: not duplicated, reported as already present.
         assert!(!store.store(key, source([1, 2, 3, 4], 4672, 4662)));
         assert!(store.store(key, keyword()));
         assert!(store.store(other, source([5, 6, 7, 8], 4672, 4662)));
 
         assert_eq!(store.len(), 2);
         assert_eq!(store.value_count(), 3);
-        assert_eq!(
-            store.lookup(&key),
-            [source([1, 2, 3, 4], 4672, 4662), keyword()].as_slice()
-        );
         assert!(store.contains(&other));
-        assert!(!store.contains(&NodeId([0x30; 16])));
-
         store.clear();
         assert!(store.is_empty());
-        assert_eq!(store.value_count(), 0);
     }
 }

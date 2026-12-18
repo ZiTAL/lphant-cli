@@ -288,7 +288,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Tracker HTTP, peer wire y piece manager (SHA-1).
 - [x] Fachada bloqueante sobre `librqbit` (add/list/pause/resume/remove).
 - [x] Integración en el orquestador (`bt ...` en el CLI y estado en la web).
-- [x] Magnet/DHT/seeding validados en red/entorno real (2026-12-18; ver
+- [x] Validación real de magnet/DHT/seeding (2026-12-18; ver
   `analysis/g4-network-validation.md`); diferenciales retirados con Mono en 0.5.0.
 
 ### M9 — Empaquetado (inicio) 🚧

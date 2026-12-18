@@ -166,7 +166,10 @@ impl BtSession {
         )
     }
 
-    fn add(&self, add: AddTorrent<'_>, options: AddTorrentOptions) -> Result<usize, BtError> {
+    fn add(&self, add: AddTorrent<'_>, mut options: AddTorrentOptions) -> Result<usize, BtError> {
+        // Existing completed files must be opened and verified for seeding
+        // or resuming; librqbit requires overwrite=true for that.
+        options.overwrite = true;
         let response = self
             .runtime
             .block_on(self.session.add_torrent(add, Some(options)))?;
@@ -348,6 +351,42 @@ mod tests {
 
         session.remove(id, false).unwrap();
         assert!(session.list().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn adds_existing_completed_file_for_seeding() {
+        let dir = unique_dir("existing");
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = b"already completed content";
+        std::fs::write(dir.join("existing.bin"), data).unwrap();
+        let session = BtSession::new(BtConfig {
+            download_dir: dir.clone(),
+            listen_port: None,
+            enable_dht: false,
+            disable_trackers: true,
+            trackers: Vec::new(),
+        })
+        .unwrap();
+        let bytes = single_file_torrent("existing.bin", data);
+        let id = session.add_torrent_file(bytes).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut finished = false;
+        while std::time::Instant::now() < deadline {
+            if let Some(torrent) = session.get(id) {
+                if torrent.finished && torrent.progress_bytes == data.len() as u64 {
+                    finished = true;
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            finished,
+            "existing file was not verified/seeded: {:?}",
+            session.get(id)
+        );
+        session.remove(id, false).unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }
 
