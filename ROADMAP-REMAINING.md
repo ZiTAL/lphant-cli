@@ -151,6 +151,15 @@ Tareas atómicas completadas en `0.5.5`:
 - **T31**: limpieza final de documentación/enlaces, `cargo clippy --workspace
   --all-targets` sin avisos y release `0.5.5`.
 
+## F. Cola post-v0.5.5 — auditoría de robustez (T32–T34)
+
+- **T32**: auditoría de parsers eDonkey/Kad con tests de truncado/oversized/
+  aleatorios y corrección de panics o asignaciones descontroladas.
+- **T33**: auditoría de parsers BitTorrent (bencode, torrent, tracker, peer,
+  piezas) y del servidor HTTP web con límites y tests hostiles.
+- **T34**: CI con `clippy -D warnings`, `tests/all.sh`, documentación y
+  release `0.5.6`.
+
 ## Criterio de terminación del bucle
 
 El bucle termina cuando no queden tareas `- [ ]` en `NEXT.md` (T20–T28).

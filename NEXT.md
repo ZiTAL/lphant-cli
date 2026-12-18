@@ -1,4 +1,4 @@
-# NEXT — cola del bucle de cierre (T20–T31)
+# NEXT — cola del bucle de cierre (T20–T34)
 
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
@@ -104,3 +104,34 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
   y corregir avisos razonables; `./tests/all.sh` completo.
 - Aceptación: documentación sin referencias obsoletas de release/estado,
   clippy limpio o justificado, y suite completa en verde.
+
+
+## Post-v0.5.5 — auditoría de robustez (T32–T34)
+
+### T32 — Robustez de parsers eDonkey y Kad
+
+- [ ] Auditar código de producción de `crates/ed2k/src` y `crates/kad/src`
+  (`unwrap`/`expect`, índices de slice, longitudes de paquete, asignaciones
+  guiadas por red) y añadir tests deterministas de paquetes truncados,
+  oversized y aleatorios; corregir cualquier panic, desbordamiento o
+  asignación desproporcionada.
+- Aceptación: los parsers de wire eDonkey/Kad rechazan entradas
+  malformadas de forma segura sin panic ni OOM; tests nuevos y suite verde.
+
+### T33 — Robustez BitTorrent y web
+
+- [ ] Auditar `crates/bittorrent/src` (bencode, `.torrent`, tracker, peer
+  wire, `PieceManager`) y `crates/web/src/server.rs` (HTTP request parser,
+  headers, `Content-Length`, URL decode, cookies/login/control), con límites
+  explícitos y tests de entradas malformadas/truncadas.
+- Aceptación: entradas hostiles devuelven error/400/404 seguro sin panic,
+  asignaciones descontroladas ni bloqueo; tests nuevos y suite verde.
+
+### T34 — CI y cierre
+
+- [ ] Añadir `clippy` a `.github/workflows/ci.yml` con
+  `cargo clippy --workspace --all-targets -- -D warnings`; ejecutar
+  `./tests/all.sh` y clippy completo; actualizar documentación/versión
+  `0.5.6` y publicar release si procede.
+- Aceptación: CI ejecuta fmt, clippy, tests y release build; documentación y
+  versión al día; suite completa en verde.
