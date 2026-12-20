@@ -1786,8 +1786,8 @@ impl ConfigGroup {
     const ORDER: [Self; 6] = [
         Self::Ed2k,
         Self::Kad,
-        Self::Web,
         Self::BitTorrent,
+        Self::Web,
         Self::Advanced,
         Self::Other,
     ];
@@ -2021,11 +2021,6 @@ fn config_control(id: &str, key: &str, ty: &str, value: &str, readonly: bool) ->
 }
 
 fn render_config(state: &WebState) -> String {
-    let mut key_options = String::new();
-    for (key, _) in &state.config {
-        key_options.push_str(&format!("<option value=\"{}\"></option>", escape(key)));
-    }
-
     let mut content = String::from("<h1>Configuration</h1>");
     if state.config.is_empty() {
         content.push_str(
@@ -2089,17 +2084,6 @@ fn render_config(state: &WebState) -> String {
             "<nav class=\"tabs\" role=\"tablist\" aria-label=\"Configuration sections\">{tabs}</nav>{panels}"
         ));
     }
-    content.push_str(&format!(
-        "<section class=\"card\"><h2>Add custom setting</h2>\
-         <p class=\"muted\">Choose one of the loaded keys or type a new one.</p>\
-         <form method=\"post\" action=\"/config\">\
-         <div class=\"field\"><label for=\"config-key\">Key</label>\
-         <input id=\"config-key\" name=\"key\" type=\"text\" list=\"config-keys\" placeholder=\"Key\"></div>\
-         <datalist id=\"config-keys\">{key_options}</datalist>\
-         <div class=\"field\"><label for=\"config-value\">Value</label>\
-         <input id=\"config-value\" name=\"value\" type=\"text\" placeholder=\"Value\"></div>\
-         <button type=\"submit\">Save</button></form></section>"
-    ));
     content.push_str(CONFIG_SCRIPT);
     page_shell("Configuration", "Config", None, &content)
 }
@@ -2689,10 +2673,10 @@ mod tests {
             }
         });
 
-        // The config page renders grouped editable forms and current values.
+        // The config page renders tabbed, auto-saving rows and current values.
         let response = http_request(address, "GET", "/config", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<form method=\"post\" action=\"/config\""));
+        assert!(response.contains("role=\"tablist\""));
         assert!(response.contains("<h2>eDonkey / Network</h2>"));
         assert!(response.contains("<h2>Web / Remote / Interfaces</h2>"));
         assert!(response.contains("<code>MaxConnections</code>"));
@@ -2700,10 +2684,7 @@ mod tests {
         assert!(response
             .contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"140\""));
         assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
-        assert!(response.contains("<datalist id=\"config-keys\">"));
-        assert!(response.contains("<option value=\"MaxConnections\"></option>"));
-        assert!(response.contains("<option value=\"Language\"></option>"));
-        assert!(response.contains("list=\"config-keys\""));
+        assert!(!response.contains("Add custom setting"));
 
         // Changing an existing key redirects back to /config and queues the
         // real typed update for the session.
@@ -2807,9 +2788,15 @@ mod tests {
                 "{tab}"
             );
         }
-        assert_eq!(html.matches(">Save</button>").count(), 1);
+        assert_eq!(html.matches(">Save</button>").count(), 0);
+        assert!(!html.contains("Add custom setting"));
         assert!(html.contains("data-config-control"));
         assert!(html.contains("Saving…"));
+        // BitTorrent tab sits right after Kad, before Web/Remote.
+        let kad = html.find("id=\"tab-kad\"").unwrap();
+        let bt = html.find("id=\"tab-bittorrent\"").unwrap();
+        let web = html.find("id=\"tab-web\"").unwrap();
+        assert!(kad < bt && bt < web, "unexpected tab order");
         // eDonkey group: number, two enum selects and comma-separated list.
         assert!(
             html.contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"140\"")
@@ -3266,7 +3253,7 @@ mod tests {
         let response = http_request(address, "GET", "/ConfigurationPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<title>Configuration</title>"));
-        assert!(response.contains("<form method=\"post\" action=\"/config\""));
+        assert!(response.contains("role=\"tablist\""));
         assert!(response.contains("<code>Language</code>"));
         assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
 
@@ -3979,6 +3966,8 @@ mod tests {
                 speed: 0,
                 network: Network::Ed2k,
             });
+            state.config = vec![("MaxConnections".into(), "140".into())];
+            state.config_types = vec![("MaxConnections".into(), "int".into())];
         }
         let worker = std::thread::spawn(move || {
             for _ in 0..4 {
@@ -3996,8 +3985,8 @@ mod tests {
         assert!(downloads.contains("class=\"danger\">Cancel</button>"));
 
         let config = http_request(address, "GET", "/config", None, "");
-        assert!(config.contains("<label for=\"config-key\">Key</label>"));
-        assert!(config.contains("<label for=\"config-value\">Value</label>"));
+        assert!(config.contains("<h2>eDonkey / Network</h2>"));
+        assert!(config.contains("data-config-control"));
 
         let bittorrent = http_request(address, "GET", "/bittorrent", None, "");
         assert!(bittorrent

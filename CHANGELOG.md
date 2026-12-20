@@ -5,13 +5,13 @@
 ### Added / Changed
 - Config: `Config::lphant_defaults()` provides the 55 standard Lphant 3.51
   keys/types/values; `Session` uses them when no `--config` file is loaded.
-  The web Config page groups keys (`eDonkey / Network`, `Kad`, `Web / Remote /
-  Interfaces`, `BitTorrent`, `Advanced`, `Other`) with typed controls per key:
-  selectors for booleans/enums/languages, bounded number inputs for
+  The web Config page groups keys (`eDonkey / Network`, `Kad`, `BitTorrent`,
+  `Web / Remote / Interfaces`, `Advanced`, `Other`) with typed controls per
+  key: selectors for booleans/enums/languages, bounded number inputs for
   integers/floats/ports, comma-separated text for `string[]`, and read-only
   fields for runtime keys (`KadID`, `KadIP`, `ID`). Groups are organized as
-  tabs and editable rows auto-save on change (immediate for selects, debounced
-  for text/number fields); only the custom-key form keeps a Save button.
+  tabs and every editable row auto-saves on change (immediate for selects,
+  debounced for text/number fields); the custom-key form was removed.
 - Tests: 296 in total (bittorrent 34, cli 61+3, core 21, ed2k 115, kad 34,
   web 28).
 
