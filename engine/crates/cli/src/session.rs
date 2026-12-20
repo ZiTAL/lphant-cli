@@ -2911,6 +2911,81 @@ mod tests {
     }
 
     #[test]
+    fn web_config_and_addlink_apply_through_session_commands() {
+        use std::io::{Read, Write};
+
+        let dir = unique_path("web-commands");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.xml");
+        let mut config = Config::new("0.02");
+        config.set("MaxConnections", "int", Value::Int(140));
+        config.write_file(&path).unwrap();
+
+        let mut session = Session::load(Some(&path), None);
+        session.start_web(0, None).unwrap();
+        let address = session.web_addr.unwrap();
+
+        let post = |path: &str, body: &str| -> String {
+            let mut stream = std::net::TcpStream::connect(address).unwrap();
+            let request = format!(
+                "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+                 Content-Type: application/x-www-form-urlencoded\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        };
+        let get = |path: &str| -> String {
+            let mut stream = std::net::TcpStream::connect(address).unwrap();
+            let request =
+                format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        };
+
+        let response = post("/config", "key=MaxConnections&value=200");
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        let hash = "C".repeat(32);
+        let body = format!("elink=ed2k%3A%2F%2F%7Cfile%7Cweb.bin%7C5%7C{}%7C%2F", hash);
+        let response = post("/addlink", &body);
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+
+        let commands = session.take_web_commands();
+        assert_eq!(
+            commands,
+            vec![
+                "setconfig MaxConnections 200".to_string(),
+                format!("ed2k://|file|web.bin|5|{hash}|/"),
+            ]
+        );
+        for command in commands {
+            let parsed = crate::command::parse(&command).unwrap();
+            session.handle(parsed);
+        }
+
+        assert_eq!(session.config.get_int("MaxConnections"), Some(200));
+        let reloaded = Config::parse_file(&path).unwrap();
+        assert_eq!(reloaded.get_int("MaxConnections"), Some(200));
+        assert_eq!(session.downloads.len(), 1);
+        assert_eq!(session.downloads.get(0).unwrap().name, "web.bin");
+
+        let config_page = get("/config");
+        assert!(
+            config_page.contains("<td>MaxConnections</td><td>200</td>"),
+            "{config_page}"
+        );
+        let home = get("/");
+        assert!(home.contains("web.bin"), "{home}");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn status_files_and_web_report_real_transfer_speeds() {
         let mut session = Session::new(Config::new("0.02"), Vec::new());
         let link = sample_link("speed.bin", 0x66, 100);

@@ -118,7 +118,6 @@ pub struct WebState {
     /// MD5 (uppercase hex) of the web password, matching the kernel's
     /// `RemotePassword` property.
     pub password: Option<String>,
-    pub pending_links: Vec<String>,
     pub config: Vec<(String, String)>,
     pub kad: Option<KadRow>,
     pub bittorrent: Vec<BtRow>,
@@ -148,7 +147,6 @@ impl Default for WebState {
             servers: Vec::new(),
             uploads: Vec::new(),
             password: None,
-            pending_links: Vec::new(),
             config: Vec::new(),
             kad: None,
             bittorrent: Vec::new(),
@@ -166,16 +164,6 @@ impl Default for WebState {
 }
 
 impl WebState {
-    /// Sets a config key in place, or appends it if it is not present yet.
-    pub fn set_config(&mut self, key: impl Into<String>, value: impl Into<String>) {
-        let key = key.into();
-        let value = value.into();
-        match self.config.iter_mut().find(|(name, _)| *name == key) {
-            Some((_, current)) => *current = value,
-            None => self.config.push((key, value)),
-        }
-    }
-
     /// Web controls are always available: daemon mode forwards to the
     /// control socket, foreground mode queues the command for the REPL
     /// loop (see [`WebState::take_commands`]).
@@ -322,11 +310,34 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         && (request.method == "POST" || is_addelink)
     {
         if let Some(link) = request_param(&request, &["elink"]) {
+            let link = link.trim();
             if !link.is_empty() {
-                let mut state = state
-                    .write()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                state.pending_links.push(link);
+                const MAX_LINK_LEN: usize = 4096;
+                if link.len() > MAX_LINK_LEN
+                    || link.contains(['\r', '\n'])
+                    || !link.starts_with("ed2k://")
+                {
+                    return respond(
+                        &mut stream,
+                        400,
+                        "text/plain; charset=utf-8",
+                        "invalid eDonkey link\n",
+                    );
+                }
+                match dispatch_web_command(state, link) {
+                    Ok(Some(reply)) if reply.starts_with("addlink:") => {
+                        return respond(&mut stream, 400, "text/plain; charset=utf-8", &reply);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        return respond(
+                            &mut stream,
+                            502,
+                            "text/plain; charset=utf-8",
+                            &format!("addlink failed: {error}\n"),
+                        );
+                    }
+                }
             }
         }
         return redirect(&mut stream, "/downloads", None);
@@ -334,12 +345,40 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
 
     if is_config_path(&request.path) && request.method == "POST" {
         let key = request_param(&request, &["key"]).unwrap_or_default();
+        let key = key.trim();
         if !key.is_empty() {
             let value = request_param(&request, &["value"]).unwrap_or_default();
-            let mut state = state
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            state.set_config(key, value);
+            let value = value.trim();
+            const MAX_KEY_LEN: usize = 128;
+            const MAX_VALUE_LEN: usize = 4096;
+            if key.len() > MAX_KEY_LEN
+                || key.chars().any(|c| c.is_whitespace() || c.is_control())
+                || value.is_empty()
+                || value.len() > MAX_VALUE_LEN
+                || value.chars().any(char::is_control)
+            {
+                return respond(
+                    &mut stream,
+                    400,
+                    "text/plain; charset=utf-8",
+                    "invalid configuration value\n",
+                );
+            }
+            let command = format!("setconfig {key} {value}");
+            match dispatch_web_command(state, &command) {
+                Ok(Some(reply)) if reply.starts_with("setconfig:") => {
+                    return respond(&mut stream, 400, "text/plain; charset=utf-8", &reply);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    return respond(
+                        &mut stream,
+                        502,
+                        "text/plain; charset=utf-8",
+                        &format!("setconfig failed: {error}\n"),
+                    );
+                }
+            }
         }
         return redirect(&mut stream, "/config", None);
     }
@@ -422,22 +461,7 @@ fn handle_control(
             "invalid control command\n",
         );
     };
-    let socket = {
-        let state = state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.control_socket.clone()
-    };
-    let Some(socket) = socket else {
-        // Foreground: queue the validated command; the REPL loop drains
-        // it on its next iteration and renders the result on the terminal.
-        let mut state = state
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.pending_commands.push(command.clone());
-        return redirect(stream, control_return_to(request, &command), None);
-    };
-    match forward_control_command(&socket, &command) {
+    match dispatch_web_command(state, &command) {
         Ok(_) => redirect(stream, control_return_to(request, &command), None),
         Err(error) => respond(
             stream,
@@ -445,6 +469,30 @@ fn handle_control(
             "text/plain; charset=utf-8",
             &format!("control socket error: {error}\n"),
         ),
+    }
+}
+
+/// Sends a validated web command to the daemon control socket when one is
+/// configured, or queues it for the foreground REPL loop otherwise.
+fn dispatch_web_command(
+    state: &Arc<RwLock<WebState>>,
+    command: &str,
+) -> io::Result<Option<String>> {
+    let socket = state
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .control_socket
+        .clone();
+    match socket {
+        Some(socket) => forward_control_command(&socket, command).map(Some),
+        None => {
+            state
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .pending_commands
+                .push(command.to_string());
+            Ok(None)
+        }
     }
 }
 
@@ -479,7 +527,7 @@ fn handle_search_submit(
         Network::Kad => format!("kad searchkey {}", kad_keyword_key(&query)),
         Network::Torrent => unreachable!(),
     };
-    let socket = {
+    {
         let mut state = state
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -497,28 +545,25 @@ fn handle_search_submit(
             Network::Torrent => unreachable!(),
         }
         state.search_pending = Some(engine);
-        state.control_socket.clone()
-    };
-    if let Some(socket) = socket {
-        let result = forward_control_command(&socket, &command);
-        let mut state = state
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.search_pending = None;
-        if let Err(error) = result {
-            let message = format!("control socket error: {error}");
-            match engine {
-                Network::Ed2k => state.ed2k_search_error = Some(message),
-                Network::Kad => state.kad_search_error = Some(message),
-                Network::Torrent => unreachable!(),
+    }
+    match dispatch_web_command(state, &command) {
+        // Foreground: the REPL loop clears `search_pending` when it drains
+        // the queued command in `Session::handle`.
+        Ok(None) => {}
+        result => {
+            let mut state = state
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.search_pending = None;
+            if let Err(error) = result {
+                let message = format!("control socket error: {error}");
+                match engine {
+                    Network::Ed2k => state.ed2k_search_error = Some(message),
+                    Network::Kad => state.kad_search_error = Some(message),
+                    Network::Torrent => unreachable!(),
+                }
             }
         }
-    } else {
-        state
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .pending_commands
-            .push(command);
     }
     redirect(stream, "/search", None)
 }
@@ -547,32 +592,19 @@ fn handle_search_download(
         Network::Kad => format!("kad download {index}"),
         Network::Torrent => unreachable!(),
     };
-    let socket = state
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .control_socket
-        .clone();
-    if let Some(socket) = socket {
-        match forward_control_command(&socket, &command) {
-            Ok(reply) if reply.starts_with("download:") || reply.starts_with("kad download:") => {
-                return respond(stream, 400, "text/plain; charset=utf-8", &reply);
-            }
-            Ok(_) => {}
-            Err(error) => {
-                return respond(
-                    stream,
-                    502,
-                    "text/plain; charset=utf-8",
-                    &format!("download failed: {error}\n"),
-                );
-            }
+    match dispatch_web_command(state, &command) {
+        Ok(Some(reply)) if reply.starts_with("download:") || reply.starts_with("kad download:") => {
+            return respond(stream, 400, "text/plain; charset=utf-8", &reply);
         }
-    } else {
-        state
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .pending_commands
-            .push(command);
+        Ok(_) => {}
+        Err(error) => {
+            return respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("download failed: {error}\n"),
+            );
+        }
     }
     redirect(stream, &format!("/?network={}", engine.key()), None)
 }
@@ -1786,7 +1818,7 @@ mod tests {
 
         worker.join().unwrap();
         assert_eq!(
-            state.read().unwrap().pending_links,
+            state.read().unwrap().pending_commands,
             vec!["ed2k://|file|a|1|H|/".to_string()]
         );
     }
@@ -1909,7 +1941,7 @@ mod tests {
     }
 
     #[test]
-    fn config_post_changes_a_key_and_renders() {
+    fn config_post_queues_setconfig_commands() {
         let server = WebServer::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
         let state = server.state();
@@ -1922,7 +1954,7 @@ mod tests {
         }
 
         let worker = std::thread::spawn(move || {
-            for _ in 0..5 {
+            for _ in 0..7 {
                 let _ = server.serve_once();
             }
         });
@@ -1936,7 +1968,8 @@ mod tests {
         assert!(response.contains("<td>MaxConnections</td><td>140</td>"));
         assert!(response.contains("<td>Language</td><td>en-US</td>"));
 
-        // Changing an existing key redirects back to /config.
+        // Changing an existing key redirects back to /config and queues the
+        // real typed update for the session.
         let response = http_request(
             address,
             "POST",
@@ -1962,20 +1995,22 @@ mod tests {
         let response = http_request(address, "POST", "/config", None, "key=&value=nope");
         assert!(response.starts_with("HTTP/1.1 302 Found"));
 
+        // Missing or malformed values are rejected outright.
+        let response = http_request(address, "POST", "/config", None, "key=Language&value=");
+        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
+        let response = http_request(address, "POST", "/config", None, "key=Language&value=a%0Ab");
+        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
+
         let response = http_request(address, "GET", "/config", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<td>MaxConnections</td><td>200</td>"));
-        assert!(response.contains("<td>WebInterfacePort</td><td>4711</td>"));
-        assert!(response.contains("<td>Language</td><td>en-US</td>"));
-        assert!(!response.contains("<td>140</td>"));
+        assert!(response.contains("<td>MaxConnections</td><td>140</td>"));
 
         worker.join().unwrap();
         assert_eq!(
-            state.read().unwrap().config,
+            state.read().unwrap().pending_commands,
             vec![
-                ("MaxConnections".to_string(), "200".to_string()),
-                ("Language".to_string(), "en-US".to_string()),
-                ("WebInterfacePort".to_string(), "4711".to_string()),
+                "setconfig MaxConnections 200".to_string(),
+                "setconfig WebInterfacePort 4711".to_string(),
             ]
         );
     }
@@ -1992,7 +2027,7 @@ mod tests {
         }
 
         let worker = std::thread::spawn(move || {
-            for _ in 0..3 {
+            for _ in 0..2 {
                 let _ = server.serve_once();
             }
         });
@@ -2001,10 +2036,7 @@ mod tests {
         let response = http_request(address, "POST", "/config", None, "key=Language&value=es");
         assert!(response.starts_with("HTTP/1.1 302 Found"));
         assert!(response.contains("Location: /login"));
-        assert_eq!(
-            state.read().unwrap().config,
-            vec![("Language".to_string(), "en-US".to_string())]
-        );
+        assert!(state.read().unwrap().pending_commands.is_empty());
 
         let response = http_request(
             address,
@@ -2016,15 +2048,45 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 302 Found"));
         assert!(response.contains("Location: /config"));
 
-        let response = http_request(address, "GET", "/config", Some("lphant_session=ok"), "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<td>Language</td><td>es-ES</td>"));
-
         worker.join().unwrap();
         assert_eq!(
-            state.read().unwrap().config,
-            vec![("Language".to_string(), "es-ES".to_string())]
+            state.read().unwrap().pending_commands,
+            vec!["setconfig Language es-ES".to_string()]
         );
+    }
+
+    #[test]
+    fn invalid_addlink_is_rejected() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        let worker = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let _ = server.serve_once();
+            }
+        });
+
+        let response = http_request(
+            address,
+            "POST",
+            "/addlink",
+            None,
+            "elink=http%3A%2F%2Fexample",
+        );
+        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
+        let response = http_request(
+            address,
+            "POST",
+            "/addlink",
+            None,
+            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%0Ab%7C1%7CH%7C%2F",
+        );
+        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
+        let response = http_request(address, "POST", "/addlink", None, "elink=");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+
+        worker.join().unwrap();
+        assert!(state.read().unwrap().pending_commands.is_empty());
     }
 
     #[test]
@@ -2355,7 +2417,7 @@ mod tests {
 
         worker.join().unwrap();
         assert_eq!(
-            state.read().unwrap().pending_links,
+            state.read().unwrap().pending_commands,
             vec![
                 "ed2k://|file|test.txt|100|H|/".to_string(),
                 "ed2k://|file|b.txt|5|H2|/".to_string(),
@@ -2634,6 +2696,43 @@ mod tests {
                 "bt remove 3 /delete",
                 "bt add magnet:?xt=urn:btih:abc",
             ]
+        );
+        let _ = std::fs::remove_file(&socket_path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_and_addlink_forward_to_daemon_socket() {
+        let (socket_path, received, mock) = spawn_mock_control_socket(2);
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        server.state().write().unwrap().control_socket = Some(socket_path.clone());
+
+        let worker = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let _ = server.serve_once();
+            }
+        });
+
+        let response = http_request(address, "POST", "/config", None, "key=Language&value=es-ES");
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /config"), "{response}");
+
+        let response = http_request(
+            address,
+            "POST",
+            "/addlink",
+            None,
+            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7CH%7C%2F",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /downloads"), "{response}");
+
+        worker.join().unwrap();
+        mock.join().unwrap();
+        assert_eq!(
+            received.lock().unwrap().as_slice(),
+            ["setconfig Language es-ES", "ed2k://|file|a|1|H|/",]
         );
         let _ = std::fs::remove_file(&socket_path);
     }
