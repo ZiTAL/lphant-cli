@@ -217,7 +217,7 @@ disponible o hace falta una acción manual, detenerse con
 
 ### T41c — Validación BitTorrent pública (saliente)
 
-- [ ] `bt add` con una URL `.torrent` pública real y un magnet real,
+- [x] `bt add` con una URL `.torrent` pública real y un magnet real,
   comprobar `bt` con estado/progreso, `pause`/`resume`/`remove`; validar que
   la URL HTTP(S) funciona en `bt add` sin descargar el contenido completo.
 - Aceptación: evidencia reproducible anotada en

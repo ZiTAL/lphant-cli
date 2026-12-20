@@ -158,6 +158,82 @@ presente en la secuencia, y la tabla creció de 0 a 53 y luego a 79 nodos. La
 transcripción completa quedó en `/tmp/opencode/t41/kad/t41b-v2-transcript.log`
 (no versionada); el repo no contiene `nodes.dat` ni artefactos de esta prueba.
 
-## T41c–T41g
+## T41c — BitTorrent público saliente — OK
+
+Comprobación ejecutada el 2026-12-20 con el binario release 0.5.8 y
+`--bt-port 0` (solo saliente) en `/tmp/opencode/t41/bt`. Se usó el `.torrent`
+público oficial de Debian 13.8.0 netinst
+(`https://cdimage.debian.org/debian-cd/current/amd64/bt-cd/debian-13.8.0-amd64-netinst.iso.torrent`,
+794820608 B, info-hash `e75a1a6b922815d64cfa9b8904208d3a85143495`) y su
+magnet equivalente con el tracker oficial
+`http://bttracker.debian.org:6969/announce`.
+
+Comando de arranque (entrada por stdin en primer plano):
+
+```bash
+engine/target/release/lphant-engine --bt-port 0 --bt-dir /tmp/opencode/t41/bt/dl
+```
+
+Secuencia de comandos y salidas clave:
+
+```text
+bt
+bt: 0 torrents
+
+bt add https://cdimage.debian.org/debian-cd/current/amd64/bt-cd/debian-13.8.0-amd64-netinst.iso.torrent
+bt: added torrent 0
+
+bt
+bt: 1 torrents
+    0 live        6.4% 50593792/794820608 uploaded=0 debian-13.8.0-amd64-netinst.iso
+# avance observado tras unos segundos: 15.2% y 23.4% (progreso y peers reales)
+
+bt pause 0
+bt: paused 0
+bt
+    0 paused     24.7% 196345856/794820608 uploaded=0 debian-13.8.0-amd64-netinst.iso
+
+bt resume 0
+bt: resumed 0
+bt
+    0 live       31.1% 246939648/794820608 uploaded=0 debian-13.8.0-amd64-netinst.iso
+
+bt remove 0 /delete
+bt: removed 0
+bt
+bt: 0 torrents
+
+bt add magnet:?xt=urn:btih:e75a1a6b922815d64cfa9b8904208d3a85143495&dn=debian-13.8.0-amd64-netinst.iso&tr=http%3A%2F%2Fbttracker.debian.org%3A6969%2Fannounce
+bt: added torrent 1
+
+bt
+    1 live        7.9% 62914560/794820608 uploaded=0 debian-13.8.0-amd64-netinst.iso
+# avance observado: 17.7% y 28.1% (metadata y peer reales por magnet)
+
+bt pause 1
+bt: paused 1
+bt
+    1 paused     29.1% 231473152/794820608 uploaded=0 debian-13.8.0-amd64-netinst.iso
+
+bt resume 1
+bt: resumed 1
+bt
+    1 live       35.6% 283115520/794820608 uploaded=0 debian-13.8.0-amd64-netinst.iso
+
+bt remove 1 /delete
+bt: removed 1
+bt
+bt: 0 torrents
+```
+
+La URL HTTP(S) funcionó en `bt add` sin descargar el contenido completo
+(se pausó/eliminó al ~31%), y el magnet real descargó metadata/progreso antes
+de pausarse/eliminarse al ~36%. `pause`, `resume` y `remove /delete`
+funcionaron en ambos casos; el directorio de descarga quedó vacío tras
+eliminar los torrents. La transcripción completa quedó en
+`/tmp/opencode/t41/bt/t41c-transcript.log` (no versionada); el repo no
+contiene ficheros descargados ni datos de la prueba.
+
+## T41d–T41g
 
 Pendientes de sus iteraciones/gating correspondientes.
