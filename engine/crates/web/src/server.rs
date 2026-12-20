@@ -1293,7 +1293,7 @@ fn redirect(stream: &mut TcpStream, location: &str, cookie: Option<&str>) -> io:
 /// the presentation uses a small neutral/accent system, a four-step type
 /// scale, 44 px controls and responsive tables for the webview.
 const PAGE_STYLE: &str = r#"<style>
-:root{--bg:#f3f5f7;--surface:#fff;--surface-subtle:#f7f9fb;--row-hover:#fafbfc;--ink:#1f2933;--muted:#5a6675;--line:#d7dee5;--accent:#1f4e79;--accent-strong:#173b5c;--accent-soft:#e8f0f8;--danger:#a12622;--danger-soft:#fdf2f2;--danger-line:#e3bcbc;--radius:12px;--radius-sm:8px;--shadow:0 1px 2px rgba(16,24,40,.06)}
+:root{--bg:#f3f5f7;--surface:#fff;--surface-subtle:#f7f9fb;--row-hover:#fafbfc;--ink:#1f2933;--muted:#5a6675;--line:#d7dee5;--accent:#1f4e79;--accent-strong:#173b5c;--accent-soft:#e8f0f8;--ok:#17643b;--ok-soft:#e7f4ec;--ok-line:#b9dcc9;--danger:#a12622;--danger-soft:#fdf2f2;--danger-line:#e3bcbc;--radius:12px;--radius-sm:8px;--shadow:0 1px 2px rgba(16,24,40,.06)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:16px;line-height:1.5}
 a{color:var(--accent);text-decoration:none}
@@ -1346,9 +1346,15 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .config-item button{min-width:80px;min-height:40px;padding:0 12px;font-size:14px}
 .priority-cell{display:flex;align-items:center;gap:8px}
 .priority-select{min-width:112px;min-height:36px;padding:0 8px;font-size:14px}
-.server-actions{margin-top:16px}
+.server-actions{margin-top:16px;align-items:center}
+.status-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px}
+.status-kicker{margin:0 0 4px}
+.status-title{margin:0}
+.status-title.connected{color:var(--ok)}
+.status-title.disconnected{color:var(--muted)}
 button{min-height:44px;padding:0 16px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--accent);color:var(--surface);font:inherit;font-size:16px;font-weight:600;cursor:pointer}
 button:hover{border-color:var(--accent-strong);background:var(--accent-strong)}
+button:disabled{opacity:.6;cursor:not-allowed}
 button.secondary{border-color:var(--line);background:var(--surface);color:var(--ink)}
 button.secondary:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 button.danger{border-color:var(--danger-line);background:var(--surface);color:var(--danger)}
@@ -1374,6 +1380,7 @@ tr:last-child td{border-bottom:0}
 .forms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 24px}
 .forms-grid .card{margin:0}
 .badge{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:14px;font-weight:600;white-space:nowrap}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}
 .login-wrap{display:grid;min-height:100vh;place-items:center;padding:24px}
 .login-card{width:min(100%,420px);padding:32px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
 .login-card h1{margin-bottom:8px}
@@ -1383,6 +1390,24 @@ tr:last-child td{border-bottom:0}
 .login-card button{width:100%}
 @media(max-width:640px){.toolbar{padding:8px 16px}.toolbar .brand{width:100%;margin:0}.toolbar a[href='/logout']{margin-left:0}.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:1fr}}
 </style>"#;
+
+const FORM_BUSY_SCRIPT: &str = r#"<script>
+(function () {
+  document.querySelectorAll('form').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      if (event.defaultPrevented) return;
+      var button = form.querySelector('button[type="submit"], button:not([type])');
+      if (!button || button.disabled) return;
+      setTimeout(function () {
+        if (!button.disabled) {
+          button.disabled = true;
+          button.textContent = 'Working…';
+        }
+      }, 0);
+    });
+  });
+})();
+</script>"#;
 
 /// Common amuleweb chrome: toolbar nav to every page under its `.asp` name.
 /// `refresh` mirrors the auto-reload `<meta>` of the 1.09 `status.asp`
@@ -1425,7 +1450,7 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
          <body><header class=\"toolbar\"><a class=\"brand\" href=\"/\" aria-label=\"lphant home\">\
          <img class=\"brand-logo\" src=\"/assets/lphant-logo.svg\" alt=\"lphant\"></a>\
          <nav aria-label=\"Primary\">{nav}</nav></header>\
-         <main class=\"shell\">{content}</main></body></html>",
+         <main class=\"shell\">{content}</main>{FORM_BUSY_SCRIPT}</body></html>",
         escape(title)
     )
 }
@@ -1448,7 +1473,7 @@ fn render_login(error: bool) -> String {
          <form method=\"post\" action=\"/LoginPage.asp\">\
          <div class=\"field\"><label for=\"password\">Password</label>\
          <input id=\"password\" type=\"password\" name=\"Password\" autocomplete=\"current-password\" autofocus></div>\
-         <button type=\"submit\">Sign in</button></form></section></main></body></html>"
+         <button type=\"submit\">Sign in</button></form></section></main>{FORM_BUSY_SCRIPT}</body></html>"
     )
 }
 
@@ -1839,7 +1864,8 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
     let query = search_query(state);
     let content = format!(
         "<h1>Search</h1>{sort_controls}\
-         <section class=\"card\"><h2>Search eDonkey + Kad</h2>{kad_note}\
+         <section class=\"card\"><h2>Search eDonkey + Kad</h2>\
+         <p class=\"muted\">Runs eDonkey server search and Kad keyword search together.</p>{kad_note}\
          <form method=\"post\" action=\"/search\">\
          <div class=\"field\"><label for=\"search-query\">File name or keyword</label>\
          <input id=\"search-query\" name=\"query\" type=\"text\" value=\"{}\" placeholder=\"ubuntu\" required></div>\
@@ -1897,14 +1923,17 @@ fn server_action_form(action: &str, label: &str, class: &str) -> String {
     )
 }
 
-fn render_connection_details(state: &WebState) -> String {
+fn render_connection_details(state: &WebState, include_status: bool) -> String {
     let connection = &state.ed2k_connection;
-    let status_badge = if connection.connected {
-        "<span class=\"badge\">Connected</span>"
-    } else {
-        "<span class=\"badge\">Not Connected</span>"
-    };
-    let mut details = format!("<tr><th>Status</th><td>{status_badge}</td></tr>");
+    let mut details = String::new();
+    if include_status {
+        let status_badge = if connection.connected {
+            "<span class=\"badge ok\">Connected</span>"
+        } else {
+            "<span class=\"badge\">Not Connected</span>"
+        };
+        details.push_str(&format!("<tr><th>Status</th><td>{status_badge}</td></tr>"));
+    }
     if let Some(name) = &connection.server_name {
         details.push_str(&format!(
             "<tr><th>Server</th><td>{}</td></tr>",
@@ -1952,7 +1981,7 @@ fn render_connection_details(state: &WebState) -> String {
 
 fn render_server(state: &WebState) -> String {
     let connection = &state.ed2k_connection;
-    let details = render_connection_details(state);
+    let details = render_connection_details(state, true);
     let mut actions = String::new();
     if connection.connected {
         actions.push_str(&server_action_form("disconnect", "Disconnect", "danger"));
@@ -1970,7 +1999,7 @@ fn render_server(state: &WebState) -> String {
     let mut server_rows = String::new();
     for (index, server) in state.servers.iter().enumerate() {
         let status = if server.connected {
-            "<span class=\"badge\">Connected</span>"
+            "<span class=\"badge ok\">Connected</span>"
         } else {
             "<span class=\"muted\">Idle</span>"
         };
@@ -2002,7 +2031,8 @@ fn render_server(state: &WebState) -> String {
         "<h1>Servers</h1>\
          <section class=\"card\"><h2>Connection</h2>\
          <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div>\
-         <div class=\"controls server-actions\">{actions}</div></section>\
+         <div class=\"controls server-actions\">{actions}\
+         <span id=\"server-action-status\" class=\"config-status\" role=\"status\" aria-live=\"polite\"></span></div></section>\
          <section class=\"card\"><h2>eDonkey servers</h2>\
          <div class=\"table-wrap\"><table class=\"data-table\">\
          <thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Ping</th><th>Description</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>\
@@ -2013,6 +2043,42 @@ fn render_server(state: &WebState) -> String {
 
 const SERVER_SCRIPT: &str = r#"<script>
 (function () {
+  var actionStatus = document.getElementById('server-action-status');
+  function setActionStatus(text, kind) {
+    if (!actionStatus) return;
+    actionStatus.textContent = text;
+    actionStatus.className = 'config-status' + (kind ? ' ' + kind : '');
+  }
+  document.querySelectorAll('form[action="/control"]').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var button = form.querySelector('button[type="submit"]');
+      if (!button || button.disabled) return;
+      var original = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Working…';
+      setActionStatus('Working…', 'saving');
+      var body = new URLSearchParams();
+      new FormData(form).forEach(function (value, key) { body.set(key, value); });
+      fetch('/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.text().then(function (text) {
+            throw new Error(text.trim() || response.statusText);
+          });
+        }
+        setActionStatus('Done', 'saved');
+        setTimeout(function () { window.location.reload(); }, 400);
+      }).catch(function (error) {
+        button.disabled = false;
+        button.textContent = original;
+        setActionStatus('Error: ' + error.message, 'error-text');
+      });
+    });
+  });
   document.querySelectorAll('[data-server-priority]').forEach(function (select) {
     var last = select.getAttribute('data-current') || select.value;
     var cell = select.closest('.priority-cell');
@@ -2053,12 +2119,20 @@ const SERVER_SCRIPT: &str = r#"<script>
 </script>"#;
 
 fn render_status(state: &WebState) -> String {
-    let details = render_connection_details(state);
+    let details = render_connection_details(state, false);
+    let (status_title, status_class) = if state.ed2k_connection.connected {
+        ("Connected", "status-title connected")
+    } else {
+        ("Not Connected", "status-title disconnected")
+    };
     let content = format!(
-        "<h1>Status</h1><div class=\"grid\">{}</div>\
-         <section class=\"card\"><h2>Server connection</h2>\
+        "<h1>Status</h1>\
+         <section class=\"card\"><div class=\"status-head\"><div>\
+         <p class=\"muted status-kicker\">Server connection</p>\
+         <h2 class=\"{status_class}\">{status_title}</h2></div>\
+         <span class=\"badge\">v{}</span></div>\
          <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div></section>",
-        stat("Version", &state.version)
+        escape(&state.version)
     );
     page_shell("Status", "Status", Some((20, "/status")), &content)
 }
@@ -3237,8 +3311,9 @@ mod tests {
         state.bittorrent.push(BtRow::default());
         let html = render_status(&state);
         assert!(html.contains("<title>Status</title>"));
-        assert!(html.contains("<span class=\"stat-label\">Version</span><strong>0.5.8</strong>"));
-        assert!(html.contains("<span class=\"badge\">Connected</span>"));
+        assert!(html.contains("<span class=\"badge\">v0.5.8</span>"));
+        assert!(html.contains("<h2 class=\"status-title connected\">Connected</h2>"));
+        assert!(!html.contains("<span class=\"badge\">Connected</span>"));
         assert!(html.contains("MockServer"));
         assert!(html.contains("127.0.0.1:4661"));
         assert!(html.contains("HighID"));
@@ -3305,7 +3380,7 @@ mod tests {
         let files_nav = response.find("href=\"/files\"").unwrap();
         let servers_nav = response.find("href=\"/servers\"").unwrap();
         assert!(files_nav < servers_nav, "Files tab must precede Servers");
-        assert!(response.contains("<span class=\"badge\">Connected</span>"));
+        assert!(response.contains("<span class=\"badge ok\">Connected</span>"));
         assert!(response.contains("MockServer"));
         assert!(response.contains("HighID"));
         assert!(response.contains("12345"));
@@ -3716,8 +3791,8 @@ mod tests {
         ));
 
         let response = http_request(address, "GET", "/status", None, "");
-        assert!(response.contains("<span class=\"stat-label\">Version</span>"));
-        assert!(response.contains("Not Connected"));
+        assert!(response.contains("status-title disconnected\">Not Connected"));
+        assert!(response.contains("<span class=\"badge\">v"));
         assert!(!response.contains("<span class=\"stat-label\">Uploads</span>"));
 
         worker.join().unwrap();
@@ -3995,9 +4070,9 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<title>Status</title>"));
         assert!(response.contains("<meta http-equiv=\"Refresh\" content=\"20;URL=/status\">"));
-        assert!(response.contains("<span class=\"stat-label\">Version</span>"));
+        assert!(response.contains("<span class=\"badge\">v"));
         assert!(response.contains("Server connection"));
-        assert!(response.contains("Not Connected"));
+        assert!(response.contains("status-title disconnected\">Not Connected"));
         assert!(!response.contains("Razorback 2.0"));
         assert!(!response.contains("<span class=\"stat-label\">Downloads</span>"));
 

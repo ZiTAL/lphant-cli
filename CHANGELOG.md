@@ -39,6 +39,11 @@
 - Web UI logo: embedded Wikimedia Commons `Lphant_logo.svg` (GPLv3,
   attribution in `engine/NOTICE`), served at `/assets/lphant-logo.svg`
   without login and used as the toolbar brand, login logo and favicon.
+- Web UI polish (Cimientos de UI/UX): Status puts the server connection state
+  as the focal heading with the version as a compact badge; Connected badges
+  use semantic success color; form submissions and Server actions show
+  Working…/Done/Error feedback with disabled buttons; Search includes an
+  inline explanation of the combined eDonkey + Kad lookup.
 - Tests: 307 in total (bittorrent 34, cli 65+3, core 21, ed2k 115, kad 34,
   web 35).
 
