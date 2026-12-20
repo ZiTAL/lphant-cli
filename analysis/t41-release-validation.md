@@ -335,6 +335,45 @@ independiente respondió `200` en 0 ms (< 1,5 s). La sesión y los ficheros
 temporales no se versionaron en el repo; el árbol solo incorpora este
 informe y el estado de `NEXT.md`.
 
-## T41e–T41g
+## T41e — Cierre del informe de validación
 
-Pendientes de sus iteraciones/gating correspondientes.
+Revisión realizada el 2026-12-20 sobre el binario release
+`engine/target/release/lphant-engine` (`lphant-engine 0.5.8`). El informe cubre
+las cuatro tareas automatizadas con comandos reproducibles y resultados
+observados:
+
+- **T41a (eDonkey público)**: servidor `85.17.116.222:6082`, login/`status`,
+  `search gutenberg`, descarga del EPUB de 231169 B
+  (`4152056EB61A3333D54AEB51BC442B8D`), `fileinfo`, `sources 0` y
+  `sources 0 /D`, más SHA-256
+  `13398afb8774af7c0be222a1bb8468c8edfd98955edc4728da3d5afa1fe7269e`.
+- **T41b (Kad público)**: `kad bootstrap` con semilla inalcanzable y contactos
+  públicos, `kad status`, `kad firewall`, `kad searchkey` de `ubuntu` y
+  `kad search` de un hash con fuentes, sin bloqueos.
+- **T41c (BitTorrent público saliente)**: `bt add` con URL `.torrent` y magnet
+  reales de Debian 13.8.0, progreso/estado, `pause`/`resume`/`remove /delete`,
+  sin descargar el contenido completo ni dejar ficheros en el repo.
+- **T41d (web/API automatizada)**: login/logout y revocación de cookies,
+  Home/filtros de red, búsquedas eDonkey/Kad con ordenación
+  `size`/`availability`, `addlink` y `config` persistidos, `/control`,
+  `/api/status` completo y concurrencia durante una petición lenta.
+
+Al momento de esta revisión, `./tests/all.sh` está en verde. El informe no
+incluye evidencias inventadas: las transcripciones completas y datos de prueba
+permanecen solo en `/tmp/opencode/t41` (no versionados).
+
+## Tareas gated y estado de T41
+
+T41 **no se marca como plenamente cerrado**. Quedan pendientes de supervisión
+explícita del usuario las siguientes tareas, que el bucle no debe ejecutar:
+
+- **T41f — Comprobación visual en navegador real**: requiere criterio visual
+  del usuario sobre login/logout, navegación, filtros, búsqueda/ordenación,
+  formularios, controles y responsive.
+- **T41g — Seeding BitTorrent entrante público**: requiere abrir reenvío de
+  puertos TCP/UDP y red pública real.
+- **T42 — Publicación de v0.5.8 en GitHub**: requiere aprobación explícita para
+  push de `main`/tag, release en GitHub y empaquetado opcional.
+
+Cada una debe detenerse con `SUPERVISION_NEEDED: T41f`, `SUPERVISION_NEEDED:
+T41g` o `SUPERVISION_NEEDED: T42` respectivamente.

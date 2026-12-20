@@ -238,7 +238,7 @@ disponible o hace falta una acción manual, detenerse con
 
 ### T41e — Cierre del informe de validación T41
 
-- [ ] Revisar que `analysis/t41-release-validation.md` cubra T41a–T41d con
+- [x] Revisar que `analysis/t41-release-validation.md` cubra T41a–T41d con
   fecha, versión `0.5.8`, comandos y resultados; documentar explícitamente
   que T41f/T41g/T42 quedan gated por supervisión y no marcar T41 como
   plenamente cerrado.
