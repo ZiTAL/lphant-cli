@@ -80,27 +80,27 @@ for ((i = 1; i <= MAX_ITER; i++)); do
     status=$?
     printf '%s\n' "$output" | tee -a "$LOG"
 
-    if grep -q 'ROADMAP_DONE' <<<"$output"; then
+    if grep -Eq '^ROADMAP_DONE[[:space:]]*$' <<<"$output"; then
         echo "roadmap complete after $i iteration(s)" | tee -a "$LOG"
         write_report "completado"
         exit 0
     fi
 
-    if grep -q 'SUPERVISION_NEEDED' <<<"$output"; then
-        last_sentinel=$(grep -m1 'SUPERVISION_NEEDED' <<<"$output")
+    if grep -Eq '^SUPERVISION_NEEDED: ' <<<"$output"; then
+        last_sentinel=$(grep -Em1 '^SUPERVISION_NEEDED: ' <<<"$output")
         echo "supervision needed; stopping: $last_sentinel" | tee -a "$LOG"
         write_report "supervisión necesaria: $last_sentinel"
         exit 4
     fi
 
-    if grep -q 'TASK_BLOCKED' <<<"$output"; then
-        last_sentinel=$(grep -m1 'TASK_BLOCKED' <<<"$output")
+    if grep -Eq '^TASK_BLOCKED: ' <<<"$output"; then
+        last_sentinel=$(grep -Em1 '^TASK_BLOCKED: ' <<<"$output")
         echo "task blocked; stopping: $last_sentinel" | tee -a "$LOG"
         write_report "tarea bloqueada: $last_sentinel"
         exit 4
     fi
 
-    if grep -q 'TASK_DONE' <<<"$output"; then
+    if grep -Eq '^TASK_DONE: ' <<<"$output"; then
         blocks=0
     else
         blocks=$((blocks + 1))
