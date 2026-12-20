@@ -1908,7 +1908,7 @@ impl Session {
         )
     }
 
-    /// Drains commands queued by foreground `POST /control` web requests.
+    /// Drains commands queued by foreground web requests.
     pub fn take_web_commands(&self) -> Vec<String> {
         match &self.web_state {
             Some(state) => state
@@ -1916,6 +1916,20 @@ impl Session {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take_commands(),
             None => Vec::new(),
+        }
+    }
+
+    /// Clears the combined-search pending flag once the foreground REPL
+    /// drained the queued search commands (preserving it if new commands
+    /// arrived meanwhile).
+    pub fn finish_web_commands(&self) {
+        if let Some(state) = &self.web_state {
+            let mut guard = state
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.pending_commands.is_empty() {
+                guard.search_pending = false;
+            }
         }
     }
 
@@ -2387,7 +2401,6 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.ed2k_search_error = snapshot.ed2k_search_error;
     target.kad_search_results = snapshot.kad_search_results;
     target.kad_search_error = snapshot.kad_search_error;
-    target.search_pending = None;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -3124,6 +3137,23 @@ mod tests {
             .push("status".to_string());
         assert_eq!(session.take_web_commands(), vec!["status".to_string()]);
         assert!(session.take_web_commands().is_empty());
+        session
+            .web_state
+            .as_ref()
+            .unwrap()
+            .write()
+            .unwrap()
+            .search_pending = true;
+        session.finish_web_commands();
+        assert!(
+            !session
+                .web_state
+                .as_ref()
+                .unwrap()
+                .read()
+                .unwrap()
+                .search_pending
+        );
     }
 
     #[cfg(unix)]

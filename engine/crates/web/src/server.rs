@@ -279,8 +279,8 @@ pub struct WebState {
     pub kad_search_query: String,
     pub kad_search_results: Vec<SearchRow>,
     pub kad_search_error: Option<String>,
-    /// Search engine waiting for the foreground REPL queue, if any.
-    pub search_pending: Option<Network>,
+    /// Combined eDonkey + Kad search waiting for foreground commands.
+    pub search_pending: bool,
     /// Unix control socket of the daemon that `POST /control` forwards
     /// commands to. `None` in the foreground, where commands are queued in
     /// [`WebState::pending_commands`] for the REPL loop. Kept as a plain
@@ -312,7 +312,7 @@ impl Default for WebState {
             kad_search_query: String::new(),
             kad_search_results: Vec::new(),
             kad_search_error: None,
-            search_pending: None,
+            search_pending: false,
             control_socket: None,
             pending_commands: Vec::new(),
         }
@@ -664,17 +664,14 @@ fn dispatch_web_command(
     }
 }
 
-/// Handles `POST /search`: validates the query and forwards an eDonkey
-/// server search or a Kad keyword lookup (MD4 in wire order).
+/// Handles `POST /search`: validates the query and always forwards both an
+/// eDonkey server search and a Kad keyword lookup (MD4 in wire order).
 fn handle_search_submit(
     stream: &mut TcpStream,
     request: &Request,
     state: &Arc<RwLock<WebState>>,
 ) -> io::Result<()> {
     const MAX_QUERY_CHARS: usize = 200;
-    let engine = request_param(request, &["engine"])
-        .and_then(|value| Network::parse(&value))
-        .filter(|network| matches!(network, Network::Ed2k | Network::Kad));
     let query = request_param(request, &["query"])
         .map(|value| value.trim().to_string())
         .filter(|value| {
@@ -682,7 +679,7 @@ fn handle_search_submit(
                 && value.chars().count() <= MAX_QUERY_CHARS
                 && !value.chars().any(char::is_control)
         });
-    let (Some(engine), Some(query)) = (engine, query) else {
+    let Some(query) = query else {
         return respond(
             stream,
             400,
@@ -690,48 +687,46 @@ fn handle_search_submit(
             "bad search request\n",
         );
     };
-    let command = match engine {
-        Network::Ed2k => format!("search {query}"),
-        Network::Kad => format!("kad searchkey {}", kad_keyword_key(&query)),
-        Network::Torrent => unreachable!(),
-    };
-    {
+    let commands = [
+        format!("search {query}"),
+        format!("kad searchkey {}", kad_keyword_key(&query)),
+    ];
+    let socket = {
         let mut state = state
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match engine {
-            Network::Ed2k => {
-                state.ed2k_search_query = query;
-                state.ed2k_search_results.clear();
-                state.ed2k_search_error = None;
-            }
-            Network::Kad => {
-                state.kad_search_query = query;
-                state.kad_search_results.clear();
-                state.kad_search_error = None;
-            }
-            Network::Torrent => unreachable!(),
-        }
-        state.search_pending = Some(engine);
-    }
-    match dispatch_web_command(state, &command) {
-        // Foreground: the REPL loop clears `search_pending` when it drains
-        // the queued command in `Session::handle`.
-        Ok(None) => {}
-        result => {
-            let mut state = state
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            state.search_pending = None;
-            if let Err(error) = result {
-                let message = format!("control socket error: {error}");
-                match engine {
-                    Network::Ed2k => state.ed2k_search_error = Some(message),
-                    Network::Kad => state.kad_search_error = Some(message),
-                    Network::Torrent => unreachable!(),
-                }
+        state.ed2k_search_query = query.clone();
+        state.kad_search_query = query;
+        state.ed2k_search_results.clear();
+        state.ed2k_search_error = None;
+        state.kad_search_results.clear();
+        state.kad_search_error = None;
+        state.search_pending = true;
+        state.control_socket.clone()
+    };
+    if let Some(socket) = socket {
+        let mut failure = None;
+        for command in &commands {
+            if let Err(error) = forward_control_command(&socket, command) {
+                failure = Some(error);
+                break;
             }
         }
+        let mut state = state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.search_pending = false;
+        if let Some(error) = failure {
+            let message = format!("control socket error: {error}");
+            state.ed2k_search_error = Some(message.clone());
+            state.kad_search_error = Some(message);
+        }
+    } else {
+        state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pending_commands
+            .extend(commands);
     }
     redirect(stream, "/search", None)
 }
@@ -1731,48 +1726,50 @@ fn render_search_sort_controls(order: SearchOrder) -> String {
     format!("<nav class=\"filters\" aria-label=\"Sort search results\">{links}</nav>")
 }
 
-fn render_search_results(state: &WebState, network: Network, order: SearchOrder) -> String {
-    let (query, results, error, pending) = match network {
-        Network::Ed2k => (
-            &state.ed2k_search_query,
-            &state.ed2k_search_results,
-            &state.ed2k_search_error,
-            state.search_pending == Some(Network::Ed2k),
-        ),
-        Network::Kad => (
-            &state.kad_search_query,
-            &state.kad_search_results,
-            &state.kad_search_error,
-            state.search_pending == Some(Network::Kad),
-        ),
-        Network::Torrent => return String::new(),
-    };
-    let mut out = String::new();
-    if pending {
-        out.push_str("<p class=\"muted\" role=\"status\">Searching…</p>");
+fn search_query(state: &WebState) -> &str {
+    if state.ed2k_search_query.is_empty() {
+        &state.kad_search_query
+    } else {
+        &state.ed2k_search_query
     }
-    if let Some(error) = error {
+}
+
+fn render_search_feedback(state: &WebState) -> String {
+    let mut out = String::new();
+    if state.search_pending {
+        out.push_str("<p class=\"muted\" role=\"status\">Searching eDonkey + Kad…</p>");
+    }
+    if let Some(error) = &state.ed2k_search_error {
         out.push_str(&format!(
-            "<p class=\"error\" role=\"alert\">Search error: {}</p>",
+            "<p class=\"error\" role=\"alert\">eDonkey search error: {}</p>",
             escape(error)
         ));
     }
-    if results.is_empty() {
-        if !pending && error.is_none() && !query.is_empty() {
-            out.push_str("<p class=\"muted\">No results.</p>");
-        }
-        return out;
+    if let Some(error) = &state.kad_search_error {
+        out.push_str(&format!(
+            "<p class=\"error\" role=\"alert\">Kad search error: {}</p>",
+            escape(error)
+        ));
     }
-    let sources = if network == Network::Ed2k {
-        "<th>Sources</th>"
-    } else {
-        ""
-    };
-    // Sort a copy of the displayed results, keeping each row's original
-    // index so Download still targets the right entry in `WebState`.
-    let mut ordered = results.iter().enumerate().collect::<Vec<_>>();
+    out
+}
+
+fn render_search_results(state: &WebState, order: SearchOrder) -> String {
+    let mut ordered = state
+        .ed2k_search_results
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (Network::Ed2k, index, row))
+        .chain(
+            state
+                .kad_search_results
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (Network::Kad, index, row)),
+        )
+        .collect::<Vec<_>>();
     if let Some(sort) = order.sort {
-        ordered.sort_by(|(_, left), (_, right)| {
+        ordered.sort_by(|(_, _, left), (_, _, right)| {
             let ordering = match sort {
                 SearchSort::Size => left.size.cmp(&right.size),
                 SearchSort::Availability => left.sources.cmp(&right.sources),
@@ -1783,59 +1780,58 @@ fn render_search_results(state: &WebState, network: Network, order: SearchOrder)
             }
         });
     }
+    if ordered.is_empty() {
+        let query = search_query(state);
+        let has_error = state.ed2k_search_error.is_some() || state.kad_search_error.is_some();
+        if !state.search_pending && !has_error && !query.is_empty() {
+            return "<p class=\"muted\">No results.</p>".to_string();
+        }
+        return String::new();
+    }
     let mut rows = String::new();
-    for (index, row) in ordered {
+    for (network, index, row) in ordered {
         let sources = if network == Network::Ed2k {
             format!("<td>{}</td>", row.sources)
         } else {
-            String::new()
+            "<td>—</td>".to_string()
         };
         rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td>{sources}<td>{}</td><td>             <form method=\"post\" action=\"/search-download\" class=\"control\">             <input type=\"hidden\" name=\"engine\" value=\"{}\">             <input type=\"hidden\" name=\"index\" value=\"{index}\">             <button type=\"submit\" class=\"secondary\">Download</button></form></td></tr>",
+            "<tr><td>{}</td><td>{}</td><td>{}</td>{sources}<td>{}</td><td><form method=\"post\" action=\"/search-download\" class=\"control\"><input type=\"hidden\" name=\"engine\" value=\"{}\"><input type=\"hidden\" name=\"index\" value=\"{index}\"><button type=\"submit\" class=\"secondary\">Download</button></form></td></tr>",
             escape(&row.name),
+            network_badge(network),
             row.size,
             escape(&row.hash),
             network.key()
         ));
     }
-    out.push_str(&format!(
+    format!(
         "<div class=\"table-wrap\"><table class=\"data-table\">\
-         <thead><tr><th>Name</th><th>Size</th>{sources}<th>Hash</th><th>Action</th></tr></thead>\
+         <thead><tr><th>Name</th><th>Network</th><th>Size</th><th>Sources</th><th>Hash</th><th>Action</th></tr></thead>\
          <tbody>{rows}</tbody></table></div>"
-    ));
-    out
+    )
 }
 
 fn render_search(state: &WebState, order: SearchOrder) -> String {
     let refresh_url = format!("/search{}", order.query_string());
-    let refresh = state
-        .search_pending
-        .is_some()
-        .then_some((2, refresh_url.as_str()));
+    let refresh = state.search_pending.then_some((2, refresh_url.as_str()));
     let kad_note = if state.kad.is_none() {
-        "<p class=\"muted\">Kad is disabled. Start lphant-engine with <code>--kad-port</code> to use Kad search.</p>"
+        "<p class=\"muted\">Kad is disabled. Start lphant-engine with <code>--kad-port</code> to use Kad search; eDonkey search still runs.</p>"
     } else {
         ""
     };
     let sort_controls = render_search_sort_controls(order);
-    let ed2k_results = render_search_results(state, Network::Ed2k, order);
-    let kad_results = render_search_results(state, Network::Kad, order);
+    let feedback = render_search_feedback(state);
+    let results = render_search_results(state, order);
+    let query = search_query(state);
     let content = format!(
         "<h1>Search</h1>{sort_controls}\
-         <section class=\"card\"><h2>eDonkey server search</h2>\
+         <section class=\"card\"><h2>Search eDonkey + Kad</h2>{kad_note}\
          <form method=\"post\" action=\"/search\">\
-         <input type=\"hidden\" name=\"engine\" value=\"ed2k\">\
-         <div class=\"field\"><label for=\"ed2k-query\">File name or keyword</label>\
-         <input id=\"ed2k-query\" name=\"query\" type=\"text\" value=\"{}\" placeholder=\"ubuntu\" required></div>\
-         <button type=\"submit\">Search eDonkey</button></form>{ed2k_results}</section>\
-         <section class=\"card\"><h2>Kad keyword search</h2>{kad_note}\
-         <form method=\"post\" action=\"/search\">\
-         <input type=\"hidden\" name=\"engine\" value=\"kad\">\
-         <div class=\"field\"><label for=\"kad-query\">Keyword</label>\
-         <input id=\"kad-query\" name=\"query\" type=\"text\" value=\"{}\" placeholder=\"ubuntu\" required></div>\
-         <button type=\"submit\">Search Kad</button></form>{kad_results}</section>",
-        escape(&state.ed2k_search_query),
-        escape(&state.kad_search_query)
+         <div class=\"field\"><label for=\"search-query\">File name or keyword</label>\
+         <input id=\"search-query\" name=\"query\" type=\"text\" value=\"{}\" placeholder=\"ubuntu\" required></div>\
+         <button type=\"submit\">Search eDonkey + Kad</button></form>\
+         {feedback}{results}</section>",
+        escape(query)
     );
     page_shell("Search", "Search", refresh, &content)
 }
@@ -4470,7 +4466,7 @@ mod tests {
             });
         }
         let worker = std::thread::spawn(move || {
-            for _ in 0..13 {
+            for _ in 0..12 {
                 let _ = server.serve_once();
             }
         });
@@ -4510,16 +4506,15 @@ mod tests {
         let search = http_request(address, "GET", "/search", None, "");
         assert!(search.contains("<title>Search</title>"));
         assert!(search.contains("<a href=\"/search\" class=\"normal active\">Search</a>"));
-        assert!(search.contains("<input type=\"hidden\" name=\"engine\" value=\"ed2k\">"));
-        assert!(search.contains("<input type=\"hidden\" name=\"engine\" value=\"kad\">"));
-        assert!(search.contains("<label for=\"ed2k-query\">File name or keyword</label>"));
-        assert!(search.contains("<label for=\"kad-query\">Keyword</label>"));
+        assert!(search.contains("<h2>Search eDonkey + Kad</h2>"));
+        assert!(search.contains("<label for=\"search-query\">File name or keyword</label>"));
+        assert!(search.contains("<button type=\"submit\">Search eDonkey + Kad</button>"));
+        assert!(!search.contains("name=\"engine\" value=\"ed2k\""));
+        assert!(!search.contains("name=\"engine\" value=\"kad\""));
 
-        let response = http_request(address, "POST", "/search", None, "engine=ed2k&query=ubuntu");
+        let response = http_request(address, "POST", "/search", None, "query=ubuntu");
         assert!(response.starts_with("HTTP/1.1 302 Found"));
         assert!(response.contains("Location: /search"));
-        let response = http_request(address, "POST", "/search", None, "engine=kad&query=ubuntu");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
         {
             let mut guard = state.write().unwrap();
             assert_eq!(
@@ -4531,8 +4526,9 @@ mod tests {
             );
             assert_eq!(guard.ed2k_search_query, "ubuntu");
             assert_eq!(guard.kad_search_query, "ubuntu");
+            assert!(guard.search_pending);
             guard.pending_commands.clear();
-            guard.search_pending = None;
+            guard.search_pending = false;
             guard.ed2k_search_results = vec![SearchRow {
                 name: "found<1>".into(),
                 size: 123,
@@ -4547,11 +4543,16 @@ mod tests {
             }];
         }
         let results = http_request(address, "GET", "/search", None, "");
+        assert!(results.contains("<tr><th>Name</th><th>Network</th><th>Size</th><th>Sources</th><th>Hash</th><th>Action</th></tr>"));
         assert!(results.contains("found&lt;1&gt;"));
         assert!(results.contains("kad-file"));
+        assert!(results.contains("<span class=\"badge\">eDonkey</span>"));
+        assert!(results.contains("<span class=\"badge\">Kad</span>"));
         assert!(results.contains("<td>4</td>"));
+        assert!(results.contains("<td>—</td>"));
         assert!(results.contains("action=\"/search-download\""));
         assert!(results.contains("name=\"engine\" value=\"ed2k\""));
+        assert!(results.contains("name=\"engine\" value=\"kad\""));
         assert!(results.contains("name=\"index\" value=\"0\""));
         let response = http_request(
             address,
@@ -4578,7 +4579,7 @@ mod tests {
                 vec!["download 0".to_string(), "kad download 0".to_string()]
             );
         }
-        let bad = http_request(address, "POST", "/search", None, "engine=nope&query=x");
+        let bad = http_request(address, "POST", "/search", None, "query=");
         assert!(bad.starts_with("HTTP/1.1 400"));
         let bad = http_request(
             address,
@@ -4661,7 +4662,11 @@ mod tests {
         assert!(default.contains("href=\"/search?sort=availability&amp;dir=asc\""));
         assert!(default.contains("href=\"/search?sort=availability&amp;dir=desc\""));
         assert!(default.contains("value=\"ubuntu\""));
-        assert!(default.contains("value=\"kad q\""));
+        assert!(!default.contains("value=\"kad q\""));
+        assert!(default.contains("<span class=\"badge\">eDonkey</span>"));
+        assert!(default.contains("<span class=\"badge\">Kad</span>"));
+        assert!(default.contains("kad-small"));
+        assert!(default.contains("kad-big"));
 
         let asc = http_request(address, "GET", "/search?sort=size&dir=asc", None, "");
         assert_order(&asc, ["beta&lt;&amp;&gt;", "gamma", "alpha"]);
@@ -4762,31 +4767,20 @@ mod tests {
         let (socket_path, received, mock) = spawn_mock_control_socket(4);
         let server = WebServer::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
-        server.state().write().unwrap().control_socket = Some(socket_path.clone());
+        let state = server.state();
+        state.write().unwrap().control_socket = Some(socket_path.clone());
         let worker = std::thread::spawn(move || {
-            for _ in 0..4 {
+            for _ in 0..3 {
                 let _ = server.serve_once();
             }
         });
         let cookie = None;
 
-        let response = http_request(
-            address,
-            "POST",
-            "/search",
-            cookie,
-            "engine=ed2k&query=ubuntu",
-        );
+        // One submission always queries both engines.
+        let response = http_request(address, "POST", "/search", cookie, "query=ubuntu");
         assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
         assert!(response.contains("Location: /search"), "{response}");
-        let response = http_request(
-            address,
-            "POST",
-            "/search",
-            cookie,
-            "engine=kad&query=ubuntu",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(!state.read().unwrap().search_pending);
         let response = http_request(
             address,
             "POST",
@@ -4818,6 +4812,49 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_file(&socket_path);
+    }
+
+    #[test]
+    fn search_page_combines_results_and_shows_partial_errors() {
+        let mut state = WebState::default();
+        state.ed2k_search_query = "ubuntu".into();
+        state.kad_search_query = "ubuntu".into();
+        state.search_pending = true;
+        state.ed2k_search_results = vec![SearchRow {
+            name: "ed2k<file>".into(),
+            size: 10,
+            hash: "aa".into(),
+            sources: 3,
+        }];
+        state.kad_search_results = vec![SearchRow {
+            name: "kad-file".into(),
+            size: 20,
+            hash: "bb".into(),
+            sources: 0,
+        }];
+        state.kad_search_error = Some("Kad is disabled".into());
+        let html = render_search(&state, SearchOrder::default());
+        assert!(html.contains("Searching eDonkey + Kad…"));
+        assert!(html.contains("Kad search error: Kad is disabled"));
+        assert!(html.contains("<meta http-equiv=\"Refresh\" content=\"2;URL=/search\">"));
+        assert!(html.contains("<span class=\"badge\">eDonkey</span>"));
+        assert!(html.contains("<span class=\"badge\">Kad</span>"));
+        assert!(html.contains("ed2k&lt;file&gt;"));
+        assert!(html.contains("kad-file"));
+        assert!(html.contains("<td>3</td>"));
+        assert!(html.contains("<td>—</td>"));
+        assert!(html.contains("name=\"engine\" value=\"ed2k\""));
+        assert!(html.contains("name=\"engine\" value=\"kad\""));
+        assert!(!html.contains("No results."));
+
+        state.search_pending = false;
+        state.ed2k_search_results.clear();
+        state.kad_search_results.clear();
+        state.ed2k_search_error = Some("not connected".into());
+        let errors = render_search(&state, SearchOrder::default());
+        assert!(errors.contains("eDonkey search error: not connected"));
+        assert!(errors.contains("Kad search error: Kad is disabled"));
+        assert!(!errors.contains("No results."));
     }
 
     #[test]

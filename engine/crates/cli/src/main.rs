@@ -222,6 +222,7 @@ fn run_foreground(
                 }
             }
         }
+        session.finish_web_commands();
 
         if exit {
             break 'repl;

@@ -32,8 +32,12 @@
   peers, total size and configured `SharedFolders`; `/api/status` exposes the
   `shared` array and the new `sharedpriority <hash-hex> <priority>` command
   updates priority by file hash.
-- Tests: 305 in total (bittorrent 34, cli 65+3, core 21, ed2k 115, kad 34,
-  web 33).
+- Search page unified: a single query form always searches both eDonkey
+  servers and Kad, and renders one combined result table with a Network badge
+  per row, shared sorting by size/availability, per-engine Download actions
+  and independent eDonkey/Kad errors.
+- Tests: 306 in total (bittorrent 34, cli 65+3, core 21, ed2k 115, kad 34,
+  web 34).
 
 ## 0.5.8 — 2026-12-20
 
