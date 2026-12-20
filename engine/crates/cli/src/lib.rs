@@ -6,6 +6,7 @@
 pub mod command;
 pub mod daemon;
 pub mod session;
+pub mod signal;
 
 pub use command::*;
 pub use daemon::*;

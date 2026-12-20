@@ -93,6 +93,7 @@ fn main() {
     }
 
     if daemon_serve {
+        lphant_cli_engine::signal::install();
         let session = Session::load_with_services(
             config.as_deref(),
             server_met.as_deref(),
@@ -130,6 +131,7 @@ fn main() {
         return;
     }
 
+    lphant_cli_engine::signal::install();
     run_foreground(
         config.as_deref(),
         server_met.as_deref(),
@@ -177,6 +179,9 @@ fn run_foreground(
     });
 
     'repl: loop {
+        if lphant_cli_engine::signal::stop_requested() {
+            break 'repl;
+        }
         let mut exit = false;
         match input.recv_timeout(Duration::from_millis(200)) {
             Ok(Ok(line)) => {

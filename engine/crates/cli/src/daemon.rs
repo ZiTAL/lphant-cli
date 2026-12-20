@@ -120,6 +120,9 @@ fn run_loop(listener: &UnixListener, session: &mut Session) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     let mut last_tick = Instant::now();
     loop {
+        if crate::signal::stop_requested() {
+            break;
+        }
         match listener.accept() {
             Ok((stream, _)) => {
                 stream.set_nonblocking(false)?;
