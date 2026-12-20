@@ -226,7 +226,7 @@ disponible o hace falta una acción manual, detenerse con
 
 ### T41d — Validación web/API automatizada de 0.5.8
 
-- [ ] Arrancar `lphant-engine` con web y password, y verificar por HTTP:
+- [x] Arrancar `lphant-engine` con web y password, y verificar por HTTP:
   login correcto/incorrecto, token de sesión y rechazo de cookie falsificada,
   logout/revocación, Home y filtros de red, búsqueda eDonkey/Kad con
   ordenación `size`/`availability`, `addlink` y configuración persistidos,

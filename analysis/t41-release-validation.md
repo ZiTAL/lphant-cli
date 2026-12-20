@@ -234,6 +234,107 @@ eliminar los torrents. La transcripción completa quedó en
 `/tmp/opencode/t41/bt/t41c-transcript.log` (no versionada); el repo no
 contiene ficheros descargados ni datos de la prueba.
 
-## T41d–T41g
+## T41d — Web/API automatizada — OK
+
+Comprobación ejecutada el 2026-12-20 con el binario release
+`engine/target/release/lphant-engine` (`lphant-engine 0.5.8`) en modo
+`--daemon`, con contraseña web `t41d-secret`, `config.xml` y cola de descargas
+temporales en `/tmp/opencode/t41/t41d/work`. Para que la prueba sea
+determinista y no dependa de la red pública se usaron dos mocks en loopback:
+un servidor eDonkey TCP (resultados `alpha.bin` 5000 B/2 fuentes,
+`beta.bin` 1000 B/5 fuentes y `gamma.bin` 3000 B/1 fuente) y un nodo Kad UDP
+(keywords `kad-alpha.bin` 200 B, `kad-beta.bin` 800 B y `kad-gamma.bin` 400 B).
+El script reproducible y su transcripción completa quedan en
+`/tmp/opencode/t41/t41d/run_t41d.py` y
+`/tmp/opencode/t41/t41d/t41d-transcript.log` (no versionados).
+
+Arranque efectivo (puertos libres elegidos por el script):
+
+```bash
+engine/target/release/lphant-engine --daemon --daemon-dir /tmp/opencode/t41/t41d/work/daemon \
+  --config /tmp/opencode/t41/t41d/work/config.xml \
+  --download-dir /tmp/opencode/t41/t41d/work/downloads \
+  --web-port <puerto> --web-password t41d-secret \
+  --ed2k-server 127.0.0.1:<mock-ed2k> --kad-port <udp-kad>
+```
+
+Salidas clave verificadas por HTTP contra el proceso real:
+
+```text
+GET / sin sesión                                  -> 302 /login
+POST /LoginPage.asp Password=wrong                -> 200 "Incorrect password. Try again." sin Set-Cookie
+POST /LoginPage.asp Password=t41d-secret          -> 302 /WelcomePage.asp
+Set-Cookie: lphant_session=<32 hex>; Path=/; HttpOnly; SameSite=Strict
+GET /WelcomePage.asp cookie=lphant_session=ok     -> 302 /login
+GET /api/status cookie=lphant_session=deadbeef    -> 302 /login
+GET /WelcomePage.asp sesión válida                -> 200 (Home/Search/Config/Status/Logout)
+GET /logout sesión válida                         -> 302 /login + Set-Cookie lphant_session=;
+GET /api/status con el token revocado             -> 302 /login
+
+POST /search engine=ed2k query=alpha              -> 302 /search
+GET /search?sort=size&dir=asc                     -> beta.bin, gamma.bin, alpha.bin
+GET /search?sort=size&dir=desc                    -> alpha.bin, gamma.bin, beta.bin
+GET /search?sort=availability&dir=asc             -> gamma.bin, alpha.bin, beta.bin
+GET /search?sort=availability&dir=desc            -> beta.bin, alpha.bin, gamma.bin
+POST /search engine=kad query=ubuntu              -> 302 /search
+GET /search?sort=size&dir=asc                     -> Kad: kad-alpha.bin, kad-gamma.bin, kad-beta.bin
+GET /search?sort=size&dir=desc                    -> Kad: kad-beta.bin, kad-gamma.bin, kad-alpha.bin
+GET /search?sort=availability&dir=desc            -> Kad: kad-alpha.bin, kad-beta.bin, kad-gamma.bin
+# controles de ordenación presentes en el HTML con href
+# /search?sort={size|availability}&dir={asc|desc} escapados como &amp;.
+
+POST /addlink elink=ed2k://|file|t41d-ed2k.bin|1024|1111...|/ -> 302 /downloads
+POST /addlink elink=not-a-link                                  -> 400 invalid eDonkey link
+POST /config key=Language value=es-ES                           -> 302 /config
+config.xml -> <property key="Language" value="es-ES" type="string" />
+downloads  -> 001.part.met persistido
+
+# reinicio con el mismo config.xml y download-dir:
+GET /api/status -> config.Language = "es-ES"
+                   downloads = [{"name":"t41d-ed2k.bin","network":"ed2k",...}]
+
+# fase 2 tras reiniciar:
+POST /search-download engine=kad index=0 -> 302 /?network=kad
+GET /                    -> muestra t41d-ed2k.bin y kad-alpha.bin
+GET /?network=ed2k      -> solo t41d-ed2k.bin
+GET /?network=kad       -> solo kad-alpha.bin + panel "Kad network"
+GET /?network=torrent   -> ninguno + "No Torrent downloads yet."
+POST /control action=stop&index=0&return_to=/downloads   -> 302 /downloads;
+  fileinfo 0 -> Status : Stopped
+POST /control action=resume&index=0&return_to=/downloads -> 302 /downloads;
+  fileinfo 0 -> Status : Ready
+POST /control action=cancel&index=1&return_to=/downloads -> 302 /downloads;
+  /api/status downloads -> solo t41d-ed2k.bin
+POST /control action=bogus&index=0 -> 400 invalid control command
+GET /control                       -> 405
+```
+
+`/api/status` mantiene los campos anteriores (`version`, `downloads`,
+`servers`, `uploads`, `kad`, `bittorrent`) y añade/actualiza los nuevos:
+`version = "0.5.8"`, `config` con `Language = "es-ES"` y
+`MaxConnections = "140"`, `downloads[].network` con `ed2k` y `kad` en la
+misma sesión, `uploads[].network` presente en el esquema (la lista quedó
+vacía), `ed2k_search` y `kad_search` con `query`/`results`/`error`:
+
+```json
+{"ed2k_search":{"query":"alpha","results":[
+  {"name":"alpha.bin","size":5000,"sources":2},
+  {"name":"beta.bin","size":1000,"sources":5},
+  {"name":"gamma.bin","size":3000,"sources":1}],"error":null},
+ "kad_search":{"query":"ubuntu","results":[
+  {"name":"kad-alpha.bin","size":200,"sources":0},
+  {"name":"kad-beta.bin","size":800,"sources":0},
+  {"name":"kad-gamma.bin","size":400,"sources":0}],"error":null}}
+```
+
+Tras el reinicio `ed2k_search` queda vacía (`query=""`, `results=[]`,
+`error=null`) y `kad_search` se repuebla con la nueva búsqueda Kad. La prueba
+de concurrencia abrió un `POST /addlink` lento con `Content-Length: 1000` y
+solo parte del cuerpo; mientras seguía abierto, un `GET /api/status`
+independiente respondió `200` en 0 ms (< 1,5 s). La sesión y los ficheros
+temporales no se versionaron en el repo; el árbol solo incorpora este
+informe y el estado de `NEXT.md`.
+
+## T41e–T41g
 
 Pendientes de sus iteraciones/gating correspondientes.
