@@ -189,11 +189,13 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T40 — Release 0.5.8 y publicación
 
-- [ ] Revisión humana de los cambios pendientes, subir versión del workspace,
+- [x] Revisión humana de los cambios pendientes, subir versión del workspace,
   README y `CHANGELOG.md`, ejecutar `./tests/all.sh`, commit de release, tag
   `v0.5.8` y publicar release/paquete si el usuario lo aprueba.
 - Aceptación: aprobación explícita del usuario antes de cualquier bump de
   versión, tag o publicación; el bucle debe detenerse aquí.
+- Completado como release local `v0.5.8` (commit + tag) por aprobación
+  explícita del usuario; sin push ni publicación en GitHub.
 
 ### T41 — Validación manual en red real y navegador
 

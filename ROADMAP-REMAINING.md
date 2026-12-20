@@ -4,13 +4,15 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T34, G1–G5 completadas** (274 tests; versión `0.5.7`
+Estado actual: **T20–T39, G1–G5 completadas** (292 tests; versión `0.5.8`
 con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas
-malformadas, límites de memoria/tiempo, CI con `clippy -D warnings` y fallback
-Kad corregido). G4 se validó manualmente en red real el 2026-12-18 y se
-regresó sobre `0.5.6` (arreglo publicado en `0.5.7`; ver
+malformadas, límites de memoria/tiempo, CI con `clippy -D warnings`, fallback
+Kad corregido y cierre de pulido web/CLI). G4 se validó manualmente en red real
+el 2026-12-18 y se regresó sobre `0.5.6` (arreglo publicado en `0.5.7`; ver
 `analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
-producto.
+producto. T40 se completó como release local `v0.5.8` (sin push ni
+publicación); T41 (validación manual en red real/navegador) queda pendiente de
+supervisión.
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,

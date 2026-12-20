@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.8 — 2026-12-20
 
 ### Added / Changed
 - Web: five-tab shell (`Home`, `Search`, `Config`, `Status`, `Logout`);
@@ -20,13 +20,27 @@
 - Web security: per-login random session tokens replace the static
   `lphant_session=ok` cookie (forged cookies are rejected); logout and
   password changes revoke sessions, and cookies are `HttpOnly; SameSite=Strict`.
+- Web search sorting (T39): `/search` sorts eDonkey/Kad results by `size` or
+  `availability` in `asc`/`desc` order with visible controls.
+- Web `/api/status` (T36): downloads/uploads include their network, and the
+  JSON exposes config and eDonkey/Kad search state without removing existing
+  fields.
+- eDonkey links (T37): shared `lphant_core::ed2k::parse_link` parser reused by
+  CLI and web; `/addlink` strictly validates format, size and 32-hex hash and
+  returns `400` for malformed links in foreground and daemon modes.
+- eDonkey sources (T38): `Ed2kService` tracks the active source per transfer
+  and `sources <n> /D` shows only active downloading sources.
 - BitTorrent: `bt add`, `torrent` and the web form accept HTTP(S) `.torrent`
   URLs in addition to local paths and magnets.
 - CLI: `SIGINT`/`SIGTERM`/`SIGHUP` stop the foreground and daemon loops through
   the normal shutdown path (queue persistence and pid/socket cleanup); help
   lists `memory`, `threads` and `kad download`.
-- Tests: 284 in total (bittorrent 34, cli 59+3, core 18, ed2k 112, kad 34,
-  web 24).
+- Docs (T35): roadmap M7–M9 marked complete, stale limitations removed from
+  `engine/README.md`, `analysis/hito1.md` and `analysis/hito2.md`.
+- Release local `v0.5.8` (T40) sin push ni publicación en GitHub; T41
+  (validación manual en red real/navegador) queda pendiente.
+- Tests: 292 in total (bittorrent 34, cli 60+3, core 20, ed2k 115, kad 34,
+  web 26).
 
 ## 0.5.7 — 2026-12-18
 

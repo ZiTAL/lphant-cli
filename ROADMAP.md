@@ -1,6 +1,6 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-20): release `v0.5.7`; port R3 completado. Host
+> Estado actual (2026-12-20): release local `v0.5.8`; port R3 completado. Host
 > Mono/C# retirado en 0.5.0 y producto único el workspace Rust `engine/` con
 > eDonkey, Kad, BitTorrent, CLI, web, empaquetado y CI; G4 y la validación en
 > red real completas (regresadas el 2026-12-18), auditoría de robustez de red y
@@ -8,7 +8,7 @@
 > tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.7>
+- Release actual: `v0.5.8` (local; publicación en GitHub pendiente de aprobación)
 
 ## Estado de partida (v0.1, verificado)
 
@@ -181,7 +181,7 @@ Referencias:
 - `vendor/lphant-3.51/app/eLePhant.dll`: oráculo verificado
   (SHA-256 `20fb2ff1…d10a8b`).
 
-Estado: **completado** (release `v0.5.7`; sin Mono). Ver
+Estado: **completado** (release local `v0.5.8`; sin Mono). Ver
 `analysis/hito1.md`, `analysis/hito2.md`, `analysis/hito3.md` y
 `engine/README.md`.
 
@@ -308,4 +308,4 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   tests dependientes retirados en 0.5.0; `lphant-engine` es el único producto.
 - [x] CI de `engine/` con `cargo fmt`, `clippy --workspace --all-targets
   -- -D warnings`, tests y build de release; versión y documentación al día
-  (`0.5.7`).
+  (`0.5.8`, release local).
