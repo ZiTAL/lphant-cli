@@ -101,6 +101,24 @@ pub struct ServerRow {
     pub address: String,
     pub users: u32,
     pub files: u32,
+    pub priority: u8,
+    pub connected: bool,
+    pub ping: Option<u32>,
+    pub description: String,
+}
+
+/// eDonkey connection summary shown on the Server page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ed2kConnectionRow {
+    /// True when an eDonkey service/direct connection is configured.
+    pub active: bool,
+    pub connected: bool,
+    pub server_name: Option<String>,
+    pub server_address: Option<String>,
+    pub high_id: bool,
+    pub client_id: Option<u32>,
+    pub reconnects: u64,
+    pub last_error: Option<String>,
 }
 
 /// One peer in the upload queue, as rendered on `/uploads`.
@@ -230,6 +248,7 @@ pub struct WebState {
     pub version: String,
     pub downloads: Vec<DownloadRow>,
     pub servers: Vec<ServerRow>,
+    pub ed2k_connection: Ed2kConnectionRow,
     pub uploads: Vec<UploadRow>,
     /// MD5 (uppercase hex) of the web password, matching the kernel's
     /// `RemotePassword` property.
@@ -265,6 +284,7 @@ impl Default for WebState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             downloads: Vec::new(),
             servers: Vec::new(),
+            ed2k_connection: Ed2kConnectionRow::default(),
             uploads: Vec::new(),
             password: None,
             sessions: Vec::new(),
@@ -551,8 +571,10 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
             }
         });
         html(render_home(&state, filter))
-    } else if is_status_path(&request.path) || is_servers_path(&request.path) {
+    } else if is_status_path(&request.path) {
         html(render_status(&state))
+    } else if is_servers_path(&request.path) {
+        html(render_server(&state))
     } else if is_config_path(&request.path) {
         html(render_config(&state))
     } else if request.path == "/api/status" {
@@ -777,6 +799,16 @@ fn build_control_command(request: &Request) -> Option<String> {
             None => action.clone(),
         },
         "cancel" => format!("cancel {}", index?),
+        "connect" => format!("connect {}", index?),
+        "disconnect" => "disconnect".to_string(),
+        "servers-refresh" => "servers refresh".to_string(),
+        "server-priority" => {
+            let priority = request_param(request, &["value", "priority"])?
+                .trim()
+                .parse::<u8>()
+                .ok()?;
+            format!("priority servers {priority} {}", index?)
+        }
         "bt-add" => {
             let target = request_param(request, &["target"])?.trim().to_string();
             if target.is_empty() || target.contains(['\r', '\n']) {
@@ -824,6 +856,21 @@ fn validate_control_command(raw: &str) -> Option<String> {
         },
         "cancel" if tokens.len() == 2 && is_index(tokens[1]) => {
             Some(format!("cancel {}", tokens[1]))
+        }
+        "connect" if tokens.len() == 2 && is_index(tokens[1]) => {
+            Some(format!("connect {}", tokens[1]))
+        }
+        "disconnect" if tokens.len() == 1 => Some("disconnect".to_string()),
+        "servers" if tokens.len() == 2 && tokens[1] == "refresh" => {
+            Some("servers refresh".to_string())
+        }
+        "priority" if tokens.len() == 4 && tokens[1] == "servers" && is_index(tokens[3]) => {
+            let priority: u8 = tokens[2].parse().ok()?;
+            if matches!(priority, 0 | 1 | 2 | 3 | 5) {
+                Some(format!("priority servers {priority} {}", tokens[3]))
+            } else {
+                None
+            }
         }
         "bt" => {
             let sub = tokens.get(1)?.to_ascii_lowercase();
@@ -882,11 +929,18 @@ fn control_return_to(request: &Request, command: &str) -> &'static str {
             | "/BitTorrentPage.asp"
             | "/BitTorrentPage.html" => return "/bittorrent",
             "/downloads" | "/DownloadsPage.asp" | "/DownloadsPage.html" => return "/downloads",
+            "/server" | "/servers" | "/ServerPage.asp" | "/ServersPage.asp" => return "/server",
             _ => {}
         }
     }
     if command.starts_with("bt ") {
         "/bittorrent"
+    } else if command.starts_with("connect")
+        || command == "disconnect"
+        || command.starts_with("servers ")
+        || command.starts_with("priority servers ")
+    {
+        "/server"
     } else {
         "/downloads"
     }
@@ -1058,7 +1112,15 @@ fn is_downloads_path(path: &str) -> bool {
 }
 
 fn is_servers_path(path: &str) -> bool {
-    matches!(path, "/servers" | "/ServersPage.asp" | "/ServersPage.html")
+    matches!(
+        path,
+        "/server"
+            | "/servers"
+            | "/ServerPage.asp"
+            | "/ServerPage.html"
+            | "/ServersPage.asp"
+            | "/ServersPage.html"
+    )
 }
 
 fn is_uploads_path(path: &str) -> bool {
@@ -1217,6 +1279,9 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .config-status.saved{color:var(--accent)}
 .config-status.error-text{color:var(--danger);white-space:normal}
 .config-item button{min-width:80px;min-height:40px;padding:0 12px;font-size:14px}
+.priority-cell{display:flex;align-items:center;gap:8px}
+.priority-select{min-width:112px;min-height:36px;padding:0 8px;font-size:14px}
+.server-actions{margin-top:16px}
 button{min-height:44px;padding:0 16px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--accent);color:var(--surface);font:inherit;font-size:16px;font-weight:600;cursor:pointer}
 button:hover{border-color:var(--accent-strong);background:var(--accent-strong)}
 button.secondary{border-color:var(--line);background:var(--surface);color:var(--ink)}
@@ -1261,6 +1326,7 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
     let links = [
         ("/", "Home"),
         ("/search", "Search"),
+        ("/server", "Server"),
         ("/config", "Config"),
         ("/status", "Status"),
         ("/logout", "Logout"),
@@ -1714,6 +1780,202 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
     );
     page_shell("Search", "Search", refresh, &content)
 }
+
+fn json_optional_string(value: Option<&str>) -> String {
+    match value {
+        Some(text) => format!("\"{}\"", escape_json(text)),
+        None => "null".to_string(),
+    }
+}
+
+fn server_priority_select(index: usize, priority: u8, name: &str) -> String {
+    const OPTIONS: [(u8, &str); 5] = [
+        (0, "Low"),
+        (1, "Normal"),
+        (2, "High"),
+        (3, "VeryHigh"),
+        (5, "Auto"),
+    ];
+    let mut options = String::new();
+    let mut matched = false;
+    for (value, label) in OPTIONS {
+        let selected = value == priority;
+        matched |= selected;
+        options.push_str(&format!(
+            "<option value=\"{value}\"{}>{label}</option>",
+            if selected { " selected" } else { "" }
+        ));
+    }
+    if !matched {
+        options.push_str(&format!(
+            "<option value=\"{priority}\" selected>{priority}</option>"
+        ));
+    }
+    format!(
+        "<div class=\"priority-cell\">\
+         <select class=\"priority-select\" data-server-priority data-index=\"{index}\" data-current=\"{priority}\" aria-label=\"Priority for {}\">{options}</select>\
+         <span class=\"config-status\" aria-live=\"polite\"></span></div>",
+        escape(name)
+    )
+}
+
+fn server_action_form(action: &str, label: &str, class: &str) -> String {
+    format!(
+        "<form method=\"post\" action=\"/control\" class=\"control\">\
+         <input type=\"hidden\" name=\"action\" value=\"{action}\">\
+         <input type=\"hidden\" name=\"return_to\" value=\"/server\">\
+         <button type=\"submit\" class=\"{class}\">{label}</button></form>"
+    )
+}
+
+fn render_server(state: &WebState) -> String {
+    let connection = &state.ed2k_connection;
+    let status_badge = if connection.connected {
+        "<span class=\"badge\">Connected</span>"
+    } else {
+        "<span class=\"badge\">Not Connected</span>"
+    };
+    let mut details = format!("<tr><th>Status</th><td>{status_badge}</td></tr>");
+    if let Some(name) = &connection.server_name {
+        details.push_str(&format!(
+            "<tr><th>Server</th><td>{}</td></tr>",
+            escape(name)
+        ));
+    }
+    if let Some(address) = &connection.server_address {
+        details.push_str(&format!(
+            "<tr><th>Address</th><td>{}</td></tr>",
+            escape(address)
+        ));
+    }
+    if connection.connected {
+        details.push_str(&format!(
+            "<tr><th>ID</th><td>{}</td></tr>",
+            if connection.high_id {
+                "HighID"
+            } else {
+                "LowID"
+            }
+        ));
+        if let Some(client_id) = connection.client_id {
+            details.push_str(&format!("<tr><th>Client ID</th><td>{client_id}</td></tr>"));
+        }
+    }
+    if connection.reconnects > 0 {
+        details.push_str(&format!(
+            "<tr><th>Reconnects</th><td>{}</td></tr>",
+            connection.reconnects
+        ));
+    }
+    if let Some(error) = &connection.last_error {
+        details.push_str(&format!(
+            "<tr><th>Last error</th><td class=\"error\" role=\"alert\">{}</td></tr>",
+            escape(error)
+        ));
+    }
+    if !connection.active {
+        details.push_str(
+            "<tr><th>Target</th><td class=\"muted\">eDonkey service is not active; start lphant-engine with <code>--ed2k-server IP:PORT</code> to connect.</td></tr>",
+        );
+    }
+    let mut actions = String::new();
+    if connection.connected {
+        actions.push_str(&server_action_form("disconnect", "Disconnect", "danger"));
+        actions.push_str(&server_action_form(
+            "servers-refresh",
+            "Refresh list",
+            "secondary",
+        ));
+    } else {
+        actions.push_str(
+            "<button type=\"button\" class=\"secondary\" disabled title=\"Connect to a server first\">Refresh list</button>",
+        );
+    }
+
+    let mut server_rows = String::new();
+    for (index, server) in state.servers.iter().enumerate() {
+        let status = if server.connected {
+            "<span class=\"badge\">Connected</span>"
+        } else {
+            "<span class=\"muted\">Idle</span>"
+        };
+        let ping = match server.ping {
+            Some(ping) => format!("{ping} ms"),
+            None => "—".to_string(),
+        };
+        let description = if server.description.is_empty() {
+            "—".to_string()
+        } else {
+            escape(&server.description)
+        };
+        server_rows.push_str(&format!(
+            "<tr><td>{index}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{ping}</td><td>{description}</td><td>{}</td><td>{status}</td><td>{}</td></tr>",
+            escape(&server.name),
+            escape(&server.address),
+            server.users,
+            server.files,
+            server_priority_select(index, server.priority, &server.name),
+            control_form("connect", index, "/server", "Connect")
+        ));
+    }
+    if server_rows.is_empty() {
+        server_rows.push_str(
+            "<tr><td class=\"empty\" colspan=\"10\">No servers loaded yet. Load a server.met with <code>--server-met PATH</code>.</td></tr>",
+        );
+    }
+    let content = format!(
+        "<h1>Server</h1>\
+         <section class=\"card\"><h2>Connection</h2>\
+         <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div>\
+         <div class=\"controls server-actions\">{actions}</div></section>\
+         <section class=\"card\"><h2>eDonkey servers</h2>\
+         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Ping</th><th>Description</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>\
+         <tbody>{server_rows}</tbody></table></div></section>{SERVER_SCRIPT}"
+    );
+    page_shell("Server", "Server", Some((20, "/server")), &content)
+}
+
+const SERVER_SCRIPT: &str = r#"<script>
+(function () {
+  document.querySelectorAll('[data-server-priority]').forEach(function (select) {
+    var last = select.getAttribute('data-current') || select.value;
+    var cell = select.closest('.priority-cell');
+    var status = cell ? cell.querySelector('.config-status') : null;
+    function setStatus(text, kind) {
+      if (!status) return;
+      status.textContent = text;
+      status.className = 'config-status' + (kind ? ' ' + kind : '');
+    }
+    select.addEventListener('change', function () {
+      var value = select.value;
+      setStatus('Saving…', 'saving');
+      var body = new URLSearchParams();
+      body.set('action', 'server-priority');
+      body.set('index', select.getAttribute('data-index'));
+      body.set('value', value);
+      fetch('/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.text().then(function (text) {
+            throw new Error(text.trim() || response.statusText);
+          });
+        }
+        last = value;
+        select.setAttribute('data-current', value);
+        setStatus('Saved', 'saved');
+        setTimeout(function () { if (status && status.textContent === 'Saved') setStatus('', ''); }, 1500);
+      }).catch(function (error) {
+        setStatus('Error: ' + error.message, 'error-text');
+        select.value = last;
+      });
+    });
+  });
+})();
+</script>"#;
 
 fn render_status(state: &WebState) -> String {
     let kad = match &state.kad {
@@ -2186,12 +2448,19 @@ fn render_json(state: &WebState) -> String {
         .servers
         .iter()
         .map(|server| {
+            let ping = match server.ping {
+                Some(ping) => ping.to_string(),
+                None => "null".to_string(),
+            };
             format!(
-                "{{\"name\":\"{}\",\"address\":\"{}\",\"users\":{},\"files\":{}}}",
+                "{{\"name\":\"{}\",\"address\":\"{}\",\"users\":{},\"files\":{},\"priority\":{},\"connected\":{},\"ping\":{ping},\"description\":\"{}\"}}",
                 escape_json(&server.name),
                 escape_json(&server.address),
                 server.users,
-                server.files
+                server.files,
+                server.priority,
+                server.connected,
+                escape_json(&server.description)
             )
         })
         .collect();
@@ -2262,8 +2531,24 @@ fn render_json(state: &WebState) -> String {
         })
         .collect();
 
+    let connection = &state.ed2k_connection;
+    let ed2k_connection = format!(
+        "{{\"active\":{},\"connected\":{},\"server_name\":{},\"server_address\":{},\"high_id\":{},\"client_id\":{},\"reconnects\":{},\"last_error\":{}}}",
+        connection.active,
+        connection.connected,
+        json_optional_string(connection.server_name.as_deref()),
+        json_optional_string(connection.server_address.as_deref()),
+        connection.high_id,
+        connection
+            .client_id
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| "null".to_string()),
+        connection.reconnects,
+        json_optional_string(connection.last_error.as_deref())
+    );
+
     format!(
-        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}]}}",
+        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"ed2k_connection\":{}}}",
         escape_json(&state.version),
         downloads.join(","),
         servers.join(","),
@@ -2272,7 +2557,8 @@ fn render_json(state: &WebState) -> String {
         ed2k_search,
         kad_search,
         kad,
-        bittorrent.join(",")
+        bittorrent.join(","),
+        ed2k_connection
     )
 }
 
@@ -2407,6 +2693,10 @@ mod tests {
                 address: "195.245.244.243:4661".into(),
                 users: 1000,
                 files: 2000,
+                priority: 1,
+                connected: false,
+                ping: None,
+                description: String::new(),
             });
         }
 
@@ -2648,6 +2938,123 @@ mod tests {
         assert!(response.contains(
             "<tr><td class=\"empty\" colspan=\"8\">No downloads yet. Add an eDonkey link or a torrent above.</td></tr>"
         ));
+    }
+
+    #[test]
+    fn server_page_renders_connection_and_priority_controls() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        {
+            let mut state = state.write().unwrap();
+            state.ed2k_connection = Ed2kConnectionRow {
+                active: true,
+                connected: true,
+                server_name: Some("MockServer".into()),
+                server_address: Some("127.0.0.1:4661".into()),
+                high_id: true,
+                client_id: Some(12345),
+                reconnects: 2,
+                last_error: None,
+            };
+            state.servers = vec![
+                ServerRow {
+                    name: "MockServer".into(),
+                    address: "127.0.0.1:4661".into(),
+                    users: 10,
+                    files: 20,
+                    priority: 2,
+                    connected: true,
+                    ping: Some(42),
+                    description: "test server".into(),
+                },
+                ServerRow {
+                    name: "Other".into(),
+                    address: "10.0.0.2:4661".into(),
+                    users: 0,
+                    files: 0,
+                    priority: 0,
+                    connected: false,
+                    ping: None,
+                    description: String::new(),
+                },
+            ];
+        }
+        let worker = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let _ = server.serve_once();
+            }
+        });
+
+        let response = http_request(address, "GET", "/server", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<title>Server</title>"));
+        assert!(response.contains("<a href=\"/server\" class=\"normal active\">Server</a>"));
+        assert!(response.contains("<span class=\"badge\">Connected</span>"));
+        assert!(response.contains("MockServer"));
+        assert!(response.contains("HighID"));
+        assert!(response.contains("12345"));
+        assert!(response.contains("Disconnect"));
+        assert!(response.contains("Refresh list"));
+        assert!(response.contains("data-server-priority"));
+        assert!(response.contains("<option value=\"2\" selected>High</option>"));
+        assert!(response.contains("<option value=\"0\" selected>Low</option>"));
+        assert!(response.contains("42 ms"));
+        assert!(response.contains("test server"));
+        assert!(response.contains(">Connect</button>"));
+
+        let response = http_request(address, "GET", "/api/status", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains(
+            "\"name\":\"MockServer\",\"address\":\"127.0.0.1:4661\",\"users\":10,\"files\":20,\"priority\":2,\"connected\":true,\"ping\":42,\"description\":\"test server\""
+        ));
+        assert!(response.contains(
+            "\"ed2k_connection\":{\"active\":true,\"connected\":true,\"server_name\":\"MockServer\",\"server_address\":\"127.0.0.1:4661\",\"high_id\":true,\"client_id\":12345,\"reconnects\":2,\"last_error\":null}"
+        ));
+
+        worker.join().unwrap();
+
+        let offline = render_server(&WebState::default());
+        assert!(offline.contains("Not Connected"));
+        assert!(offline.contains("eDonkey service is not active"));
+        assert!(offline.contains("disabled"));
+        assert!(!offline.contains(">Disconnect</button>"));
+        assert!(offline.contains("No servers loaded yet."));
+    }
+
+    #[test]
+    fn server_controls_queue_commands_for_the_repl() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        let worker = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let _ = server.serve_once();
+            }
+        });
+        for body in [
+            "action=connect&index=2",
+            "action=disconnect",
+            "action=servers-refresh",
+            "action=server-priority&index=1&value=2",
+        ] {
+            let response = http_request(address, "POST", "/control", None, body);
+            assert!(
+                response.starts_with("HTTP/1.1 302 Found"),
+                "{body}: {response}"
+            );
+            assert!(response.contains("Location: /server"), "{body}: {response}");
+        }
+        worker.join().unwrap();
+        assert_eq!(
+            state.write().unwrap().take_commands(),
+            vec![
+                "connect 2".to_string(),
+                "disconnect".to_string(),
+                "servers refresh".to_string(),
+                "priority servers 2 1".to_string(),
+            ]
+        );
     }
 
     #[test]
@@ -3032,6 +3439,10 @@ mod tests {
                 address: "195.245.244.243:4661".into(),
                 users: 1000,
                 files: 2000,
+                priority: 1,
+                connected: false,
+                ping: None,
+                description: String::new(),
             });
         }
 
@@ -3207,6 +3618,10 @@ mod tests {
                 address: "195.245.244.243:4661".into(),
                 users: 1000,
                 files: 2000,
+                priority: 1,
+                connected: false,
+                ping: None,
+                description: String::new(),
             });
             state.uploads.push(UploadRow {
                 peer_name: "peer-1".into(),
@@ -3234,10 +3649,10 @@ mod tests {
         assert!(response.contains("<td>file.bin</td>"));
         assert!(response.contains("25.0% (50 / 200)"));
 
-        // ServersPage.asp is now the Status tab with the servers table.
+        // ServersPage.asp renders the dedicated Server tab with the table.
         let response = http_request(address, "GET", "/ServersPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Status</title>"));
+        assert!(response.contains("<title>Server</title>"));
         assert!(response.contains(
             "<td>Razorback 2.0</td><td>195.245.244.243:4661</td><td>1000</td><td>2000</td>"
         ));
@@ -3358,6 +3773,22 @@ mod tests {
             validate_control_command("bt remove 3 /delete"),
             Some("bt remove 3 /delete".to_string())
         );
+        assert_eq!(
+            validate_control_command("connect 2"),
+            Some("connect 2".to_string())
+        );
+        assert_eq!(
+            validate_control_command("disconnect"),
+            Some("disconnect".to_string())
+        );
+        assert_eq!(
+            validate_control_command("servers refresh"),
+            Some("servers refresh".to_string())
+        );
+        assert_eq!(
+            validate_control_command("priority servers 3 1"),
+            Some("priority servers 3 1".to_string())
+        );
         for bad in [
             "",
             "setpass secret",
@@ -3367,6 +3798,14 @@ mod tests {
             "download 1",
             "cancel",
             "cancel x",
+            "connect",
+            "connect x",
+            "disconnect now",
+            "servers",
+            "servers list",
+            "priority servers 4 0",
+            "priority servers 2 x",
+            "priority files 1 0",
             "bt pause",
             "bt add",
             "kad refresh",

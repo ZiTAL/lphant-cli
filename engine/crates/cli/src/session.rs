@@ -30,7 +30,8 @@ use lphant_ed2k::{
 };
 use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
 use lphant_web::{
-    BtRow, DownloadRow, KadRow, Network, SearchRow, ServerRow, UploadRow, WebServer, WebState,
+    BtRow, DownloadRow, Ed2kConnectionRow, KadRow, Network, SearchRow, ServerRow, UploadRow,
+    WebServer, WebState,
 };
 
 use crate::command::{
@@ -383,16 +384,56 @@ impl Session {
                 .collect(),
             ..Default::default()
         };
+        let service_status = self.ed2k.as_ref().map(Ed2kService::status);
+        let connected_address = service_status
+            .as_ref()
+            .filter(|status| status.connected)
+            .and_then(|status| status.server);
         state.servers = self
             .servers
             .iter()
-            .map(|server| ServerRow {
-                name: server.name().unwrap_or("(unnamed)").to_string(),
-                address: format!("{}:{}", format_ip(server.ip), server.port),
-                users: server.users().unwrap_or(0),
-                files: server.files().unwrap_or(0),
+            .enumerate()
+            .map(|(index, server)| {
+                let connected = connected_address.is_some_and(|address| {
+                    address.port() == server.port
+                        && match address.ip() {
+                            std::net::IpAddr::V4(ip) => {
+                                u32::from_le_bytes(ip.octets()) == server.ip
+                            }
+                            std::net::IpAddr::V6(_) => false,
+                        }
+                });
+                ServerRow {
+                    name: server.name().unwrap_or("(unnamed)").to_string(),
+                    address: format!("{}:{}", format_ip(server.ip), server.port),
+                    users: server.users().unwrap_or(0),
+                    files: server.files().unwrap_or(0),
+                    priority: self.server_priorities.get(index).copied().unwrap_or(1),
+                    connected,
+                    ping: server.ping(),
+                    description: server.description().unwrap_or("").to_string(),
+                }
             })
             .collect();
+        let mut connection = Ed2kConnectionRow::default();
+        if let Some(status) = &service_status {
+            connection.active = true;
+            connection.connected = status.connected;
+            connection.server_name = status.server_name.clone();
+            connection.server_address = status.server.map(|address| address.to_string());
+            connection.high_id = status.high_id;
+            connection.client_id = status.client_id;
+            connection.reconnects = status.reconnects;
+            connection.last_error = status.last_error.clone();
+        } else if self.connection.is_some() {
+            connection.active = true;
+            connection.connected = true;
+            connection.server_name = self.connected_server.clone();
+            connection.server_address = self.connected_server.clone();
+        } else if let Some(error) = &self.ed2k_error {
+            connection.last_error = Some(error.clone());
+        }
+        state.ed2k_connection = connection;
         let (waiting, active) = match &self.ed2k {
             Some(service) => service.uploads(),
             None => (
@@ -607,10 +648,15 @@ impl Session {
             Command::Config => self.render_config(),
             Command::Status => self.render_status(),
             Command::Servers { limit } => self.render_servers(limit),
+            Command::RefreshServers => match self.refresh_server_list() {
+                Ok(added) => format!("server list refreshed: {added} new server(s)\n"),
+                Err(error) => format!("servers refresh: {error}\n"),
+            },
             Command::Connect { index } => match self.connect_to(index.unwrap_or(0)) {
                 Ok(message) => message,
                 Err(error) => format!("connect: {error}\n"),
             },
+            Command::Disconnect => self.disconnect_ed2k(),
             Command::Search { query } => {
                 self.search_results.clear();
                 self.ed2k_search_error = None;
@@ -662,6 +708,23 @@ impl Session {
         };
         self.refresh_web();
         output
+    }
+
+    /// Sends `Disconnect` to the background eDonkey service, or drops the
+    /// direct server connection, and clears the displayed server.
+    pub fn disconnect_ed2k(&mut self) -> String {
+        if let Some(service) = &self.ed2k {
+            if let Err(error) = service.disconnect() {
+                return format!("disconnect: {error}\n");
+            }
+            self.connected_server = None;
+            return "disconnected\n".to_string();
+        }
+        if self.connection.take().is_some() {
+            self.connected_server = None;
+            return "disconnected\n".to_string();
+        }
+        "disconnect: not connected\n".to_string()
     }
 
     pub fn connect_to(&mut self, index: usize) -> Result<String, String> {
@@ -2210,6 +2273,7 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.version = snapshot.version;
     target.downloads = snapshot.downloads;
     target.servers = snapshot.servers;
+    target.ed2k_connection = snapshot.ed2k_connection;
     target.uploads = snapshot.uploads;
     target.config = snapshot.config;
     target.config_types = snapshot.config_types;
@@ -3908,6 +3972,44 @@ mod tests {
             "ed2k://|file|{name}|{size}|{}|/",
             hex(&[hash; 16]).to_uppercase()
         )
+    }
+
+    #[test]
+    fn disconnect_and_refresh_without_connection_fail_cleanly() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        assert_eq!(
+            session.handle(Command::Disconnect),
+            "disconnect: not connected\n"
+        );
+        let output = session.handle(Command::RefreshServers);
+        assert!(
+            output.contains("servers refresh: not connected"),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn web_snapshot_maps_server_priority_and_connection_defaults() {
+        use lphant_ed2k::{Tag, TagId, TagValue};
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.servers.push(ServerMetEntry {
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: 4661,
+            tags: vec![Tag::new(
+                TagId::Id(1),
+                TagValue::String("MockServer".into()),
+            )],
+        });
+        session.server_priorities = vec![2];
+        let snapshot = session.web_snapshot();
+        assert_eq!(snapshot.servers.len(), 1);
+        assert_eq!(snapshot.servers[0].name, "MockServer");
+        assert_eq!(snapshot.servers[0].address, "127.0.0.1:4661");
+        assert_eq!(snapshot.servers[0].priority, 2);
+        assert!(!snapshot.servers[0].connected);
+        assert_eq!(snapshot.servers[0].ping, None);
+        assert!(!snapshot.ed2k_connection.active);
+        assert!(!snapshot.ed2k_connection.connected);
     }
 
     #[test]

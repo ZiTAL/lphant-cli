@@ -75,9 +75,12 @@ pub enum Command {
     Servers {
         limit: Option<usize>,
     },
+    /// Ask the connected server for its list and persist `server.met`.
+    RefreshServers,
     Connect {
         index: Option<usize>,
     },
+    Disconnect,
     Files(FilesFilter),
     Sources {
         index: usize,
@@ -189,12 +192,19 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         "uploads" => Command::Uploads,
         "threads" => Command::Threads,
         "memory" => Command::Memory,
-        "servers" => Command::Servers {
-            limit: parse_optional_usize(rest)?,
-        },
+        "servers" => {
+            if rest.trim().eq_ignore_ascii_case("refresh") {
+                Command::RefreshServers
+            } else {
+                Command::Servers {
+                    limit: parse_optional_usize(rest)?,
+                }
+            }
+        }
         "connect" => Command::Connect {
             index: parse_optional_usize(rest)?,
         },
+        "disconnect" => Command::Disconnect,
         "files" => Command::Files(parse_files_filter(rest)),
         "sources" => {
             let (index, tail) = split_head(rest.trim());
@@ -547,7 +557,8 @@ priority <servers|files|shared> <0|1|2|3|4|5> <n> : set a new priority at index 
 resume [<n>]|[/all] : resume a specific file, 'n' is the index, or resume all files
 resued [<n>]|[/all] : resume the edk sources of a hybrid file, 'n' is the index, or resume all files
 resubt [<n>]|[/all] : resume the bittorrent sources of a hybrid file, 'n' is the index, or resume all files
-servers [<n>] : display the servers list, 'n' results are displayed
+servers [<n>|refresh] : display the servers list, 'n' results are displayed, or refresh it from the connected server
+disconnect : disconnect from the current server
 status : display lphant status (id, speed,...)
 threads : display thread/count summary
 search <file name> : search for a file
@@ -566,6 +577,16 @@ bt [list|add <file.torrent|url|magnet>|pause <n>|resume <n>|remove <n> [/delete]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_commands_parse() {
+        assert_eq!(parse("disconnect"), Ok(Command::Disconnect));
+        assert_eq!(parse("servers refresh"), Ok(Command::RefreshServers));
+        assert_eq!(
+            parse("servers 10"),
+            Ok(Command::Servers { limit: Some(10) })
+        );
+    }
 
     #[test]
     fn simple_commands() {
