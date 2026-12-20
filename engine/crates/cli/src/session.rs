@@ -424,6 +424,12 @@ impl Session {
             .iter()
             .map(|property| (property.key.clone(), format_value(&property.value)))
             .collect();
+        state.config_types = self
+            .config
+            .properties
+            .iter()
+            .map(|property| (property.key.clone(), property.ty.clone()))
+            .collect();
         state.kad = match (&self.kad, &self.kad_error) {
             (Some(service), _) => {
                 let status = service.status();
@@ -2206,6 +2212,7 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.servers = snapshot.servers;
     target.uploads = snapshot.uploads;
     target.config = snapshot.config;
+    target.config_types = snapshot.config_types;
     target.kad = snapshot.kad;
     target.bittorrent = snapshot.bittorrent;
     target.ed2k_search_results = snapshot.ed2k_search_results;
@@ -3085,7 +3092,11 @@ mod tests {
 
         let config_page = get("/config");
         assert!(
-            config_page.contains("<td>MaxConnections</td><td>200</td>"),
+            config_page.contains("<code>MaxConnections</code>"),
+            "{config_page}"
+        );
+        assert!(
+            config_page.contains("type=\"number\" step=\"1\" min=\"0\" value=\"200\""),
             "{config_page}"
         );
         let home = get("/");
@@ -3924,6 +3935,11 @@ mod tests {
         session.start_web(0, None).unwrap();
         let snapshot = session.web_snapshot();
         assert_eq!(snapshot.config.len(), 55);
+        assert_eq!(snapshot.config_types.len(), 55);
+        assert!(snapshot
+            .config_types
+            .iter()
+            .any(|(key, ty)| key == "TCPPort" && ty == "ushort"));
         assert!(snapshot
             .config
             .iter()

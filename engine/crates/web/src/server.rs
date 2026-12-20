@@ -237,6 +237,8 @@ pub struct WebState {
     /// Active login session tokens accepted in `lphant_session` cookies.
     pub sessions: Vec<String>,
     pub config: Vec<(String, String)>,
+    /// Types aligned with [`WebState::config`] (`int`, `bool`, `string[]`, ...).
+    pub config_types: Vec<(String, String)>,
     pub kad: Option<KadRow>,
     pub bittorrent: Vec<BtRow>,
     pub ed2k_search_query: String,
@@ -267,6 +269,7 @@ impl Default for WebState {
             password: None,
             sessions: Vec::new(),
             config: Vec::new(),
+            config_types: Vec::new(),
             kad: None,
             bittorrent: Vec::new(),
             ed2k_search_query: String::new(),
@@ -1197,9 +1200,16 @@ code{padding:2px 6px;border-radius:4px;background:var(--accent-soft);font-family
 .field{display:flex;flex:1 1 260px;flex-direction:column;gap:6px;min-width:0}
 .card>form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:0}
 label{display:block;color:var(--ink);font-size:14px;font-weight:600}
-input{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font:inherit;font-size:16px}
+input,select{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font:inherit;font-size:16px}
 input::placeholder{color:var(--muted)}
-input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[readonly]{background:var(--bg);color:var(--muted)}
+input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.config-list{display:grid;gap:12px}
+.config-item{display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(200px,1fr) auto;gap:12px;align-items:center;margin:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle)}
+.config-item .config-info{display:flex;flex-direction:column;gap:4px;min-width:0}
+.config-item .config-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.config-item .config-meta code{overflow-wrap:anywhere}
+.config-item button{min-width:80px;min-height:40px;padding:0 12px;font-size:14px}
 button{min-height:44px;padding:0 16px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--accent);color:var(--surface);font:inherit;font-size:16px;font-weight:600;cursor:pointer}
 button:hover{border-color:var(--accent-strong);background:var(--accent-strong)}
 button.secondary{border-color:var(--line);background:var(--surface);color:var(--ink)}
@@ -1234,7 +1244,7 @@ tr:last-child td{border-bottom:0}
 .login-card form{display:flex;flex-direction:column;align-items:stretch;gap:16px;margin:24px 0 0}
 .login-card .field{flex:none}
 .login-card button{width:100%}
-@media(max-width:640px){.toolbar{padding:8px 16px}.toolbar .brand{width:100%;margin:0}.toolbar a[href='/logout']{margin-left:0}.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}}
+@media(max-width:640px){.toolbar{padding:8px 16px}.toolbar .brand{width:100%;margin:0}.toolbar a[href='/logout']{margin-left:0}.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:1fr}}
 </style>"#;
 
 /// Common amuleweb chrome: toolbar nav to every page under its `.asp` name.
@@ -1755,25 +1765,295 @@ fn render_bt_add_form() -> &'static str {
      <button type=\"submit\" class=\"secondary\">Add torrent</button></form>"
 }
 
-fn render_config(state: &WebState) -> String {
-    let mut rows = String::new();
-    let mut key_options = String::new();
-    for (key, value) in &state.config {
-        rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td></tr>",
-            escape(key),
-            escape(value)
-        ));
-        key_options.push_str(&format!("<option value=\"{}\"></option>", escape(key)));
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConfigGroup {
+    Ed2k,
+    Kad,
+    Web,
+    BitTorrent,
+    Advanced,
+    Other,
+}
+
+impl ConfigGroup {
+    const ORDER: [Self; 6] = [
+        Self::Ed2k,
+        Self::Kad,
+        Self::Web,
+        Self::BitTorrent,
+        Self::Advanced,
+        Self::Other,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Ed2k => "eDonkey / Network",
+            Self::Kad => "Kad",
+            Self::Web => "Web / Remote / Interfaces",
+            Self::BitTorrent => "BitTorrent",
+            Self::Advanced => "Advanced",
+            Self::Other => "Other",
+        }
     }
-    if rows.is_empty() {
-        rows.push_str(
-            "<tr><td class=\"empty\" colspan=\"2\">No configuration values yet.</td></tr>",
+}
+
+fn config_group(key: &str) -> ConfigGroup {
+    match key {
+        "KadID" | "KadIP" | "ID" => ConfigGroup::Advanced,
+        "AutoReconnectKad" => ConfigGroup::Kad,
+        "WebInterfaceEnabled"
+        | "WebInterfacePort"
+        | "WebInterfaceUseNew"
+        | "RemoteControlEnabled"
+        | "RemoteControlPort"
+        | "TelnetInterfaceEnabled"
+        | "TelnetInterfacePort"
+        | "WebCacheEnabled"
+        | "WebCacheProxy"
+        | "WebCacheProxyPort"
+        | "Language" => ConfigGroup::Web,
+        "BTMaxConnectionsTotal"
+        | "BTMaxConnectionsPerFile"
+        | "BTAutoaddTorrents"
+        | "BTAutostartTorrents"
+        | "BTCopyToIncoming"
+        | "BTUpSpeedBalance"
+        | "BTFixedSpeedBalance"
+        | "BTSeedRatio"
+        | "BTSeedTime" => ConfigGroup::BitTorrent,
+        "UserName"
+        | "UseEmuleProtocol"
+        | "AutoReconnect"
+        | "MaxConnections"
+        | "MaxSourcesPerFile"
+        | "MaxDownloadRate"
+        | "MaxUploadRate"
+        | "QueueLength"
+        | "MaxServerFails"
+        | "ServerMetUri"
+        | "DownloadServerMet"
+        | "UpdateServerListFromServer"
+        | "TCPPort"
+        | "UDPPort"
+        | "ICHEnabled"
+        | "StartNextStoppedFile"
+        | "AutoExtendSearch"
+        | "ReceiveMessageFromFriendOnly"
+        | "ClientObfuscationEnabled"
+        | "ClientObfuscationRequested"
+        | "ServerObfuscationEnabled"
+        | "OSigEnabled"
+        | "SocketsMode"
+        | "UseSyncSockets"
+        | "CompressionMethod"
+        | "AllowViewShared"
+        | "IPFilterEnabled"
+        | "UPNPEnabled"
+        | "TempFolders"
+        | "SharedFolders"
+        | "MessageFilter" => ConfigGroup::Ed2k,
+        _ => ConfigGroup::Other,
+    }
+}
+
+fn config_is_readonly(key: &str) -> bool {
+    matches!(key, "KadID" | "KadIP" | "ID")
+}
+
+fn config_type<'a>(state: &'a WebState, key: &str) -> &'a str {
+    state
+        .config_types
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, ty)| ty.as_str())
+        .unwrap_or("string")
+}
+
+/// CamelCase key to a readable label (`MaxConnections` → `Max Connections`).
+fn config_label(key: &str) -> String {
+    let chars: Vec<char> = key.chars().collect();
+    let mut out = String::with_capacity(key.len() + 4);
+    for (index, character) in chars.iter().enumerate() {
+        if index > 0 && character.is_uppercase() {
+            let previous = chars[index - 1];
+            let next = chars.get(index + 1).copied();
+            let boundary = previous.is_lowercase()
+                || previous.is_ascii_digit()
+                || (previous.is_uppercase() && next.is_some_and(|ch| ch.is_lowercase()));
+            if boundary {
+                out.push(' ');
+            }
+        }
+        out.push(*character);
+    }
+    out
+}
+
+fn config_select_html(id: &str, current: &str, options: &[&str]) -> String {
+    let mut out = format!("<select id=\"{id}\" name=\"value\">");
+    let mut matched = false;
+    for option in options {
+        let selected = current.eq_ignore_ascii_case(option);
+        matched |= selected;
+        out.push_str(&format!(
+            "<option value=\"{}\"{selected_unused}>{}</option>",
+            escape(option),
+            escape(option),
+            selected_unused = if selected { " selected" } else { "" }
+        ));
+    }
+    if !matched && !current.is_empty() {
+        out.push_str(&format!(
+            "<option value=\"{}\" selected>{}</option>",
+            escape(current),
+            escape(current)
+        ));
+    }
+    out.push_str("</select>");
+    out
+}
+
+fn config_numeric_bounds(
+    key: &str,
+    ty: &str,
+) -> (Option<&'static str>, Option<&'static str>, &'static str) {
+    if matches!(
+        key,
+        "TCPPort"
+            | "UDPPort"
+            | "WebInterfacePort"
+            | "TelnetInterfacePort"
+            | "RemoteControlPort"
+            | "WebCacheProxyPort"
+    ) {
+        return (Some("0"), Some("65535"), "1");
+    }
+    if key == "BTUpSpeedBalance" {
+        return (Some("0"), Some("1"), "0.01");
+    }
+    let step = if ty == "float" { "0.1" } else { "1" };
+    let non_negative = matches!(
+        key,
+        "MaxConnections"
+            | "MaxSourcesPerFile"
+            | "MaxDownloadRate"
+            | "MaxUploadRate"
+            | "QueueLength"
+            | "MaxServerFails"
+            | "BTMaxConnectionsTotal"
+            | "BTMaxConnectionsPerFile"
+            | "BTSeedRatio"
+            | "BTSeedTime"
+            | "SocketsMode"
+            | "KadIP"
+            | "ID"
+    );
+    if non_negative || matches!(ty, "uint" | "ushort" | "short") {
+        let maximum = if ty == "ushort" { Some("65535") } else { None };
+        (Some("0"), maximum, step)
+    } else {
+        (None, None, step)
+    }
+}
+
+fn config_control(id: &str, key: &str, ty: &str, value: &str, readonly: bool) -> String {
+    if readonly {
+        return format!(
+            "<input id=\"{id}\" type=\"text\" value=\"{}\" readonly aria-readonly=\"true\">",
+            escape(value)
         );
     }
-    let content = format!(
-        "<h1>Configuration</h1>\
-         <section class=\"card\"><h2>Edit setting</h2>\
+    match key {
+        "CompressionMethod" => config_select_html(id, value, &["Zip", "GZip"]),
+        "AllowViewShared" => config_select_html(id, value, &["Nobody", "Friends", "All"]),
+        "Language" => config_select_html(
+            id,
+            value,
+            &[
+                "en-US", "es-ES", "ca-ES", "de-DE", "fi-FI", "fr-FR", "gl-ES", "hu-HU", "it-IT",
+                "pl-PL", "pt-BR", "ru-RU", "zh-TW", "zh-CN",
+            ],
+        ),
+        _ => match ty {
+            "bool" => config_select_html(id, value, &["True", "False"]),
+            "int" | "uint" | "short" | "ushort" | "float" => {
+                let (minimum, maximum, step) = config_numeric_bounds(key, ty);
+                let mut attributes = format!("type=\"number\" step=\"{step}\"");
+                if let Some(minimum) = minimum {
+                    attributes.push_str(&format!(" min=\"{minimum}\""));
+                }
+                if let Some(maximum) = maximum {
+                    attributes.push_str(&format!(" max=\"{maximum}\""));
+                }
+                format!(
+                    "<input id=\"{id}\" name=\"value\" {attributes} value=\"{}\">",
+                    escape(value)
+                )
+            }
+            "string[]" => format!(
+                "<input id=\"{id}\" name=\"value\" type=\"text\" value=\"{}\" placeholder=\"comma-separated list\">",
+                escape(value)
+            ),
+            _ => format!(
+                "<input id=\"{id}\" name=\"value\" type=\"text\" value=\"{}\">",
+                escape(value)
+            ),
+        },
+    }
+}
+
+fn render_config(state: &WebState) -> String {
+    let mut key_options = String::new();
+    for (key, _) in &state.config {
+        key_options.push_str(&format!("<option value=\"{}\"></option>", escape(key)));
+    }
+
+    let mut content = String::from("<h1>Configuration</h1>");
+    if state.config.is_empty() {
+        content.push_str(
+            "<section class=\"card\"><p class=\"muted\">No configuration values yet.</p></section>",
+        );
+    }
+    for group in ConfigGroup::ORDER {
+        let mut items = String::new();
+        for (index, (key, value)) in state.config.iter().enumerate() {
+            if config_group(key) != group {
+                continue;
+            }
+            let id = format!("cfg-{index}");
+            let ty = config_type(state, key);
+            let label = escape(&config_label(key));
+            let key_escaped = escape(key);
+            let type_badge = escape(ty);
+            let control = config_control(&id, key, ty, value, config_is_readonly(key));
+            if config_is_readonly(key) {
+                items.push_str(&format!(
+                    "<div class=\"config-item\">\
+                     <div class=\"config-info\"><label for=\"{id}\">{label}</label>\
+                     <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge\">{type_badge}</span></div></div>\
+                     <div class=\"config-control\">{control}</div>\
+                     <span class=\"muted\">Read-only</span></div>"
+                ));
+            } else {
+                items.push_str(&format!(
+                    "<form method=\"post\" action=\"/config\" class=\"config-item\">\
+                     <input type=\"hidden\" name=\"key\" value=\"{key_escaped}\">\
+                     <div class=\"config-info\"><label for=\"{id}\">{label}</label>\
+                     <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge\">{type_badge}</span></div></div>\
+                     <div class=\"config-control\">{control}</div>\
+                     <button type=\"submit\" class=\"secondary\">Save</button></form>"
+                ));
+            }
+        }
+        if !items.is_empty() {
+            content.push_str(&format!(
+                "<section class=\"card\"><h2>{}</h2><div class=\"config-list\">{items}</div></section>",
+                group.title()
+            ));
+        }
+    }
+    content.push_str(&format!(
+        "<section class=\"card\"><h2>Add custom setting</h2>\
          <p class=\"muted\">Choose one of the loaded keys or type a new one.</p>\
          <form method=\"post\" action=\"/config\">\
          <div class=\"field\"><label for=\"config-key\">Key</label>\
@@ -1781,11 +2061,8 @@ fn render_config(state: &WebState) -> String {
          <datalist id=\"config-keys\">{key_options}</datalist>\
          <div class=\"field\"><label for=\"config-value\">Value</label>\
          <input id=\"config-value\" name=\"value\" type=\"text\" placeholder=\"Value\"></div>\
-         <button type=\"submit\">Save</button></form></section>\
-         <div class=\"table-wrap\"><table class=\"data-table\">\
-         <thead><tr><th>Key</th><th>Value</th></tr></thead>\
-         <tbody>{rows}</tbody></table></div>"
-    );
+         <button type=\"submit\">Save</button></form></section>"
+    ));
     page_shell("Configuration", "Config", None, &content)
 }
 
@@ -2283,6 +2560,10 @@ mod tests {
                 ("MaxConnections".into(), "140".into()),
                 ("Language".into(), "en-US".into()),
             ];
+            state.config_types = vec![
+                ("MaxConnections".into(), "int".into()),
+                ("Language".into(), "string".into()),
+            ];
         }
 
         let worker = std::thread::spawn(move || {
@@ -2291,14 +2572,16 @@ mod tests {
             }
         });
 
-        // The config page renders an editable form and the current values.
+        // The config page renders grouped editable forms and current values.
         let response = http_request(address, "GET", "/config", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<form method=\"post\" action=\"/config\">"));
-        assert!(response.contains("name=\"key\""));
-        assert!(response.contains("name=\"value\""));
-        assert!(response.contains("<td>MaxConnections</td><td>140</td>"));
-        assert!(response.contains("<td>Language</td><td>en-US</td>"));
+        assert!(response.contains("<form method=\"post\" action=\"/config\""));
+        assert!(response.contains("<h2>eDonkey / Network</h2>"));
+        assert!(response.contains("<h2>Web / Remote / Interfaces</h2>"));
+        assert!(response.contains("<code>MaxConnections</code>"));
+        assert!(response.contains("name=\"key\" value=\"MaxConnections\""));
+        assert!(response.contains("type=\"number\" step=\"1\" min=\"0\" value=\"140\""));
+        assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
         assert!(response.contains("<datalist id=\"config-keys\">"));
         assert!(response.contains("<option value=\"MaxConnections\"></option>"));
         assert!(response.contains("<option value=\"Language\"></option>"));
@@ -2339,7 +2622,8 @@ mod tests {
 
         let response = http_request(address, "GET", "/config", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<td>MaxConnections</td><td>140</td>"));
+        assert!(response.contains("value=\"140\""));
+        assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
 
         worker.join().unwrap();
         assert_eq!(
@@ -2349,6 +2633,88 @@ mod tests {
                 "setconfig WebInterfacePort 4711".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn config_page_groups_keys_and_uses_typed_controls() {
+        let mut state = WebState::default();
+        state.config = vec![
+            ("MaxConnections".into(), "140".into()),
+            ("CompressionMethod".into(), "Zip".into()),
+            ("AllowViewShared".into(), "Nobody".into()),
+            ("TempFolders".into(), "/tmp/Lphant/Temp".into()),
+            ("AutoReconnectKad".into(), "False".into()),
+            ("KadID".into(), String::new()),
+            ("WebInterfacePort".into(), "0".into()),
+            ("BTUpSpeedBalance".into(), "0.5".into()),
+            ("Language".into(), "en-US".into()),
+            ("ID".into(), "0".into()),
+            ("CustomThing".into(), "x".into()),
+        ];
+        state.config_types = vec![
+            ("MaxConnections".into(), "int".into()),
+            ("CompressionMethod".into(), "enum".into()),
+            ("AllowViewShared".into(), "enum".into()),
+            ("TempFolders".into(), "string[]".into()),
+            ("AutoReconnectKad".into(), "bool".into()),
+            ("KadID".into(), "string".into()),
+            ("WebInterfacePort".into(), "ushort".into()),
+            ("BTUpSpeedBalance".into(), "float".into()),
+            ("Language".into(), "string".into()),
+            ("ID".into(), "uint".into()),
+            ("CustomThing".into(), "string".into()),
+        ];
+
+        let html = render_config(&state);
+        for heading in [
+            "<h2>eDonkey / Network</h2>",
+            "<h2>Kad</h2>",
+            "<h2>Web / Remote / Interfaces</h2>",
+            "<h2>BitTorrent</h2>",
+            "<h2>Advanced</h2>",
+            "<h2>Other</h2>",
+        ] {
+            assert!(html.contains(heading), "missing {heading}");
+        }
+        // eDonkey group: number, two enum selects and comma-separated list.
+        assert!(html.contains("type=\"number\" step=\"1\" min=\"0\" value=\"140\""));
+        assert!(html.contains("<option value=\"Zip\" selected>Zip</option>"));
+        assert!(html.contains("<option value=\"GZip\">GZip</option>"));
+        assert!(html.contains("<option value=\"Friends\">Friends</option>"));
+        assert!(html.contains("<option value=\"All\">All</option>"));
+        assert!(html.contains("placeholder=\"comma-separated list\""));
+        // Kad bool select; Web port bounds; BT decimal bounds; Language select.
+        assert!(html.contains("<option value=\"False\" selected>False</option>"));
+        assert!(html.contains("<option value=\"True\">True</option>"));
+        assert!(html.contains("type=\"number\" step=\"1\" min=\"0\" max=\"65535\" value=\"0\""));
+        assert!(html.contains("type=\"number\" step=\"0.01\" min=\"0\" max=\"1\" value=\"0.5\""));
+        assert!(html.contains("<option value=\"en-US\" selected>en-US</option>"));
+        // Runtime keys are read-only (no editable form submission for them).
+        assert!(html.contains("Read-only"));
+        assert!(!html.contains("name=\"key\" value=\"KadID\""));
+        assert!(!html.contains("name=\"key\" value=\"ID\""));
+        assert!(html.contains("value=\"0\" readonly aria-readonly=\"true\""));
+        // Unknown keys land in Other and remain editable.
+        assert!(html.contains("name=\"key\" value=\"CustomThing\""));
+    }
+
+    #[test]
+    fn config_catalog_covers_all_55_default_keys() {
+        let config = lphant_core::config::Config::lphant_defaults();
+        assert_eq!(config.properties.len(), 55);
+        for property in &config.properties {
+            assert_ne!(
+                config_group(&property.key),
+                ConfigGroup::Other,
+                "default key {} is not grouped",
+                property.key
+            );
+        }
+        assert!(config_is_readonly("KadID"));
+        assert!(config_is_readonly("KadIP"));
+        assert!(config_is_readonly("ID"));
+        assert_eq!(config_label("MaxConnections"), "Max Connections");
+        assert_eq!(config_label("TCPPort"), "TCP Port");
     }
 
     #[test]
@@ -2760,8 +3126,9 @@ mod tests {
         let response = http_request(address, "GET", "/ConfigurationPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<title>Configuration</title>"));
-        assert!(response.contains("<form method=\"post\" action=\"/config\">"));
-        assert!(response.contains("<td>Language</td><td>en-US</td>"));
+        assert!(response.contains("<form method=\"post\" action=\"/config\""));
+        assert!(response.contains("<code>Language</code>"));
+        assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
 
         // StatusPage.asp auto-refreshes every 20 s and summarizes the state.
         let response = http_request(address, "GET", "/StatusPage.asp", None, "");
@@ -2779,7 +3146,8 @@ mod tests {
 
         let response = http_request(address, "GET", "/config", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<td>Language</td><td>en-US</td>"));
+        assert!(response.contains("<code>Language</code>"));
+        assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
 
         worker.join().unwrap();
     }

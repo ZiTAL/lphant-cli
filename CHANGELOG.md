@@ -4,10 +4,14 @@
 
 ### Added / Changed
 - Config: `Config::lphant_defaults()` provides the 55 standard Lphant 3.51
-  keys/types/values; `Session` uses them when no `--config` file is loaded and
-  the web Config page lists them with a `<datalist>` of known keys.
-- Tests: 294 in total (bittorrent 34, cli 61+3, core 21, ed2k 115, kad 34,
-  web 26).
+  keys/types/values; `Session` uses them when no `--config` file is loaded.
+  The web Config page groups keys (`eDonkey / Network`, `Kad`, `Web / Remote /
+  Interfaces`, `BitTorrent`, `Advanced`, `Other`) with typed controls per key:
+  selectors for booleans/enums/languages, bounded number inputs for
+  integers/floats/ports, comma-separated text for `string[]`, and read-only
+  fields for runtime keys (`KadID`, `KadIP`, `ID`).
+- Tests: 296 in total (bittorrent 34, cli 61+3, core 21, ed2k 115, kad 34,
+  web 28).
 
 ## 0.5.8 — 2026-12-20
 
