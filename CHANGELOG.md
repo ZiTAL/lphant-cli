@@ -12,8 +12,9 @@
   fields for runtime keys (`KadID`, `KadIP`, `ID`). Groups are organized as
   tabs and every editable row auto-saves on change (immediate for selects,
   debounced for text/number fields); the custom-key form was removed.
-- Server tab: new top-level `/server` section (aliases `/servers`,
-  `/ServerPage.asp`, `/ServersPage.asp`) with eDonkey connection status
+- Servers tab: new top-level `/server` section (aliases `/servers`,
+  `/ServerPage.asp`, `/ServersPage.asp`), shown as **Servers** after **Files**
+  in the navigation, with eDonkey connection status
   (connected server, HighID/LowID, client ID, reconnects, last error,
   Disconnect/Refresh list actions), full server.met table (users, files, ping,
   description, priority selector with auto-save, Connected/Idle status and

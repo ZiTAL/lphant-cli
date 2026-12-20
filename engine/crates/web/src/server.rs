@@ -1384,8 +1384,8 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
     let links = [
         ("/", "Home"),
         ("/search", "Search"),
-        ("/server", "Server"),
         ("/files", "Files"),
+        ("/servers", "Servers"),
         ("/config", "Config"),
         ("/status", "Status"),
         ("/logout", "Logout"),
@@ -1989,7 +1989,7 @@ fn render_server(state: &WebState) -> String {
         );
     }
     let content = format!(
-        "<h1>Server</h1>\
+        "<h1>Servers</h1>\
          <section class=\"card\"><h2>Connection</h2>\
          <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div>\
          <div class=\"controls server-actions\">{actions}</div></section>\
@@ -1998,7 +1998,7 @@ fn render_server(state: &WebState) -> String {
          <thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Ping</th><th>Description</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>\
          <tbody>{server_rows}</tbody></table></div></section>{SERVER_SCRIPT}"
     );
-    page_shell("Server", "Server", Some((20, "/server")), &content)
+    page_shell("Servers", "Servers", Some((20, "/servers")), &content)
 }
 
 const SERVER_SCRIPT: &str = r#"<script>
@@ -3289,8 +3289,12 @@ mod tests {
 
         let response = http_request(address, "GET", "/server", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Server</title>"));
-        assert!(response.contains("<a href=\"/server\" class=\"normal active\">Server</a>"));
+        assert!(response.contains("<title>Servers</title>"));
+        assert!(response.contains("<h1>Servers</h1>"));
+        assert!(response.contains("<a href=\"/servers\" class=\"normal active\">Servers</a>"));
+        let files_nav = response.find("href=\"/files\"").unwrap();
+        let servers_nav = response.find("href=\"/servers\"").unwrap();
+        assert!(files_nav < servers_nav, "Files tab must precede Servers");
         assert!(response.contains("<span class=\"badge\">Connected</span>"));
         assert!(response.contains("MockServer"));
         assert!(response.contains("HighID"));
@@ -3955,7 +3959,7 @@ mod tests {
         // ServersPage.asp renders the dedicated Server tab with the table.
         let response = http_request(address, "GET", "/ServersPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Server</title>"));
+        assert!(response.contains("<title>Servers</title>"));
         assert!(response.contains(
             "<td>Razorback 2.0</td><td>195.245.244.243:4661</td><td>1000</td><td>2000</td>"
         ));
