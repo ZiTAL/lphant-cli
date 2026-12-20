@@ -1,9 +1,11 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-18): release `v0.5.7`; host Mono/C# retirado en
-> 0.5.0 y producto único el workspace Rust `engine/` con G4 completa,
-> auditoría de robustez de red y fallback Kad corregido. Ver
-> `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
+> Estado actual (2026-12-20): release `v0.5.7`; port R3 completado. Host
+> Mono/C# retirado en 0.5.0 y producto único el workspace Rust `engine/` con
+> eDonkey, Kad, BitTorrent, CLI, web, empaquetado y CI; G4 y la validación en
+> red real completas (regresadas el 2026-12-18), auditoría de robustez de red y
+> fallback Kad corregido. Ver `ROADMAP-REMAINING.md` para el historial de
+> tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
 - Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.7>
@@ -179,7 +181,9 @@ Referencias:
 - `vendor/lphant-3.51/app/eLePhant.dll`: oráculo verificado
   (SHA-256 `20fb2ff1…d10a8b`).
 
-Estado: **en curso**. Ver `analysis/hito1.md` y `engine/README.md`.
+Estado: **completado** (release `v0.5.7`; sin Mono). Ver
+`analysis/hito1.md`, `analysis/hito2.md`, `analysis/hito3.md` y
+`engine/README.md`.
 
 ### M0 — Referencias y oráculo ✅
 
@@ -270,7 +274,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Tablas ASCII de 3.51 para `files`, `servers` y `uploads`.
 - [x] Prioridad de subida por fichero compartido y orden de slots.
 
-### M7 — Kad (nodo UDP) 🚧
+### M7 — Kad (nodo UDP) ✅
 
 - [x] `NodeId` de 128 bits (Kad2 de eDonkey/eMule), distancia XOR e índice de bucket.
 - [x] Routing table con buckets, refresh y `closest(k)`.
@@ -282,7 +286,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Firewall UDP (`KADEMLIA_FIREWALLED_REQ/RES`) y `kad firewall`.
 - [x] Búsqueda por keyword (`KADEMLIA2_SEARCH_KEY_REQ` 0x33) y `kad searchkey`.
 
-### M8 — BitTorrent (integración) 🚧
+### M8 — BitTorrent (integración) ✅
 
 - [x] bencode (decode/encode, enteros, bytes, listas, dicts).
 - [x] Metadatos `.torrent` (single/multi-file, piece length, hashes).
@@ -292,7 +296,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Validación real de magnet/DHT/seeding (2026-12-18; ver
   `analysis/g4-network-validation.md`); diferenciales retirados con Mono en 0.5.0.
 
-### M9 — Empaquetado (inicio) 🚧
+### M9 — Empaquetado ✅
 
 - [x] `engine/scripts/package.sh` (release + tarball).
 - [x] `tests/differential.sh`: paridad de `status`, ayuda, `setpass` (MD5),
@@ -302,3 +306,6 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   apagado limpio y velocidades reales.
 - [x] Paquete sin Mono: host Mono/C#, CLI envoltorio, empaquetado Mono, CI y
   tests dependientes retirados en 0.5.0; `lphant-engine` es el único producto.
+- [x] CI de `engine/` con `cargo fmt`, `clippy --workspace --all-targets
+  -- -D warnings`, tests y build de release; versión y documentación al día
+  (`0.5.7`).

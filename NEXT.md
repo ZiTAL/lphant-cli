@@ -140,7 +140,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T35 — Sincronizar estado del roadmap y limitaciones obsoletas
 
-- [ ] Actualizar `ROADMAP.md` (M7/M8/M9 a completado y estado actual),
+- [x] Actualizar `ROADMAP.md` (M7/M8/M9 a completado y estado actual),
   `engine/README.md` y `analysis/hito1.md`/`analysis/hito2.md` para eliminar
   estados «en curso» y limitaciones ya superadas (velocidades, web, Kad,
   BitTorrent, Mono retirado).

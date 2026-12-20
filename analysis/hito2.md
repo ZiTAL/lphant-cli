@@ -1,7 +1,8 @@
 # Hito 2 — Kad 128-bit, BitTorrent (librqbit) y web en el motor
 
-Fecha: 2026-12-11
-Estado: **en curso**.
+Fecha: 2026-12-11 (actualizado 2026-12-20)
+Estado: **completado** — integrado en `lphant-engine` `0.5.7`, con validación
+real G4 y sin runtime Mono.
 
 ## Decisiones
 
@@ -41,25 +42,27 @@ Estado: **en curso**.
   `ServerIdent`, búsquedas y reconexión en un hilo propio; `connect`,
   `search` y `status` lo usan cuando está activo.
 
-## Limitaciones conocidas
+## Limitaciones y evolución posterior
 
 - Pausar un torrent **durante el chequeo inicial** en librqbit 9.1.0 deja el
   estado atascado en `initializing`; la fachada espera a que termine el
   chequeo antes de pausar (documentado en `BtSession::pause`).
-- La búsqueda iterativa de fuentes ya está portada (`kad search`, cuatro
-  rondas sobre los contactos más cercanos) y el refresco de buckets
-  (expiración + ping de nodos antiguos cada 60 s, `kad refresh`). Faltan la
-  búsqueda por keyword y el firewall de Kad.
-- Sin tests contra la red real (Kad/BT/trackers/DHT); los tests usan sockets
-  locales y torrents sintéticos.
-- `sources` ya consulta al servidor cuando el servicio eDonkey está activo
-  (sin servicio responde "No sources found"); `shared` se deriva de las
-  descargas completas y `memory` lee `VmRSS` de `/proc`.
-- `status` no mide velocidades/instantáneas de sesión: muestra 0 en esas
-  líneas y el progreso acumulado de la cola en `Downloaded`.
-- T14 sigue bloqueada hasta validar el ciclo de red completo (transferencias
-  automáticas de eDonkey/Kad/BT) y ampliar los diferenciales de red; los
-  comandos del CLI ya no están sin implementar.
+- Kad completó después la búsqueda por keyword (`KADEMLIA2_SEARCH_KEY_REQ`,
+  `kad searchkey`), el firewall UDP (`kad firewall`), el wire real
+  aMule/eMule y el fallback de contactos inalcanzables; el detalle está en
+  `analysis/hito3.md` y `CHANGELOG.md`.
+- La validación real G4 (2026-12-18, regresada sobre `0.5.6` con el arreglo
+  Kad de `0.5.7`) cubrió eDonkey, Kad y BitTorrent contra red pública; los
+  tests de CI siguen usando sockets locales y torrents sintéticos.
+- La web está completa: amuleweb, login por sesión, búsqueda eDonkey/Kad,
+  configuración, subidas, `/control` y `/api/status`; las conexiones se atienden
+  de forma concurrente y el estado se refresca periódicamente en primer plano y
+  daemon.
+- `status`, `files`, web y `/api/status` muestran velocidades reales de
+  descarga/subida y métricas BitTorrent reales (T29); `shared`, `threads` y
+  `memory` operan sobre el estado real del motor.
+- T14/G5 (retirada de Mono) se completó en `0.5.0`; el host Mono/C# ya no
+  forma parte del producto.
 
 ## T15 — comandos de sesión
 
@@ -110,8 +113,9 @@ Estado: **en curso**.
   lo activa, `resume` relanza el worker y `cancel` cancela y elimina. Los
   reintentos dependen de la prioridad (High 2, VeryHigh 3, Auto 2) y hay
   backoff configurable. `fileinfo` muestra `Transfer : running|idle`.
-- Pendiente: refrescar las fuentes contra el servidor al reintentar y
-  prioridades de subida.
+- T20/T25 completaron el refresco de fuentes contra el servidor entre
+  reintentos (`GetSources`) y la prioridad de subida con orden de slots
+  (`UploadQueue`).
 
 ## Validación
 
@@ -124,8 +128,9 @@ Estado: **en curso**.
   responde en `/api/status`, `/KadPage.asp` y `/BittorrentPage.asp`; `bt add`
   con un `.torrent` sintético lista, pausa, reanuda y elimina.
 
-## Siguiente
+## Estado de las líneas anteriores
 
-1. Refresco de fuentes en reintentos y prioridades de subida.
-2. Completar Kad (keyword y firewall).
-3. Ampliar los diferenciales de red y retirar Mono cuando la paridad sea real.
+Las tres líneas siguientes quedaron completadas: refresco de fuentes/prioridad
+en T20/T25, Kad keyword/firewall en G1/G2, y diferenciales de red más retirada
+de Mono en G5/`0.5.0`. El estado vigente está en `engine/README.md`,
+`ROADMAP.md` y `CHANGELOG.md`.

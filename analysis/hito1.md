@@ -1,7 +1,8 @@
 # Hito 1 — Base Rust: `core` + `ed2k`
 
-Fecha: 2026-12-10
-Estado: **en curso** (primer corte vertical completado).
+Fecha: 2026-12-10 (actualizado 2026-12-20)
+Estado: **completado** — cubierto por `engine/` (R3) y validado en red real;
+el host Mono/C# fue retirado en `0.5.0` y la versión actual es `0.5.7`.
 
 ## Objetivo
 
@@ -65,13 +66,14 @@ engine/
   (`exit/help/status/files/servers/uploads/setpass/setconfig/search/download/
   priority/stop/resume/...`), con `ed2k://...` enviado solo (sin `addlink`),
   `FilesFilter`, `displaysearch`, `priority` y errores tipados. El binario
-  `lphant-engine` es un REPL de parseo por ahora.
+  `lphant-engine` conecta todos esos comandos con los servicios reales del
+  motor (ver `analysis/hito2.md` y `engine/README.md`).
 - **Protocolo TCP (M2)**: `Packet` (framing `length = command + payload`),
   `LoginRequest`, `ServerIdent`, `IdChange`, `ServerMessage`, `ServerList`,
   `SearchRequest`/`SearchResultItem`, `ClientHello`/`HelloInfo`,
   `ServerConnection` y `server.met` (validado con el fichero real de 1.09:
   118 servidores). Tests con servidor mock en localhost.
-- **Descargas (M3, inicio)**: `GapList` (rangos faltantes), `PartFileStore`
+- **Descargas (M3)**: `GapList` (rangos faltantes), `PartFileStore`
   (`.part` posicional) y `Download` (estado de chunks y progreso).
 - **Transferencia de bloques (M3)**: `FileRequest`, `FileState`,
   `RequestParts`, `SendingPart` y bitfield de chunks. Test con mock peer:
@@ -96,8 +98,8 @@ engine/
   table con `closest(k)`.
 - **BitTorrent (M8, modelo)**: bencode y metadatos `.torrent`
   (single/multi-file, piece length y hashes).
-- **Empaquetado (M9, inicio)**: `cargo build --release --workspace` y
-  `engine/scripts/package.sh`.
+- **Empaquetado (M9)**: `cargo build --release --workspace`,
+  `engine/scripts/package.sh` y CI con fmt/clippy/tests/release.
 - Vectores de hash generados **independientemente** con
   `openssl dgst -md4 -provider legacy` y contrastados con la implementación
   C# de 1.01.
@@ -127,16 +129,15 @@ El bucle autónomo completó T1–T13:
 - T12 peer wire + piece manager con SHA-1.
 - T13 paridad de plantillas amuleweb.
 
-T14 (retirada de Mono) quedó **bloqueada**: faltan comandos del CLI
-(`setconfig`, `setpass`, `priority`, `stop/resume`, `sources`, `fileinfo`,
-`addlink`, etc.) y la integración de Kad/BitTorrent/web en `lphant-engine`.
+T14 (retirada de Mono) se completó en `0.5.0` por decisión explícita de
+producto: todos los comandos del CLI (`setconfig`, `setpass`, `priority`,
+`stop/resume`, `sources`, `fileinfo`, `addlink`, etc.) y la integración de
+Kad/BitTorrent/web ya operan sobre `lphant-engine`.
 
-## Siguiente sub-paso
+## Estado posterior
 
-1. Conectar los comandos del CLI a servicios reales (descargas, servidores,
-   configuración) a medida que el motor los implemente.
-2. `.part.met` eDonkeyOld `0xE1/0xE2` (el eMule `0xE0` ya está).
-3. `ed2k`: cliente TCP (Hello, login, búsqueda, fuentes) y descarga de un
-   fichero de punta a punta, con test diferencial contra el oráculo 3.51.
-3. `kad`/`bittorrent`/`web`: siguen dependiendo de la decompilación 3.51
-   (no están en 1.01).
+Las tareas de este hito quedaron cerradas: `.part.met` eDonkeyOld, cliente TCP
+eDonkey, descargas/subidas, Kad, BitTorrent, web y empaquetado están en
+`engine/` con tests, CI y validación real G4 (ver `analysis/hito2.md`,
+`analysis/hito3.md` y `analysis/g4-network-validation.md`). El estado vigente
+del workspace está en `engine/README.md` y `ROADMAP.md`.

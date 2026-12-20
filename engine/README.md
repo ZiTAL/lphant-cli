@@ -1,10 +1,22 @@
 # engine/ — motor Lphant en Rust (R3)
 
-Reescritura del motor en Rust para eliminar Mono. El objetivo es un binario
-Rust que hable eDonkey/Kad/BitTorrent y sirva el front-end web, sin reescribir
-nada en C#.
+Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
+binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
+reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
+(2026-12-20): port completado en la versión `0.5.7`, con validación real
+G4/G5 y suite completa en verde.
 
 ## Estado
+
+| Área | Estado |
+|---|---|
+| eDonkey (login, búsqueda, descargas/subidas, fuentes, LowID/callback) | ✅ con tests y validación real |
+| Kad (routing, bootstrap, búsqueda de fuentes/keyword, firewall, refresh) | ✅ con tests y validación real |
+| BitTorrent (`.torrent`, magnet, tracker/peer, fachada `librqbit`, seeding) | ✅ con tests y validación real |
+| Web (amuleweb, login por sesión, búsqueda, configuración, `/control`, `/api/status`) | ✅ con tests |
+| CLI (comandos de sesión, daemon, tablas ASCII, señales, prioridades) | ✅ con tests |
+| Velocidades y métricas reales en `status`, `files`, web y `/api/status` | ✅ con tests |
+| Empaquetado, CI (fmt/clippy/tests/release) y documentación | ✅ |
 
 | Crate | Contenido | Estado |
 |---|---|---|
@@ -142,4 +154,6 @@ se construye, prueba y empaqueta sin Mono. La red pública real quedó validada
 en `0.5.1`–`0.5.7` y regresada el 2026-12-18 (eDonkey con descarga pública
 real y fallback de fuentes, Kad, BitTorrent/magnet, seeding local y seeding
 entrante público con port-forward TCP `51500`). Ver
-`../analysis/g4-network-validation.md`.
+`../analysis/g4-network-validation.md`. La suite se ejecuta con
+`../tests/all.sh` (fmt, tests y build de release) y el CI añade
+`clippy --workspace --all-targets -- -D warnings`.
