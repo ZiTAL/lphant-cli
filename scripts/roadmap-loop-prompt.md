@@ -14,7 +14,13 @@ Pasos obligatorios:
    - Imprime exactamente una línea `SUPERVISION_NEEDED: <id>: <motivo breve>`
      y termina.
 3. Impleméntala en `engine/` (o docs si la tarea lo indica) con tests y
-   cambios mínimos y consistentes con el código existente.
+   cambios mínimos y consistentes con el código existente. En tareas de
+   validación (`T41a`–`T41e`) usa el binario release real, guarda temporales
+   solo en `/tmp/opencode/t41` y anota comandos/salidas en
+   `analysis/t41-release-validation.md`; no inventes evidencias ni dejes
+   descargas grandes en el repo. Si la red pública o un servicio no está
+   disponible tras intentarlo razonablemente, limpia temporales y termina con
+   `SUPERVISION_NEEDED: <id>: <motivo>` sin dejar el árbol sucio.
 4. Ejecuta `cargo fmt --all` y luego `./tests/all.sh` desde la raíz del repo.
    Si el entorno no tiene cargo en PATH, carga `~/.cargo/env`.
 5. Si todo está en verde:

@@ -185,6 +185,65 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 - Aceptación: tests HTTP comprueban orden por tamaño y disponibilidad en
   ambos sentidos y que los controles están presentes; `./tests/all.sh` verde.
 
+## Post-0.5.8 — validación T41 (T41a–T41e)
+
+T41 se divide en comprobaciones atómicas. Evidencias temporales en
+`/tmp/opencode/t41` (no versionar binarios grandes); el informe final va en
+`analysis/t41-release-validation.md`. Si la red pública/servicio no está
+disponible o hace falta una acción manual, detenerse con
+`SUPERVISION_NEEDED` sin inventar evidencias.
+
+### T41a — Validación eDonkey en red pública
+
+- [ ] Con el binario release `lphant-engine`, conectar a un servidor público
+  (p.ej. el usado en G4), verificar login/`status`, `search gutenberg`,
+  descargar el EPUB conocido de 231169 B (`4152056EB61A3333D54AEB51BC442B8D`),
+  comprobar finalización, tamaño y SHA-256
+  (`13398afb8774af7c0be222a1bb8468c8edfd98955edc4728da3d5afa1fe7269e`), y
+  comprobar `sources <n>` y `sources <n> /D`.
+- Aceptación: evidencia reproducible anotada (comandos, salida clave, hash) en
+  `analysis/t41-release-validation.md`; sin ficheros temporales en el repo;
+  `./tests/all.sh` verde.
+
+### T41b — Validación Kad en red pública
+
+- [ ] Arrancar Kad con `--kad-port`, hacer `kad bootstrap` con contactos
+  públicos, `kad firewall`, `kad searchkey` de `ubuntu`
+  (`2a85d7a56b404d264a2a682dd1b68fa8`) y `kad search` de un hash encontrado;
+  comprobar que no se queda bloqueado en contactos inalcanzables.
+- Aceptación: evidencia reproducible anotada en
+  `analysis/t41-release-validation.md`; sin binarios/estado en el repo;
+  `./tests/all.sh` verde.
+
+### T41c — Validación BitTorrent pública (saliente)
+
+- [ ] `bt add` con una URL `.torrent` pública real y un magnet real,
+  comprobar `bt` con estado/progreso, `pause`/`resume`/`remove`; validar que
+  la URL HTTP(S) funciona en `bt add` sin descargar el contenido completo.
+- Aceptación: evidencia reproducible anotada en
+  `analysis/t41-release-validation.md`; sin ficheros descargados en el repo;
+  `./tests/all.sh` verde.
+
+### T41d — Validación web/API automatizada de 0.5.8
+
+- [ ] Arrancar `lphant-engine` con web y password, y verificar por HTTP:
+  login correcto/incorrecto, token de sesión y rechazo de cookie falsificada,
+  logout/revocación, Home y filtros de red, búsqueda eDonkey/Kad con
+  ordenación `size`/`availability`, `addlink` y configuración persistidos,
+  controles `/control`, campos nuevos de `/api/status` y concurrencia durante
+  una petición lenta.
+- Aceptación: evidencia reproducible anotada en
+  `analysis/t41-release-validation.md`; sin datos de prueba en el repo;
+  `./tests/all.sh` verde.
+
+### T41e — Cierre del informe de validación T41
+
+- [ ] Revisar que `analysis/t41-release-validation.md` cubra T41a–T41d con
+  fecha, versión `0.5.8`, comandos y resultados; documentar explícitamente
+  que T41f/T41g/T42 quedan gated por supervisión y no marcar T41 como
+  plenamente cerrado.
+- Aceptación: informe coherente con el estado real; `./tests/all.sh` verde.
+
 ## GATED — requieren supervisión explícita del usuario
 
 ### T40 — Release 0.5.8 y publicación
@@ -197,10 +256,28 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 - Completado como release local `v0.5.8` (commit + tag) por aprobación
   explícita del usuario; sin push ni publicación en GitHub.
 
-### T41 — Validación manual en red real y navegador
+### T41 — Validación manual en red real y navegador (paraguas; ver T41a–T41g)
 
-- [ ] Repetir la validación eDonkey/Kad/BitTorrent en red pública, y probar
-  la web nueva en navegador real (sesiones, búsqueda, addlink/config, filtros,
-  controles y concurrencia), documentando evidencias.
-- Aceptación: requiere red pública, puertos y criterio del usuario; el bucle
-  no debe ejecutarla.
+### T41f — Comprobación visual en navegador real
+
+- [ ] Abrir la web de `0.5.8` en un navegador real y revisar manualmente
+  login/logout, navegación, filtros, búsqueda/ordenación, formularios
+  `addlink`/config, botones de control y aspecto responsive.
+- Aceptación: requiere criterio visual del usuario; el bucle no debe
+  ejecutarla y debe detenerse con `SUPERVISION_NEEDED: T41f: ...`.
+
+### T41g — Seeding BitTorrent entrante público
+
+- [ ] Probar la descarga desde un peer externo por el puerto público
+  (p.ej. `51500`) con port-forward TCP/UDP en el router y documentar la
+  evidencia (captura/peer/hash).
+- Aceptación: requiere abrir reenvío de puertos y red pública; el bucle debe
+  detenerse con `SUPERVISION_NEEDED: T41g: ...`.
+
+### T42 — Publicación de v0.5.8 en GitHub
+
+- [ ] Publicar `v0.5.8`: push de `main` y tag, crear release en GitHub y
+  opcionalmente ejecutar `engine/scripts/package.sh` y adjuntar el paquete.
+- Aceptación: requiere aprobación explícita del usuario antes de cualquier
+  push, tag remoto o publicación; el bucle debe detenerse con
+  `SUPERVISION_NEEDED: T42: ...`.

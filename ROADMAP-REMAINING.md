@@ -184,6 +184,17 @@ con fuente activa y T39 ordenación de búsqueda web.
 Tareas gated (parada y supervisión): T40 release `0.5.8`/tag/publicación y
 T41 validación manual en red real/navegador.
 
+## H. Validación T41 (post-0.5.8)
+
+Tareas autónomas (una por iteración, evidencia en
+`analysis/t41-release-validation.md`): T41a eDonkey público, T41b Kad público,
+T41c BitTorrent público saliente, T41d web/API automatizada y T41e cierre del
+informe.
+
+Tareas gated (detienen el bucle con `SUPERVISION_NEEDED`): T41f comprobación
+visual en navegador real, T41g seeding BitTorrent entrante público
+(port-forward) y T42 publicación de `v0.5.8` en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin
