@@ -2483,6 +2483,12 @@ mod tests {
     #[test]
     fn web_ui_serves_kad_and_json() {
         let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session
+            .config
+            .set("Language", "string", Value::String("en-US".into()));
+        session
+            .downloads
+            .add(Download::new([0xAB; 16], 100, vec![]));
         session.start_services(&ServiceConfig {
             kad_port: Some(0),
             ..ServiceConfig::default()
@@ -2498,6 +2504,26 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(
+            response.contains("\"downloads\":[{\"name\":\"\""),
+            "{response}"
+        );
+        assert!(
+            response.contains("\"progress\":0,\"speed\":0,\"network\":\"ed2k\"}"),
+            "{response}"
+        );
+        assert!(
+            response.contains("\"config\":{\"Language\":\"en-US\"}"),
+            "{response}"
+        );
+        assert!(
+            response.contains("\"ed2k_search\":{\"query\":\"\",\"results\":[],\"error\":null}"),
+            "{response}"
+        );
+        assert!(
+            response.contains("\"kad_search\":{\"query\":\"\",\"results\":[],\"error\":null}"),
+            "{response}"
+        );
         assert!(
             response.contains("\"kad\":{\"addr\":\"0.0.0.0:"),
             "{response}"

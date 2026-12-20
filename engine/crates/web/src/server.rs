@@ -1657,11 +1657,12 @@ fn render_json(state: &WebState) -> String {
         .iter()
         .map(|download| {
             format!(
-                "{{\"name\":\"{}\",\"size\":{},\"progress\":{},\"speed\":{}}}",
+                "{{\"name\":\"{}\",\"size\":{},\"progress\":{},\"speed\":{},\"network\":\"{}\"}}",
                 escape_json(&download.name),
                 download.size,
                 download.progress,
-                download.speed
+                download.speed,
+                download.network.key()
             )
         })
         .collect();
@@ -1684,14 +1685,32 @@ fn render_json(state: &WebState) -> String {
         .iter()
         .map(|upload| {
             format!(
-                "{{\"peer_name\":\"{}\",\"requested\":{},\"granted\":{},\"status\":\"{}\"}}",
+                "{{\"peer_name\":\"{}\",\"requested\":{},\"granted\":{},\"status\":\"{}\",\"network\":\"{}\"}}",
                 escape_json(&upload.peer_name),
                 upload.requested,
                 upload.granted,
-                escape_json(&upload.status)
+                escape_json(&upload.status),
+                upload.network.key()
             )
         })
         .collect();
+
+    let config: Vec<String> = state
+        .config
+        .iter()
+        .map(|(key, value)| format!("\"{}\":\"{}\"", escape_json(key), escape_json(value)))
+        .collect();
+
+    let ed2k_search = render_search_json(
+        &state.ed2k_search_query,
+        &state.ed2k_search_results,
+        state.ed2k_search_error.as_deref(),
+    );
+    let kad_search = render_search_json(
+        &state.kad_search_query,
+        &state.kad_search_results,
+        state.kad_search_error.as_deref(),
+    );
 
     let kad = match &state.kad {
         Some(row) => format!(
@@ -1728,13 +1747,41 @@ fn render_json(state: &WebState) -> String {
         .collect();
 
     format!(
-        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"kad\":{},\"bittorrent\":[{}]}}",
+        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}]}}",
         escape_json(&state.version),
         downloads.join(","),
         servers.join(","),
         uploads.join(","),
+        config.join(","),
+        ed2k_search,
+        kad_search,
         kad,
         bittorrent.join(",")
+    )
+}
+
+fn render_search_json(query: &str, results: &[SearchRow], error: Option<&str>) -> String {
+    let results: Vec<String> = results
+        .iter()
+        .map(|row| {
+            format!(
+                "{{\"name\":\"{}\",\"size\":{},\"hash\":\"{}\",\"sources\":{}}}",
+                escape_json(&row.name),
+                row.size,
+                escape_json(&row.hash),
+                row.sources
+            )
+        })
+        .collect();
+    let error = match error {
+        Some(error) => format!("\"{}\"", escape_json(error)),
+        None => "null".to_string(),
+    };
+    format!(
+        "{{\"query\":\"{}\",\"results\":[{}],\"error\":{}}}",
+        escape_json(query),
+        results.join(","),
+        error
     )
 }
 
@@ -1765,11 +1812,23 @@ fn escape(value: &str) -> String {
 }
 
 fn escape_json(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
+    let mut out = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            character if character.is_control() => {
+                out.push_str(&format!("\\u{:04x}", character as u32));
+            }
+            character => out.push(character),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1841,6 +1900,74 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("\"downloads\":[{\"name\":\"file.bin\""));
         assert!(response.contains("\"servers\":[{\"name\":\"Razorback 2.0\""));
+    }
+
+    #[test]
+    fn status_json_includes_network_config_and_search_state() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        {
+            let state = server.state();
+            let mut state = state.write().unwrap();
+            state.downloads.push(DownloadRow {
+                name: "download.bin".into(),
+                size: 100,
+                progress: 50,
+                speed: 7,
+                network: Network::Kad,
+            });
+            state.uploads.push(UploadRow {
+                peer_name: "peer-1".into(),
+                requested: 1_000,
+                granted: 250,
+                status: "uploading".into(),
+                network: Network::Kad,
+            });
+            state.config = vec![
+                ("Language".into(), "en-US".into()),
+                ("Weird".into(), "a\"b\\c\n\t\u{1}".into()),
+            ];
+            state.ed2k_search_query = "ubuntu \"pro\"\n".into();
+            state.ed2k_search_results = vec![SearchRow {
+                name: "found\\file".into(),
+                size: 123,
+                hash: "aa\"bb".into(),
+                sources: 4,
+            }];
+            state.ed2k_search_error = Some("err\t\u{1}".into());
+            state.kad_search_query = "kad q".into();
+            state.kad_search_results = vec![SearchRow {
+                name: "kad-file".into(),
+                size: 456,
+                hash: "ccdd".into(),
+                sources: 0,
+            }];
+        }
+
+        let worker = std::thread::spawn(move || server.serve_once());
+        let response = http_request(address, "GET", "/api/status", None, "");
+        worker.join().unwrap().unwrap();
+
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        // Existing fields keep their names and values.
+        assert!(response.contains("\"version\":\""));
+        assert!(response.contains(
+            "\"downloads\":[{\"name\":\"download.bin\",\"size\":100,\"progress\":50,\"speed\":7,\"network\":\"kad\"}]"
+        ));
+        assert!(response.contains("\"servers\":[]"));
+        assert!(response.contains(
+            "\"uploads\":[{\"peer_name\":\"peer-1\",\"requested\":1000,\"granted\":250,\"status\":\"uploading\",\"network\":\"kad\"}]"
+        ));
+        assert!(response.contains("\"kad\":null"));
+        assert!(response.contains("\"bittorrent\":[]"));
+        // Config keys/values and search state are JSON-escaped.
+        assert!(response.contains(r#""config":{"Language":"en-US","Weird":"a\"b\\c\n\t\u0001"}"#));
+        assert!(response.contains(
+            r#""ed2k_search":{"query":"ubuntu \"pro\"\n","results":[{"name":"found\\file","size":123,"hash":"aa\"bb","sources":4}],"error":"err\t\u0001"}"#
+        ));
+        assert!(response.contains(
+            r#""kad_search":{"query":"kad q","results":[{"name":"kad-file","size":456,"hash":"ccdd","sources":0}],"error":null}"#
+        ));
     }
 
     #[test]
@@ -2201,7 +2328,7 @@ mod tests {
         let response = http_request(address, "GET", "/api/status", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains(
-            "\"uploads\":[{\"peer_name\":\"peer-1\",\"requested\":1000,\"granted\":0,\"status\":\"waiting\"}"
+            "\"uploads\":[{\"peer_name\":\"peer-1\",\"requested\":1000,\"granted\":0,\"status\":\"waiting\",\"network\":\"ed2k\"}"
         ));
 
         let response = http_request(address, "GET", "/status", None, "");

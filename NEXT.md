@@ -149,7 +149,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T36 — `/api/status` JSON completo y compatible
 
-- [ ] Ampliar el JSON de `/api/status` sin quitar ni renombrar campos
+- [x] Ampliar el JSON de `/api/status` sin quitar ni renombrar campos
   existentes: `network` en cada download/upload, `config` (claves/valores),
   estado de búsqueda eDonkey (`query`, `results`, `error`) y Kad (`query`,
   `results`, `error`) con escapado JSON correcto.
