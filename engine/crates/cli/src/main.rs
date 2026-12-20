@@ -201,6 +201,8 @@ fn run_foreground(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
 
+        session.tick();
+
         for command in session.take_web_commands() {
             match parse(&command) {
                 Ok(Command::Exit) => {}

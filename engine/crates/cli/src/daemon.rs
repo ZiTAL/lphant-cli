@@ -117,13 +117,24 @@ pub fn serve(mut session: Session, paths: &DaemonPaths) -> io::Result<()> {
 }
 
 fn run_loop(listener: &UnixListener, session: &mut Session) -> io::Result<()> {
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
+    listener.set_nonblocking(true)?;
+    let mut last_tick = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false)?;
                 if handle_one(stream, session)? {
                     break;
                 }
             }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if last_tick.elapsed() >= Duration::from_millis(200) {
+                    session.tick();
+                    last_tick = Instant::now();
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }

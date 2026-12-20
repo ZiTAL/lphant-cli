@@ -1508,6 +1508,14 @@ impl Session {
         }
     }
 
+    /// Periodic idle work: drain transfer worker events and refresh the
+    /// web snapshot so pages/API stay live without a CLI command. Called by
+    /// the foreground loop and the daemon accept loop while idle.
+    pub fn tick(&mut self) {
+        self.drain_transfer_events();
+        self.refresh_web();
+    }
+
     fn speed_for(&self, file_hash: &[u8; 16]) -> u64 {
         self.download_speeds
             .get(file_hash)
@@ -2892,6 +2900,26 @@ mod tests {
 
         drop(session);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tick_refreshes_the_web_snapshot_without_a_command() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.start_web(0, None).unwrap();
+        let mut download = Download::new([0x42; 16], 100, vec![[0x42; 16]]);
+        download.name = "queued.bin".into();
+        session.downloads.add(download);
+        session.tick();
+        {
+            let state = session.web_state.as_ref().unwrap().read().unwrap();
+            assert_eq!(state.downloads.len(), 1);
+            assert_eq!(state.downloads[0].name, "queued.bin");
+            assert_eq!(state.downloads[0].progress, 0);
+        }
+        session.downloads.get_mut(0).unwrap().receive(0, 100);
+        session.tick();
+        let state = session.web_state.as_ref().unwrap().read().unwrap();
+        assert_eq!(state.downloads[0].progress, 100);
     }
 
     #[test]
