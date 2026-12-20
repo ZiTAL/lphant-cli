@@ -360,8 +360,8 @@ impl Session {
 
         std::thread::Builder::new()
             .name("lphant-web".to_string())
-            .spawn(move || loop {
-                let _ = server.serve_once();
+            .spawn(move || {
+                let _ = server.serve_forever();
             })?;
         Ok(())
     }
@@ -2940,6 +2940,74 @@ mod tests {
             .push("status".to_string());
         assert_eq!(session.take_web_commands(), vec!["status".to_string()]);
         assert!(session.take_web_commands().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn web_serves_concurrent_requests_while_control_blocks() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::os::unix::net::UnixListener;
+
+        let socket_path = unique_path("web-concurrency.sock");
+        let _ = std::fs::remove_file(&socket_path);
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let mock = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            accepted_tx.send(()).unwrap();
+            let _ = release_rx.recv_timeout(Duration::from_secs(3));
+            stream.write_all(b"ok\n").unwrap();
+            stream.flush().unwrap();
+        });
+
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.start_web(0, None).unwrap();
+        let address = session.web_addr.unwrap();
+        session
+            .web_state
+            .as_ref()
+            .unwrap()
+            .write()
+            .unwrap()
+            .control_socket = Some(socket_path.clone());
+
+        fn raw_http(address: std::net::SocketAddr, request: &str) -> String {
+            let mut stream = std::net::TcpStream::connect(address).unwrap();
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        }
+
+        let body = "action=stop&index=0";
+        let slow_request = format!(
+            "POST /control HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+             Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let slow = thread::spawn(move || raw_http(address, &slow_request));
+        accepted_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        // While /control waits on the daemon socket, /status must still answer.
+        let started = Instant::now();
+        let fast = raw_http(
+            address,
+            "GET /status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        let elapsed = started.elapsed();
+        assert!(fast.starts_with("HTTP/1.1 200 OK"), "{fast}");
+        let _ = release_tx.send(());
+        slow.join().unwrap();
+        mock.join().unwrap();
+        let _ = std::fs::remove_file(&socket_path);
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "concurrent request was blocked for {elapsed:?}"
+        );
     }
 
     #[test]
