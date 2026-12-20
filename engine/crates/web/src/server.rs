@@ -107,6 +107,18 @@ pub struct ServerRow {
     pub description: String,
 }
 
+/// One shared eDonkey file shown on `/files`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SharedRow {
+    pub name: String,
+    pub size: u64,
+    pub hash: String,
+    pub priority: u8,
+    pub path: String,
+    pub uploading: u32,
+    pub waiting: u32,
+}
+
 /// eDonkey connection summary shown on the Server page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ed2kConnectionRow {
@@ -249,6 +261,7 @@ pub struct WebState {
     pub downloads: Vec<DownloadRow>,
     pub servers: Vec<ServerRow>,
     pub ed2k_connection: Ed2kConnectionRow,
+    pub shared_files: Vec<SharedRow>,
     pub uploads: Vec<UploadRow>,
     /// MD5 (uppercase hex) of the web password, matching the kernel's
     /// `RemotePassword` property.
@@ -285,6 +298,7 @@ impl Default for WebState {
             downloads: Vec::new(),
             servers: Vec::new(),
             ed2k_connection: Ed2kConnectionRow::default(),
+            shared_files: Vec::new(),
             uploads: Vec::new(),
             password: None,
             sessions: Vec::new(),
@@ -575,6 +589,8 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         html(render_status(&state))
     } else if is_servers_path(&request.path) {
         html(render_server(&state))
+    } else if is_files_path(&request.path) {
+        html(render_files(&state))
     } else if is_config_path(&request.path) {
         html(render_config(&state))
     } else if request.path == "/api/status" {
@@ -809,6 +825,16 @@ fn build_control_command(request: &Request) -> Option<String> {
                 .ok()?;
             format!("priority servers {priority} {}", index?)
         }
+        "shared-priority" => {
+            let hash = request_param(request, &["hash"])?
+                .trim()
+                .to_ascii_lowercase();
+            let priority = request_param(request, &["value", "priority"])?
+                .trim()
+                .parse::<u8>()
+                .ok()?;
+            format!("sharedpriority {hash} {priority}")
+        }
         "bt-add" => {
             let target = request_param(request, &["target"])?.trim().to_string();
             if target.is_empty() || target.contains(['\r', '\n']) {
@@ -872,6 +898,21 @@ fn validate_control_command(raw: &str) -> Option<String> {
                 None
             }
         }
+        "sharedpriority"
+            if tokens.len() == 3
+                && tokens[1].len() == 32
+                && tokens[1].bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            let priority: u8 = tokens[2].parse().ok()?;
+            if matches!(priority, 0 | 1 | 2 | 3 | 5) {
+                Some(format!(
+                    "sharedpriority {} {priority}",
+                    tokens[1].to_ascii_lowercase()
+                ))
+            } else {
+                None
+            }
+        }
         "bt" => {
             let sub = tokens.get(1)?.to_ascii_lowercase();
             match sub.as_str() {
@@ -930,6 +971,9 @@ fn control_return_to(request: &Request, command: &str) -> &'static str {
             | "/BitTorrentPage.html" => return "/bittorrent",
             "/downloads" | "/DownloadsPage.asp" | "/DownloadsPage.html" => return "/downloads",
             "/server" | "/servers" | "/ServerPage.asp" | "/ServersPage.asp" => return "/server",
+            "/files" | "/FilesPage.asp" | "/FilesPage.html" | "/shared" | "/SharedPage.asp" => {
+                return "/files"
+            }
             _ => {}
         }
     }
@@ -941,6 +985,8 @@ fn control_return_to(request: &Request, command: &str) -> &'static str {
         || command.starts_with("priority servers ")
     {
         "/server"
+    } else if command.starts_with("sharedpriority ") {
+        "/files"
     } else {
         "/downloads"
     }
@@ -1131,6 +1177,18 @@ fn is_config_path(path: &str) -> bool {
     matches!(
         path,
         "/config" | "/ConfigurationPage.asp" | "/ConfigurationPage.html" | "/preferences.asp"
+    )
+}
+
+fn is_files_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/files"
+            | "/FilesPage.asp"
+            | "/FilesPage.html"
+            | "/shared"
+            | "/SharedPage.asp"
+            | "/SharedPage.html"
     )
 }
 
@@ -1327,6 +1385,7 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
         ("/", "Home"),
         ("/search", "Search"),
         ("/server", "Server"),
+        ("/files", "Files"),
         ("/config", "Config"),
         ("/status", "Status"),
         ("/logout", "Logout"),
@@ -1828,7 +1887,7 @@ fn server_action_form(action: &str, label: &str, class: &str) -> String {
     )
 }
 
-fn render_server(state: &WebState) -> String {
+fn render_connection_details(state: &WebState) -> String {
     let connection = &state.ed2k_connection;
     let status_badge = if connection.connected {
         "<span class=\"badge\">Connected</span>"
@@ -1878,6 +1937,12 @@ fn render_server(state: &WebState) -> String {
             "<tr><th>Target</th><td class=\"muted\">eDonkey service is not active; start lphant-engine with <code>--ed2k-server IP:PORT</code> to connect.</td></tr>",
         );
     }
+    details
+}
+
+fn render_server(state: &WebState) -> String {
+    let connection = &state.ed2k_connection;
+    let details = render_connection_details(state);
     let mut actions = String::new();
     if connection.connected {
         actions.push_str(&server_action_form("disconnect", "Disconnect", "danger"));
@@ -1978,52 +2043,144 @@ const SERVER_SCRIPT: &str = r#"<script>
 </script>"#;
 
 fn render_status(state: &WebState) -> String {
-    let kad = match &state.kad {
-        Some(row) => format!("{} nodes", row.nodes),
-        None => "Disabled".to_string(),
-    };
-    let mut servers = String::new();
-    for server in &state.servers {
-        servers.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            escape(&server.name),
-            escape(&server.address),
-            server.users,
-            server.files
-        ));
-    }
-    if servers.is_empty() {
-        servers.push_str("<tr><td class=\"empty\" colspan=\"4\">No servers loaded yet.</td></tr>");
-    }
+    let details = render_connection_details(state);
     let content = format!(
-        "<h1>Status</h1><div class=\"grid\">\
-         {}{}{}{}{}{}</div>\
-         <section class=\"card\"><h2>Kad</h2>{}</section>\
-         <section class=\"card\"><h2>BitTorrent</h2>\
-         <p class=\"muted\">{} torrent(s), uploaded {} bytes.</p></section>\
-         <section class=\"card\"><h2>Servers</h2>\
-         <div class=\"table-wrap\"><table class=\"data-table\">\
-         <thead><tr><th>Name</th><th>Address</th><th>Users</th><th>Files</th></tr></thead>\
-         <tbody>{servers}</tbody></table></div></section>",
-        stat("Version", &state.version),
-        stat("Downloads", &state.downloads.len().to_string()),
-        stat("Servers", &state.servers.len().to_string()),
-        stat("Uploads", &state.uploads.len().to_string()),
-        stat("Kad", &kad),
-        stat(
-            "BitTorrent",
-            &format!("{} torrents", state.bittorrent.len())
-        ),
-        render_kad_details(state),
-        state.bittorrent.len(),
-        state
-            .bittorrent
-            .iter()
-            .map(|torrent| torrent.uploaded_bytes)
-            .sum::<u64>()
+        "<h1>Status</h1><div class=\"grid\">{}</div>\
+         <section class=\"card\"><h2>Server connection</h2>\
+         <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div></section>",
+        stat("Version", &state.version)
     );
     page_shell("Status", "Status", Some((20, "/status")), &content)
 }
+
+fn shared_priority_select(hash: &str, priority: u8, name: &str) -> String {
+    const OPTIONS: [(u8, &str); 5] = [
+        (0, "Low"),
+        (1, "Normal"),
+        (2, "High"),
+        (3, "VeryHigh"),
+        (5, "Auto"),
+    ];
+    let mut options = String::new();
+    let mut matched = false;
+    for (value, label) in OPTIONS {
+        let selected = value == priority;
+        matched |= selected;
+        options.push_str(&format!(
+            "<option value=\"{value}\"{}>{label}</option>",
+            if selected { " selected" } else { "" }
+        ));
+    }
+    if !matched {
+        options.push_str(&format!(
+            "<option value=\"{priority}\" selected>{priority}</option>"
+        ));
+    }
+    format!(
+        "<div class=\"priority-cell\">\
+         <select class=\"priority-select\" data-shared-priority data-hash=\"{}\" data-current=\"{priority}\" aria-label=\"Upload priority for {}\">{options}</select>\
+         <span class=\"config-status\" aria-live=\"polite\"></span></div>",
+        escape(hash),
+        escape(name)
+    )
+}
+
+fn render_files(state: &WebState) -> String {
+    let total_size: u64 = state.shared_files.iter().map(|file| file.size).sum();
+    let shared_folders = state
+        .config
+        .iter()
+        .find(|(key, _)| key == "SharedFolders")
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    let folders_html = if shared_folders.trim().is_empty() {
+        "<span class=\"muted\">Not configured</span>".to_string()
+    } else {
+        shared_folders
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| format!("<code>{}</code>", escape(entry)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut rows = String::new();
+    for (index, file) in state.shared_files.iter().enumerate() {
+        let path = if file.path.is_empty() {
+            "—".to_string()
+        } else {
+            escape(&file.path)
+        };
+        rows.push_str(&format!(
+            "<tr><td>{index}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{path}</td><td>{}</td><td>{}</td></tr>",
+            escape(&file.name),
+            file.size,
+            escape(&file.hash),
+            shared_priority_select(&file.hash, file.priority, &file.name),
+            file.uploading,
+            file.waiting
+        ));
+    }
+    if rows.is_empty() {
+        rows.push_str(
+            "<tr><td class=\"empty\" colspan=\"8\">No shared files yet. Completed downloads are shared automatically when an eDonkey service is running.</td></tr>",
+        );
+    }
+    let content = format!(
+        "<h1>Files</h1>\
+         <div class=\"grid\">{}{}{}</div>\
+         <section class=\"card\"><h2>Shared folders</h2><p>{folders_html}</p></section>\
+         <section class=\"card\"><h2>Shared files</h2>\
+         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <thead><tr><th>#</th><th>Name</th><th>Size</th><th>Hash</th><th>Priority</th><th>Path</th><th>Uploading</th><th>Waiting</th></tr></thead>\
+         <tbody>{rows}</tbody></table></div></section>{FILES_SCRIPT}",
+        stat("Shared files", &state.shared_files.len().to_string()),
+        stat("Total size", &format!("{total_size} bytes")),
+        stat("Uploading peers", &state.uploads.iter().filter(|upload| upload.status == "uploading").count().to_string())
+    );
+    page_shell("Files", "Files", Some((20, "/files")), &content)
+}
+
+const FILES_SCRIPT: &str = r#"<script>
+(function () {
+  document.querySelectorAll('[data-shared-priority]').forEach(function (select) {
+    var last = select.getAttribute('data-current') || select.value;
+    var cell = select.closest('.priority-cell');
+    var status = cell ? cell.querySelector('.config-status') : null;
+    function setStatus(text, kind) {
+      if (!status) return;
+      status.textContent = text;
+      status.className = 'config-status' + (kind ? ' ' + kind : '');
+    }
+    select.addEventListener('change', function () {
+      var value = select.value;
+      setStatus('Saving…', 'saving');
+      var body = new URLSearchParams();
+      body.set('action', 'shared-priority');
+      body.set('hash', select.getAttribute('data-hash'));
+      body.set('value', value);
+      fetch('/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.text().then(function (text) {
+            throw new Error(text.trim() || response.statusText);
+          });
+        }
+        last = value;
+        select.setAttribute('data-current', value);
+        setStatus('Saved', 'saved');
+        setTimeout(function () { if (status && status.textContent === 'Saved') setStatus('', ''); }, 1500);
+      }).catch(function (error) {
+        setStatus('Error: ' + error.message, 'error-text');
+        select.value = last;
+      });
+    });
+  });
+})();
+</script>"#;
 
 fn render_bt_add_form() -> &'static str {
     "<form method=\"post\" action=\"/control\">\
@@ -2547,8 +2704,25 @@ fn render_json(state: &WebState) -> String {
         json_optional_string(connection.last_error.as_deref())
     );
 
+    let shared_files: Vec<String> = state
+        .shared_files
+        .iter()
+        .map(|file| {
+            format!(
+                "{{\"name\":\"{}\",\"size\":{},\"hash\":\"{}\",\"priority\":{},\"path\":\"{}\",\"uploading\":{},\"waiting\":{}}}",
+                escape_json(&file.name),
+                file.size,
+                escape_json(&file.hash),
+                file.priority,
+                escape_json(&file.path),
+                file.uploading,
+                file.waiting
+            )
+        })
+        .collect();
+
     format!(
-        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"ed2k_connection\":{}}}",
+        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"ed2k_connection\":{},\"shared\":[{}]}}",
         escape_json(&state.version),
         downloads.join(","),
         servers.join(","),
@@ -2558,7 +2732,8 @@ fn render_json(state: &WebState) -> String {
         kad_search,
         kad,
         bittorrent.join(","),
-        ed2k_connection
+        ed2k_connection,
+        shared_files.join(",")
     )
 }
 
@@ -2938,6 +3113,132 @@ mod tests {
         assert!(response.contains(
             "<tr><td class=\"empty\" colspan=\"8\">No downloads yet. Add an eDonkey link or a torrent above.</td></tr>"
         ));
+    }
+
+    #[test]
+    fn files_page_renders_shared_files_and_priority_controls() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        {
+            let mut state = state.write().unwrap();
+            state.config = vec![(
+                "SharedFolders".into(),
+                "/tmp/Lphant/Downloads, /srv/share".into(),
+            )];
+            state.shared_files = vec![SharedRow {
+                name: "shared<&>.bin".into(),
+                size: 123,
+                hash: "4152056eb61a3333d54aeb51bc442b8d".into(),
+                priority: 2,
+                path: "/tmp/Lphant/Downloads/shared.bin".into(),
+                uploading: 1,
+                waiting: 2,
+            }];
+            state.uploads.push(UploadRow {
+                peer_name: "peer-1".into(),
+                requested: 100,
+                granted: 50,
+                status: "uploading".into(),
+                network: Network::Ed2k,
+            });
+        }
+        let worker = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let _ = server.serve_once();
+            }
+        });
+        let response = http_request(address, "GET", "/files", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<title>Files</title>"));
+        assert!(response.contains("<a href=\"/files\" class=\"normal active\">Files</a>"));
+        assert!(
+            response.contains("<span class=\"stat-label\">Shared files</span><strong>1</strong>")
+        );
+        assert!(response.contains("<code>/tmp/Lphant/Downloads</code>"));
+        assert!(response.contains("<code>/srv/share</code>"));
+        assert!(response.contains("shared&lt;&amp;&gt;.bin"));
+        assert!(response.contains("4152056eb61a3333d54aeb51bc442b8d"));
+        assert!(response.contains("data-shared-priority"));
+        assert!(response.contains("<option value=\"2\" selected>High</option>"));
+        assert!(response.contains("shared-priority"));
+        assert!(response.contains("<td>1</td><td>2</td>"));
+
+        let response = http_request(address, "GET", "/api/status", None, "");
+        assert!(response.contains(
+            "\"shared\":[{\"name\":\"shared<&>.bin\",\"size\":123,\"hash\":\"4152056eb61a3333d54aeb51bc442b8d\",\"priority\":2,\"path\":\"/tmp/Lphant/Downloads/shared.bin\",\"uploading\":1,\"waiting\":2}]"
+        ));
+        worker.join().unwrap();
+
+        let empty = render_files(&WebState::default());
+        assert!(empty.contains("No shared files yet."));
+        assert!(empty.contains("Not configured"));
+    }
+
+    #[test]
+    fn files_controls_queue_priority_commands_for_the_repl() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        let worker = std::thread::spawn(move || {
+            let _ = server.serve_once();
+        });
+        let response = http_request(
+            address,
+            "POST",
+            "/control",
+            None,
+            "action=shared-priority&hash=4152056EB61A3333D54AEB51BC442B8D&value=2",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /files"), "{response}");
+        worker.join().unwrap();
+        assert_eq!(
+            state.write().unwrap().take_commands(),
+            vec!["sharedpriority 4152056eb61a3333d54aeb51bc442b8d 2".to_string()]
+        );
+    }
+
+    #[test]
+    fn status_page_shows_only_version_and_connection_details() {
+        let mut state = WebState::default();
+        state.version = "0.5.8".into();
+        state.ed2k_connection = Ed2kConnectionRow {
+            active: true,
+            connected: true,
+            server_name: Some("MockServer".into()),
+            server_address: Some("127.0.0.1:4661".into()),
+            high_id: true,
+            client_id: Some(12345),
+            reconnects: 1,
+            last_error: None,
+        };
+        state.servers.push(ServerRow {
+            name: "MockServer".into(),
+            address: "127.0.0.1:4661".into(),
+            users: 10,
+            files: 20,
+            priority: 1,
+            connected: true,
+            ping: Some(5),
+            description: String::new(),
+        });
+        state.kad = Some(KadRow::default());
+        state.bittorrent.push(BtRow::default());
+        let html = render_status(&state);
+        assert!(html.contains("<title>Status</title>"));
+        assert!(html.contains("<span class=\"stat-label\">Version</span><strong>0.5.8</strong>"));
+        assert!(html.contains("<span class=\"badge\">Connected</span>"));
+        assert!(html.contains("MockServer"));
+        assert!(html.contains("127.0.0.1:4661"));
+        assert!(html.contains("HighID"));
+        assert!(html.contains("12345"));
+        assert!(html.contains("Reconnects"));
+        assert!(!html.contains("<h2>Servers</h2>"));
+        assert!(!html.contains("data-server-priority"));
+        assert!(!html.contains("<span class=\"stat-label\">Downloads</span>"));
+        assert!(!html.contains("<span class=\"stat-label\">Kad</span>"));
+        assert!(!html.contains("<span class=\"stat-label\">BitTorrent</span>"));
     }
 
     #[test]
@@ -3401,7 +3702,9 @@ mod tests {
         ));
 
         let response = http_request(address, "GET", "/status", None, "");
-        assert!(response.contains("<span class=\"stat-label\">Uploads</span><strong>2</strong>"));
+        assert!(response.contains("<span class=\"stat-label\">Version</span>"));
+        assert!(response.contains("Not Connected"));
+        assert!(!response.contains("<span class=\"stat-label\">Uploads</span>"));
 
         worker.join().unwrap();
     }
@@ -3672,14 +3975,17 @@ mod tests {
         assert!(response.contains("<code>Language</code>"));
         assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
 
-        // StatusPage.asp auto-refreshes every 20 s and summarizes the state.
+        // StatusPage.asp auto-refreshes every 20 s and shows only the
+        // version + server connection summary (no server table).
         let response = http_request(address, "GET", "/StatusPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<title>Status</title>"));
         assert!(response.contains("<meta http-equiv=\"Refresh\" content=\"20;URL=/status\">"));
-        assert!(response.contains("<span class=\"stat-label\">Downloads</span><strong>1</strong>"));
-        assert!(response.contains("<span class=\"stat-label\">Servers</span><strong>1</strong>"));
-        assert!(response.contains("<span class=\"stat-label\">Uploads</span><strong>1</strong>"));
+        assert!(response.contains("<span class=\"stat-label\">Version</span>"));
+        assert!(response.contains("Server connection"));
+        assert!(response.contains("Not Connected"));
+        assert!(!response.contains("Razorback 2.0"));
+        assert!(!response.contains("<span class=\"stat-label\">Downloads</span>"));
 
         // The clean names keep rendering the same templates.
         let response = http_request(address, "GET", "/servers", None, "");
@@ -3789,6 +4095,10 @@ mod tests {
             validate_control_command("priority servers 3 1"),
             Some("priority servers 3 1".to_string())
         );
+        assert_eq!(
+            validate_control_command("sharedpriority 4152056EB61A3333D54AEB51BC442B8D 2"),
+            Some("sharedpriority 4152056eb61a3333d54aeb51bc442b8d 2".to_string())
+        );
         for bad in [
             "",
             "setpass secret",
@@ -3806,6 +4116,10 @@ mod tests {
             "priority servers 4 0",
             "priority servers 2 x",
             "priority files 1 0",
+            "sharedpriority",
+            "sharedpriority 1234 2",
+            "sharedpriority 4152056eb61a3333d54aeb51bc442b8d 4",
+            "sharedpriority 4152056eb61a3333d54aeb51bc442b8d x",
             "bt pause",
             "bt add",
             "kad refresh",

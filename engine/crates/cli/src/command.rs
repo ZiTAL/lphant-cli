@@ -133,6 +133,11 @@ pub enum Command {
         priority: u8,
         index: usize,
     },
+    /// `sharedpriority <hash-hex> <priority>`: upload priority by file hash.
+    SharedPriority {
+        hash: String,
+        priority: u8,
+    },
     Kad(KadAction),
     BitTorrent(BtAction),
     /// `attach <n> <elink>`: hybrid torrent ↔ ed2k link attachment.
@@ -264,6 +269,22 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             }
         }
         "priority" => parse_priority(rest)?,
+        "sharedpriority" => {
+            let mut parts = rest.split_whitespace();
+            let (Some(hash), Some(priority), None) = (parts.next(), parts.next(), parts.next())
+            else {
+                return Err(ParseError::MissingArgument(
+                    "sharedpriority <hash-hex> <priority>",
+                ));
+            };
+            let priority = priority
+                .parse::<u8>()
+                .map_err(|_| ParseError::InvalidPriority(rest.to_string()))?;
+            Command::SharedPriority {
+                hash: hash.to_string(),
+                priority,
+            }
+        }
         "kad" => Command::Kad(parse_kad(rest)?),
         "bt" | "bittorrent" => Command::BitTorrent(parse_bt(rest)?),
         "torrent" => {
@@ -554,6 +575,7 @@ files [/started] [/stopped] [/L] [/D]: display downloads
 help : this help
 memory : display memory usage
 priority <servers|files|shared> <0|1|2|3|4|5> <n> : set a new priority at index 'n'
+sharedpriority <hash-hex> <0|1|2|3|5> : set upload priority of a shared file by hash
 resume [<n>]|[/all] : resume a specific file, 'n' is the index, or resume all files
 resued [<n>]|[/all] : resume the edk sources of a hybrid file, 'n' is the index, or resume all files
 resubt [<n>]|[/all] : resume the bittorrent sources of a hybrid file, 'n' is the index, or resume all files
@@ -585,6 +607,13 @@ mod tests {
         assert_eq!(
             parse("servers 10"),
             Ok(Command::Servers { limit: Some(10) })
+        );
+        assert_eq!(
+            parse("sharedpriority 4152056EB61A3333D54AEB51BC442B8D 2"),
+            Ok(Command::SharedPriority {
+                hash: "4152056EB61A3333D54AEB51BC442B8D".into(),
+                priority: 2
+            })
         );
     }
 

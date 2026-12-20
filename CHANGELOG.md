@@ -20,8 +20,19 @@
   Connect action), `connect`/`disconnect`/`servers refresh` CLI commands and
   control allow-list entries; `/api/status` exposes server priority/connection
   data while keeping existing fields. The Status tab keeps the server table.
-- Tests: 301 in total (bittorrent 34, cli 64+3, core 21, ed2k 115, kad 34,
-  web 30).
+- Status page focused on connection + version: shows only software version
+  and the eDonkey connection summary (Connected/Not Connected, server,
+  address, HighID/LowID, client ID, reconnects, last error); removed the
+  server table and download/upload/Kad/BitTorrent summaries from Status
+  while keeping the server table in the Server tab and the full `/api/status`.
+- Files tab: new top-level `/files` section (aliases `/shared`,
+  `/FilesPage.asp`, `/SharedPage.asp`) listing shared eDonkey files with
+  size, hash, upload priority (auto-saved per row), path, uploading/waiting
+  peers, total size and configured `SharedFolders`; `/api/status` exposes the
+  `shared` array and the new `sharedpriority <hash-hex> <priority>` command
+  updates priority by file hash.
+- Tests: 305 in total (bittorrent 34, cli 65+3, core 21, ed2k 115, kad 34,
+  web 33).
 
 ## 0.5.8 — 2026-12-20
 

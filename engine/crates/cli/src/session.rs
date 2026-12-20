@@ -30,8 +30,8 @@ use lphant_ed2k::{
 };
 use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
 use lphant_web::{
-    BtRow, DownloadRow, Ed2kConnectionRow, KadRow, Network, SearchRow, ServerRow, UploadRow,
-    WebServer, WebState,
+    BtRow, DownloadRow, Ed2kConnectionRow, KadRow, Network, SearchRow, ServerRow, SharedRow,
+    UploadRow, WebServer, WebState,
 };
 
 use crate::command::{
@@ -434,6 +434,7 @@ impl Session {
             connection.last_error = Some(error.clone());
         }
         state.ed2k_connection = connection;
+        state.shared_files = self.shared_snapshot_rows();
         let (waiting, active) = match &self.ed2k {
             Some(service) => service.uploads(),
             None => (
@@ -684,6 +685,9 @@ impl Session {
                 priority,
                 index,
             } => self.set_priority(target, priority, index),
+            Command::SharedPriority { hash, priority } => {
+                self.set_shared_priority_hash(&hash, priority)
+            }
             Command::Stop { index, all } => self.stop_downloads(index, all),
             Command::Resume { index, all } => self.resume_downloads(index, all),
             Command::Cancel { index } => self.cancel_download(index),
@@ -1271,6 +1275,48 @@ impl Session {
         }
     }
 
+    /// Sets the upload priority of a shared file identified by its 32-hex
+    /// eDonkey hash (used by the web Files tab).
+    pub fn set_shared_priority_hash(&mut self, hash_text: &str, priority: u8) -> String {
+        if priority > 3 && priority != 5 {
+            return "Too high priority\n".to_string();
+        }
+        let Some(id) = NodeId::from_hex(hash_text) else {
+            return "priority shared: hash must be 32 hex characters\n".to_string();
+        };
+        let hash = id.0;
+        let mut found = false;
+        let mut name = None;
+        if let Some(index) = self.downloads.find_by_hash(&hash) {
+            if let Some(download) = self.downloads.get_mut(index) {
+                download.up_priority = priority;
+                name = Some(download.name.clone());
+            }
+            let _ = self.persist_downloads();
+            found = true;
+        }
+        if let Some(service) = &self.ed2k {
+            if service.set_shared_priority(&hash, priority) {
+                found = true;
+            }
+            if name.is_none() {
+                name = service
+                    .shared_files()
+                    .into_iter()
+                    .find(|file| file.file_hash == hash)
+                    .map(|file| file.name);
+            }
+        }
+        if !found {
+            return "priority shared: file is not shared\n".to_string();
+        }
+        format!(
+            "{}: upload priority = {}\n",
+            name.unwrap_or_else(|| hash_text.to_ascii_uppercase()),
+            priority_name(priority)
+        )
+    }
+
     pub fn set_priority(&mut self, target: PriorityTarget, priority: u8, index: usize) -> String {
         // 1.09 `m_SetPriority`: values above High are rejected except Auto.
         if priority > 3 && priority != 5 {
@@ -1584,6 +1630,63 @@ impl Session {
             }
             _ => "detachelink: no links attached to that torrent\n".to_string(),
         }
+    }
+
+    fn shared_snapshot_rows(&self) -> Vec<SharedRow> {
+        if let Some(service) = &self.ed2k {
+            let (waiting, active) = service.uploads();
+            return service
+                .shared_files()
+                .into_iter()
+                .map(|file| SharedRow {
+                    name: file.name,
+                    size: file.size,
+                    hash: hex(&file.file_hash),
+                    priority: file.priority,
+                    path: file.path.to_string_lossy().into_owned(),
+                    uploading: active
+                        .iter()
+                        .filter(|slot| slot.peer.file_hash == Some(file.file_hash))
+                        .count() as u32,
+                    waiting: waiting
+                        .iter()
+                        .filter(|peer| peer.file_hash == Some(file.file_hash))
+                        .count() as u32,
+                })
+                .collect();
+        }
+        let waiting = self.uploads.waiting();
+        let active = self.uploads.active();
+        self.downloads
+            .iter()
+            .filter(|download| download.is_complete())
+            .map(|download| {
+                let path = match &self.download_dir {
+                    Some(dir) => self
+                        .downloads
+                        .store_path_for(dir, download)
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_default(),
+                    None => String::new(),
+                };
+                let file_hash = download.file_hash;
+                SharedRow {
+                    name: download.name.clone(),
+                    size: download.size,
+                    hash: hex(&file_hash),
+                    priority: download.up_priority,
+                    path,
+                    uploading: active
+                        .iter()
+                        .filter(|slot| slot.peer.file_hash == Some(file_hash))
+                        .count() as u32,
+                    waiting: waiting
+                        .iter()
+                        .filter(|peer| peer.file_hash == Some(file_hash))
+                        .count() as u32,
+                }
+            })
+            .collect()
     }
 
     /// Periodic idle work: drain transfer worker events and refresh the
@@ -2274,6 +2377,7 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.downloads = snapshot.downloads;
     target.servers = snapshot.servers;
     target.ed2k_connection = snapshot.ed2k_connection;
+    target.shared_files = snapshot.shared_files;
     target.uploads = snapshot.uploads;
     target.config = snapshot.config;
     target.config_types = snapshot.config_types;
@@ -3972,6 +4076,41 @@ mod tests {
             "ed2k://|file|{name}|{size}|{}|/",
             hex(&[hash; 16]).to_uppercase()
         )
+    }
+
+    #[test]
+    fn shared_priority_by_hash_updates_download_and_web_snapshot() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        let mut download = Download::new([0x55; 16], 100, vec![[0x55; 16]]);
+        download.name = "shared.bin".into();
+        download.receive(0, 100);
+        session.downloads.add(download);
+
+        let hash = hex(&[0x55; 16]).to_uppercase();
+        let output = session.handle(Command::SharedPriority {
+            hash: hash.clone(),
+            priority: 2,
+        });
+        assert_eq!(output, "shared.bin: upload priority = High\n");
+        assert_eq!(session.downloads.get(0).unwrap().up_priority, 2);
+
+        let snapshot = session.web_snapshot();
+        assert_eq!(snapshot.shared_files.len(), 1);
+        assert_eq!(snapshot.shared_files[0].name, "shared.bin");
+        assert_eq!(snapshot.shared_files[0].size, 100);
+        assert_eq!(snapshot.shared_files[0].hash, hash.to_ascii_lowercase());
+        assert_eq!(snapshot.shared_files[0].priority, 2);
+
+        let bad = session.handle(Command::SharedPriority {
+            hash: "zz".into(),
+            priority: 2,
+        });
+        assert!(bad.contains("hash must be 32 hex"), "{bad}");
+        let unknown = session.handle(Command::SharedPriority {
+            hash: "0123456789abcdef0123456789abcdef".into(),
+            priority: 2,
+        });
+        assert!(unknown.contains("file is not shared"), "{unknown}");
     }
 
     #[test]
