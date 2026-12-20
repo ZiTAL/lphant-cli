@@ -10,6 +10,7 @@ const MAX_HEADERS: usize = 100;
 const MAX_REQUEST_BODY: usize = 1024 * 1024;
 const SESSION_COOKIE: &str = "lphant_session";
 const MAX_SESSIONS: usize = 64;
+const LPHANT_LOGO_SVG: &str = include_str!("../assets/lphant-logo.svg");
 
 /// Extracts a named cookie value from the raw `Cookie` header.
 fn session_token(cookie: &str) -> Option<&str> {
@@ -401,6 +402,15 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
             );
         }
     };
+
+    if request.path == "/assets/lphant-logo.svg" {
+        return respond(
+            &mut stream,
+            200,
+            "image/svg+xml; charset=utf-8",
+            LPHANT_LOGO_SVG,
+        );
+    }
 
     let (stored_password, authenticated) = {
         let state = state
@@ -1295,6 +1305,8 @@ code{padding:2px 6px;border-radius:4px;background:var(--accent-soft);font-family
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:12px 24px;background:var(--surface);border-bottom:1px solid var(--line)}
 .toolbar nav{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .toolbar .brand{display:inline-flex;align-items:center;min-height:44px;margin-right:16px;padding:0 8px;color:var(--ink);font-size:20px;font-weight:700}
+.brand-logo{display:block;height:36px;width:auto}
+.login-logo{display:block;width:104px;height:auto;margin:0 0 16px}
 .toolbar .brand:hover{text-decoration:none}
 .normal{display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;border-radius:var(--radius-sm);color:var(--muted);font-size:14px;font-weight:600}
 .normal:hover,.normal.active{background:var(--accent-soft);color:var(--accent);text-decoration:none}
@@ -1409,8 +1421,9 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{}</title>{refresh_meta}{PAGE_STYLE}</head>\
-         <body><header class=\"toolbar\"><a class=\"brand\" href=\"/\">lphant</a>\
+         <title>{}</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/lphant-logo.svg\">{refresh_meta}{PAGE_STYLE}</head>\
+         <body><header class=\"toolbar\"><a class=\"brand\" href=\"/\" aria-label=\"lphant home\">\
+         <img class=\"brand-logo\" src=\"/assets/lphant-logo.svg\" alt=\"lphant\"></a>\
          <nav aria-label=\"Primary\">{nav}</nav></header>\
          <main class=\"shell\">{content}</main></body></html>",
         escape(title)
@@ -1428,9 +1441,10 @@ fn render_login(error: bool) -> String {
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>Login</title>{PAGE_STYLE}</head>\
+         <title>Login</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/lphant-logo.svg\">{PAGE_STYLE}</head>\
          <body><main class=\"login-wrap\"><section class=\"login-card\">\
-         <h1>lphant</h1><p class=\"lead\">Sign in to manage your downloads.</p>{message}\
+         <img class=\"login-logo\" src=\"/assets/lphant-logo.svg\" alt=\"lphant\">\
+         <p class=\"lead\">Sign in to manage your downloads.</p>{message}\
          <form method=\"post\" action=\"/LoginPage.asp\">\
          <div class=\"field\"><label for=\"password\">Password</label>\
          <input id=\"password\" type=\"password\" name=\"Password\" autocomplete=\"current-password\" autofocus></div>\
@@ -4712,6 +4726,31 @@ mod tests {
         assert_order(&invalid, ["alpha", "beta&lt;&amp;&gt;", "gamma"]);
 
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn logo_asset_is_served_without_login_and_used_in_pages() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        server.state().write().unwrap().password = Some(lphant_core::md5::md5_hex(b"secret"));
+        let worker = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let _ = server.serve_once();
+            }
+        });
+        let logo = http_request(address, "GET", "/assets/lphant-logo.svg", None, "");
+        assert!(logo.starts_with("HTTP/1.1 200 OK"), "{logo}");
+        assert!(logo.contains("Content-Type: image/svg+xml"), "{logo}");
+        assert!(logo.contains("<svg"), "{logo}");
+        let login = http_request(address, "GET", "/login", None, "");
+        assert!(login.contains("class=\"login-logo\""), "{login}");
+        assert!(login.contains("src=\"/assets/lphant-logo.svg\""), "{login}");
+        assert!(login.contains("rel=\"icon\""), "{login}");
+        worker.join().unwrap();
+
+        let page = page_shell("Home", "Home", None, "<p>content</p>");
+        assert!(page.contains("class=\"brand-logo\""), "{page}");
+        assert!(page.contains("src=\"/assets/lphant-logo.svg\""), "{page}");
     }
 
     #[test]

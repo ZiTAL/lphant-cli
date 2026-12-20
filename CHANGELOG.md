@@ -36,8 +36,11 @@
   servers and Kad, and renders one combined result table with a Network badge
   per row, shared sorting by size/availability, per-engine Download actions
   and independent eDonkey/Kad errors.
-- Tests: 306 in total (bittorrent 34, cli 65+3, core 21, ed2k 115, kad 34,
-  web 34).
+- Web UI logo: embedded Wikimedia Commons `Lphant_logo.svg` (GPLv3,
+  attribution in `engine/NOTICE`), served at `/assets/lphant-logo.svg`
+  without login and used as the toolbar brand, login logo and favicon.
+- Tests: 307 in total (bittorrent 34, cli 65+3, core 21, ed2k 115, kad 34,
+  web 35).
 
 ## 0.5.8 — 2026-12-20
 

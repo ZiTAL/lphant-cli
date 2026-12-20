@@ -11,3 +11,5 @@ It is derived from or interacts with:
   The Rust Kad port follows aMule's src/kademlia.
 - librqbit (Apache-2.0), Copyright its authors.
   Used as a Rust dependency for the BitTorrent engine.
+- Lphant logo (`crates/web/assets/lphant-logo.svg`), from Wikimedia Commons
+  File:Lphant_logo.svg by Jusore, GPL-3.0-or-later.
