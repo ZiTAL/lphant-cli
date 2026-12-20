@@ -195,7 +195,7 @@ disponible o hace falta una acción manual, detenerse con
 
 ### T41a — Validación eDonkey en red pública
 
-- [ ] Con el binario release `lphant-engine`, conectar a un servidor público
+- [x] Con el binario release `lphant-engine`, conectar a un servidor público
   (p.ej. el usado en G4), verificar login/`status`, `search gutenberg`,
   descargar el EPUB conocido de 231169 B (`4152056EB61A3333D54AEB51BC442B8D`),
   comprobar finalización, tamaño y SHA-256
