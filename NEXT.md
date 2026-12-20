@@ -178,7 +178,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T39 — Ordenación de resultados de búsqueda en la web
 
-- [ ] Añadir ordenación por `size` y `availability` con dirección `asc`/`desc`
+- [x] Añadir ordenación por `size` y `availability` con dirección `asc`/`desc`
   a `/search` (parámetros/query y controles visibles), ordenando las copias
   mostradas sin perder la búsqueda ni los resultados; mantener el escapado
   HTML actual.

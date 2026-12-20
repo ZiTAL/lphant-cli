@@ -126,6 +126,81 @@ pub struct SearchRow {
     pub sources: u32,
 }
 
+/// Sort key available on `/search` (`size` or `availability`, i.e. sources).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchSort {
+    Size,
+    Availability,
+}
+
+impl SearchSort {
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "size" => Some(Self::Size),
+            "availability" | "sources" => Some(Self::Availability),
+            _ => None,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Size => "size",
+            Self::Availability => "availability",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum SortDir {
+    #[default]
+    Asc,
+    Desc,
+}
+
+impl SortDir {
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "asc" | "ascending" => Some(Self::Asc),
+            "desc" | "descending" => Some(Self::Desc),
+            _ => None,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Asc => "asc",
+            Self::Desc => "desc",
+        }
+    }
+}
+
+/// Ordering requested by the `/search` query string.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SearchOrder {
+    sort: Option<SearchSort>,
+    dir: SortDir,
+}
+
+impl SearchOrder {
+    fn from_request(request: &Request) -> Self {
+        let sort =
+            request_param(request, &["sort", "order"]).and_then(|value| SearchSort::parse(&value));
+        let dir = request_param(request, &["dir", "direction"])
+            .and_then(|value| SortDir::parse(&value))
+            .unwrap_or_default();
+        Self { sort, dir }
+    }
+
+    /// Query string (starting with `?`) that reproduces this ordering, or an
+    /// empty string when no sort was requested.
+    fn query_string(self) -> String {
+        match self.sort {
+            Some(sort) => format!("?sort={}&dir={}", sort.key(), self.dir.key()),
+            None => String::new(),
+        }
+    }
+}
+
 /// Kad node status shown by `/kad`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KadRow {
@@ -456,7 +531,7 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     let network_filter =
         request_param(&request, &["network"]).and_then(|value| Network::parse(&value));
     if is_search_path(&request.path) {
-        html(render_search(&state))
+        html(render_search(&state, SearchOrder::from_request(&request)))
     } else if is_welcome_path(&request.path)
         || is_downloads_path(&request.path)
         || is_uploads_path(&request.path)
@@ -1187,7 +1262,10 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
         .join("");
     let refresh_meta = match refresh {
         Some((seconds, url)) => {
-            format!("<meta http-equiv=\"Refresh\" content=\"{seconds};URL={url}\">")
+            format!(
+                "<meta http-equiv=\"Refresh\" content=\"{seconds};URL={}\">",
+                escape(url)
+            )
         }
         None => String::new(),
     };
@@ -1475,7 +1553,43 @@ fn render_home(state: &WebState, filter: Option<Network>) -> String {
     page_shell("Home", "Home", None, &content)
 }
 
-fn render_search_results(state: &WebState, network: Network) -> String {
+fn render_search_sort_controls(order: SearchOrder) -> String {
+    let options = [
+        (SearchSort::Size, SortDir::Asc, "Size ascending"),
+        (SearchSort::Size, SortDir::Desc, "Size descending"),
+        (
+            SearchSort::Availability,
+            SortDir::Asc,
+            "Availability ascending",
+        ),
+        (
+            SearchSort::Availability,
+            SortDir::Desc,
+            "Availability descending",
+        ),
+    ];
+    let links = options
+        .iter()
+        .map(|&(sort, dir, label)| {
+            let active = if order.sort == Some(sort) && order.dir == dir {
+                " active"
+            } else {
+                ""
+            };
+            let href = escape(
+                &SearchOrder {
+                    sort: Some(sort),
+                    dir,
+                }
+                .query_string(),
+            );
+            format!("<a href=\"/search{href}\" class=\"filter{active}\">{label}</a>")
+        })
+        .collect::<String>();
+    format!("<nav class=\"filters\" aria-label=\"Sort search results\">{links}</nav>")
+}
+
+fn render_search_results(state: &WebState, network: Network, order: SearchOrder) -> String {
     let (query, results, error, pending) = match network {
         Network::Ed2k => (
             &state.ed2k_search_query,
@@ -1512,8 +1626,23 @@ fn render_search_results(state: &WebState, network: Network) -> String {
     } else {
         ""
     };
+    // Sort a copy of the displayed results, keeping each row's original
+    // index so Download still targets the right entry in `WebState`.
+    let mut ordered = results.iter().enumerate().collect::<Vec<_>>();
+    if let Some(sort) = order.sort {
+        ordered.sort_by(|(_, left), (_, right)| {
+            let ordering = match sort {
+                SearchSort::Size => left.size.cmp(&right.size),
+                SearchSort::Availability => left.sources.cmp(&right.sources),
+            };
+            match order.dir {
+                SortDir::Asc => ordering,
+                SortDir::Desc => ordering.reverse(),
+            }
+        });
+    }
     let mut rows = String::new();
-    for (index, row) in results.iter().enumerate() {
+    for (index, row) in ordered {
         let sources = if network == Network::Ed2k {
             format!("<td>{}</td>", row.sources)
         } else {
@@ -1535,17 +1664,22 @@ fn render_search_results(state: &WebState, network: Network) -> String {
     out
 }
 
-fn render_search(state: &WebState) -> String {
-    let refresh = state.search_pending.is_some().then_some((2, "/search"));
+fn render_search(state: &WebState, order: SearchOrder) -> String {
+    let refresh_url = format!("/search{}", order.query_string());
+    let refresh = state
+        .search_pending
+        .is_some()
+        .then_some((2, refresh_url.as_str()));
     let kad_note = if state.kad.is_none() {
         "<p class=\"muted\">Kad is disabled. Start lphant-engine with <code>--kad-port</code> to use Kad search.</p>"
     } else {
         ""
     };
-    let ed2k_results = render_search_results(state, Network::Ed2k);
-    let kad_results = render_search_results(state, Network::Kad);
+    let sort_controls = render_search_sort_controls(order);
+    let ed2k_results = render_search_results(state, Network::Ed2k, order);
+    let kad_results = render_search_results(state, Network::Kad, order);
     let content = format!(
-        "<h1>Search</h1>\
+        "<h1>Search</h1>{sort_controls}\
          <section class=\"card\"><h2>eDonkey server search</h2>\
          <form method=\"post\" action=\"/search\">\
          <input type=\"hidden\" name=\"engine\" value=\"ed2k\">\
@@ -3194,6 +3328,123 @@ mod tests {
             "engine=ed2k&index=no",
         );
         assert!(bad.starts_with("HTTP/1.1 400"));
+
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn search_results_sort_by_size_and_availability() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        {
+            let state = server.state();
+            let mut state = state.write().unwrap();
+            state.ed2k_search_query = "ubuntu".into();
+            state.kad_search_query = "kad q".into();
+            state.ed2k_search_results = vec![
+                SearchRow {
+                    name: "alpha".into(),
+                    size: 300,
+                    hash: "h1".into(),
+                    sources: 1,
+                },
+                SearchRow {
+                    name: "beta<&>".into(),
+                    size: 100,
+                    hash: "h2".into(),
+                    sources: 5,
+                },
+                SearchRow {
+                    name: "gamma".into(),
+                    size: 200,
+                    hash: "h3".into(),
+                    sources: 3,
+                },
+            ];
+            state.kad_search_results = vec![
+                SearchRow {
+                    name: "kad-small".into(),
+                    size: 10,
+                    hash: "k1".into(),
+                    sources: 0,
+                },
+                SearchRow {
+                    name: "kad-big".into(),
+                    size: 20,
+                    hash: "k2".into(),
+                    sources: 0,
+                },
+            ];
+        }
+        let worker = std::thread::spawn(move || {
+            for _ in 0..6 {
+                let _ = server.serve_once();
+            }
+        });
+
+        let assert_order = |body: &str, expected: [&str; 3]| {
+            let positions = expected
+                .iter()
+                .map(|name| body.find(name).unwrap_or_else(|| panic!("missing {name}")))
+                .collect::<Vec<_>>();
+            assert!(
+                positions.windows(2).all(|pair| pair[0] < pair[1]),
+                "unexpected order {expected:?} at {positions:?}"
+            );
+        };
+
+        let default = http_request(address, "GET", "/search", None, "");
+        assert_order(&default, ["alpha", "beta&lt;&amp;&gt;", "gamma"]);
+        assert!(default.contains("aria-label=\"Sort search results\""));
+        assert!(default.contains("href=\"/search?sort=size&amp;dir=asc\""));
+        assert!(default.contains("href=\"/search?sort=size&amp;dir=desc\""));
+        assert!(default.contains("href=\"/search?sort=availability&amp;dir=asc\""));
+        assert!(default.contains("href=\"/search?sort=availability&amp;dir=desc\""));
+        assert!(default.contains("value=\"ubuntu\""));
+        assert!(default.contains("value=\"kad q\""));
+
+        let asc = http_request(address, "GET", "/search?sort=size&dir=asc", None, "");
+        assert_order(&asc, ["beta&lt;&amp;&gt;", "gamma", "alpha"]);
+        assert!(asc.contains("class=\"filter active\">Size ascending</a>"));
+        let beta_row = asc
+            .split("<tr>")
+            .find(|row| row.contains("beta&lt;&amp;&gt;"))
+            .expect("beta row");
+        assert!(
+            beta_row.contains("name=\"index\" value=\"1\""),
+            "{beta_row}"
+        );
+        assert!(!asc.contains("beta<&>"));
+        assert!(asc.contains("value=\"ubuntu\""));
+
+        let desc = http_request(address, "GET", "/search?sort=size&dir=desc", None, "");
+        assert_order(&desc, ["alpha", "gamma", "beta&lt;&amp;&gt;"]);
+        assert!(
+            desc.find("kad-big").unwrap() < desc.find("kad-small").unwrap(),
+            "Kad results should follow the same ordering"
+        );
+        assert!(desc.contains("class=\"filter active\">Size descending</a>"));
+
+        let avail_asc = http_request(
+            address,
+            "GET",
+            "/search?sort=availability&dir=asc",
+            None,
+            "",
+        );
+        assert_order(&avail_asc, ["alpha", "gamma", "beta&lt;&amp;&gt;"]);
+
+        let avail_desc = http_request(
+            address,
+            "GET",
+            "/search?sort=availability&dir=desc",
+            None,
+            "",
+        );
+        assert_order(&avail_desc, ["beta&lt;&amp;&gt;", "gamma", "alpha"]);
+
+        let invalid = http_request(address, "GET", "/search?sort=bogus&dir=desc", None, "");
+        assert_order(&invalid, ["alpha", "beta&lt;&amp;&gt;", "gamma"]);
 
         worker.join().unwrap();
     }
