@@ -169,7 +169,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T38 — Filtro `/D` real en `sources`
 
-- [ ] Registrar en `Ed2kService` la fuente activa por transferencia
+- [x] Registrar en `Ed2kService` la fuente activa por transferencia
   (conectada/descargando) y exponerla; hacer que `sources <n> /D` muestre solo
   la(s) fuente(s) activa(s) y `sources <n>` mantenga todas las fuentes.
 - Aceptación: test de servicio/mock que distingue fuente activa frente a

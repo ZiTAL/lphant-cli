@@ -1319,23 +1319,31 @@ impl Session {
         format!("cancelled {}\n", download.name)
     }
 
-    pub fn render_sources(&self, index: usize, _only_downloading: bool) -> String {
+    pub fn render_sources(&self, index: usize, only_downloading: bool) -> String {
         let Some(download) = self.downloads.get(index) else {
             return "sources: invalid file index\n".to_string();
         };
         if let Some(service) = &self.ed2k {
-            match service.request_sources(download.file_hash, Duration::from_secs(5)) {
-                Ok(sources) if sources.is_empty() => return "No sources found\n".to_string(),
-                Ok(sources) => {
-                    let mut out = String::new();
-                    for (position, source) in sources.iter().enumerate() {
-                        let ip = Ipv4Addr::from(source.ip.to_le_bytes());
-                        let _ = writeln!(out, "{position:>4}: {ip}:{}", source.port);
-                    }
-                    return out;
+            let sources = if only_downloading {
+                service
+                    .active_source(&download.file_hash)
+                    .into_iter()
+                    .collect()
+            } else {
+                match service.request_sources(download.file_hash, Duration::from_secs(5)) {
+                    Ok(sources) => sources,
+                    Err(error) => return format!("sources: {error}\n"),
                 }
-                Err(error) => return format!("sources: {error}\n"),
+            };
+            if sources.is_empty() {
+                return "No sources found\n".to_string();
             }
+            let mut out = String::new();
+            for (position, source) in sources.iter().enumerate() {
+                let ip = Ipv4Addr::from(source.ip.to_le_bytes());
+                let _ = writeln!(out, "{position:>4}: {ip}:{}", source.port);
+            }
+            return out;
         }
         "No sources found\n".to_string()
     }
@@ -4063,6 +4071,122 @@ mod tests {
         });
         assert_eq!(sources, "No sources found\n");
         assert!(session.render_file_info(9).contains("invalid file index"));
+    }
+
+    #[test]
+    fn sources_d_filter_shows_only_the_active_source() {
+        let data = vec![0u8; 100];
+        let hash = md4(&data);
+
+        let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_addr = peer_listener.local_addr().unwrap();
+        let peer_ip = match peer_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let active = Source {
+            ip: peer_ip,
+            port: peer_addr.port(),
+        };
+        let inactive = Source {
+            ip: u32::from_le_bytes([10, 0, 0, 9]),
+            port: 5000,
+        };
+        let peer = thread::spawn(move || {
+            let (stream, _) = peer_listener.accept().unwrap();
+            thread::sleep(Duration::from_millis(800));
+            drop(stream);
+        });
+
+        let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = server_listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            loop {
+                let request = match Packet::read(&mut stream) {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if request.command != ServerCommand::GetSources as u8 {
+                    continue;
+                }
+                assert_eq!(request.payload, hash);
+                let mut payload = hash.to_vec();
+                payload.push(2);
+                payload.extend_from_slice(&active.ip.to_le_bytes());
+                payload.extend_from_slice(&active.port.to_le_bytes());
+                payload.extend_from_slice(&inactive.ip.to_le_bytes());
+                payload.extend_from_slice(&inactive.port.to_le_bytes());
+                Packet::new(ServerCommand::FoundSources as u8, payload)
+                    .write(&mut stream)
+                    .unwrap();
+            }
+        });
+
+        let service = Ed2kService::start(Ed2kConfig::new(server_addr)).unwrap();
+        let mut logged_in = false;
+        for _ in 0..250 {
+            if service.status().client_id.is_some() {
+                logged_in = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(logged_in, "service did not log in");
+
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        let download = Download::new(hash, data.len() as u64, vec![hash]);
+        session.downloads.add(download.clone());
+        session.ed2k = Some(service);
+        let path = unique_path("sources-d").with_extension("part");
+        session
+            .ed2k
+            .as_ref()
+            .unwrap()
+            .download(download, path.clone(), vec![active], 1)
+            .expect("download");
+
+        let mut active_seen = false;
+        for _ in 0..250 {
+            if session.ed2k.as_ref().unwrap().active_source(&hash) == Some(active) {
+                active_seen = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(active_seen, "active source was not registered");
+
+        let active_text = format!(
+            "{}:{}",
+            Ipv4Addr::from(active.ip.to_le_bytes()),
+            active.port
+        );
+        let inactive_text = format!(
+            "{}:{}",
+            Ipv4Addr::from(inactive.ip.to_le_bytes()),
+            inactive.port
+        );
+        let all = session.render_sources(0, false);
+        assert!(all.contains(&active_text), "{all}");
+        assert!(all.contains(&inactive_text), "{all}");
+
+        let downloading = session.render_sources(0, true);
+        assert!(downloading.contains(&active_text), "{downloading}");
+        assert!(!downloading.contains(&inactive_text), "{downloading}");
+        assert_eq!(downloading.lines().count(), 1, "{downloading}");
+
+        assert!(session.ed2k.as_ref().unwrap().cancel_transfer(&hash));
+        drop(session);
+        let _ = std::fs::remove_file(&path);
+        peer.join().unwrap();
+        server.join().unwrap();
     }
 
     #[test]

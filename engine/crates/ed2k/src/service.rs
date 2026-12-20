@@ -173,10 +173,17 @@ enum Command {
     Shutdown,
 }
 
+#[derive(Debug, Clone)]
+struct ActiveSource {
+    source: Source,
+    cancel: Arc<AtomicBool>,
+}
+
 /// Handle to the background server thread.
 pub struct Ed2kService {
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
+    active_sources: Arc<Mutex<HashMap<[u8; 16], ActiveSource>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -198,6 +205,7 @@ impl Ed2kService {
             ..Ed2kStatus::default()
         }));
         let sources = Arc::new(Mutex::new(HashMap::new()));
+        let active_sources = Arc::new(Mutex::new(HashMap::new()));
         let events = Arc::new(Mutex::new(Vec::new()));
         let transfers = Arc::new(Mutex::new(HashMap::new()));
         let workers = Arc::new(Mutex::new(HashMap::new()));
@@ -239,6 +247,7 @@ impl Ed2kService {
 
         let thread_status = Arc::clone(&status);
         let thread_sources = Arc::clone(&sources);
+        let thread_active_sources = Arc::clone(&active_sources);
         let thread_events = Arc::clone(&events);
         let thread_transfers = Arc::clone(&transfers);
         let thread_workers = Arc::clone(&workers);
@@ -253,6 +262,7 @@ impl Ed2kService {
                     config,
                     thread_status,
                     thread_sources,
+                    thread_active_sources,
                     thread_events,
                     thread_transfers,
                     thread_workers,
@@ -265,6 +275,7 @@ impl Ed2kService {
         Ok(Self {
             status,
             sources,
+            active_sources,
             events,
             transfers,
             workers,
@@ -447,6 +458,13 @@ impl Ed2kService {
             .get(file_hash)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Source currently connected/downloading for `file_hash`, if any.
+    pub fn active_source(&self, file_hash: &[u8; 16]) -> Option<Source> {
+        lock(&self.active_sources)
+            .get(file_hash)
+            .map(|active| active.source)
     }
 
     /// Asks the server for sources of `file_hash` and waits for the reply.
@@ -776,10 +794,12 @@ fn handle_upload_peer(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn run(
     config: Ed2kConfig,
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
+    active_sources: Arc<Mutex<HashMap<[u8; 16], ActiveSource>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -855,6 +875,7 @@ fn run(
             &mut connection,
             &status,
             &sources,
+            &active_sources,
             &events,
             &transfers,
             &workers,
@@ -938,6 +959,7 @@ fn session_loop(
     connection: &mut ServerConnection,
     status: &Mutex<Ed2kStatus>,
     sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
+    active_sources: &Arc<Mutex<HashMap<[u8; 16], ActiveSource>>>,
     events: &Arc<Mutex<Vec<TransferEvent>>>,
     transfers: &Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: &Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -1053,6 +1075,7 @@ fn session_loop(
                             }
                         }
                         let worker_events = Arc::clone(events);
+                        let worker_active_sources = Arc::clone(active_sources);
                         let worker_transfers = Arc::clone(transfers);
                         let worker_commands = worker_commands.clone();
                         let read_timeout = config.peer_read_timeout;
@@ -1068,6 +1091,7 @@ fn session_loop(
                                     attempts,
                                     cancel,
                                     worker_events,
+                                    worker_active_sources,
                                     worker_transfers,
                                     worker_commands,
                                     read_timeout,
@@ -1354,6 +1378,7 @@ fn transfer_worker(
     attempts: usize,
     cancel: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
+    active_sources: Arc<Mutex<HashMap<[u8; 16], ActiveSource>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     commands: Sender<Command>,
     read_timeout: Duration,
@@ -1367,6 +1392,7 @@ fn transfer_worker(
             store
         }
         Err(error) => {
+            clear_active_source(&active_sources, file_hash, &cancel);
             push_event(
                 &events,
                 TransferEvent::Failed {
@@ -1382,11 +1408,11 @@ fn transfer_worker(
     let mut last_error = "no sources".to_string();
     for attempt in 0..attempts.max(1) {
         if cancel.load(Ordering::Relaxed) {
-            return cancel_transfer(&events, &transfers, file_hash, &cancel);
+            return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
         }
         for source in &sources {
             if cancel.load(Ordering::Relaxed) {
-                return cancel_transfer(&events, &transfers, file_hash, &cancel);
+                return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
             }
             let address = SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
             let mut connection = match ServerConnection::connect_timeout(address, connect_timeout) {
@@ -1397,6 +1423,13 @@ fn transfer_worker(
                 }
             };
             let _ = connection.set_read_timeout(Some(read_timeout));
+            lock(&active_sources).insert(
+                file_hash,
+                ActiveSource {
+                    source: *source,
+                    cancel: Arc::clone(&cancel),
+                },
+            );
 
             let result = download_from_peer_cancellable(
                 &mut connection,
@@ -1413,6 +1446,7 @@ fn transfer_worker(
                 },
                 || cancel.load(Ordering::Relaxed),
             );
+            clear_active_source(&active_sources, file_hash, &cancel);
 
             match result {
                 Ok(_) => {
@@ -1427,11 +1461,23 @@ fn transfer_worker(
                     return;
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                    return cancel_transfer(&events, &transfers, file_hash, &cancel);
+                    return cancel_transfer(
+                        &events,
+                        &active_sources,
+                        &transfers,
+                        file_hash,
+                        &cancel,
+                    );
                 }
                 Err(error) => {
                     if cancel.load(Ordering::Relaxed) {
-                        return cancel_transfer(&events, &transfers, file_hash, &cancel);
+                        return cancel_transfer(
+                            &events,
+                            &active_sources,
+                            &transfers,
+                            file_hash,
+                            &cancel,
+                        );
                     }
                     last_error = format!("{address}: {error}");
                 }
@@ -1439,18 +1485,24 @@ fn transfer_worker(
         }
         if attempt + 1 < attempts.max(1) {
             if cancel.load(Ordering::Relaxed) {
-                return cancel_transfer(&events, &transfers, file_hash, &cancel);
+                return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
             }
             thread::sleep(retry_delay);
             if cancel.load(Ordering::Relaxed) {
-                return cancel_transfer(&events, &transfers, file_hash, &cancel);
+                return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
             }
             // Ask the server thread for fresh sources between attempts
             // instead of retrying only the initial list. A failed or
             // empty refresh keeps the previous sources.
             if let Some(fresh) = refresh_sources(&commands, &file_hash, &cancel) {
                 if cancel.load(Ordering::Relaxed) {
-                    return cancel_transfer(&events, &transfers, file_hash, &cancel);
+                    return cancel_transfer(
+                        &events,
+                        &active_sources,
+                        &transfers,
+                        file_hash,
+                        &cancel,
+                    );
                 }
                 if !fresh.is_empty() {
                     sources = merge_sources(fresh, sources);
@@ -1459,6 +1511,7 @@ fn transfer_worker(
         }
     }
 
+    clear_active_source(&active_sources, file_hash, &cancel);
     push_event(
         &events,
         TransferEvent::Failed {
@@ -1469,12 +1522,28 @@ fn transfer_worker(
     finish_transfer(&transfers, file_hash, &cancel);
 }
 
+fn clear_active_source(
+    active_sources: &Mutex<HashMap<[u8; 16], ActiveSource>>,
+    file_hash: [u8; 16],
+    cancel: &Arc<AtomicBool>,
+) {
+    let mut active = lock(active_sources);
+    let is_current = active
+        .get(&file_hash)
+        .is_some_and(|entry| Arc::ptr_eq(&entry.cancel, cancel));
+    if is_current {
+        active.remove(&file_hash);
+    }
+}
+
 fn cancel_transfer(
     events: &Mutex<Vec<TransferEvent>>,
+    active_sources: &Mutex<HashMap<[u8; 16], ActiveSource>>,
     transfers: &Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>,
     file_hash: [u8; 16],
     cancel: &Arc<AtomicBool>,
 ) {
+    clear_active_source(active_sources, file_hash, cancel);
     push_event(events, TransferEvent::Cancelled { file_hash });
     finish_transfer(transfers, file_hash, cancel);
 }
@@ -2508,6 +2577,207 @@ mod tests {
         }
         assert!(cancelled, "transfer was not cancelled");
         assert!(wait_for(|| !service.is_transferring(&hash)));
+        let _ = std::fs::remove_file(&path);
+        drop(service);
+        peer.join().unwrap();
+        server.join().unwrap();
+    }
+
+    fn spawn_id_change_server() -> (SocketAddr, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            while Packet::read(&mut stream).is_ok() {}
+        });
+        (addr, handle)
+    }
+
+    fn temp_part_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "lphant-{tag}-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn active_source_tracks_and_clears_on_cancel() {
+        let data = vec![0u8; 100];
+        let hash = lphant_core::md4::md4(&data);
+        let (server_addr, server) = spawn_id_change_server();
+
+        let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_addr = peer_listener.local_addr().unwrap();
+        let peer_ip = match peer_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let peer = thread::spawn(move || {
+            let (stream, _) = peer_listener.accept().unwrap();
+            thread::sleep(Duration::from_millis(800));
+            drop(stream);
+        });
+
+        let mut config = Ed2kConfig::new(server_addr);
+        config.peer_read_timeout = Duration::from_millis(200);
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+
+        let path = temp_part_path("active-cancel");
+        let dead = Source {
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: 1,
+        };
+        let active = Source {
+            ip: peer_ip,
+            port: peer_addr.port(),
+        };
+        let download = Download::new(hash, data.len() as u64, vec![hash]);
+        let count = service
+            .download(download, path.clone(), vec![dead, active], 1)
+            .expect("download");
+        assert_eq!(count, 2);
+        assert!(wait_for(|| service.active_source(&hash) == Some(active)));
+        assert_ne!(service.active_source(&hash), Some(dead));
+        assert!(service.cancel_transfer(&hash));
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut cancelled = false;
+        while Instant::now() < deadline && !cancelled {
+            for event in service.take_events() {
+                cancelled |= matches!(event, TransferEvent::Cancelled { .. });
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancelled, "transfer was not cancelled");
+        assert!(wait_for(|| service.active_source(&hash).is_none()));
+        let _ = std::fs::remove_file(&path);
+        drop(service);
+        peer.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn active_source_is_cleared_on_completion() {
+        let data: Vec<u8> = (0..100u32).map(|i| (i * 5) as u8).collect();
+        let hash = lphant_core::md4::md4(&data);
+        let (server_addr, server) = spawn_id_change_server();
+
+        let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_addr = peer_listener.local_addr().unwrap();
+        let peer_ip = match peer_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let peer_data = data.clone();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = peer_listener.accept().unwrap();
+            thread::sleep(Duration::from_millis(200));
+            accept_download_peer(&mut stream, hash);
+            loop {
+                let request = match Packet::read(&mut stream) {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if request.command != ClientCommand::RequestParts as u8 {
+                    continue;
+                }
+                let request = BlockRequest::parse(&request.payload).unwrap();
+                for (start, end) in request.blocks {
+                    SendingPart {
+                        file_hash: hash,
+                        start,
+                        end,
+                        data: peer_data[start as usize..end as usize].to_vec(),
+                    }
+                    .to_packet()
+                    .write(&mut stream)
+                    .unwrap();
+                }
+            }
+        });
+
+        let service = Ed2kService::start(Ed2kConfig::new(server_addr)).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+        let path = temp_part_path("active-complete");
+        let active = Source {
+            ip: peer_ip,
+            port: peer_addr.port(),
+        };
+        let download = Download::new(hash, data.len() as u64, vec![hash]);
+        service
+            .download(download, path.clone(), vec![active], 1)
+            .expect("download");
+        assert!(wait_for(|| service.active_source(&hash) == Some(active)));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut completed = false;
+        while Instant::now() < deadline && !completed {
+            for event in service.take_events() {
+                completed |= matches!(event, TransferEvent::Completed { .. });
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(completed, "transfer did not complete");
+        assert!(wait_for(|| service.active_source(&hash).is_none()));
+        let _ = std::fs::remove_file(&path);
+        drop(service);
+        peer.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn active_source_is_cleared_on_failure() {
+        let data = vec![0u8; 100];
+        let hash = lphant_core::md4::md4(&data);
+        let (server_addr, server) = spawn_id_change_server();
+
+        let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_addr = peer_listener.local_addr().unwrap();
+        let peer_ip = match peer_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let peer = thread::spawn(move || {
+            let (stream, _) = peer_listener.accept().unwrap();
+            thread::sleep(Duration::from_millis(200));
+            drop(stream);
+        });
+
+        let service = Ed2kService::start(Ed2kConfig::new(server_addr)).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+        let path = temp_part_path("active-fail");
+        let active = Source {
+            ip: peer_ip,
+            port: peer_addr.port(),
+        };
+        let download = Download::new(hash, data.len() as u64, vec![hash]);
+        service
+            .download(download, path.clone(), vec![active], 1)
+            .expect("download");
+        assert!(wait_for(|| service.active_source(&hash) == Some(active)));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut failed = false;
+        while Instant::now() < deadline && !failed {
+            for event in service.take_events() {
+                failed |= matches!(event, TransferEvent::Failed { .. });
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(failed, "transfer did not fail");
+        assert!(wait_for(|| service.active_source(&hash).is_none()));
         let _ = std::fs::remove_file(&path);
         drop(service);
         peer.join().unwrap();
