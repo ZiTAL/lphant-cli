@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Cierre autónomo del roadmap restante: una tarea de NEXT.md por iteración.
+# Cierre autónomo del roadmap: una tarea de NEXT.md por iteración.
+# Se detiene en ROADMAP_DONE, ante SUPERVISION_NEEDED, bloqueo o fallos.
 #
 # Uso:
 #   scripts/roadmap-loop.sh            # arranca en primer plano
@@ -12,7 +13,7 @@ set -uo pipefail
 ROOT=${ROOT:-/home/projects/lphant-cli}
 cd "$ROOT" || exit 1
 
-BRANCH=${BRANCH:-roadmap-completion}
+BRANCH=${BRANCH:-main}
 MAX_ITER=${MAX_ITER:-30}
 MAX_BLOCKS=${MAX_BLOCKS:-3}
 ITER_TIMEOUT=${ITER_TIMEOUT:-3600}
@@ -37,6 +38,7 @@ fi
 
 git checkout -B "$BRANCH" >>"$LOG" 2>&1
 
+last_sentinel=""
 write_report() {
     local reason=$1
     {
@@ -46,10 +48,13 @@ write_report() {
         echo "- Rama: $BRANCH"
         echo "- Motivo de parada: $reason"
         echo "- HEAD: $(git rev-parse --short HEAD)"
+        if [[ -n "$last_sentinel" ]]; then
+            echo "- Sentinela: $last_sentinel"
+        fi
         echo
         echo "## Últimos commits"
         echo '```'
-        git log --oneline -10
+        git log --oneline -12
         echo '```'
         echo
         echo "## Tareas pendientes (NEXT.md)"
@@ -57,9 +62,12 @@ write_report() {
         grep -F -- '- [ ]' NEXT.md || echo "(ninguna)"
         echo '```'
         echo
-        echo "## Tareas gated (no ejecutadas)"
-        echo 'G1–G5 completadas; el inbound BitTorrent público requiere'
-        echo 'port-forward TCP 6881 (ver analysis/g4-network-validation.md).'
+        echo "## Notas de supervisión"
+        if [[ -n "$last_sentinel" ]]; then
+            echo "$last_sentinel"
+        else
+            echo "(sin bloqueos de supervisión)"
+        fi
     } >"$REPORT"
 }
 
@@ -78,10 +86,21 @@ for ((i = 1; i <= MAX_ITER; i++)); do
         exit 0
     fi
 
+    if grep -q 'SUPERVISION_NEEDED' <<<"$output"; then
+        last_sentinel=$(grep -m1 'SUPERVISION_NEEDED' <<<"$output")
+        echo "supervision needed; stopping: $last_sentinel" | tee -a "$LOG"
+        write_report "supervisión necesaria: $last_sentinel"
+        exit 4
+    fi
+
     if grep -q 'TASK_BLOCKED' <<<"$output"; then
-        blocks=$((blocks + 1))
-        echo "task blocked ($blocks/$MAX_BLOCKS)" | tee -a "$LOG"
-    elif grep -q 'TASK_DONE' <<<"$output"; then
+        last_sentinel=$(grep -m1 'TASK_BLOCKED' <<<"$output")
+        echo "task blocked; stopping: $last_sentinel" | tee -a "$LOG"
+        write_report "tarea bloqueada: $last_sentinel"
+        exit 4
+    fi
+
+    if grep -q 'TASK_DONE' <<<"$output"; then
         blocks=0
     else
         blocks=$((blocks + 1))
@@ -89,8 +108,8 @@ for ((i = 1; i <= MAX_ITER; i++)); do
     fi
 
     if ((blocks >= MAX_BLOCKS)); then
-        echo "stopping after $blocks consecutive failures/blocks" | tee -a "$LOG"
-        write_report "bloqueado tras $blocks fallos"
+        echo "stopping after $blocks consecutive failures" | tee -a "$LOG"
+        write_report "bloqueado tras $blocks fallos consecutivos sin sentinela"
         exit 2
     fi
 done

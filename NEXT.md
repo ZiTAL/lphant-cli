@@ -135,3 +135,70 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
   `0.5.6` y publicar release si procede.
 - Aceptación: CI ejecuta fmt, clippy, tests y release build; documentación y
   versión al día; suite completa en verde.
+
+## Post-0.5.7 — endurecimiento y cierre (T35–T41)
+
+### T35 — Sincronizar estado del roadmap y limitaciones obsoletas
+
+- [ ] Actualizar `ROADMAP.md` (M7/M8/M9 a completado y estado actual),
+  `engine/README.md` y `analysis/hito1.md`/`analysis/hito2.md` para eliminar
+  estados «en curso» y limitaciones ya superadas (velocidades, web, Kad,
+  BitTorrent, Mono retirado).
+- Aceptación: documentación coherente con `engine/` y `CHANGELOG.md`;
+  `./tests/all.sh` verde.
+
+### T36 — `/api/status` JSON completo y compatible
+
+- [ ] Ampliar el JSON de `/api/status` sin quitar ni renombrar campos
+  existentes: `network` en cada download/upload, `config` (claves/valores),
+  estado de búsqueda eDonkey (`query`, `results`, `error`) y Kad (`query`,
+  `results`, `error`) con escapado JSON correcto.
+- Aceptación: tests HTTP/sesión comprueban los campos nuevos, el escapado y
+  que los campos antiguos siguen presentes; `./tests/all.sh` verde.
+
+### T37 — Validación compartida de enlaces ed2k
+
+- [ ] Extraer el parser de enlaces `ed2k://|file|...|/` a `lphant-core`
+  (p.ej. `lphant_core::ed2k::parse_link`) y reutilizarlo en el CLI y en la
+  web; `/addlink` debe validar formato, tamaño y hash de 32 hex antes de
+  encolar/reenviar y responder `400` si el enlace es inválido (también en
+  primer plano).
+- Aceptación: tests unitarios del parser y HTTP de enlaces válidos/inválidos
+  (`file` ausente, tamaño no numérico, hash corto) en ambos modos; sin lógica
+  duplicada; `./tests/all.sh` verde.
+
+### T38 — Filtro `/D` real en `sources`
+
+- [ ] Registrar en `Ed2kService` la fuente activa por transferencia
+  (conectada/descargando) y exponerla; hacer que `sources <n> /D` muestre solo
+  la(s) fuente(s) activa(s) y `sources <n>` mantenga todas las fuentes.
+- Aceptación: test de servicio/mock que distingue fuente activa frente a
+  fuente inactiva y test de render del CLI; la fuente activa se limpia al
+  terminar, fallar o cancelar; `./tests/all.sh` verde.
+
+### T39 — Ordenación de resultados de búsqueda en la web
+
+- [ ] Añadir ordenación por `size` y `availability` con dirección `asc`/`desc`
+  a `/search` (parámetros/query y controles visibles), ordenando las copias
+  mostradas sin perder la búsqueda ni los resultados; mantener el escapado
+  HTML actual.
+- Aceptación: tests HTTP comprueban orden por tamaño y disponibilidad en
+  ambos sentidos y que los controles están presentes; `./tests/all.sh` verde.
+
+## GATED — requieren supervisión explícita del usuario
+
+### T40 — Release 0.5.8 y publicación
+
+- [ ] Revisión humana de los cambios pendientes, subir versión del workspace,
+  README y `CHANGELOG.md`, ejecutar `./tests/all.sh`, commit de release, tag
+  `v0.5.8` y publicar release/paquete si el usuario lo aprueba.
+- Aceptación: aprobación explícita del usuario antes de cualquier bump de
+  versión, tag o publicación; el bucle debe detenerse aquí.
+
+### T41 — Validación manual en red real y navegador
+
+- [ ] Repetir la validación eDonkey/Kad/BitTorrent en red pública, y probar
+  la web nueva en navegador real (sesiones, búsqueda, addlink/config, filtros,
+  controles y concurrencia), documentando evidencias.
+- Aceptación: requiere red pública, puertos y criterio del usuario; el bucle
+  no debe ejecutarla.

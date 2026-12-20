@@ -173,8 +173,20 @@ Tareas atómicas completadas en `0.5.6`:
 - **T34**: CI con `cargo clippy --workspace --all-targets -- -D warnings`,
   `./tests/all.sh`, documentación y release `0.5.6`.
 
+## G. Cola post-0.5.7 — endurecimiento y cierre (T35–T41)
+
+Tareas autónomas (bucle): T35 documentación/estado, T36 `/api/status`
+completo, T37 parser de enlaces ed2k compartido, T38 filtro `/D` de `sources`
+con fuente activa y T39 ordenación de búsqueda web.
+
+Tareas gated (parada y supervisión): T40 release `0.5.8`/tag/publicación y
+T41 validación manual en red real/navegador.
+
 ## Criterio de terminación del bucle
 
-El bucle termina cuando no queden tareas `- [ ]` en `NEXT.md` (T20–T34).
-Después escribe un informe con commits, tests y la lista B pendiente. No
-intenta G1–G5: requieren decisión/referencia y se reportan como bloqueadas.
+El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin
+marcar está en una sección `GATED` o pide aprobación del usuario, red real,
+release/tag/publicación o decisión de producto, el agente imprime
+`SUPERVISION_NEEDED: <id>: <motivo>` y el bucle se detiene escribiendo
+`roadmap-loop-report.md`. Si no quedan tareas sin marcar imprime
+`ROADMAP_DONE`. No intenta G1–G5 ni release/tag automáticamente.
