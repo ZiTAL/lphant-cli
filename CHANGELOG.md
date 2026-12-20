@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added / Changed
+- Config: `Config::lphant_defaults()` provides the 55 standard Lphant 3.51
+  keys/types/values; `Session` uses them when no `--config` file is loaded and
+  the web Config page lists them with a `<datalist>` of known keys.
+- Tests: 294 in total (bittorrent 34, cli 61+3, core 21, ed2k 115, kad 34,
+  web 26).
+
 ## 0.5.8 — 2026-12-20
 
 ### Added / Changed

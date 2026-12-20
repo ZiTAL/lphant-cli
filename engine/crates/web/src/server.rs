@@ -1757,12 +1757,14 @@ fn render_bt_add_form() -> &'static str {
 
 fn render_config(state: &WebState) -> String {
     let mut rows = String::new();
+    let mut key_options = String::new();
     for (key, value) in &state.config {
         rows.push_str(&format!(
             "<tr><td>{}</td><td>{}</td></tr>",
             escape(key),
             escape(value)
         ));
+        key_options.push_str(&format!("<option value=\"{}\"></option>", escape(key)));
     }
     if rows.is_empty() {
         rows.push_str(
@@ -1772,9 +1774,11 @@ fn render_config(state: &WebState) -> String {
     let content = format!(
         "<h1>Configuration</h1>\
          <section class=\"card\"><h2>Edit setting</h2>\
+         <p class=\"muted\">Choose one of the loaded keys or type a new one.</p>\
          <form method=\"post\" action=\"/config\">\
          <div class=\"field\"><label for=\"config-key\">Key</label>\
-         <input id=\"config-key\" name=\"key\" type=\"text\" placeholder=\"Key\"></div>\
+         <input id=\"config-key\" name=\"key\" type=\"text\" list=\"config-keys\" placeholder=\"Key\"></div>\
+         <datalist id=\"config-keys\">{key_options}</datalist>\
          <div class=\"field\"><label for=\"config-value\">Value</label>\
          <input id=\"config-value\" name=\"value\" type=\"text\" placeholder=\"Value\"></div>\
          <button type=\"submit\">Save</button></form></section>\
@@ -2295,6 +2299,10 @@ mod tests {
         assert!(response.contains("name=\"value\""));
         assert!(response.contains("<td>MaxConnections</td><td>140</td>"));
         assert!(response.contains("<td>Language</td><td>en-US</td>"));
+        assert!(response.contains("<datalist id=\"config-keys\">"));
+        assert!(response.contains("<option value=\"MaxConnections\"></option>"));
+        assert!(response.contains("<option value=\"Language\"></option>"));
+        assert!(response.contains("list=\"config-keys\""));
 
         // Changing an existing key redirects back to /config and queues the
         // real typed update for the session.

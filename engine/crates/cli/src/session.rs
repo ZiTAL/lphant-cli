@@ -190,7 +190,7 @@ impl Session {
     ) -> Self {
         let config = config_path
             .and_then(|path| Config::parse_file(path).ok())
-            .unwrap_or_else(|| Config::new("0.02"));
+            .unwrap_or_else(Config::lphant_defaults);
 
         let servers = server_met_path
             .and_then(|path| std::fs::read(path).ok())
@@ -3896,6 +3896,42 @@ mod tests {
             "ed2k://|file|{name}|{size}|{}|/",
             hex(&[hash; 16]).to_uppercase()
         )
+    }
+
+    #[test]
+    fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
+        let mut session = Session::load(None, None);
+        assert_eq!(session.config.properties.len(), 55);
+        assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
+        assert!(session.kad.is_none());
+        assert!(session.ed2k.is_none());
+        assert!(session.bittorrent.is_none());
+
+        let config_text = session.render_config();
+        assert!(
+            config_text.contains("MaxConnections = 140"),
+            "{config_text}"
+        );
+        assert!(
+            config_text.contains("WebInterfacePort = 0"),
+            "{config_text}"
+        );
+        assert!(
+            config_text.contains("MaxDownloadRate = 55"),
+            "{config_text}"
+        );
+
+        session.start_web(0, None).unwrap();
+        let snapshot = session.web_snapshot();
+        assert_eq!(snapshot.config.len(), 55);
+        assert!(snapshot
+            .config
+            .iter()
+            .any(|(key, value)| key == "MaxConnections" && value == "140"));
+        assert!(snapshot
+            .config
+            .iter()
+            .any(|(key, value)| key == "Language" && value == "en-US"));
     }
 
     #[test]
