@@ -542,12 +542,14 @@ filecomments <n> : display file comments, 'n' is the index
 filenames <n> : display file names, 'n' is the index
 files [/started] [/stopped] [/L] [/D]: display downloads
 help : this help
+memory : display memory usage
 priority <servers|files|shared> <0|1|2|3|4|5> <n> : set a new priority at index 'n'
 resume [<n>]|[/all] : resume a specific file, 'n' is the index, or resume all files
 resued [<n>]|[/all] : resume the edk sources of a hybrid file, 'n' is the index, or resume all files
 resubt [<n>]|[/all] : resume the bittorrent sources of a hybrid file, 'n' is the index, or resume all files
 servers [<n>] : display the servers list, 'n' results are displayed
 status : display lphant status (id, speed,...)
+threads : display thread/count summary
 search <file name> : search for a file
 setpass <password> : set a new password to remote
 setconfig <parameter> <value> : set a new parameter
@@ -557,8 +559,8 @@ sted [<n>]|[/all] : stop the edk sources of a hybrid file, 'n' is the index, or 
 stbt [<n>]|[/all] : stop the bittorrent sources of a hybrid file, 'n' is the index, or stop all files
 uploads : display uploads
 shared : display your shared files
-kad [status|bootstrap <ip:port>|refresh|firewall|getpeers <key-hex>|search <key-hex>|searchkey <key-hex>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
-bt [list|add <file.torrent|magnet>|pause <n>|resume <n>|remove <n> [/delete]] : BitTorrent
+kad [status|bootstrap <ip:port>|refresh|firewall|getpeers <key-hex>|search <key-hex>|searchkey <key-hex>|download <n>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
+bt [list|add <file.torrent|url|magnet>|pause <n>|resume <n>|remove <n> [/delete]] : BitTorrent
 "
 }
 #[cfg(test)]
@@ -573,6 +575,15 @@ mod tests {
         assert_eq!(parse("help"), Ok(Command::Help));
         assert_eq!(parse(""), Ok(Command::Empty));
         assert_eq!(parse("   "), Ok(Command::Empty));
+        let help = help_text();
+        for command in [
+            "memory",
+            "threads",
+            "searchkey <key-hex>|download <n>",
+            "bt [list|add",
+        ] {
+            assert!(help.contains(command), "help missing {command:?}");
+        }
     }
 
     #[test]

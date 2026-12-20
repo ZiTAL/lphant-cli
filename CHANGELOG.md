@@ -2,16 +2,31 @@
 
 ## Unreleased
 
-### Added
-- Web UI: five-tab shell (`Home`, `Search`, `Config`, `Status`, `Logout`);
+### Added / Changed
+- Web: five-tab shell (`Home`, `Search`, `Config`, `Status`, `Logout`);
   Home stacks Downloads and Uploads with network filters
   (`All`/`eDonkey`/`Kad`/`Torrent`), network badges, combined torrent rows and
   Kad status on the Kad filter. Legacy `.asp` routes remain aliases.
 - Search page: eDonkey server search and Kad keyword search (MD4 wire order)
   with escaped result tables and Download actions; Kad-origin downloads are
   tracked as `kad`, eDonkey link/server downloads as `ed2k`.
-- Tests: 274 in total (bittorrent 34, cli 54+1, core 18, ed2k 112, kad 34,
-  web 21).
+- Web actions: `/addlink` and `/config` now execute through the session
+  (`addlink ...` / typed `setconfig`) via the daemon control socket or the
+  foreground command queue, so edits persist to `config.xml` and reject
+  malformed input.
+- Web live state: foreground and daemon loops tick periodically to refresh
+  download/upload progress in the web snapshot while idle, and the web server
+  handles connections concurrently so slow searches do not block pages.
+- Web security: per-login random session tokens replace the static
+  `lphant_session=ok` cookie (forged cookies are rejected); logout and
+  password changes revoke sessions, and cookies are `HttpOnly; SameSite=Strict`.
+- BitTorrent: `bt add`, `torrent` and the web form accept HTTP(S) `.torrent`
+  URLs in addition to local paths and magnets.
+- CLI: `SIGINT`/`SIGTERM`/`SIGHUP` stop the foreground and daemon loops through
+  the normal shutdown path (queue persistence and pid/socket cleanup); help
+  lists `memory`, `threads` and `kad download`.
+- Tests: 284 in total (bittorrent 34, cli 59+3, core 18, ed2k 112, kad 34,
+  web 24).
 
 ## 0.5.7 — 2026-12-18
 
