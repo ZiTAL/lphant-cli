@@ -1616,8 +1616,8 @@ fn render_bt_add_form() -> &'static str {
     "<form method=\"post\" action=\"/control\">\
      <input type=\"hidden\" name=\"action\" value=\"bt-add\">\
      <input type=\"hidden\" name=\"return_to\" value=\"/\">\
-     <div class=\"field\"><label for=\"bt-target\">Magnet link or .torrent path</label>\
-     <input id=\"bt-target\" name=\"target\" type=\"text\" placeholder=\"magnet:... or .torrent path\" required></div>\
+     <div class=\"field\"><label for=\"bt-target\">Magnet link, .torrent URL or path</label>\
+     <input id=\"bt-target\" name=\"target\" type=\"text\" placeholder=\"magnet:..., https://... or .torrent path\" required></div>\
      <button type=\"submit\" class=\"secondary\">Add torrent</button></form>"
 }
 
@@ -3064,9 +3064,8 @@ mod tests {
         assert!(config.contains("<label for=\"config-value\">Value</label>"));
 
         let bittorrent = http_request(address, "GET", "/bittorrent", None, "");
-        assert!(
-            bittorrent.contains("<label for=\"bt-target\">Magnet link or .torrent path</label>")
-        );
+        assert!(bittorrent
+            .contains("<label for=\"bt-target\">Magnet link, .torrent URL or path</label>"));
         assert!(bittorrent.contains("Add torrent"));
 
         let servers = http_request(address, "GET", "/servers", None, "");

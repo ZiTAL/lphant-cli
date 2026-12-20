@@ -1913,8 +1913,11 @@ impl Session {
                 let Some(session) = &self.bittorrent else {
                     return self.render_bt();
                 };
-                let result = if target.starts_with("magnet:") {
-                    session.add_magnet(&target)
+                let result = if target.starts_with("magnet:")
+                    || target.starts_with("http://")
+                    || target.starts_with("https://")
+                {
+                    session.add_url(&target)
                 } else {
                     match std::fs::read(&target) {
                         Ok(bytes) => session.add_torrent_file(bytes),
@@ -3038,6 +3041,67 @@ mod tests {
         assert!(files.contains("2KB/s"), "{files}");
         let snapshot = session.web_snapshot();
         assert_eq!(snapshot.downloads[0].speed, 2048);
+    }
+
+    #[test]
+    fn bt_add_accepts_http_torrent_url() {
+        use std::collections::BTreeMap;
+        use std::io::{Read, Write};
+
+        let mut info = BTreeMap::new();
+        info.insert("length".to_string(), lphant_bittorrent::Value::int(12));
+        info.insert(
+            "name".to_string(),
+            lphant_bittorrent::Value::text("url.bin"),
+        );
+        info.insert(
+            "piece length".to_string(),
+            lphant_bittorrent::Value::int(16_384),
+        );
+        info.insert(
+            "pieces".to_string(),
+            lphant_bittorrent::Value::bytes(lphant_bittorrent::sha1(b"hello lphant!").to_vec()),
+        );
+        let mut root = BTreeMap::new();
+        root.insert("announce".to_string(), lphant_bittorrent::Value::text(""));
+        root.insert("info".to_string(), lphant_bittorrent::Value::dict(info));
+        let body = lphant_bittorrent::bencode::encode(&lphant_bittorrent::Value::dict(root));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/x-bittorrent\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let dir = unique_path("bt-url");
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.bittorrent = Some(Arc::new(
+            BtSession::new(BtConfig {
+                download_dir: dir.clone(),
+                disable_trackers: true,
+                ..BtConfig::default()
+            })
+            .unwrap(),
+        ));
+        let output = session.handle(Command::BitTorrent(BtAction::Add(format!(
+            "http://{address}/url.torrent"
+        ))));
+        assert!(output.contains("bt: added torrent"), "{output}");
+        server.join().unwrap();
+
+        let listing = session.render_bt();
+        assert!(listing.contains("url.bin"), "{listing}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
