@@ -3096,7 +3096,8 @@ mod tests {
             "{config_page}"
         );
         assert!(
-            config_page.contains("type=\"number\" step=\"1\" min=\"0\" value=\"200\""),
+            config_page
+                .contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"200\""),
             "{config_page}"
         );
         let home = get("/");

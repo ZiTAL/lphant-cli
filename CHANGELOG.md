@@ -9,7 +9,9 @@
   Interfaces`, `BitTorrent`, `Advanced`, `Other`) with typed controls per key:
   selectors for booleans/enums/languages, bounded number inputs for
   integers/floats/ports, comma-separated text for `string[]`, and read-only
-  fields for runtime keys (`KadID`, `KadIP`, `ID`).
+  fields for runtime keys (`KadID`, `KadIP`, `ID`). Groups are organized as
+  tabs and editable rows auto-save on change (immediate for selects, debounced
+  for text/number fields); only the custom-key form keeps a Save button.
 - Tests: 296 in total (bittorrent 34, cli 61+3, core 21, ed2k 115, kad 34,
   web 28).
 

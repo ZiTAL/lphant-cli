@@ -1205,10 +1205,17 @@ input::placeholder{color:var(--muted)}
 input[readonly]{background:var(--bg);color:var(--muted)}
 input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .config-list{display:grid;gap:12px}
-.config-item{display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(200px,1fr) auto;gap:12px;align-items:center;margin:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 24px;padding:0;border-bottom:1px solid var(--line)}
+.tab{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:var(--radius-sm) var(--radius-sm) 0 0;background:var(--surface);color:var(--muted);font-size:14px;font-weight:600;cursor:pointer}
+.tab:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.tab[aria-selected="true"]{border-color:var(--accent);background:var(--accent);color:var(--surface)}
+.config-item{display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(200px,1fr) minmax(70px,auto);gap:12px;align-items:center;margin:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle)}
 .config-item .config-info{display:flex;flex-direction:column;gap:4px;min-width:0}
 .config-item .config-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .config-item .config-meta code{overflow-wrap:anywhere}
+.config-status{color:var(--muted);font-size:14px;font-weight:600;text-align:right;white-space:nowrap}
+.config-status.saved{color:var(--accent)}
+.config-status.error-text{color:var(--danger);white-space:normal}
 .config-item button{min-width:80px;min-height:40px;padding:0 12px;font-size:14px}
 button{min-height:44px;padding:0 16px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--accent);color:var(--surface);font:inherit;font-size:16px;font-weight:600;cursor:pointer}
 button:hover{border-color:var(--accent-strong);background:var(--accent-strong)}
@@ -1795,6 +1802,17 @@ impl ConfigGroup {
             Self::Other => "Other",
         }
     }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Ed2k => "ed2k",
+            Self::Kad => "kad",
+            Self::Web => "web",
+            Self::BitTorrent => "bittorrent",
+            Self::Advanced => "advanced",
+            Self::Other => "other",
+        }
+    }
 }
 
 fn config_group(key: &str) -> ConfigGroup {
@@ -1890,7 +1908,7 @@ fn config_label(key: &str) -> String {
 }
 
 fn config_select_html(id: &str, current: &str, options: &[&str]) -> String {
-    let mut out = format!("<select id=\"{id}\" name=\"value\">");
+    let mut out = format!("<select id=\"{id}\" name=\"value\" data-config-control>");
     let mut matched = false;
     for option in options {
         let selected = current.eq_ignore_ascii_case(option);
@@ -1986,16 +2004,16 @@ fn config_control(id: &str, key: &str, ty: &str, value: &str, readonly: bool) ->
                     attributes.push_str(&format!(" max=\"{maximum}\""));
                 }
                 format!(
-                    "<input id=\"{id}\" name=\"value\" {attributes} value=\"{}\">",
+                    "<input id=\"{id}\" name=\"value\" {attributes} data-config-control value=\"{}\">",
                     escape(value)
                 )
             }
             "string[]" => format!(
-                "<input id=\"{id}\" name=\"value\" type=\"text\" value=\"{}\" placeholder=\"comma-separated list\">",
+                "<input id=\"{id}\" name=\"value\" type=\"text\" value=\"{}\" data-config-control placeholder=\"comma-separated list\">",
                 escape(value)
             ),
             _ => format!(
-                "<input id=\"{id}\" name=\"value\" type=\"text\" value=\"{}\">",
+                "<input id=\"{id}\" name=\"value\" type=\"text\" value=\"{}\" data-config-control>",
                 escape(value)
             ),
         },
@@ -2014,6 +2032,9 @@ fn render_config(state: &WebState) -> String {
             "<section class=\"card\"><p class=\"muted\">No configuration values yet.</p></section>",
         );
     }
+    let mut tabs = String::new();
+    let mut panels = String::new();
+    let mut first_panel = true;
     for group in ConfigGroup::ORDER {
         let mut items = String::new();
         for (index, (key, value)) in state.config.iter().enumerate() {
@@ -2032,25 +2053,41 @@ fn render_config(state: &WebState) -> String {
                      <div class=\"config-info\"><label for=\"{id}\">{label}</label>\
                      <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge\">{type_badge}</span></div></div>\
                      <div class=\"config-control\">{control}</div>\
-                     <span class=\"muted\">Read-only</span></div>"
+                     <span class=\"config-status\">Read-only</span></div>"
                 ));
             } else {
                 items.push_str(&format!(
-                    "<form method=\"post\" action=\"/config\" class=\"config-item\">\
-                     <input type=\"hidden\" name=\"key\" value=\"{key_escaped}\">\
+                    "<div class=\"config-item\" data-config-key=\"{key_escaped}\">\
                      <div class=\"config-info\"><label for=\"{id}\">{label}</label>\
                      <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge\">{type_badge}</span></div></div>\
                      <div class=\"config-control\">{control}</div>\
-                     <button type=\"submit\" class=\"secondary\">Save</button></form>"
+                     <span class=\"config-status\" aria-live=\"polite\"></span></div>"
                 ));
             }
         }
-        if !items.is_empty() {
-            content.push_str(&format!(
-                "<section class=\"card\"><h2>{}</h2><div class=\"config-list\">{items}</div></section>",
-                group.title()
-            ));
+        if items.is_empty() {
+            continue;
         }
+        let group_key = group.key();
+        let active = first_panel;
+        first_panel = false;
+        tabs.push_str(&format!(
+            "<button type=\"button\" class=\"tab{}\" role=\"tab\" id=\"tab-{group_key}\" aria-controls=\"panel-{group_key}\" aria-selected=\"{}\" data-tab=\"{group_key}\">{}</button>",
+            if active { " active" } else { "" },
+            if active { "true" } else { "false" },
+            group.title()
+        ));
+        panels.push_str(&format!(
+            "<section class=\"card tab-panel\" id=\"panel-{group_key}\" role=\"tabpanel\" aria-labelledby=\"tab-{group_key}\" data-panel=\"{group_key}\"{}>\
+             <h2>{}</h2><div class=\"config-list\">{items}</div></section>",
+            if active { "" } else { " hidden" },
+            group.title()
+        ));
+    }
+    if !tabs.is_empty() {
+        content.push_str(&format!(
+            "<nav class=\"tabs\" role=\"tablist\" aria-label=\"Configuration sections\">{tabs}</nav>{panels}"
+        ));
     }
     content.push_str(&format!(
         "<section class=\"card\"><h2>Add custom setting</h2>\
@@ -2063,8 +2100,88 @@ fn render_config(state: &WebState) -> String {
          <input id=\"config-value\" name=\"value\" type=\"text\" placeholder=\"Value\"></div>\
          <button type=\"submit\">Save</button></form></section>"
     ));
+    content.push_str(CONFIG_SCRIPT);
     page_shell("Configuration", "Config", None, &content)
 }
+
+const CONFIG_SCRIPT: &str = r#"<script>
+(function () {
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('[role="tabpanel"]'));
+  function selectTab(tab) {
+    tabs.forEach(function (candidate) {
+      var active = candidate === tab;
+      candidate.classList.toggle('active', active);
+      candidate.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    panels.forEach(function (panel) {
+      panel.hidden = panel.id !== tab.getAttribute('aria-controls');
+    });
+  }
+  tabs.forEach(function (tab, index) {
+    tab.addEventListener('click', function () { selectTab(tab); });
+    tab.addEventListener('keydown', function (event) {
+      var next = null;
+      if (event.key === 'ArrowRight') next = tabs[(index + 1) % tabs.length];
+      else if (event.key === 'ArrowLeft') next = tabs[(index - 1 + tabs.length) % tabs.length];
+      else if (event.key === 'Home') next = tabs[0];
+      else if (event.key === 'End') next = tabs[tabs.length - 1];
+      if (next) {
+        event.preventDefault();
+        next.focus();
+        selectTab(next);
+      }
+    });
+  });
+  document.querySelectorAll('.config-item[data-config-key]').forEach(function (item) {
+    var key = item.getAttribute('data-config-key');
+    var control = item.querySelector('[data-config-control]');
+    var status = item.querySelector('.config-status');
+    if (!control) return;
+    var lastSaved = control.value;
+    var timer = null;
+    function setStatus(text, kind) {
+      if (!status) return;
+      status.textContent = text;
+      status.className = 'config-status' + (kind ? ' ' + kind : '');
+    }
+    function save() {
+      clearTimeout(timer);
+      timer = null;
+      if (control.value === lastSaved) return;
+      var value = control.value;
+      setStatus('Saving…', 'saving');
+      var body = new URLSearchParams();
+      body.set('key', key);
+      body.set('value', value);
+      fetch('/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.text().then(function (text) {
+            throw new Error(text.trim() || response.statusText);
+          });
+        }
+        lastSaved = value;
+        setStatus('Saved', 'saved');
+        setTimeout(function () { if (status && status.textContent === 'Saved') setStatus('', ''); }, 1500);
+      }).catch(function (error) {
+        setStatus('Error: ' + error.message, 'error-text');
+        control.value = lastSaved;
+      });
+    }
+    control.addEventListener('change', save);
+    if (control.tagName !== 'SELECT') {
+      control.addEventListener('input', function () {
+        clearTimeout(timer);
+        timer = setTimeout(save, 500);
+      });
+    }
+  });
+})();
+</script>"#;
 
 fn render_json(state: &WebState) -> String {
     let downloads: Vec<String> = state
@@ -2579,8 +2696,9 @@ mod tests {
         assert!(response.contains("<h2>eDonkey / Network</h2>"));
         assert!(response.contains("<h2>Web / Remote / Interfaces</h2>"));
         assert!(response.contains("<code>MaxConnections</code>"));
-        assert!(response.contains("name=\"key\" value=\"MaxConnections\""));
-        assert!(response.contains("type=\"number\" step=\"1\" min=\"0\" value=\"140\""));
+        assert!(response.contains("data-config-key=\"MaxConnections\""));
+        assert!(response
+            .contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"140\""));
         assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
         assert!(response.contains("<datalist id=\"config-keys\">"));
         assert!(response.contains("<option value=\"MaxConnections\"></option>"));
@@ -2676,8 +2794,26 @@ mod tests {
         ] {
             assert!(html.contains(heading), "missing {heading}");
         }
+        // Groups are presented as tabs/panels; only the Save of the custom
+        // setting form remains (no per-row Save button).
+        assert!(html.contains("role=\"tablist\""));
+        for tab in ["ed2k", "kad", "web", "bittorrent", "advanced", "other"] {
+            assert!(
+                html.contains(&format!("role=\"tab\" id=\"tab-{tab}\"")),
+                "{tab}"
+            );
+            assert!(
+                html.contains(&format!("id=\"panel-{tab}\" role=\"tabpanel\"")),
+                "{tab}"
+            );
+        }
+        assert_eq!(html.matches(">Save</button>").count(), 1);
+        assert!(html.contains("data-config-control"));
+        assert!(html.contains("Saving…"));
         // eDonkey group: number, two enum selects and comma-separated list.
-        assert!(html.contains("type=\"number\" step=\"1\" min=\"0\" value=\"140\""));
+        assert!(
+            html.contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"140\"")
+        );
         assert!(html.contains("<option value=\"Zip\" selected>Zip</option>"));
         assert!(html.contains("<option value=\"GZip\">GZip</option>"));
         assert!(html.contains("<option value=\"Friends\">Friends</option>"));
@@ -2686,16 +2822,20 @@ mod tests {
         // Kad bool select; Web port bounds; BT decimal bounds; Language select.
         assert!(html.contains("<option value=\"False\" selected>False</option>"));
         assert!(html.contains("<option value=\"True\">True</option>"));
-        assert!(html.contains("type=\"number\" step=\"1\" min=\"0\" max=\"65535\" value=\"0\""));
-        assert!(html.contains("type=\"number\" step=\"0.01\" min=\"0\" max=\"1\" value=\"0.5\""));
+        assert!(html.contains(
+            "type=\"number\" step=\"1\" min=\"0\" max=\"65535\" data-config-control value=\"0\""
+        ));
+        assert!(html.contains(
+            "type=\"number\" step=\"0.01\" min=\"0\" max=\"1\" data-config-control value=\"0.5\""
+        ));
         assert!(html.contains("<option value=\"en-US\" selected>en-US</option>"));
-        // Runtime keys are read-only (no editable form submission for them).
-        assert!(html.contains("Read-only"));
-        assert!(!html.contains("name=\"key\" value=\"KadID\""));
-        assert!(!html.contains("name=\"key\" value=\"ID\""));
+        // Runtime keys are read-only (not editable auto-save items).
+        assert!(html.contains("<span class=\"config-status\">Read-only</span>"));
+        assert!(!html.contains("data-config-key=\"KadID\""));
+        assert!(!html.contains("data-config-key=\"ID\""));
         assert!(html.contains("value=\"0\" readonly aria-readonly=\"true\""));
         // Unknown keys land in Other and remain editable.
-        assert!(html.contains("name=\"key\" value=\"CustomThing\""));
+        assert!(html.contains("data-config-key=\"CustomThing\""));
     }
 
     #[test]
