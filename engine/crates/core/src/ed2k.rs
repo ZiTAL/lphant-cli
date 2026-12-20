@@ -101,6 +101,47 @@ pub fn hash_crumbs(chunk: &[u8]) -> Vec<[u8; 8]> {
         .collect()
 }
 
+/// Parses an `ed2k://|file|<name>|<size>|<hash>|/` link.
+///
+/// Returns the file name, size in bytes and the 16-byte MD4 hash. The hash
+/// must be exactly 32 hexadecimal characters.
+pub fn parse_link(link: &str) -> Result<(String, u64, [u8; 16]), String> {
+    let parts: Vec<&str> = link.split('|').collect();
+    // ed2k://|file|<name>|<size>|<hash>|/
+    if parts.len() < 6 || !parts[0].eq_ignore_ascii_case("ed2k://") || parts[1] != "file" {
+        return Err("bad ed2k link".to_string());
+    }
+    let name = parts[2].to_string();
+    if name.is_empty() {
+        return Err("missing file name".to_string());
+    }
+    let size = parts[3]
+        .parse::<u64>()
+        .map_err(|_| "invalid file size".to_string())?;
+    let hash_text = parts[4].as_bytes();
+    if hash_text.len() != 32 {
+        return Err("hash must be 32 hex characters".to_string());
+    }
+    let mut hash = [0u8; 16];
+    for (index, byte) in hash.iter_mut().enumerate() {
+        let high = hex_nibble(hash_text[index * 2])
+            .ok_or_else(|| "hash must be 32 hex characters".to_string())?;
+        let low = hex_nibble(hash_text[index * 2 + 1])
+            .ok_or_else(|| "hash must be 32 hex characters".to_string())?;
+        *byte = (high << 4) | low;
+    }
+    Ok((name, size, hash))
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +204,61 @@ mod tests {
         std::fs::write(&path, &data).unwrap();
         assert_eq!(hash_file(&path).unwrap(), hash(&data));
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn parse_link_accepts_valid_links() {
+        let (name, size, hash) =
+            parse_link("ed2k://|file|test.txt|100|0123456789ABCDEF0123456789abcdef|/").unwrap();
+        assert_eq!(name, "test.txt");
+        assert_eq!(size, 100);
+        assert_eq!(
+            hash,
+            [
+                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+                0xcd, 0xef
+            ]
+        );
+
+        let (name, size, _) =
+            parse_link("ED2K://|file|empty.bin|0|00000000000000000000000000000000|/").unwrap();
+        assert_eq!(name, "empty.bin");
+        assert_eq!(size, 0);
+    }
+
+    #[test]
+    fn parse_link_rejects_invalid_links() {
+        for (link, error) in [
+            (
+                "ed2k://|1|a|100|0123456789abcdef0123456789abcdef|/",
+                "bad ed2k link",
+            ),
+            (
+                "ed2k://|file||100|0123456789abcdef0123456789abcdef|/",
+                "missing file name",
+            ),
+            (
+                "ed2k://|file|a|abc|0123456789abcdef0123456789abcdef|/",
+                "invalid file size",
+            ),
+            (
+                "ed2k://|file|a|100|0123|/",
+                "hash must be 32 hex characters",
+            ),
+            (
+                "ed2k://|file|a|100|zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz|/",
+                "hash must be 32 hex characters",
+            ),
+            (
+                "ed2k://|file|a|100|éééééééééééééééé|/",
+                "hash must be 32 hex characters",
+            ),
+            (
+                "ed2k://|file|a|100|0123456789abcdef0123456789abcdef",
+                "bad ed2k link",
+            ),
+        ] {
+            assert_eq!(parse_link(link), Err(error.to_string()), "{link}");
+        }
     }
 }

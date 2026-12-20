@@ -367,7 +367,7 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
                 const MAX_LINK_LEN: usize = 4096;
                 if link.len() > MAX_LINK_LEN
                     || link.contains(['\r', '\n'])
-                    || !link.starts_with("ed2k://")
+                    || lphant_core::ed2k::parse_link(link).is_err()
                 {
                     return respond(
                         &mut stream,
@@ -2003,7 +2003,7 @@ mod tests {
             "POST",
             "/addlink",
             Some(&cookie),
-            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7CH%7C%2F",
+            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7C0123456789abcdef0123456789abcdef%7C%2F",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"));
 
@@ -2013,7 +2013,7 @@ mod tests {
         worker.join().unwrap();
         assert_eq!(
             state.read().unwrap().pending_commands,
-            vec!["ed2k://|file|a|1|H|/".to_string()]
+            vec!["ed2k://|file|a|1|0123456789abcdef0123456789abcdef|/".to_string()]
         );
     }
 
@@ -2256,7 +2256,7 @@ mod tests {
         let address = server.local_addr().unwrap();
         let state = server.state();
         let worker = std::thread::spawn(move || {
-            for _ in 0..3 {
+            for _ in 0..6 {
                 let _ = server.serve_once();
             }
         });
@@ -2275,6 +2275,33 @@ mod tests {
             "/addlink",
             None,
             "elink=ed2k%3A%2F%2F%7Cfile%7Ca%0Ab%7C1%7CH%7C%2F",
+        );
+        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
+        // Missing `file` marker.
+        let response = http_request(
+            address,
+            "POST",
+            "/addlink",
+            None,
+            "elink=ed2k%3A%2F%2F%7Cc%7C1%7C0123456789abcdef0123456789abcdef%7C%2F",
+        );
+        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
+        // Non-numeric size.
+        let response = http_request(
+            address,
+            "POST",
+            "/addlink",
+            None,
+            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7Cbig%7C0123456789abcdef0123456789abcdef%7C%2F",
+        );
+        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
+        // Short hash.
+        let response = http_request(
+            address,
+            "POST",
+            "/addlink",
+            None,
+            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7C0123%7C%2F",
         );
         assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
         let response = http_request(address, "POST", "/addlink", None, "elink=");
@@ -2633,7 +2660,7 @@ mod tests {
             "POST",
             "/DownloadsPage.asp",
             None,
-            "op=addelink&elink=ed2k%3A%2F%2F%7Cfile%7Ctest.txt%7C100%7CH%7C%2F",
+            "op=addelink&elink=ed2k%3A%2F%2F%7Cfile%7Ctest.txt%7C100%7C0123456789abcdef0123456789abcdef%7C%2F",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"));
         assert!(response.contains("Location: /downloads"));
@@ -2642,13 +2669,13 @@ mod tests {
         let response = http_request(
             address,
             "GET",
-            "/DownloadsPage.asp?op=addelink&elink=ed2k%3A%2F%2F%7Cfile%7Cb.txt%7C5%7CH2%7C%2F",
+            "/DownloadsPage.asp?op=addelink&elink=ed2k%3A%2F%2F%7Cfile%7Cb.txt%7C5%7Cffffffffffffffffffffffffffffffff%7C%2F",
             None,
             "",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"));
 
-        // The clean form keeps working.
+        // The clean form keeps working; malformed links are rejected.
         let response = http_request(
             address,
             "POST",
@@ -2656,15 +2683,14 @@ mod tests {
             None,
             "op=addelink&elink=ed2k%3A%2F%2F%7Cc%7C1%7C%2F",
         );
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
 
         worker.join().unwrap();
         assert_eq!(
             state.read().unwrap().pending_commands,
             vec![
-                "ed2k://|file|test.txt|100|H|/".to_string(),
-                "ed2k://|file|b.txt|5|H2|/".to_string(),
-                "ed2k://|c|1|/".to_string(),
+                "ed2k://|file|test.txt|100|0123456789abcdef0123456789abcdef|/".to_string(),
+                "ed2k://|file|b.txt|5|ffffffffffffffffffffffffffffffff|/".to_string(),
             ]
         );
     }
@@ -2953,7 +2979,7 @@ mod tests {
         server.state().write().unwrap().control_socket = Some(socket_path.clone());
 
         let worker = std::thread::spawn(move || {
-            for _ in 0..2 {
+            for _ in 0..5 {
                 let _ = server.serve_once();
             }
         });
@@ -2962,12 +2988,25 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
         assert!(response.contains("Location: /config"), "{response}");
 
+        // Invalid links never reach the daemon socket.
+        for body in [
+            "elink=ed2k%3A%2F%2F%7Cc%7C1%7C0123456789abcdef0123456789abcdef%7C%2F",
+            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7Cbig%7C0123456789abcdef0123456789abcdef%7C%2F",
+            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7C0123%7C%2F",
+        ] {
+            let response = http_request(address, "POST", "/addlink", None, body);
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "{response}"
+            );
+        }
+
         let response = http_request(
             address,
             "POST",
             "/addlink",
             None,
-            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7CH%7C%2F",
+            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7C0123456789abcdef0123456789abcdef%7C%2F",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
         assert!(response.contains("Location: /downloads"), "{response}");
@@ -2976,7 +3015,10 @@ mod tests {
         mock.join().unwrap();
         assert_eq!(
             received.lock().unwrap().as_slice(),
-            ["setconfig Language es-ES", "ed2k://|file|a|1|H|/",]
+            [
+                "setconfig Language es-ES",
+                "ed2k://|file|a|1|0123456789abcdef0123456789abcdef|/",
+            ]
         );
         let _ = std::fs::remove_file(&socket_path);
     }

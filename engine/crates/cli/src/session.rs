@@ -1449,7 +1449,7 @@ impl Session {
     }
 
     pub fn add_link(&mut self, link: &str) -> String {
-        let (name, size, hash) = match parse_ed2k_link(link) {
+        let (name, size, hash) = match lphant_core::ed2k::parse_link(link) {
             Ok(parsed) => parsed,
             Err(error) => return format!("addlink: {error}\n"),
         };
@@ -1488,7 +1488,7 @@ impl Session {
         if session.get(torrent_id).is_none() {
             return "attach: invalid torrent index\n".to_string();
         }
-        if let Err(error) = parse_ed2k_link(link) {
+        if let Err(error) = lphant_core::ed2k::parse_link(link) {
             return format!("attach: {error}\n");
         }
         let links = self.bt_attachments.entry(torrent_id).or_default();
@@ -2010,31 +2010,6 @@ impl Session {
     pub fn last_search_results(&self) -> &[SearchResultItem] {
         &self.search_results
     }
-}
-
-fn parse_ed2k_link(link: &str) -> Result<(String, u64, [u8; 16]), String> {
-    let parts: Vec<&str> = link.split('|').collect();
-    // ed2k://|file|<name>|<size>|<hash>|/
-    if parts.len() < 6 || !parts[0].eq_ignore_ascii_case("ed2k://") || parts[1] != "file" {
-        return Err("bad ed2k link".to_string());
-    }
-    let name = parts[2].to_string();
-    if name.is_empty() {
-        return Err("missing file name".to_string());
-    }
-    let size = parts[3]
-        .parse::<u64>()
-        .map_err(|_| "invalid file size".to_string())?;
-    let hash_text = parts[4];
-    if hash_text.len() != 32 {
-        return Err("hash must be 32 hex characters".to_string());
-    }
-    let mut hash = [0u8; 16];
-    for (index, byte) in hash.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hash_text[index * 2..index * 2 + 2], 16)
-            .map_err(|_| "hash must be 32 hex characters".to_string())?;
-    }
-    Ok((name, size, hash))
 }
 
 fn infer_config_type(raw: &str) -> String {

@@ -158,7 +158,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### T37 — Validación compartida de enlaces ed2k
 
-- [ ] Extraer el parser de enlaces `ed2k://|file|...|/` a `lphant-core`
+- [x] Extraer el parser de enlaces `ed2k://|file|...|/` a `lphant-core`
   (p.ej. `lphant_core::ed2k::parse_link`) y reutilizarlo en el CLI y en la
   web; `/addlink` debe validar formato, tamaño y hash de 32 hex antes de
   encolar/reenviar y responder `400` si el enlace es inválido (también en
