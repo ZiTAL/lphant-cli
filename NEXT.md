@@ -207,7 +207,7 @@ disponible o hace falta una acción manual, detenerse con
 
 ### T41b — Validación Kad en red pública
 
-- [ ] Arrancar Kad con `--kad-port`, hacer `kad bootstrap` con contactos
+- [x] Arrancar Kad con `--kad-port`, hacer `kad bootstrap` con contactos
   públicos, `kad firewall`, `kad searchkey` de `ubuntu`
   (`2a85d7a56b404d264a2a682dd1b68fa8`) y `kad search` de un hash encontrado;
   comprobar que no se queda bloqueado en contactos inalcanzables.

@@ -94,6 +94,70 @@ Coincide con los 231169 B, el hash eDonkey
 sesión quedó en `/tmp/opencode/t41/t41a-transcript.log` (no versionada). El
 árbol del repo no contiene ficheros de descarga.
 
-## T41b–T41g
+## T41b — Kad en red pública — OK
+
+Comprobación ejecutada el 2026-12-20 con el binario release 0.5.8 y
+`nodes.dat` público actual de `https://upd.emule-security.org/nodes.dat`
+(155 contactos Kad2 en formato v2). Se usaron como semillas 10 contactos
+actuales del fichero (decodificando la IP little-endian en orden inverso,
+p. ej. `212.169.217.36:4672`) y, antes de ellos, una semilla inalcanzable
+(`127.0.0.1:1`) para comprobar que `kad bootstrap` no bloquea la sesión.
+
+Comando de arranque (entrada por stdin en primer plano):
+
+```bash
+engine/target/release/lphant-engine --kad-port 44673
+```
+
+Secuencia de comandos y salidas clave:
+
+```text
+kad bootstrap 127.0.0.1:1
+kad: bootstrap sent to 127.0.0.1:1          # respuesta en 0,32 s
+
+kad bootstrap 212.169.217.36:4672
+kad bootstrap 31.10.139.214:42208
+kad bootstrap 223.166.167.196:4679
+kad bootstrap 77.240.228.204:4672
+kad bootstrap 151.67.204.82:4672
+kad bootstrap 71.40.46.41:16076
+kad bootstrap 95.234.131.223:7890
+kad bootstrap 115.171.5.82:4678
+kad bootstrap 93.144.229.67:5672
+kad bootstrap 223.122.130.53:4673
+
+kad status
+kad: listening on 0.0.0.0:44673
+kad id: 25526a33b85fca44b0dba6b0d005592d
+nodes: 53
+value keys: 0
+
+kad firewall
+kad: UDP firewall open, external ip 91.116.161.248   # respuesta en 0,62 s
+
+kad searchkey 2a85d7a56b404d264a2a682dd1b68fa8
+kad: 209 keyword result(s) for 2a85d7a56b404d264a2a682dd1b68fa8
+  ...
+  ubuntu-25.10-desktop-amd64.iso size=5702520832 hash=77c6b32086c1bf4dd14724a0ad5ddb2f
+  ...                                         # respuesta en 2,33 s
+
+kad search 77c6b32086c1bf4dd14724a0ad5ddb2f
+kad: 2 source(s) for 77c6b32086c1bf4dd14724a0ad5ddb2f
+  88.10.87.63:4672 tcp=4662
+  88.2.254.182:4672 tcp=4662                # respuesta en 2,02 s
+
+kad status
+nodes: 79
+```
+
+Se probaron también varios hashes de los resultados de `searchkey` que no
+devolvieron fuentes en el plazo acotado (2–4 s por consulta), y el hash
+`77c6...` devolvió 2 fuentes reales; ninguna búsqueda quedó bloqueada. Las
+consultas completaron en menos de 5 s incluso con la semilla inalcanzable
+presente en la secuencia, y la tabla creció de 0 a 53 y luego a 79 nodos. La
+transcripción completa quedó en `/tmp/opencode/t41/kad/t41b-v2-transcript.log`
+(no versionada); el repo no contiene `nodes.dat` ni artefactos de esta prueba.
+
+## T41c–T41g
 
 Pendientes de sus iteraciones/gating correspondientes.
