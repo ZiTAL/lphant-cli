@@ -1188,6 +1188,7 @@ impl Session {
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             state.password = Some(hash.to_string());
+            state.sessions.clear();
         }
     }
 
@@ -3790,6 +3791,14 @@ mod tests {
     fn setpass_stores_the_md5_hash_and_updates_the_web_state() {
         let mut session = Session::new(Config::new("0.02"), Vec::new());
         session.start_web(0, None).unwrap();
+        session
+            .web_state
+            .as_ref()
+            .unwrap()
+            .write()
+            .unwrap()
+            .sessions
+            .push("old-session".to_string());
         let output = session.handle(Command::SetPass {
             password: "secret".into(),
         });
@@ -3799,6 +3808,30 @@ mod tests {
             Some("5EBE2294ECD0E0F08EAB7690D2A6EE69")
         );
         let state = session.web_state.as_ref().unwrap().read().unwrap();
+        assert_eq!(
+            state.password.as_deref(),
+            Some("5EBE2294ECD0E0F08EAB7690D2A6EE69")
+        );
+        assert!(state.sessions.is_empty());
+    }
+
+    #[test]
+    fn tick_preserves_web_login_sessions() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session
+            .start_web(0, Some("5EBE2294ECD0E0F08EAB7690D2A6EE69".into()))
+            .unwrap();
+        session
+            .web_state
+            .as_ref()
+            .unwrap()
+            .write()
+            .unwrap()
+            .sessions
+            .push("live-session".into());
+        session.tick();
+        let state = session.web_state.as_ref().unwrap().read().unwrap();
+        assert_eq!(state.sessions, vec!["live-session".to_string()]);
         assert_eq!(
             state.password.as_deref(),
             Some("5EBE2294ECD0E0F08EAB7690D2A6EE69")

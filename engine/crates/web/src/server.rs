@@ -8,6 +8,47 @@ const MAX_REQUEST_LINE: usize = 8 * 1024;
 const MAX_HEADER_LINE: usize = 8 * 1024;
 const MAX_HEADERS: usize = 100;
 const MAX_REQUEST_BODY: usize = 1024 * 1024;
+const SESSION_COOKIE: &str = "lphant_session";
+const MAX_SESSIONS: usize = 64;
+
+/// Extracts a named cookie value from the raw `Cookie` header.
+fn session_token(cookie: &str) -> Option<&str> {
+    cookie.split(';').find_map(|part| {
+        let (name, value) = part.trim().split_once('=')?;
+        (name == SESSION_COOKIE).then_some(value.trim())
+    })
+}
+
+/// Creates an unpredictable per-login token (16 random bytes from the OS,
+/// hashed to hex) and records it in `WebState::sessions`.
+fn issue_session(state: &Arc<RwLock<WebState>>) -> String {
+    let token = random_token();
+    let mut state = state
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.sessions.len() >= MAX_SESSIONS {
+        state.sessions.remove(0);
+    }
+    state.sessions.push(token.clone());
+    token
+}
+
+fn random_token() -> String {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    let ok = std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .is_ok();
+    if !ok {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let seed = format!("{}-{nanos}-{:?}", std::process::id(), &bytes);
+        bytes = lphant_core::md4::md4(seed.as_bytes());
+    }
+    lphant_core::md5::md5_hex(&bytes)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Network {
@@ -118,6 +159,8 @@ pub struct WebState {
     /// MD5 (uppercase hex) of the web password, matching the kernel's
     /// `RemotePassword` property.
     pub password: Option<String>,
+    /// Active login session tokens accepted in `lphant_session` cookies.
+    pub sessions: Vec<String>,
     pub config: Vec<(String, String)>,
     pub kad: Option<KadRow>,
     pub bittorrent: Vec<BtRow>,
@@ -147,6 +190,7 @@ impl Default for WebState {
             servers: Vec::new(),
             uploads: Vec::new(),
             password: None,
+            sessions: Vec::new(),
             config: Vec::new(),
             kad: None,
             bittorrent: Vec::new(),
@@ -246,13 +290,16 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         }
     };
 
-    let stored_password = {
+    let (stored_password, authenticated) = {
         let state = state
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.password.clone()
+        let stored_password = state.password.clone();
+        let authenticated = stored_password.is_none()
+            || session_token(&request.cookie)
+                .is_some_and(|token| state.sessions.iter().any(|known| known == token));
+        (stored_password, authenticated)
     };
-    let authenticated = stored_password.is_none() || request.cookie.contains("lphant_session=ok");
 
     if is_login_path(&request.path) {
         // `Password` (3.51 form), `password` (clean form) or `psw` (1.09
@@ -264,11 +311,9 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
                 .as_deref()
                 .is_some_and(|stored| stored.eq_ignore_ascii_case(&candidate))
             {
-                return redirect(
-                    &mut stream,
-                    "/WelcomePage.asp",
-                    Some("lphant_session=ok; Path=/; HttpOnly"),
-                );
+                let token = issue_session(state);
+                let cookie = format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict");
+                return redirect(&mut stream, "/WelcomePage.asp", Some(&cookie));
             }
             return respond(
                 &mut stream,
@@ -278,7 +323,7 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
             );
         }
         // Already validated sessions skip the form (1.09 `m_ProcessLogonScreen`).
-        if request.method == "GET" && request.cookie.contains("lphant_session=ok") {
+        if request.method == "GET" && authenticated {
             return redirect(&mut stream, "/WelcomePage.asp", None);
         }
         return respond(
@@ -290,10 +335,17 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     }
 
     if request.path == "/logout" {
+        if let Some(token) = session_token(&request.cookie) {
+            state
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .sessions
+                .retain(|known| known != token);
+        }
         return redirect(
             &mut stream,
             "/login",
-            Some("lphant_session=; Path=/; Max-Age=0"),
+            Some("lphant_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"),
         );
     }
 
@@ -1750,6 +1802,17 @@ mod tests {
         response
     }
 
+    /// Extracts the `name=value` pair from the first `Set-Cookie` header.
+    fn session_cookie(response: &str) -> String {
+        response
+            .lines()
+            .find_map(|line| line.strip_prefix("Set-Cookie: "))
+            .and_then(|value| value.split(';').next())
+            .expect("Set-Cookie header")
+            .trim()
+            .to_string()
+    }
+
     #[test]
     fn serves_status_json_and_pages() {
         let server = WebServer::bind("127.0.0.1:0").unwrap();
@@ -1799,21 +1862,25 @@ mod tests {
 
         let response = http_request(address, "POST", "/login", None, "password=secret");
         assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Set-Cookie: lphant_session=ok"));
+        let cookie = session_cookie(&response);
+        assert!(cookie.starts_with("lphant_session="));
+        assert_ne!(cookie, "lphant_session=ok");
+        assert!(response.contains("HttpOnly"));
+        assert!(response.contains("SameSite=Strict"));
 
-        let response = http_request(address, "GET", "/", Some("lphant_session=ok"), "");
+        let response = http_request(address, "GET", "/", Some(&cookie), "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
 
         let response = http_request(
             address,
             "POST",
             "/addlink",
-            Some("lphant_session=ok"),
+            Some(&cookie),
             "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7CH%7C%2F",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"));
 
-        let response = http_request(address, "GET", "/downloads", Some("lphant_session=ok"), "");
+        let response = http_request(address, "GET", "/downloads", Some(&cookie), "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
 
         worker.join().unwrap();
@@ -2023,6 +2090,7 @@ mod tests {
         {
             let mut state = state.write().unwrap();
             state.password = Some(lphant_core::md5::md5_hex(b"secret"));
+            state.sessions.push("test-token".into());
             state.config = vec![("Language".into(), "en-US".into())];
         }
 
@@ -2042,7 +2110,7 @@ mod tests {
             address,
             "POST",
             "/config",
-            Some("lphant_session=ok"),
+            Some("lphant_session=test-token"),
             "key=Language&value=es-ES",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"));
@@ -2218,17 +2286,19 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("Incorrect password. Try again."));
         assert!(response.contains("role=\"alert\""));
-        assert!(!response.contains("Set-Cookie: lphant_session=ok"));
+        assert!(!response.contains("Set-Cookie: lphant_session="));
 
         // Correct password (3.51 field name) -> 302 to the welcome page.
         let response = http_request(address, "POST", "/LoginPage.asp", None, "Password=secret");
         assert!(response.starts_with("HTTP/1.1 302 Found"));
         assert!(response.contains("Location: /WelcomePage.asp"));
-        assert!(response.contains("Set-Cookie: lphant_session=ok"));
+        let cookie = session_cookie(&response);
+        assert_ne!(cookie, "lphant_session=ok");
+        assert!(cookie.starts_with("lphant_session="));
 
         // 3.51 WelcomePage: `<title>Home</title>`, amuleweb nav, real counts.
         for path in ["/WelcomePage.asp", "/WelcomePage.html"] {
-            let response = http_request(address, "GET", path, Some("lphant_session=ok"), "");
+            let response = http_request(address, "GET", path, Some(&cookie), "");
             assert!(
                 response.starts_with("HTTP/1.1 200 OK"),
                 "{path}: {response}"
@@ -2273,14 +2343,60 @@ mod tests {
         let response = http_request(address, "GET", "/logon.asp?psw=secret", None, "");
         assert!(response.starts_with("HTTP/1.1 302 Found"));
         assert!(response.contains("Location: /WelcomePage.asp"));
-        assert!(response.contains("Set-Cookie: lphant_session=ok"));
+        let second_cookie = session_cookie(&response);
+        assert!(second_cookie.starts_with("lphant_session="));
+        assert_ne!(second_cookie, cookie);
+        assert_ne!(second_cookie, "lphant_session=ok");
 
         // An already validated session is taken straight to the welcome page.
-        let response = http_request(address, "GET", "/login", Some("lphant_session=ok"), "");
+        let response = http_request(address, "GET", "/login", Some(&cookie), "");
         assert!(response.starts_with("HTTP/1.1 302 Found"));
         assert!(response.contains("Location: /WelcomePage.asp"));
 
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn forged_cookies_are_rejected_and_logout_revokes_sessions() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        state.write().unwrap().password = Some(lphant_core::md5::md5_hex(b"secret"));
+
+        let worker = std::thread::spawn(move || {
+            for _ in 0..6 {
+                let _ = server.serve_once();
+            }
+        });
+
+        // The old static cookie and a made-up token both fail.
+        for forged in ["lphant_session=ok", "lphant_session=deadbeef"] {
+            let response = http_request(address, "GET", "/", Some(forged), "");
+            assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+            assert!(response.contains("Location: /login"), "{response}");
+        }
+
+        let response = http_request(address, "POST", "/login", None, "password=secret");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        let cookie = session_cookie(&response);
+        assert_ne!(cookie, "lphant_session=ok");
+
+        let response = http_request(address, "GET", "/", Some(&cookie), "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+
+        let response = http_request(address, "GET", "/logout", Some(&cookie), "");
+        assert!(response.starts_with("HTTP/1.1 302 Found"));
+        assert!(response.contains("Location: /login"));
+        assert!(response.contains("lphant_session=;"));
+        assert!(response.contains("Max-Age=0"));
+
+        // The revoked token no longer grants access.
+        let response = http_request(address, "GET", "/", Some(&cookie), "");
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /login"), "{response}");
+
+        worker.join().unwrap();
+        assert!(state.read().unwrap().sessions.is_empty());
     }
 
     #[test]
@@ -2579,6 +2695,7 @@ mod tests {
         {
             let mut state = state.write().unwrap();
             state.password = Some(lphant_core::md5::md5_hex(b"secret"));
+            state.sessions.push("test-token".into());
             state.control_socket = Some(socket_path.clone());
             state.downloads.push(DownloadRow {
                 name: "file.bin".into(),
@@ -2606,7 +2723,7 @@ mod tests {
                 let _ = server.serve_once();
             }
         });
-        let cookie = Some("lphant_session=ok");
+        let cookie = Some("lphant_session=test-token");
 
         // Unauthenticated POSTs never reach the daemon socket.
         let response = http_request(address, "POST", "/control", None, "action=stop&index=0");
