@@ -115,13 +115,14 @@ además de los campos previos):
 - `/files`: ficheros eDonkey compartidos con tamaño, hash, prioridad de subida
   auto-guardada, ruta, peers y carpetas compartidas configuradas.
 - `/config`: claves agrupadas en pestañas (`eDonkey / Kad`, `BitTorrent`,
-  `Network`, `Files / Sharing`, `Advanced`, `Runtime`, `Other`) con
+  `Network`, `Files / Sharing`, `Advanced`, `Other`) con
   claves ordenadas alfabéticamente por etiqueta dentro de cada pestaña y
   controles tipados (selectores, números
   acotados con unidad visible como `KB/s`, `%`, `hours`, `ratio (0–1)` o
-  `connections`, listas separadas por comas), campos read-only para claves de
-  runtime (`ID`/`UserName` como `eDonkey ID`/`eDonkey Username`, junto con
-  `KadID`/`KadIP`) y auto-save al cambiar.
+  `connections`, listas separadas por comas) y auto-save al cambiar. Las
+  claves de runtime (`ID`, `UserName`, `KadID`, `KadIP`) se muestran en la
+  tarjeta **Runtime** de `/status` como `eDonkey ID`, `eDonkey Username`,
+  `Kad ID` y `Kad IP`.
 - `/search`: una consulta lanza búsqueda eDonkey y Kad a la vez y muestra una
   tabla combinada con badge de red, orden `size`/`availability` y errores
   independientes; conserva las acciones de descarga.

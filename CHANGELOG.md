@@ -9,19 +9,18 @@ bump de versión, tag ni publicación.
 - Config: `Config::lphant_defaults()` provides the 55 standard Lphant 3.51
   keys/types/values; `Session` uses them when no `--config` file is loaded.
   The web Config page groups keys (`eDonkey / Kad`, `BitTorrent`,
-  `Network`, `Files / Sharing`, `Advanced`, `Runtime`, `Other`;
+  `Network`, `Files / Sharing`, `Advanced`, `Other`;
   Kad lives inside the eDonkey tab and Web/Cache/Privacy plus
   `DownloadServerMet`/`ServerMetUri` share the Advanced tab; keys inside each
   tab are sorted alphabetically by visible label) with typed controls per
   key: selectors for booleans/enums/languages, bounded number inputs for
-  integers/floats/ports, comma-separated text for `string[]`, read-only
-  fields for runtime keys (`KadID`, `KadIP`, `ID`, `UserName`, with `ID` and
-  `UserName` labeled `eDonkey ID` / `eDonkey Username` and all Kad IDs under
-  Runtime), and visible unit suffixes
-  (`KB/s`, `connections`, `%`, `hours`, `ratio (0–1)`, etc.). Groups are
-  organized as tabs and every editable row auto-saves on change (immediate
-  for selects, debounced for text/number fields); the custom-key form was
-  removed.
+  integers/floats/ports, comma-separated text for `string[]`, and visible
+  unit suffixes (`KB/s`, `connections`, `%`, `hours`, `ratio (0–1)`, etc.).
+  Groups are organized as tabs and every editable row auto-saves on change
+  (immediate for selects, debounced for text/number fields); the custom-key
+  form was removed. Runtime keys (`ID`, `UserName`, `KadID`, `KadIP`) are no
+  longer shown in Config; they live in the Status page Runtime card as
+  `eDonkey ID` / `eDonkey Username` / `Kad ID` / `Kad IP`.
 - Servers tab: new top-level `/server` section (aliases `/servers`,
   `/ServerPage.asp`, `/ServersPage.asp`), shown as **Servers** after **Files**
   in the navigation, with eDonkey connection status
@@ -37,11 +36,13 @@ bump de versión, tag ni publicación.
   when `--server-met PATH` is configured. CLI adds `servers load <file.met>`
   (and internal `servers import <path>` for uploaded temp files). `ServerMetUri`
   lives in the Servers tab instead of Config.
-- Status page focused on connection + version: shows only software version
-  and the eDonkey connection summary (Connected/Not Connected, server,
-  address, HighID/LowID, client ID, reconnects, last error); removed the
-  server table and download/upload/Kad/BitTorrent summaries from Status
-  while keeping the server table in the Server tab and the full `/api/status`.
+- Status page focused on connection + version: shows the software version,
+  the eDonkey connection summary (Connected/Not Connected, server, address,
+  HighID/LowID, client ID, reconnects, last error) and a read-only Runtime
+  card with eDonkey ID, eDonkey Username, Kad ID and Kad IP (using live
+  connection/Kad values with config fallbacks); removed the server table and
+  download/upload/Kad/BitTorrent summaries from Status while keeping the
+  server table in the Server tab and the full `/api/status`.
 - Files tab: new top-level `/files` section (aliases `/shared`,
   `/FilesPage.asp`, `/SharedPage.asp`) listing shared eDonkey files with
   size, hash, upload priority (auto-saved per row), path, uploading/waiting

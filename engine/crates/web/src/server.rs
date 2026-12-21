@@ -2199,12 +2199,7 @@ fn render_connection_details(state: &WebState, include_status: bool) -> String {
 fn render_server(state: &WebState) -> String {
     let connection = &state.ed2k_connection;
     let details = render_connection_details(state, true);
-    let server_met_uri = state
-        .config
-        .iter()
-        .find(|(key, _)| key == "ServerMetUri")
-        .map(|(_, value)| value.as_str())
-        .unwrap_or("");
+    let server_met_uri = config_state_value(state, "ServerMetUri").unwrap_or("");
     let server_met_uri = escape(server_met_uri);
     let mut actions = String::new();
     if connection.connected {
@@ -2410,8 +2405,53 @@ const SERVER_SCRIPT: &str = r#"<script>
 })();
 </script>"#;
 
+fn config_state_value<'a>(state: &'a WebState, key: &str) -> Option<&'a str> {
+    state
+        .config
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.as_str())
+}
+
+fn render_runtime_details(state: &WebState) -> String {
+    let ed2k_id = state
+        .ed2k_connection
+        .client_id
+        .map(|id| id.to_string())
+        .or_else(|| config_state_value(state, "ID").map(str::to_string))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "—".to_string());
+    let ed2k_username = config_state_value(state, "UserName")
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "—".to_string());
+    let kad_id = state
+        .kad
+        .as_ref()
+        .map(|kad| kad.id.as_str())
+        .filter(|value| !value.is_empty())
+        .or_else(|| config_state_value(state, "KadID").filter(|value| !value.is_empty()))
+        .unwrap_or("—")
+        .to_string();
+    let kad_ip = config_state_value(state, "KadIP")
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "—".to_string());
+    format!(
+        "<tr><th>eDonkey ID</th><td>{}</td></tr>\
+         <tr><th>eDonkey Username</th><td>{}</td></tr>\
+         <tr><th>Kad ID</th><td>{}</td></tr>\
+         <tr><th>Kad IP</th><td>{}</td></tr>",
+        escape(&ed2k_id),
+        escape(&ed2k_username),
+        escape(&kad_id),
+        escape(&kad_ip)
+    )
+}
+
 fn render_status(state: &WebState) -> String {
     let details = render_connection_details(state, false);
+    let runtime = render_runtime_details(state);
     let (status_title, status_class) = if state.ed2k_connection.connected {
         ("Connected", "status-title connected")
     } else {
@@ -2423,7 +2463,9 @@ fn render_status(state: &WebState) -> String {
          <p class=\"muted status-kicker\">Server connection</p>\
          <h2 class=\"{status_class}\">{status_title}</h2></div>\
          <span class=\"badge\">v{}</span></div>\
-         <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div></section>",
+         <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div></section>\
+         <section class=\"card\"><h2>Runtime</h2>\
+         <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{runtime}</tbody></table></div></section>",
         escape(&state.version)
     );
     page_shell("Status", "Status", Some((20, "/status")), &content)
@@ -2579,13 +2621,12 @@ enum ConfigGroup {
 }
 
 impl ConfigGroup {
-    const ORDER: [Self; 7] = [
+    const ORDER: [Self; 6] = [
         Self::Ed2k,
         Self::BitTorrent,
         Self::Network,
         Self::Files,
         Self::Advanced,
-        Self::Runtime,
         Self::Other,
     ];
 
@@ -3677,6 +3718,12 @@ mod tests {
                 reconnects: 1,
                 last_error: None,
             },
+            config: vec![
+                ("ID".into(), "777".into()),
+                ("UserName".into(), "alice".into()),
+                ("KadID".into(), "config-kad-id".into()),
+                ("KadIP".into(), "10.0.0.5".into()),
+            ],
             ..WebState::default()
         };
         state.servers.push(ServerRow {
@@ -3689,7 +3736,10 @@ mod tests {
             ping: Some(5),
             description: String::new(),
         });
-        state.kad = Some(KadRow::default());
+        state.kad = Some(KadRow {
+            id: "kad-node-id".into(),
+            ..KadRow::default()
+        });
         state.bittorrent.push(BtRow::default());
         let html = render_status(&state);
         assert!(html.contains("<title>Status</title>"));
@@ -3701,11 +3751,35 @@ mod tests {
         assert!(html.contains("HighID"));
         assert!(html.contains("12345"));
         assert!(html.contains("Reconnects"));
+        assert!(html.contains("<h2>Runtime</h2>"));
+        assert!(html.contains("<tr><th>eDonkey ID</th><td>12345</td></tr>"));
+        assert!(html.contains("<tr><th>eDonkey Username</th><td>alice</td></tr>"));
+        assert!(html.contains("<tr><th>Kad ID</th><td>kad-node-id</td></tr>"));
+        assert!(html.contains("<tr><th>Kad IP</th><td>10.0.0.5</td></tr>"));
         assert!(!html.contains("<h2>Servers</h2>"));
         assert!(!html.contains("data-server-priority"));
         assert!(!html.contains("<span class=\"stat-label\">Downloads</span>"));
         assert!(!html.contains("<span class=\"stat-label\">Kad</span>"));
         assert!(!html.contains("<span class=\"stat-label\">BitTorrent</span>"));
+    }
+
+    #[test]
+    fn status_runtime_falls_back_to_configured_values() {
+        let state = WebState {
+            config: vec![
+                ("ID".into(), "777".into()),
+                ("UserName".into(), String::new()),
+                ("KadID".into(), "config-kad-id".into()),
+                ("KadIP".into(), "10.0.0.5".into()),
+            ],
+            ..WebState::default()
+        };
+        let html = render_status(&state);
+        assert!(html.contains("<h2>Runtime</h2>"));
+        assert!(html.contains("<tr><th>eDonkey ID</th><td>777</td></tr>"));
+        assert!(html.contains("<tr><th>eDonkey Username</th><td>—</td></tr>"));
+        assert!(html.contains("<tr><th>Kad ID</th><td>config-kad-id</td></tr>"));
+        assert!(html.contains("<tr><th>Kad IP</th><td>10.0.0.5</td></tr>"));
     }
 
     #[test]
@@ -4104,13 +4178,13 @@ mod tests {
             "<h2>Network</h2>",
             "<h2>Files / Sharing</h2>",
             "<h2>Advanced</h2>",
-            "<h2>Runtime</h2>",
             "<h2>Other</h2>",
         ] {
             assert!(html.contains(heading), "missing {heading}");
         }
         for removed in [
             "<h2>Kad</h2>",
+            "<h2>Runtime</h2>",
             "<h2>Web / Remote / Interfaces</h2>",
             "<h2>Web Cache / Proxy</h2>",
             "<h2>Privacy / Obfuscation</h2>",
@@ -4127,7 +4201,6 @@ mod tests {
             "network",
             "files",
             "advanced",
-            "runtime",
             "other",
         ] {
             assert!(
@@ -4139,7 +4212,7 @@ mod tests {
                 "{tab}"
             );
         }
-        for removed in ["kad", "web", "webcache", "privacy"] {
+        for removed in ["kad", "web", "webcache", "privacy", "runtime"] {
             assert!(
                 !html.contains(&format!("id=\"tab-{removed}\"")),
                 "unexpected tab {removed}"
@@ -4173,7 +4246,6 @@ mod tests {
             "network",
             "files",
             "advanced",
-            "runtime",
             "other",
         ] {
             let position = html.find(&format!("id=\"tab-{tab}\"")).unwrap();
@@ -4199,17 +4271,20 @@ mod tests {
             "type=\"number\" step=\"0.01\" min=\"0\" max=\"1\" data-config-control value=\"0.5\""
         ));
         assert!(html.contains("<option value=\"en-US\" selected>en-US</option>"));
-        // Runtime keys are read-only (not editable auto-save items).
-        assert!(html.contains("<span class=\"badge\">Read-only</span>"));
+        // Runtime keys are not part of Config at all.
+        assert!(!html.contains("<span class=\"badge\">Read-only</span>"));
         assert!(!html.contains("<span class=\"config-status\">Read-only</span>"));
+        assert!(!html.contains("data-config-key=\"KadID\""));
+        assert!(!html.contains("data-config-key=\"ID\""));
+        assert!(!html.contains("<code>KadID</code>"));
+        assert!(!html.contains("<code>ID</code>"));
+        assert!(!html.contains(">eDonkey ID</label>"));
+        assert!(!html.contains(">eDonkey Username</label>"));
         assert!(!html.contains("<span class=\"config-status\" aria-live=\"polite\"></span>"));
         assert!(html.contains(
             "<div id=\"config-toast\" class=\"config-toast\" role=\"status\" aria-live=\"polite\"></div>"
         ));
         assert!(html.contains("position:fixed;right:24px;bottom:24px"));
-        assert!(!html.contains("data-config-key=\"KadID\""));
-        assert!(!html.contains("data-config-key=\"ID\""));
-        assert!(html.contains("value=\"0\" readonly aria-readonly=\"true\""));
         // Keys inside each panel are sorted alphabetically by visible label.
         let ordered_keys = [
             "AutoReconnectKad",
@@ -4223,17 +4298,6 @@ mod tests {
             assert!(position >= previous_key, "unexpected key order at {key}");
             previous_key = position;
         }
-        let runtime_keys = ["ID", "KadID"];
-        let mut previous_key = 0;
-        for key in runtime_keys {
-            let position = html.find(&format!("<code>{key}</code>")).unwrap();
-            assert!(
-                position >= previous_key,
-                "unexpected runtime key order at {key}"
-            );
-            previous_key = position;
-        }
-        assert!(html.contains(">eDonkey ID</label>"));
         // Unknown keys land in Other and remain editable.
         assert!(html.contains("data-config-key=\"CustomThing\""));
     }
