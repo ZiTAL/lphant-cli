@@ -195,6 +195,15 @@ Tareas gated (detienen el bucle con `SUPERVISION_NEEDED`): T41f comprobación
 visual en navegador real, T41g seeding BitTorrent entrante público
 (port-forward) y T42 publicación de `v0.5.8` en GitHub.
 
+## I. Cierre de cambios post-0.5.8 sin release (T43–T44)
+
+Tareas autónomas (bucle, una por iteración): T43 sincronización de
+documentación/roadmap con el trabajo web ya en `main` (`Unreleased`), y T44
+cobertura de tests y calidad (fmt, clippy y `./tests/all.sh`) de Config,
+Server, Files, búsqueda unificada, logo y feedback. No incluyen bump de
+versión, tag, push ni publicación; tras T44 el bucle debe detenerse en T41f
+con `SUPERVISION_NEEDED`.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

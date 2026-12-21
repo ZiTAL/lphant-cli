@@ -244,6 +244,35 @@ disponible o hace falta una acción manual, detenerse con
   plenamente cerrado.
 - Aceptación: informe coherente con el estado real; `./tests/all.sh` verde.
 
+## Post-0.5.8 — cierre de cambios web sin release (T43–T44)
+
+### T43 — Sincronizar documentación con los cambios web post-0.5.8
+
+- [ ] Actualizar `ROADMAP.md`, `ROADMAP-REMAINING.md`, `README.md`,
+  `engine/README.md`, `analysis/web-interface.md` y `CHANGELOG.md` para reflejar
+  el trabajo ya presente en `main` bajo `Unreleased`: pestañas Servers/Files,
+  Config agrupada con controles tipados y auto-save, búsqueda unificada
+  eDonkey+Kad, logo/favicon, pulido Cimientos UI/UX y comandos CLI nuevos
+  (`connect`, `disconnect`, `servers refresh`, `sharedpriority`). Mantener la
+  nota de release local `0.5.8` y los pendientes gated (T41f, T41g, T42).
+- Sin bumpear versión, sin tag, sin push ni publicación.
+- Aceptación: documentación coherente con el código y `CHANGELOG.md`;
+  `./tests/all.sh` verde.
+
+### T44 — Cobertura y calidad de la web post-0.5.8
+
+- [ ] Revisar y ampliar los tests de `engine/crates/web` (y CLI/config si
+  aplica) para cubrir los cambios nuevos: Config agrupada con controles
+  tipados/read-only y auto-save, `/server` (estado de conexión, prioridad,
+  connect/refresh/disconnect), `/files` (prioridad compartida y auto-save),
+  búsqueda unificada eDonkey+Kad con badges/errores independientes,
+  `/assets/lphant-logo.svg` y feedback Working/Done/Error en acciones.
+- Ejecutar `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings` y `./tests/all.sh`;
+  corregir avisos o regresiones razonables sin romper APIs existentes.
+- Aceptación: tests nuevos/actualizados en verde, clippy limpio y suite
+  completa verde.
+
 ## GATED — requieren supervisión explícita del usuario
 
 ### T40 — Release 0.5.8 y publicación
