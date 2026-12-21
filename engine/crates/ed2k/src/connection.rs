@@ -2,7 +2,10 @@
 
 use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use lphant_core::rate_limit::TokenBucket;
 
 use crate::client::{parse_found_sources, Source};
 use crate::packet::Packet;
@@ -16,6 +19,8 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Connection {
     stream: TcpStream,
+    download_limiter: Option<Arc<TokenBucket>>,
+    upload_limiter: Option<Arc<TokenBucket>>,
 }
 
 /// A connection to an eDonkey server.
@@ -51,7 +56,11 @@ impl Connection {
             match TcpStream::connect_timeout(&address, remaining) {
                 Ok(stream) => {
                     let _ = stream.set_nodelay(true);
-                    return Ok(Self { stream });
+                    return Ok(Self {
+                        stream,
+                        download_limiter: None,
+                        upload_limiter: None,
+                    });
                 }
                 Err(error) => last_error = Some((address, error)),
             }
@@ -73,7 +82,22 @@ impl Connection {
     }
 
     pub fn from_stream(stream: TcpStream) -> Self {
-        Self { stream }
+        Self {
+            stream,
+            download_limiter: None,
+            upload_limiter: None,
+        }
+    }
+
+    /// Attaches shared download/upload bandwidth limiters to this peer
+    /// connection. Server connections leave them unset.
+    pub fn set_rate_limiters(
+        &mut self,
+        download: Option<Arc<TokenBucket>>,
+        upload: Option<Arc<TokenBucket>>,
+    ) {
+        self.download_limiter = download;
+        self.upload_limiter = upload;
     }
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
@@ -85,11 +109,24 @@ impl Connection {
     }
 
     pub fn send(&mut self, packet: &Packet) -> io::Result<()> {
+        let frame_bytes = packet.payload.len() + 5;
+        if frame_bytes >= 512 {
+            if let Some(limiter) = &self.upload_limiter {
+                limiter.acquire(frame_bytes as u64);
+            }
+        }
         packet.write(&mut self.stream)
     }
 
     pub fn recv(&mut self) -> io::Result<Packet> {
-        Packet::read(&mut self.stream)
+        let packet = Packet::read(&mut self.stream)?;
+        let frame_bytes = packet.payload.len() + 5;
+        if frame_bytes >= 512 {
+            if let Some(limiter) = &self.download_limiter {
+                limiter.acquire(frame_bytes as u64);
+            }
+        }
+        Ok(packet)
     }
 
     pub fn login(&mut self, request: &LoginRequest) -> io::Result<()> {
@@ -474,6 +511,41 @@ mod tests {
                 port: 5000,
             }]
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn peer_connection_applies_shared_rate_limiters() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload = vec![0x5A; 600];
+        let expected = payload.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.payload, expected);
+            Packet::new(ClientCommand::SendingPart as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+        });
+
+        let upload = Arc::new(TokenBucket::new(None));
+        let download = Arc::new(TokenBucket::new(None));
+        let mut connection = Connection::connect(addr).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        connection.set_rate_limiters(Some(Arc::clone(&download)), Some(Arc::clone(&upload)));
+        connection
+            .send(&Packet::new(
+                ClientCommand::RequestParts as u8,
+                vec![0x5A; 600],
+            ))
+            .unwrap();
+        let reply = connection.recv().unwrap();
+        assert_eq!(reply.payload.len(), 600);
+        assert_eq!(upload.consumed_bytes(), 605);
+        assert_eq!(download.consumed_bytes(), 605);
         server.join().unwrap();
     }
 }

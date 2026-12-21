@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use lphant_core::ed2k::PART_SIZE;
 use lphant_core::md4::md4;
 use lphant_core::partfile::PartFileStore;
+use lphant_core::rate_limit::TokenBucket;
 
 use crate::client::{
     parse_found_sources, AcceptUploadRequest, BlockRequest, ClientHello, FileStatus, HelloInfo,
@@ -57,6 +58,10 @@ pub struct Ed2kConfig {
     pub peer_connect_timeout: Duration,
     /// Delay between transfer retry attempts.
     pub retry_delay: Duration,
+    /// Shared download bandwidth limiter for peer transfers.
+    pub download_limiter: Option<Arc<TokenBucket>>,
+    /// Shared upload bandwidth limiter for peer transfers.
+    pub upload_limiter: Option<Arc<TokenBucket>>,
 }
 
 impl Ed2kConfig {
@@ -72,6 +77,8 @@ impl Ed2kConfig {
             peer_read_timeout: Duration::from_secs(10),
             peer_connect_timeout: Duration::from_secs(5),
             retry_delay: Duration::from_secs(1),
+            download_limiter: None,
+            upload_limiter: None,
         }
     }
 }
@@ -320,6 +327,17 @@ impl Ed2kService {
     /// Address of the incoming-upload listener, when enabled.
     pub fn listen_addr(&self) -> Option<SocketAddr> {
         self.listen_addr
+    }
+
+    /// Whether any download worker or active peer source is currently running.
+    pub fn has_download_activity(&self) -> bool {
+        !lock(&self.transfers).is_empty() || !lock(&self.active_sources).is_empty()
+    }
+
+    /// Whether any upload slot is active or waiting for service.
+    pub fn has_upload_activity(&self) -> bool {
+        let uploads = lock(&self.uploads);
+        !uploads.active().is_empty() || !uploads.waiting().is_empty()
     }
 
     /// Registers a completed file for uploads (at `PRIORITY_NORMAL`).
@@ -645,6 +663,10 @@ fn handle_upload_peer(
     credits: &Mutex<CreditLedger>,
 ) {
     let mut connection = Connection::from_stream(stream);
+    connection.set_rate_limiters(
+        config.download_limiter.clone(),
+        config.upload_limiter.clone(),
+    );
     let _ = connection.set_read_timeout(Some(Duration::from_secs(30)));
 
     let hello = match connection.recv() {
@@ -1080,6 +1102,8 @@ fn session_loop(
                         let read_timeout = config.peer_read_timeout;
                         let connect_timeout = config.peer_connect_timeout;
                         let retry_delay = config.retry_delay;
+                        let download_limiter = config.download_limiter.clone();
+                        let upload_limiter = config.upload_limiter.clone();
                         let handle = thread::Builder::new()
                             .name(format!("lphant-transfer-{}", hex(&file_hash)))
                             .spawn(move || {
@@ -1096,6 +1120,8 @@ fn session_loop(
                                     read_timeout,
                                     connect_timeout,
                                     retry_delay,
+                                    download_limiter,
+                                    upload_limiter,
                                 )
                             })
                             .ok();
@@ -1383,6 +1409,8 @@ fn transfer_worker(
     read_timeout: Duration,
     connect_timeout: Duration,
     retry_delay: Duration,
+    download_limiter: Option<Arc<TokenBucket>>,
+    upload_limiter: Option<Arc<TokenBucket>>,
 ) {
     let file_hash = download.file_hash;
     let mut store = match PartFileStore::open(&part_path) {
@@ -1421,6 +1449,7 @@ fn transfer_worker(
                     continue;
                 }
             };
+            connection.set_rate_limiters(download_limiter.clone(), upload_limiter.clone());
             let _ = connection.set_read_timeout(Some(read_timeout));
             lock(&active_sources).insert(
                 file_hash,

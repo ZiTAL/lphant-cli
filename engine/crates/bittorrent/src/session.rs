@@ -9,15 +9,21 @@
 
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use librqbit::api::TorrentIdOrHash;
+use librqbit::limits::LimitsConfig;
 use librqbit::{
     AddTorrent, AddTorrentOptions, DhtSessionConfig, ListenerOptions, Session, SessionOptions,
     TorrentStatsState,
 };
 use tokio::runtime::Runtime;
+
+fn nonzero_limit(bps: Option<u64>) -> Option<NonZeroU32> {
+    bps.map(|value| NonZeroU32::new(value.clamp(1, u32::MAX as u64) as u32).unwrap())
+}
 
 /// Configuration for [`BtSession`].
 #[derive(Debug, Clone)]
@@ -32,6 +38,10 @@ pub struct BtConfig {
     pub disable_trackers: bool,
     /// Extra trackers added to every torrent.
     pub trackers: Vec<String>,
+    /// Download limit in bytes/s (`None` = unlimited, shared quota).
+    pub download_limit_bps: Option<u64>,
+    /// Upload limit in bytes/s (`None` = unlimited, shared quota).
+    pub upload_limit_bps: Option<u64>,
 }
 
 impl Default for BtConfig {
@@ -42,6 +52,8 @@ impl Default for BtConfig {
             enable_dht: false,
             disable_trackers: false,
             trackers: Vec::new(),
+            download_limit_bps: None,
+            upload_limit_bps: None,
         }
     }
 }
@@ -115,6 +127,10 @@ impl BtSession {
             } else {
                 None
             },
+            ratelimits: LimitsConfig {
+                download_bps: nonzero_limit(config.download_limit_bps),
+                upload_bps: nonzero_limit(config.upload_limit_bps),
+            },
             ..SessionOptions::default()
         };
         if let Some(port) = config.listen_port {
@@ -152,6 +168,59 @@ impl BtSession {
     /// Adds a magnet link or an HTTP(S) `.torrent` URL.
     pub fn add_url(&self, link: &str) -> Result<usize, BtError> {
         self.add(AddTorrent::from_url(link), AddTorrentOptions::default())
+    }
+
+    /// Applies new aggregate download/upload limits in bytes/s to the
+    /// underlying librqbit session (`None` = unlimited). Takes effect
+    /// immediately for active peers.
+    pub fn set_rate_limits(&self, download_bps: Option<u64>, upload_bps: Option<u64>) {
+        self.session
+            .ratelimits
+            .set_download_bps(nonzero_limit(download_bps));
+        self.session
+            .ratelimits
+            .set_upload_bps(nonzero_limit(upload_bps));
+    }
+
+    /// Currently configured BitTorrent download/upload limits in bytes/s.
+    pub fn rate_limits(&self) -> (Option<u64>, Option<u64>) {
+        (
+            self.session
+                .ratelimits
+                .get_download_bps()
+                .map(|value| value.get() as u64),
+            self.session
+                .ratelimits
+                .get_upload_bps()
+                .map(|value| value.get() as u64),
+        )
+    }
+
+    /// Cumulative peer data bytes fetched and uploaded by librqbit.
+    pub fn traffic_totals(&self) -> (u64, u64) {
+        let snapshot = self.session.stats_snapshot();
+        (
+            snapshot.counters.fetched_bytes,
+            snapshot.counters.uploaded_bytes,
+        )
+    }
+
+    /// Approximate active demand per direction (live torrents downloading or
+    /// seeding/uploading).
+    pub fn transfer_activity(&self) -> (bool, bool) {
+        let torrents = self.list();
+        let downloading = torrents.iter().any(|torrent| {
+            torrent.state == "live"
+                && (torrent.progress_bytes < torrent.total_bytes
+                    || torrent.download_bytes_per_sec > 0)
+        });
+        let uploading = torrents.iter().any(|torrent| {
+            torrent.state == "live"
+                && (torrent.finished
+                    || torrent.upload_bytes_per_sec > 0
+                    || torrent.uploaded_bytes > 0)
+        });
+        (downloading, uploading)
     }
 
     /// Adds a torrent in paused state, useful for `list_only` and for the
@@ -325,6 +394,7 @@ mod tests {
             enable_dht: false,
             disable_trackers: true,
             trackers: Vec::new(),
+            ..BtConfig::default()
         })
         .unwrap();
         (session, dir)
@@ -366,6 +436,7 @@ mod tests {
             enable_dht: false,
             disable_trackers: true,
             trackers: Vec::new(),
+            ..BtConfig::default()
         })
         .unwrap();
         let bytes = single_file_torrent("existing.bin", data);
@@ -409,5 +480,18 @@ mod tests {
             Err(error) => error,
         };
         assert!(error.to_string().contains("invalid tracker"));
+    }
+
+    #[test]
+    fn rate_limits_apply_immediately_and_report_traffic() {
+        let (session, dir) = offline_session("limits");
+        assert_eq!(session.rate_limits(), (None, None));
+        session.set_rate_limits(Some(12345), Some(678));
+        assert_eq!(session.rate_limits(), (Some(12345), Some(678)));
+        session.set_rate_limits(None, Some(999));
+        assert_eq!(session.rate_limits(), (None, Some(999)));
+        assert_eq!(session.traffic_totals(), (0, 0));
+        assert_eq!(session.transfer_activity(), (false, false));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

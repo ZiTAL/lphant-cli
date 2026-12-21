@@ -26,6 +26,7 @@ comandos `connect`, `disconnect`, `servers refresh` y `sharedpriority`.
 |---|---|---|
 | `crates/core` | MD4 (RFC 1320), hashing ed2k (partes y crumbs) | ✅ con tests |
 | `crates/core` | `config.xml` (lectura/escritura, tipos 1.01/3.51) | ✅ con tests |
+| `crates/core` | `RateLimiter` compartido (token bucket + reparto justo eDonkey/BitTorrent) | ✅ con tests |
 | `crates/core` | `GapList` y `.part` store posicional | ✅ con tests |
 | `crates/ed2k` | Constantes del protocolo eDonkey/eMule | ✅ con tests |
 | `crates/ed2k` | `DonkeyHeader` + codec de tags (`Tag`/`TagValue`) | ✅ con tests |
@@ -122,7 +123,9 @@ además de los campos previos):
   `connections`, listas separadas por comas) y auto-save al cambiar. Las
   claves de runtime (`ID`, `UserName`, `KadID`, `KadIP`) se muestran en la
   tarjeta **Runtime** de `/status` como `eDonkey ID`, `eDonkey Username`,
-  `Kad ID` y `Kad IP`.
+  `Kad ID` y `Kad IP`. `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` =
+  ilimitado) están en **Network** y limitan el total combinado eDonkey/Kad +
+  BitTorrent con reparto justo automático y cambios en caliente.
 - `/search`: una consulta lanza búsqueda eDonkey y Kad a la vez y muestra una
   tabla combinada con badge de red, orden `size`/`availability` y errores
   independientes; conserva las acciones de descarga.

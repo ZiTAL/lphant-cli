@@ -2663,8 +2663,6 @@ fn config_group(key: &str) -> ConfigGroup {
         | "MaxConnections"
         | "MaxSourcesPerFile"
         | "QueueLength"
-        | "MaxDownloadRate"
-        | "MaxUploadRate"
         | "StartNextStoppedFile"
         | "AutoExtendSearch"
         | "AutoReconnectKad" => ConfigGroup::Ed2k,
@@ -2685,7 +2683,9 @@ fn config_group(key: &str) -> ConfigGroup {
         | "UseSyncSockets"
         | "AutoReconnect"
         | "MaxServerFails"
-        | "UpdateServerListFromServer" => ConfigGroup::Network,
+        | "UpdateServerListFromServer"
+        | "MaxDownloadRate"
+        | "MaxUploadRate" => ConfigGroup::Network,
         "SharedFolders" | "TempFolders" | "AllowViewShared" => ConfigGroup::Files,
         "WebInterfaceEnabled"
         | "WebInterfacePort"
@@ -4286,18 +4286,18 @@ mod tests {
         ));
         assert!(html.contains("position:fixed;right:24px;bottom:24px"));
         // Keys inside each panel are sorted alphabetically by visible label.
-        let ordered_keys = [
-            "AutoReconnectKad",
-            "CompressionMethod",
-            "MaxConnections",
-            "MaxDownloadRate",
-        ];
+        let ordered_keys = ["AutoReconnectKad", "CompressionMethod", "MaxConnections"];
         let mut previous_key = 0;
         for key in ordered_keys {
             let position = html.find(&format!("<code>{key}</code>")).unwrap();
             assert!(position >= previous_key, "unexpected key order at {key}");
             previous_key = position;
         }
+        // The shared rate limits now live in the Network tab.
+        let max_download = html.find("<code>MaxDownloadRate</code>").unwrap();
+        let tcp_port = html.find("<code>TCPPort</code>").unwrap();
+        assert!(max_download < tcp_port, "unexpected Network key order");
+        assert!(html.contains("<span class=\"unit\">KB/s</span>"));
         // Unknown keys land in Other and remain editable.
         assert!(html.contains("data-config-key=\"CustomThing\""));
     }
@@ -4319,6 +4319,8 @@ mod tests {
         assert_eq!(config_group("KadID"), ConfigGroup::Runtime);
         assert_eq!(config_group("KadIP"), ConfigGroup::Runtime);
         assert_eq!(config_group("TCPPort"), ConfigGroup::Network);
+        assert_eq!(config_group("MaxDownloadRate"), ConfigGroup::Network);
+        assert_eq!(config_group("MaxUploadRate"), ConfigGroup::Network);
         assert_eq!(config_group("ServerMetUri"), ConfigGroup::Advanced);
         assert_eq!(config_group("DownloadServerMet"), ConfigGroup::Advanced);
         assert_eq!(config_group("BTSeedRatio"), ConfigGroup::BitTorrent);

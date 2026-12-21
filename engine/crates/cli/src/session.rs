@@ -16,6 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use lphant_bittorrent::{BtConfig, BtSession, BtTorrent};
 use lphant_core::config::{Config, Value};
 use lphant_core::partfile::PartFileStore;
+use lphant_core::rate_limit::{allocate_rate_limits, TokenBucket};
 use lphant_ed2k::client::Source;
 use lphant_ed2k::download::DownloadQueue;
 use lphant_ed2k::download::STATE_COMPLETE;
@@ -116,6 +117,7 @@ pub struct Session {
     /// Upload-byte counter sample for `status`.
     last_uploaded: Cell<u64>,
     last_upload_at: Cell<Instant>,
+    rate: RateControl,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -125,8 +127,72 @@ struct SpeedSample {
     per_sec: u64,
 }
 
+/// Combined bandwidth budget shared by eDonkey and BitTorrent.
+struct RateControl {
+    total_download_bps: Option<u64>,
+    total_upload_bps: Option<u64>,
+    edk_download_limiter: Arc<TokenBucket>,
+    edk_upload_limiter: Arc<TokenBucket>,
+    bt_download_bps: Option<u64>,
+    bt_upload_bps: Option<u64>,
+    last_sample_at: Instant,
+    last_edk_download_bytes: u64,
+    last_edk_upload_bytes: u64,
+    last_bt_download_bytes: u64,
+    last_bt_upload_bytes: u64,
+    recent_edk_download_bps: u64,
+    recent_edk_upload_bps: u64,
+    recent_bt_download_bps: u64,
+    recent_bt_upload_bps: u64,
+}
+
+impl RateControl {
+    fn parse_bps(config: &Config, key: &str) -> Option<u64> {
+        let kb_per_sec = config.get_float(key)? as f64;
+        if !kb_per_sec.is_finite() || kb_per_sec <= 0.0 {
+            return None;
+        }
+        let bytes = (kb_per_sec * 1024.0).round();
+        Some(bytes.clamp(1.0, u64::MAX as f64) as u64)
+    }
+
+    fn new(config: &Config) -> Self {
+        let total_download_bps = Self::parse_bps(config, "MaxDownloadRate");
+        let total_upload_bps = Self::parse_bps(config, "MaxUploadRate");
+        let (edk_down, bt_down) = allocate_rate_limits(total_download_bps, false, false, 0, 0);
+        let (edk_up, bt_up) = allocate_rate_limits(total_upload_bps, false, false, 0, 0);
+        Self {
+            total_download_bps,
+            total_upload_bps,
+            edk_download_limiter: Arc::new(TokenBucket::new(edk_down)),
+            edk_upload_limiter: Arc::new(TokenBucket::new(edk_up)),
+            bt_download_bps: bt_down,
+            bt_upload_bps: bt_up,
+            last_sample_at: Instant::now(),
+            last_edk_download_bytes: 0,
+            last_edk_upload_bytes: 0,
+            last_bt_download_bytes: 0,
+            last_bt_upload_bytes: 0,
+            recent_edk_download_bps: 0,
+            recent_edk_upload_bps: 0,
+            recent_bt_download_bps: 0,
+            recent_bt_upload_bps: 0,
+        }
+    }
+
+    fn refresh_totals(&mut self, config: &Config) -> bool {
+        let download = Self::parse_bps(config, "MaxDownloadRate");
+        let upload = Self::parse_bps(config, "MaxUploadRate");
+        let changed = download != self.total_download_bps || upload != self.total_upload_bps;
+        self.total_download_bps = download;
+        self.total_upload_bps = upload;
+        changed
+    }
+}
+
 impl Session {
     pub fn new(config: Config, servers: Vec<ServerMetEntry>) -> Self {
+        let rate = RateControl::new(&config);
         Self {
             config,
             servers,
@@ -158,6 +224,7 @@ impl Session {
             download_speeds: HashMap::new(),
             last_uploaded: Cell::new(0),
             last_upload_at: Cell::new(Instant::now()),
+            rate,
         }
     }
 
@@ -216,6 +283,10 @@ impl Session {
     /// `kad_error`/`bt_error` and reported by `kad status`/`bt list`
     /// instead of preventing the engine from running.
     pub fn start_services(&mut self, services: &ServiceConfig) {
+        let edk_download_limiter = Arc::clone(&self.rate.edk_download_limiter);
+        let edk_upload_limiter = Arc::clone(&self.rate.edk_upload_limiter);
+        let bt_download_bps = self.rate.bt_download_bps;
+        let bt_upload_bps = self.rate.bt_upload_bps;
         let kad_port = services.kad_port.or_else(|| {
             let configured = self.config.get_bool("AutoReconnectKad").unwrap_or(false)
                 || self
@@ -254,6 +325,8 @@ impl Session {
             config.tcp_port = self.config.get_ushort("TCPPort").unwrap_or(4662);
             config.udp_port = self.config.get_ushort("UDPPort").unwrap_or(4672);
             config.listen_port = Some(config.tcp_port);
+            config.download_limiter = Some(edk_download_limiter);
+            config.upload_limiter = Some(edk_upload_limiter);
             match Ed2kService::start(config) {
                 Ok(service) => {
                     register_completed_files(
@@ -284,6 +357,8 @@ impl Session {
                 download_dir: dir,
                 listen_port: port,
                 enable_dht: true,
+                download_limit_bps: bt_download_bps,
+                upload_limit_bps: bt_upload_bps,
                 ..BtConfig::default()
             };
             match BtSession::new(bt_config) {
@@ -314,6 +389,7 @@ impl Session {
                 self.web_error = Some(format!("bind tcp {port}: {error}"));
             }
         }
+        self.apply_rate_limits();
     }
 
     /// Binds the web front-end, seeds it with the current state and starts
@@ -933,6 +1009,8 @@ impl Session {
         let mut last_error = None;
         let mut looked_up_sources = false;
         let mut index = 0;
+        let download_limiter = Arc::clone(&self.rate.edk_download_limiter);
+        let upload_limiter = Arc::clone(&self.rate.edk_upload_limiter);
         while index < sources.len() {
             let source = sources[index];
             let address = SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
@@ -940,6 +1018,10 @@ impl Session {
             let result =
                 match ServerConnection::connect_timeout(address, DIRECT_PEER_CONNECT_TIMEOUT) {
                     Ok(mut connection) => {
+                        connection.set_rate_limiters(
+                            Some(Arc::clone(&download_limiter)),
+                            Some(Arc::clone(&upload_limiter)),
+                        );
                         let _ = connection.set_read_timeout(Some(DIRECT_PEER_READ_TIMEOUT));
                         download_from_peer(&mut connection, &mut download, &mut store)
                     }
@@ -1277,6 +1359,9 @@ impl Session {
             self.sync_web_password(&hash);
         }
         self.config.set(key, &ty, value.clone());
+        if matches!(key, "MaxDownloadRate" | "MaxUploadRate") {
+            self.refresh_rate_totals();
+        }
         if let Err(error) = self.save_config() {
             return format!("setconfig: {error}\n");
         }
@@ -1722,7 +1807,87 @@ impl Session {
     /// the foreground loop and the daemon accept loop while idle.
     pub fn tick(&mut self) {
         self.drain_transfer_events();
+        self.sample_rate_usage();
+        self.apply_rate_limits();
         self.refresh_web();
+    }
+
+    fn sample_rate_usage(&mut self) {
+        let elapsed = self.rate.last_sample_at.elapsed().as_secs_f64();
+        if elapsed < 0.05 {
+            return;
+        }
+        let edk_download = self.rate.edk_download_limiter.consumed_bytes();
+        let edk_upload = self.rate.edk_upload_limiter.consumed_bytes();
+        let (bt_download, bt_upload) = self
+            .bittorrent
+            .as_ref()
+            .map(|session| session.traffic_totals())
+            .unwrap_or((0, 0));
+        let rate = |delta: u64| (delta as f64 / elapsed).round() as u64;
+        self.rate.recent_edk_download_bps =
+            rate(edk_download.saturating_sub(self.rate.last_edk_download_bytes));
+        self.rate.recent_edk_upload_bps =
+            rate(edk_upload.saturating_sub(self.rate.last_edk_upload_bytes));
+        self.rate.recent_bt_download_bps =
+            rate(bt_download.saturating_sub(self.rate.last_bt_download_bytes));
+        self.rate.recent_bt_upload_bps =
+            rate(bt_upload.saturating_sub(self.rate.last_bt_upload_bytes));
+        self.rate.last_edk_download_bytes = edk_download;
+        self.rate.last_edk_upload_bytes = edk_upload;
+        self.rate.last_bt_download_bytes = bt_download;
+        self.rate.last_bt_upload_bytes = bt_upload;
+        self.rate.last_sample_at = Instant::now();
+    }
+
+    fn apply_rate_limits(&mut self) {
+        let (edk_download_active, edk_upload_active) = self
+            .ed2k
+            .as_ref()
+            .map(|service| {
+                (
+                    service.has_download_activity(),
+                    service.has_upload_activity(),
+                )
+            })
+            .unwrap_or((false, false));
+        let (bt_download_active, bt_upload_active) = self
+            .bittorrent
+            .as_ref()
+            .map(|session| session.transfer_activity())
+            .unwrap_or((false, false));
+        let (edk_download, bt_download) = allocate_rate_limits(
+            self.rate.total_download_bps,
+            edk_download_active,
+            bt_download_active,
+            self.rate.recent_edk_download_bps,
+            self.rate.recent_bt_download_bps,
+        );
+        let (edk_upload, bt_upload) = allocate_rate_limits(
+            self.rate.total_upload_bps,
+            edk_upload_active,
+            bt_upload_active,
+            self.rate.recent_edk_upload_bps,
+            self.rate.recent_bt_upload_bps,
+        );
+        // BitTorrent's limiter uses NonZeroU32 internally.
+        let bt_download = bt_download.map(|value| value.max(1));
+        let bt_upload = bt_upload.map(|value| value.max(1));
+        self.rate.edk_download_limiter.set_limit(edk_download);
+        self.rate.edk_upload_limiter.set_limit(edk_upload);
+        if (bt_download, bt_upload) != (self.rate.bt_download_bps, self.rate.bt_upload_bps) {
+            if let Some(bittorrent) = self.bittorrent.clone() {
+                bittorrent.set_rate_limits(bt_download, bt_upload);
+            }
+            self.rate.bt_download_bps = bt_download;
+            self.rate.bt_upload_bps = bt_upload;
+        }
+    }
+
+    fn refresh_rate_totals(&mut self) {
+        if self.rate.refresh_totals(&self.config) {
+            self.apply_rate_limits();
+        }
     }
 
     fn speed_for(&self, file_hash: &[u8; 16]) -> u64 {
@@ -4688,5 +4853,34 @@ mod tests {
         assert!(ephemeral.persist_downloads().is_ok());
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn shared_rate_limits_apply_from_config_and_update_live() {
+        let mut session = Session::new(Config::lphant_defaults(), Vec::new());
+        // Defaults: 55 KB/s down, 10 KB/s up; idle engines split 50/50.
+        assert_eq!(session.rate.total_download_bps, Some(55 * 1024));
+        assert_eq!(session.rate.total_upload_bps, Some(10 * 1024));
+        assert_eq!(
+            session.rate.edk_download_limiter.limit_bps(),
+            Some(55 * 512)
+        );
+        assert_eq!(session.rate.edk_upload_limiter.limit_bps(), Some(10 * 512));
+
+        let output = session.set_config_value("MaxDownloadRate", "100");
+        assert!(output.starts_with("MaxDownloadRate = "), "{output}");
+        assert_eq!(session.rate.total_download_bps, Some(100 * 1024));
+        assert_eq!(
+            session.rate.edk_download_limiter.limit_bps(),
+            Some(100 * 512)
+        );
+
+        // 0 means unlimited in both directions.
+        session.set_config_value("MaxDownloadRate", "0");
+        session.set_config_value("MaxUploadRate", "0");
+        assert_eq!(session.rate.total_download_bps, None);
+        assert_eq!(session.rate.total_upload_bps, None);
+        assert_eq!(session.rate.edk_download_limiter.limit_bps(), None);
+        assert_eq!(session.rate.edk_upload_limiter.limit_bps(), None);
     }
 }

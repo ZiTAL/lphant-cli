@@ -20,7 +20,15 @@ bump de versión, tag ni publicación.
   (immediate for selects, debounced for text/number fields); the custom-key
   form was removed. Runtime keys (`ID`, `UserName`, `KadID`, `KadIP`) are no
   longer shown in Config; they live in the Status page Runtime card as
-  `eDonkey ID` / `eDonkey Username` / `Kad ID` / `Kad IP`.
+  `eDonkey ID` / `eDonkey Username` / `Kad ID` / `Kad IP`. `MaxDownloadRate`
+  and `MaxUploadRate` moved to the **Network** tab.
+- Bandwidth limits: shared `RateLimiter` in `lphant-core` enforces
+  `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` = unlimited) over the
+  **combined** payload of eDonkey/Kad and BitTorrent. Each direction uses a
+  fair automatic split (full budget to the only active engine, fair share plus
+  unused-capacity redistribution when both are active); eDonkey peer
+  transfers throttle through `Connection` and BitTorrent updates librqbit's
+  built-in limits. Config changes apply live without restarting.
 - Servers tab: new top-level `/server` section (aliases `/servers`,
   `/ServerPage.asp`, `/ServersPage.asp`), shown as **Servers** after **Files**
   in the navigation, with eDonkey connection status
@@ -72,7 +80,7 @@ bump de versión, tag ni publicación.
   use semantic success color; form submissions and Server actions show
   Working…/Done/Error feedback with disabled buttons; Search includes an
   inline explanation of the combined eDonkey + Kad lookup.
-- Tests: 315 in total (bittorrent 34, cli 66+3, core 21, ed2k 115, kad 34,
+- Tests: 323 in total (bittorrent 35, cli 67+3, core 26, ed2k 116, kad 34,
   web 42).
 
 ## 0.5.8 — 2026-12-20
