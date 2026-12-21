@@ -794,7 +794,6 @@ fn handle_upload_peer(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn run(
     config: Ed2kConfig,
     status: Arc<Mutex<Ed2kStatus>>,

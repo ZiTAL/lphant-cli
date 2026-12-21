@@ -45,7 +45,7 @@ fn random_token() -> String {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or(0);
-        let seed = format!("{}-{nanos}-{:?}", std::process::id(), &bytes);
+        let seed = format!("{}-{nanos}-{:?}", std::process::id(), bytes);
         bytes = lphant_core::md4::md4(seed.as_bytes());
     }
     lphant_core::md5::md5_hex(&bytes)
@@ -3285,17 +3285,19 @@ mod tests {
 
     #[test]
     fn status_page_shows_only_version_and_connection_details() {
-        let mut state = WebState::default();
-        state.version = "0.5.8".into();
-        state.ed2k_connection = Ed2kConnectionRow {
-            active: true,
-            connected: true,
-            server_name: Some("MockServer".into()),
-            server_address: Some("127.0.0.1:4661".into()),
-            high_id: true,
-            client_id: Some(12345),
-            reconnects: 1,
-            last_error: None,
+        let mut state = WebState {
+            version: "0.5.8".into(),
+            ed2k_connection: Ed2kConnectionRow {
+                active: true,
+                connected: true,
+                server_name: Some("MockServer".into()),
+                server_address: Some("127.0.0.1:4661".into()),
+                high_id: true,
+                client_id: Some(12345),
+                reconnects: 1,
+                last_error: None,
+            },
+            ..WebState::default()
         };
         state.servers.push(ServerRow {
             name: "MockServer".into(),
@@ -3533,33 +3535,35 @@ mod tests {
 
     #[test]
     fn config_page_groups_keys_and_uses_typed_controls() {
-        let mut state = WebState::default();
-        state.config = vec![
-            ("MaxConnections".into(), "140".into()),
-            ("CompressionMethod".into(), "Zip".into()),
-            ("AllowViewShared".into(), "Nobody".into()),
-            ("TempFolders".into(), "/tmp/Lphant/Temp".into()),
-            ("AutoReconnectKad".into(), "False".into()),
-            ("KadID".into(), String::new()),
-            ("WebInterfacePort".into(), "0".into()),
-            ("BTUpSpeedBalance".into(), "0.5".into()),
-            ("Language".into(), "en-US".into()),
-            ("ID".into(), "0".into()),
-            ("CustomThing".into(), "x".into()),
-        ];
-        state.config_types = vec![
-            ("MaxConnections".into(), "int".into()),
-            ("CompressionMethod".into(), "enum".into()),
-            ("AllowViewShared".into(), "enum".into()),
-            ("TempFolders".into(), "string[]".into()),
-            ("AutoReconnectKad".into(), "bool".into()),
-            ("KadID".into(), "string".into()),
-            ("WebInterfacePort".into(), "ushort".into()),
-            ("BTUpSpeedBalance".into(), "float".into()),
-            ("Language".into(), "string".into()),
-            ("ID".into(), "uint".into()),
-            ("CustomThing".into(), "string".into()),
-        ];
+        let state = WebState {
+            config: vec![
+                ("MaxConnections".into(), "140".into()),
+                ("CompressionMethod".into(), "Zip".into()),
+                ("AllowViewShared".into(), "Nobody".into()),
+                ("TempFolders".into(), "/tmp/Lphant/Temp".into()),
+                ("AutoReconnectKad".into(), "False".into()),
+                ("KadID".into(), String::new()),
+                ("WebInterfacePort".into(), "0".into()),
+                ("BTUpSpeedBalance".into(), "0.5".into()),
+                ("Language".into(), "en-US".into()),
+                ("ID".into(), "0".into()),
+                ("CustomThing".into(), "x".into()),
+            ],
+            config_types: vec![
+                ("MaxConnections".into(), "int".into()),
+                ("CompressionMethod".into(), "enum".into()),
+                ("AllowViewShared".into(), "enum".into()),
+                ("TempFolders".into(), "string[]".into()),
+                ("AutoReconnectKad".into(), "bool".into()),
+                ("KadID".into(), "string".into()),
+                ("WebInterfacePort".into(), "ushort".into()),
+                ("BTUpSpeedBalance".into(), "float".into()),
+                ("Language".into(), "string".into()),
+                ("ID".into(), "uint".into()),
+                ("CustomThing".into(), "string".into()),
+            ],
+            ..WebState::default()
+        };
 
         let html = render_config(&state);
         for heading in [
@@ -4815,17 +4819,23 @@ mod tests {
         });
         let logo = http_request(address, "GET", "/assets/lphant-logo.svg", None, "");
         assert!(logo.starts_with("HTTP/1.1 200 OK"), "{logo}");
-        assert!(logo.contains("Content-Type: image/svg+xml"), "{logo}");
+        assert!(
+            logo.contains("Content-Type: image/svg+xml; charset=utf-8"),
+            "{logo}"
+        );
         assert!(logo.contains("<svg"), "{logo}");
+        assert!(logo.contains("viewBox=\"0 0 500 497.99999\""), "{logo}");
         let login = http_request(address, "GET", "/login", None, "");
         assert!(login.contains("class=\"login-logo\""), "{login}");
         assert!(login.contains("src=\"/assets/lphant-logo.svg\""), "{login}");
         assert!(login.contains("rel=\"icon\""), "{login}");
+        assert!(login.contains("button.textContent = 'Working…'"), "{login}");
         worker.join().unwrap();
 
         let page = page_shell("Home", "Home", None, "<p>content</p>");
         assert!(page.contains("class=\"brand-logo\""), "{page}");
         assert!(page.contains("src=\"/assets/lphant-logo.svg\""), "{page}");
+        assert!(page.contains("aria-label=\"lphant home\""), "{page}");
     }
 
     #[test]
@@ -4930,23 +4940,25 @@ mod tests {
 
     #[test]
     fn search_page_combines_results_and_shows_partial_errors() {
-        let mut state = WebState::default();
-        state.ed2k_search_query = "ubuntu".into();
-        state.kad_search_query = "ubuntu".into();
-        state.search_pending = true;
-        state.ed2k_search_results = vec![SearchRow {
-            name: "ed2k<file>".into(),
-            size: 10,
-            hash: "aa".into(),
-            sources: 3,
-        }];
-        state.kad_search_results = vec![SearchRow {
-            name: "kad-file".into(),
-            size: 20,
-            hash: "bb".into(),
-            sources: 0,
-        }];
-        state.kad_search_error = Some("Kad is disabled".into());
+        let mut state = WebState {
+            ed2k_search_query: "ubuntu".into(),
+            kad_search_query: "ubuntu".into(),
+            search_pending: true,
+            ed2k_search_results: vec![SearchRow {
+                name: "ed2k<file>".into(),
+                size: 10,
+                hash: "aa".into(),
+                sources: 3,
+            }],
+            kad_search_results: vec![SearchRow {
+                name: "kad-file".into(),
+                size: 20,
+                hash: "bb".into(),
+                sources: 0,
+            }],
+            kad_search_error: Some("Kad is disabled".into()),
+            ..WebState::default()
+        };
         let html = render_search(&state, SearchOrder::default());
         assert!(html.contains("Searching eDonkey + Kad…"));
         assert!(html.contains("Kad search error: Kad is disabled"));
@@ -4969,6 +4981,249 @@ mod tests {
         assert!(errors.contains("eDonkey search error: not connected"));
         assert!(errors.contains("Kad search error: Kad is disabled"));
         assert!(!errors.contains("No results."));
+    }
+
+    #[test]
+    fn search_errors_are_independent_per_engine() {
+        let mut state = WebState {
+            ed2k_search_query: "ubuntu".into(),
+            kad_search_query: "ubuntu".into(),
+            ed2k_search_error: Some("eDonkey <down>".into()),
+            kad_search_results: vec![SearchRow {
+                name: "kad<file>".into(),
+                size: 42,
+                hash: "ab".into(),
+                sources: 0,
+            }],
+            ..WebState::default()
+        };
+        let html = render_search(&state, SearchOrder::default());
+        assert!(html.contains("eDonkey search error: eDonkey &lt;down&gt;"));
+        assert!(!html.contains("Kad search error:"));
+        assert!(html.contains("kad&lt;file&gt;"));
+        assert!(html.contains("<span class=\"badge\">Kad</span>"));
+        assert!(html.contains("name=\"engine\" value=\"kad\""));
+        assert!(html.contains("name=\"index\" value=\"0\""));
+        assert!(!html.contains("No results."));
+
+        state.ed2k_search_error = None;
+        state.ed2k_search_results = vec![SearchRow {
+            name: "ed2k<file>".into(),
+            size: 7,
+            hash: "cd".into(),
+            sources: 2,
+        }];
+        state.kad_search_results.clear();
+        state.kad_search_error = Some("Kad disabled <x>".into());
+        let html = render_search(&state, SearchOrder::default());
+        assert!(!html.contains("eDonkey search error:"));
+        assert!(html.contains("Kad search error: Kad disabled &lt;x&gt;"));
+        assert!(html.contains("ed2k&lt;file&gt;"));
+        assert!(html.contains("<span class=\"badge\">eDonkey</span>"));
+        assert!(html.contains("name=\"engine\" value=\"ed2k\""));
+        assert!(!html.contains("No results."));
+
+        state.ed2k_search_results.clear();
+        state.kad_search_error = None;
+        state.search_pending = true;
+        let pending = render_search(
+            &state,
+            SearchOrder {
+                sort: Some(SearchSort::Size),
+                dir: SortDir::Desc,
+            },
+        );
+        assert!(pending.contains("Searching eDonkey + Kad…"));
+        assert!(pending.contains("role=\"status\""));
+        assert!(pending.contains("content=\"2;URL=/search?sort=size&amp;dir=desc\""));
+
+        state.search_pending = false;
+        let empty = render_search(&state, SearchOrder::default());
+        assert!(empty.contains("<p class=\"muted\">No results.</p>"));
+    }
+
+    #[test]
+    fn feedback_scripts_cover_working_done_and_error_states() {
+        let state = WebState {
+            config: vec![("Language".into(), "en-US".into())],
+            config_types: vec![("Language".into(), "string".into())],
+            ed2k_connection: Ed2kConnectionRow {
+                active: true,
+                ..Ed2kConnectionRow::default()
+            },
+            servers: vec![ServerRow {
+                name: "MockServer".into(),
+                address: "127.0.0.1:4661".into(),
+                priority: 1,
+                ..ServerRow::default()
+            }],
+            shared_files: vec![SharedRow {
+                name: "shared.bin".into(),
+                size: 10,
+                hash: "4152056eb61a3333d54aeb51bc442b8d".into(),
+                priority: 1,
+                ..SharedRow::default()
+            }],
+            ..WebState::default()
+        };
+
+        let server = render_server(&state);
+        assert!(server.contains("id=\"server-action-status\""));
+        assert!(server.contains("aria-live=\"polite\""));
+        assert!(server.contains("fetch('/control'"));
+        assert!(server.contains("button.textContent = 'Working…'"));
+        assert!(server.contains("button.textContent = original"));
+        assert!(server.contains("setActionStatus('Working…', 'saving')"));
+        assert!(server.contains("setActionStatus('Done', 'saved')"));
+        assert!(server.contains("setActionStatus('Error: ' + error.message, 'error-text')"));
+        assert!(server.contains("setStatus('Saving…', 'saving')"));
+        assert!(server.contains("setStatus('Saved', 'saved')"));
+        assert!(server.contains("setStatus('Error: ' + error.message, 'error-text')"));
+        assert!(server.contains("select.value = last"));
+
+        let files = render_files(&state);
+        assert!(files.contains("data-shared-priority"));
+        assert!(files.contains("data-current=\"1\""));
+        assert!(files.contains("aria-live=\"polite\""));
+        assert!(files.contains("fetch('/control'"));
+        assert!(files.contains("setStatus('Saving…', 'saving')"));
+        assert!(files.contains("setStatus('Saved', 'saved')"));
+        assert!(files.contains("setStatus('Error: ' + error.message, 'error-text')"));
+        assert!(files.contains("select.value = last"));
+
+        let config = render_config(&state);
+        assert!(config.contains("data-config-key=\"Language\""));
+        assert!(config.contains("fetch('/config'"));
+        assert!(config.contains("setStatus('Saving…', 'saving')"));
+        assert!(config.contains("setStatus('Saved', 'saved')"));
+        assert!(config.contains("setStatus('Error: ' + error.message, 'error-text')"));
+        assert!(config.contains("control.value = lastSaved"));
+        assert!(config.contains("setTimeout(save, 500)"));
+
+        let page = page_shell("Home", "Home", None, "<p>content</p>");
+        assert!(page.contains("button.textContent = 'Working…'"));
+        assert!(page.contains("button.disabled = true"));
+        assert!(page.contains("form.addEventListener('submit'"));
+    }
+
+    #[test]
+    fn server_disconnected_active_page_shows_connect_and_error() {
+        let state = WebState {
+            ed2k_connection: Ed2kConnectionRow {
+                active: true,
+                connected: false,
+                server_name: Some("Old<Server>".into()),
+                server_address: Some("10.0.0.1:4661".into()),
+                last_error: Some("timeout <x>".into()),
+                reconnects: 3,
+                ..Ed2kConnectionRow::default()
+            },
+            servers: vec![ServerRow {
+                name: "Other<&>".into(),
+                address: "10.0.0.2:4661".into(),
+                priority: 5,
+                ..ServerRow::default()
+            }],
+            ..WebState::default()
+        };
+
+        let html = render_server(&state);
+        assert!(html.contains("<span class=\"badge\">Not Connected</span>"));
+        assert!(html.contains("Old&lt;Server&gt;"));
+        assert!(html.contains("timeout &lt;x&gt;"));
+        assert!(html.contains("<tr><th>Reconnects</th><td>3</td></tr>"));
+        assert!(html.contains(">Connect</button>"));
+        assert!(!html.contains(">Disconnect</button>"));
+        assert!(html.contains("disabled title=\"Connect to a server first\""));
+        assert!(html.contains("Other&lt;&amp;&gt;"));
+        assert!(html.contains("data-current=\"5\""));
+        assert!(html.contains("value=\"5\" selected>Auto</option>"));
+        assert!(!html.contains("<span class=\"badge ok\">Connected</span>"));
+    }
+
+    #[test]
+    fn control_actions_validate_priority_and_index_inputs() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        let worker = std::thread::spawn(move || {
+            for _ in 0..6 {
+                let _ = server.serve_once();
+            }
+        });
+
+        for body in [
+            "action=shared-priority&hash=short&value=2",
+            "action=shared-priority&hash=4152056eb61a3333d54aeb51bc442b8d&value=4",
+            "action=server-priority&value=2",
+            "action=connect",
+        ] {
+            let response = http_request(address, "POST", "/control", None, body);
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "{body}: {response}"
+            );
+        }
+
+        let response = http_request(
+            address,
+            "POST",
+            "/control",
+            None,
+            "action=shared-priority&hash=4152056EB61A3333D54AEB51BC442B8D&value=3",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /files"), "{response}");
+        let response = http_request(
+            address,
+            "POST",
+            "/control",
+            None,
+            "action=server-priority&index=1&value=5",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /server"), "{response}");
+
+        worker.join().unwrap();
+        let mut guard = state.write().unwrap();
+        assert_eq!(
+            guard.take_commands(),
+            vec![
+                "sharedpriority 4152056eb61a3333d54aeb51bc442b8d 3".to_string(),
+                "priority servers 5 1".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn config_post_rejects_invalid_keys_and_values() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        let worker = std::thread::spawn(move || {
+            for _ in 0..5 {
+                let _ = server.serve_once();
+            }
+        });
+
+        let long_key = "K".repeat(129);
+        let long_value = "v".repeat(4097);
+        for body in [
+            "key=Bad%20Key&value=1".to_string(),
+            "key=Bad%0AKey&value=1".to_string(),
+            "key=Language&value=a%07b".to_string(),
+            format!("key={long_key}&value=1"),
+            format!("key=Language&value={long_value}"),
+        ] {
+            let response = http_request(address, "POST", "/config", None, &body);
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "{response}"
+            );
+        }
+
+        worker.join().unwrap();
+        assert!(state.read().unwrap().pending_commands.is_empty());
     }
 
     #[test]

@@ -261,7 +261,7 @@ disponible o hace falta una acción manual, detenerse con
 
 ### T44 — Cobertura y calidad de la web post-0.5.8
 
-- [ ] Revisar y ampliar los tests de `engine/crates/web` (y CLI/config si
+- [x] Revisar y ampliar los tests de `engine/crates/web` (y CLI/config si
   aplica) para cubrir los cambios nuevos: Config agrupada con controles
   tipados/read-only y auto-save, `/server` (estado de conexión, prioridad,
   connect/refresh/disconnect), `/files` (prioridad compartida y auto-save),
