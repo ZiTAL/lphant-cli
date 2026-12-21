@@ -1605,6 +1605,7 @@ tr:last-child td{border-bottom:0}
 .login-card form{display:flex;flex-direction:column;align-items:stretch;gap:16px;margin:24px 0 0}
 .login-card .field{flex:none}
 .login-card button{width:100%}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:640px){.toolbar{padding:8px 16px}.toolbar .brand{width:100%;margin:0}.toolbar a[href='/logout']{margin-left:0}.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:1fr}}
 </style>"#;
 
@@ -1687,7 +1688,8 @@ fn render_login(error: bool) -> String {
          <body><main class=\"login-wrap\"><section class=\"login-card\">\
          <img class=\"login-logo\" src=\"/assets/lphant-logo.svg\" alt=\"lphant\">\
          <p class=\"lead\">Sign in to manage your downloads.</p>{message}\
-         <form method=\"post\" action=\"/login\">\
+         <form method=\"post\" action=\"/login\" autocomplete=\"on\">\
+         <input id=\"username\" class=\"sr-only\" type=\"text\" name=\"username\" value=\"lphant\" autocomplete=\"username\" tabindex=\"-1\" aria-hidden=\"true\" readonly>\
          <div class=\"field\"><label for=\"password\">Password</label>\
          <input id=\"password\" type=\"password\" name=\"Password\" autocomplete=\"current-password\" autofocus></div>\
          <button type=\"submit\">Sign in</button></form></section></main>{FORM_BUSY_SCRIPT}</body></html>"
@@ -4553,10 +4555,14 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(response.contains("<title>Login</title>"), "{response}");
         assert!(
-            response.contains("<form method=\"post\" action=\"/login\">"),
+            response.contains("<form method=\"post\" action=\"/login\" autocomplete=\"on\">"),
             "{response}"
         );
         assert!(response.contains("name=\"Password\""), "{response}");
+        assert!(response.contains("autocomplete=\"current-password\""));
+        assert!(response.contains("autocomplete=\"username\""));
+        assert!(response.contains("name=\"username\""));
+        assert!(response.contains("autocomplete=\"on\""));
         assert!(response
             .contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"));
         assert!(response.contains("<label for=\"password\">Password</label>"));
