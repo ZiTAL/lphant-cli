@@ -18,7 +18,12 @@ Pasos obligatorios:
    validación (`T41a`–`T41e`) usa el binario release real, guarda temporales
    solo en `/tmp/opencode/t41` y anota comandos/salidas en
    `analysis/t41-release-validation.md`; no inventes evidencias ni dejes
-   descargas grandes en el repo. Si la red pública o un servicio no está
+   descargas grandes en el repo. En `T41f-auto`, usa Playwright/Chromium con el
+   binario release, guarda temporales y capturas solo en
+   `/tmp/opencode/t41/browser`, revisa con los skills locales
+   `.opencode/skills/cimientos-de-ui` y `.opencode/skills/cimientos-de-ux`, y
+   anota hallazgos/cambios en `analysis/t41-release-validation.md` sin marcar
+   T41f/T41g/T42. Si la red pública o un servicio no está
    disponible tras intentarlo razonablemente, limpia temporales y termina con
    `SUPERVISION_NEEDED: <id>: <motivo>` sin dejar el árbol sucio.
 4. Ejecuta `cargo fmt --all` y luego `./tests/all.sh` desde la raíz del repo.

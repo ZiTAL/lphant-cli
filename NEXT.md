@@ -282,6 +282,29 @@ disponible o hace falta una acción manual, detenerse con
 - Aceptación: tests nuevos/actualizados en verde, clippy limpio y suite
   completa verde.
 
+## Post-0.5.8 — auditoría web automatizada previa a T41f
+
+### T41f-auto — Auditoría web automatizada con Playwright/Chromium
+
+- [ ] Arrancar el binario release `lphant-engine` con `config.xml` y
+  `server.met` de prueba (temporales en `/tmp/opencode/t41/browser`) y usar
+  Playwright/Chromium para recorrer:
+  - login (password correcta/incorrecta) y logout;
+  - navegación Home, Search, Files, Servers, Config y Status;
+  - auto-save de Config y prioridades, búsqueda combinada eDonkey+Kad, carga de
+    `server.met`/acciones de Servers, y estados vacíos;
+  - consola/errores de red y estados de carga.
+- Capturar screenshots de escritorio (`1366×768`) y móvil (`390×844`) en
+  `/tmp/opencode/t41/browser` (no versionar imágenes ni temporales).
+- Revisar las capturas y el flujo con los skills locales
+  `.opencode/skills/cimientos-de-ui` y `.opencode/skills/cimientos-de-ux`;
+  corregir problemas concretos de UI/UX que aparezcan, con tests, sin romper
+  rutas/API existentes ni cambiar la identidad visual.
+- Aceptación: evidencia (capturas + hallazgos + cambios) anotada en
+  `analysis/t41-release-validation.md`; `./tests/all.sh` verde; sin ficheros
+  temporales en el repo. NO marcar T41f (firma visual del usuario), T41g ni
+  T42; al terminar, el bucle debe detenerse en T41f con `SUPERVISION_NEEDED`.
+
 ## GATED — requieren supervisión explícita del usuario
 
 ### T40 — Release 0.5.8 y publicación

@@ -246,6 +246,16 @@ Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased`
   (seeding BitTorrent entrante público con port-forward) y T42 (publicación en
   GitHub; decidir versión/tag, p. ej. bump a `0.5.9`).
 
+## K. Post-0.5.8 — auditoría web automatizada (T41f-auto)
+
+Tarea autónoma previa a T41f: usar Playwright/Chromium con el binario release
+y temporales en `/tmp/opencode/t41/browser` para recorrer login/logout,
+nav, Home, Search, Files, Servers, Config y Status; capturar escritorio y móvil;
+revisar con los skills locales `.opencode/skills/cimientos-de-ui` y
+`cimientos-de-ux`; corregir hallazgos concretos con tests y documentar
+evidencia en `analysis/t41-release-validation.md`. No marca T41f/T41g/T42 ni
+publica; el bucle se detiene después en T41f con `SUPERVISION_NEEDED`.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin
