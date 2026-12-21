@@ -2851,14 +2851,24 @@ fn render_config(state: &WebState) -> String {
     let mut panels = String::new();
     let mut first_panel = true;
     for group in ConfigGroup::ORDER {
+        let mut entries: Vec<(usize, &str, &str, String)> = state
+            .config
+            .iter()
+            .enumerate()
+            .filter(|(_, (key, _))| key != "ServerMetUri" && config_group(key) == group)
+            .map(|(index, (key, value))| (index, key.as_str(), value.as_str(), config_label(key)))
+            .collect();
+        entries.sort_by(|left, right| {
+            left.3
+                .to_ascii_lowercase()
+                .cmp(&right.3.to_ascii_lowercase())
+                .then_with(|| left.1.cmp(right.1))
+        });
         let mut items = String::new();
-        for (index, (key, value)) in state.config.iter().enumerate() {
-            if key == "ServerMetUri" || config_group(key) != group {
-                continue;
-            }
+        for (index, key, value, label) in entries {
             let id = format!("cfg-{index}");
             let ty = config_type(state, key);
-            let label = escape(&config_label(key));
+            let label = escape(&label);
             let key_escaped = escape(key);
             let type_badge = escape(ty);
             let control = config_control(&id, key, ty, value, config_is_readonly(key));
@@ -4196,6 +4206,20 @@ mod tests {
         assert!(!html.contains("data-config-key=\"KadID\""));
         assert!(!html.contains("data-config-key=\"ID\""));
         assert!(html.contains("value=\"0\" readonly aria-readonly=\"true\""));
+        // Keys inside each panel are sorted alphabetically by visible label.
+        let ordered_keys = [
+            "AutoReconnectKad",
+            "CompressionMethod",
+            "KadID",
+            "MaxConnections",
+            "MaxDownloadRate",
+        ];
+        let mut previous_key = 0;
+        for key in ordered_keys {
+            let position = html.find(&format!("<code>{key}</code>")).unwrap();
+            assert!(position >= previous_key, "unexpected key order at {key}");
+            previous_key = position;
+        }
         // Unknown keys land in Other and remain editable.
         assert!(html.contains("data-config-key=\"CustomThing\""));
     }

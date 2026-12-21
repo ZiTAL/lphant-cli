@@ -11,8 +11,8 @@ bump de versión, tag ni publicación.
   The web Config page groups keys (`eDonkey / Kad`, `BitTorrent`,
   `Network`, `Files / Sharing`, `Advanced`, `Runtime`, `Other`;
   Kad lives inside the eDonkey tab and Web/Cache/Privacy plus
-  `DownloadServerMet`/`ServerMetUri` share the Advanced tab) with typed
-  controls per
+  `DownloadServerMet`/`ServerMetUri` share the Advanced tab; keys inside each
+  tab are sorted alphabetically by visible label) with typed controls per
   key: selectors for booleans/enums/languages, bounded number inputs for
   integers/floats/ports, comma-separated text for `string[]`, read-only
   fields for runtime keys (`KadID`, `KadIP`, `ID`), and visible unit suffixes
