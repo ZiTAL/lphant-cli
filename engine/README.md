@@ -82,6 +82,7 @@ bt pause 0
 
 # Servidores y ficheros compartidos
 servers refresh
+servers load /path/server.met
 connect 1
 disconnect
 sharedpriority 4152056EB61A3333D54AEB51BC442B8D 2
@@ -108,6 +109,9 @@ además de los campos previos):
 - `/server` (alias `/servers`): estado de conexión eDonkey, ID/HighID/LowID,
   reconexiones y último error; tabla `server.met` con usuarios, ficheros, ping,
   prioridad auto-guardada y acciones `Connect`/`Refresh list`/`Disconnect`.
+  Incluye carga de `server.met` mediante URL HTTP(S) (`ServerMetUri`, guardado
+  al cargar) o selector de fichero; ambos validan el formato, reemplazan la
+  lista y persisten si se configuró `--server-met PATH`.
 - `/files`: ficheros eDonkey compartidos con tamaño, hash, prioridad de subida
   auto-guardada, ruta, peers y carpetas compartidas configuradas.
 - `/config`: claves agrupadas en pestañas (`eDonkey / Network`, `Kad`,

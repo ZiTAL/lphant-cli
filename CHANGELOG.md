@@ -24,6 +24,12 @@ bump de versión, tag ni publicación.
   Connect action), `connect`/`disconnect`/`servers refresh` CLI commands and
   control allow-list entries; `/api/status` exposes server priority/connection
   data while keeping existing fields. The Status tab keeps the server table.
+  The Servers page also loads `server.met` from an HTTP(S) **URL** (prefilled
+  with `ServerMetUri`, saved on load) or a **File** picker; both are validated
+  and imported through the session, replacing the current list and persisting
+  when `--server-met PATH` is configured. CLI adds `servers load <file.met>`
+  (and internal `servers import <path>` for uploaded temp files). `ServerMetUri`
+  lives in the Servers tab instead of Config.
 - Status page focused on connection + version: shows only software version
   and the eDonkey connection summary (Connected/Not Connected, server,
   address, HighID/LowID, client ID, reconnects, last error); removed the
@@ -58,8 +64,8 @@ bump de versión, tag ni publicación.
   use semantic success color; form submissions and Server actions show
   Working…/Done/Error feedback with disabled buttons; Search includes an
   inline explanation of the combined eDonkey + Kad lookup.
-- Tests: 307 in total (bittorrent 34, cli 65+3, core 21, ed2k 115, kad 34,
-  web 35).
+- Tests: 314 in total (bittorrent 34, cli 66+3, core 21, ed2k 115, kad 34,
+  web 41).
 
 ## 0.5.8 — 2026-12-20
 

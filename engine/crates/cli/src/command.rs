@@ -77,6 +77,13 @@ pub enum Command {
     },
     /// Ask the connected server for its list and persist `server.met`.
     RefreshServers,
+    /// Replace the server list from a local `server.met` path (or URL when
+    /// invoked from the web front-end). `cleanup` removes a temporary upload
+    /// after reading it.
+    LoadServers {
+        target: String,
+        cleanup: bool,
+    },
     Connect {
         index: Option<usize>,
     },
@@ -198,11 +205,24 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         "threads" => Command::Threads,
         "memory" => Command::Memory,
         "servers" => {
-            if rest.trim().eq_ignore_ascii_case("refresh") {
+            let trimmed = rest.trim();
+            if trimmed.eq_ignore_ascii_case("refresh") {
                 Command::RefreshServers
             } else {
-                Command::Servers {
-                    limit: parse_optional_usize(rest)?,
+                let (verb, tail) = split_head(trimmed);
+                if verb.eq_ignore_ascii_case("load") || verb.eq_ignore_ascii_case("import") {
+                    let target = tail.trim();
+                    if target.is_empty() {
+                        return Err(ParseError::MissingArgument("server.met path"));
+                    }
+                    Command::LoadServers {
+                        target: target.to_string(),
+                        cleanup: verb.eq_ignore_ascii_case("import"),
+                    }
+                } else {
+                    Command::Servers {
+                        limit: parse_optional_usize(rest)?,
+                    }
                 }
             }
         }
@@ -579,7 +599,7 @@ sharedpriority <hash-hex> <0|1|2|3|5> : set upload priority of a shared file by 
 resume [<n>]|[/all] : resume a specific file, 'n' is the index, or resume all files
 resued [<n>]|[/all] : resume the edk sources of a hybrid file, 'n' is the index, or resume all files
 resubt [<n>]|[/all] : resume the bittorrent sources of a hybrid file, 'n' is the index, or resume all files
-servers [<n>|refresh] : display the servers list, 'n' results are displayed, or refresh it from the connected server
+servers [<n>|refresh|load <file.met>] : display the servers list, 'n' results are displayed, refresh it from the connected server, or load a server.met file
 disconnect : disconnect from the current server
 status : display lphant status (id, speed,...)
 threads : display thread/count summary
@@ -604,6 +624,21 @@ mod tests {
     fn server_commands_parse() {
         assert_eq!(parse("disconnect"), Ok(Command::Disconnect));
         assert_eq!(parse("servers refresh"), Ok(Command::RefreshServers));
+        assert_eq!(
+            parse("servers load /tmp/server.met"),
+            Ok(Command::LoadServers {
+                target: "/tmp/server.met".into(),
+                cleanup: false
+            })
+        );
+        assert_eq!(
+            parse("servers import /tmp/upload server.met"),
+            Ok(Command::LoadServers {
+                target: "/tmp/upload server.met".into(),
+                cleanup: true
+            })
+        );
+        assert!(parse("servers load").is_err());
         assert_eq!(
             parse("servers 10"),
             Ok(Command::Servers { limit: Some(10) })

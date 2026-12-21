@@ -584,6 +584,31 @@ impl Session {
         added
     }
 
+    /// Replaces the server list with the entries loaded from a local
+    /// `server.met` file and persists it when a path is configured.
+    /// `cleanup` removes the file after reading (web upload temp files).
+    pub fn load_servers_from_path(&mut self, path: &str, cleanup: bool) -> String {
+        let read_result = std::fs::read(path);
+        if cleanup {
+            let _ = std::fs::remove_file(path);
+        }
+        let bytes = match read_result {
+            Ok(bytes) => bytes,
+            Err(error) => return format!("servers load: read {path}: {error}\n"),
+        };
+        let entries = match parse_server_met(&bytes) {
+            Ok(entries) => entries,
+            Err(error) => return format!("servers load: {error}\n"),
+        };
+        let count = entries.len();
+        self.servers = entries;
+        self.server_priorities = vec![1; count];
+        if let Err(error) = self.persist_servers() {
+            return format!("servers load: {error}\n");
+        }
+        format!("servers loaded: {count} server(s)\n")
+    }
+
     /// Writes `servers` back to the loaded `server.met`, if any. A no-op
     /// when no path was configured.
     pub fn persist_servers(&self) -> Result<(), String> {
@@ -653,6 +678,9 @@ impl Session {
                 Ok(added) => format!("server list refreshed: {added} new server(s)\n"),
                 Err(error) => format!("servers refresh: {error}\n"),
             },
+            Command::LoadServers { target, cleanup } => {
+                self.load_servers_from_path(&target, cleanup)
+            }
             Command::Connect { index } => match self.connect_to(index.unwrap_or(0)) {
                 Ok(message) => message,
                 Err(error) => format!("connect: {error}\n"),
@@ -3904,6 +3932,60 @@ mod tests {
             .refresh_server_list()
             .unwrap_err()
             .contains("not connected"));
+    }
+
+    #[test]
+    fn load_servers_replaces_list_and_persists() {
+        let dir = unique_path("load-servers");
+        std::fs::create_dir_all(&dir).unwrap();
+        let persisted_path = dir.join("server.met");
+        std::fs::write(&persisted_path, serialize_server_met(&[])).unwrap();
+        let input_path = dir.join("new-server.met");
+        let entries = vec![
+            ServerMetEntry {
+                ip: u32::from_le_bytes([10, 0, 0, 2]),
+                port: 4661,
+                tags: vec![Tag::new(
+                    TagId::Id(1),
+                    TagValue::String("Loaded".to_string()),
+                )],
+            },
+            ServerMetEntry {
+                ip: u32::from_le_bytes([10, 0, 0, 3]),
+                port: 4662,
+                tags: Vec::new(),
+            },
+        ];
+        std::fs::write(&input_path, serialize_server_met(&entries)).unwrap();
+
+        let mut session = Session::load(None, Some(&persisted_path));
+        session.server_priorities = vec![2, 0];
+        let output = session.handle(Command::LoadServers {
+            target: input_path.display().to_string(),
+            cleanup: false,
+        });
+        assert_eq!(output, "servers loaded: 2 server(s)\n");
+        assert_eq!(session.servers, entries);
+        assert_eq!(session.server_priorities, vec![1, 1]);
+        let persisted = parse_server_met(&std::fs::read(&persisted_path).unwrap()).unwrap();
+        assert_eq!(persisted, entries);
+
+        // A malformed file leaves the current list untouched.
+        let bad_path = dir.join("bad.met");
+        std::fs::write(&bad_path, b"not a server.met").unwrap();
+        let output = session.load_servers_from_path(&bad_path.display().to_string(), false);
+        assert!(output.starts_with("servers load: "), "{output}");
+        assert_eq!(session.servers, entries);
+
+        // Import removes the temporary upload after reading it.
+        let upload_path = dir.join("upload.met");
+        let single = vec![entries[0].clone()];
+        std::fs::write(&upload_path, serialize_server_met(&single)).unwrap();
+        let output = session.load_servers_from_path(&upload_path.display().to_string(), true);
+        assert_eq!(output, "servers loaded: 1 server(s)\n");
+        assert_eq!(session.servers, single);
+        assert!(!upload_path.exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

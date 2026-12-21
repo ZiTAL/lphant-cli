@@ -6,7 +6,7 @@ Motor **Lphant** en Rust: cliente de consola y front-end web para eDonkey2000,
 Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
-`bittorrent`, `web` y `cli`, y el binario `lphant-engine`. Incluye **307
+`bittorrent`, `web` y `cli`, y el binario `lphant-engine`. Incluye **314
 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
@@ -42,7 +42,7 @@ cargo run -p lphant-cli-engine --bin lphant-engine -- \
 ```
 
 Comandos disponibles: `help`, `status`, `config`, `servers` (y
-`servers refresh`), `connect`, `disconnect`, `search`, `download`, `files`,
+`servers refresh` / `servers load <file.met>`), `connect`, `disconnect`, `search`, `download`, `files`,
 `uploads`, `setconfig`, `setpass`, `priority`, `sharedpriority`,
 `stop`/`resume`/`cancel`, `sources`, `fileinfo`, `filenames`, `filecomments`,
 `shared`, `threads`, `memory`, `addlink`, `displaysearch`, `kad` y `bt`. Ver
@@ -50,10 +50,10 @@ Comandos disponibles: `help`, `status`, `config`, `servers` (y
 
 La web incluye navegación **Home**, **Search**, **Files**, **Servers**,
 **Config**, **Status** y **Logout** (manteniendo alias `.asp` heredados): estado
-de conexión/prioridades y acciones de servidor, ficheros compartidos con
-prioridad auto-guardada, configuración agrupada con controles tipados y
-auto-save, búsqueda combinada eDonkey+Kad ordenable, y controles de descargas y
-BitTorrent vía `/control`.
+de conexión/prioridades y acciones de servidor, carga de `server.met` por URL o
+fichero, ficheros compartidos con prioridad auto-guardada, configuración
+agrupada con controles tipados y auto-save, búsqueda combinada eDonkey+Kad
+ordenable, y controles de descargas y BitTorrent vía `/control`.
 
 ## Build y paquete
 

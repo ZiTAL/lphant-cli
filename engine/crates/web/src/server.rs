@@ -1,6 +1,7 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -8,8 +9,10 @@ const MAX_REQUEST_LINE: usize = 8 * 1024;
 const MAX_HEADER_LINE: usize = 8 * 1024;
 const MAX_HEADERS: usize = 100;
 const MAX_REQUEST_BODY: usize = 1024 * 1024;
+const MAX_SERVER_MET_BYTES: usize = MAX_REQUEST_BODY;
 const SESSION_COOKIE: &str = "lphant_session";
 const MAX_SESSIONS: usize = 64;
+static SERVER_MET_UPLOAD_COUNTER: AtomicU64 = AtomicU64::new(0);
 const LPHANT_LOGO_SVG: &str = include_str!("../assets/lphant-logo.svg");
 
 /// Extracts a named cookie value from the raw `Cookie` header.
@@ -479,6 +482,13 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         return redirect(&mut stream, "/login", None);
     }
 
+    if request.path == "/servers/load-url" && request.method == "POST" {
+        return handle_servers_load_url(&mut stream, &request, state);
+    }
+    if request.path == "/servers/load-file" && request.method == "POST" {
+        return handle_servers_load_file(&mut stream, &request, state);
+    }
+
     // Add link: `POST /addlink` (clean form), `POST /DownloadsPage.asp`
     // with `op=addelink&elink=...` (3.51), or the 1.09 GET query form.
     let is_addelink =
@@ -674,6 +684,183 @@ fn dispatch_web_command(
                 .pending_commands
                 .push(command.to_string());
             Ok(None)
+        }
+    }
+}
+
+/// Handles `POST /servers/load-url`: fetches and validates a `server.met`
+/// from an HTTP(S) URL, saves the URL in `ServerMetUri`, and dispatches the
+/// import through the daemon socket or foreground command queue.
+fn handle_servers_load_url(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    let url = request_param(request, &["url", "uri"])
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if !valid_server_met_url(&url) {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "invalid server.met URL (use http:// or https://)\n",
+        );
+    }
+    let bytes = match fetch_server_met(&url) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("{error}\n"),
+            );
+        }
+    };
+    let count = match lphant_ed2k::servermet::parse_server_met(&bytes) {
+        Ok(entries) => entries.len(),
+        Err(error) => {
+            return respond(
+                stream,
+                400,
+                "text/plain; charset=utf-8",
+                &format!("invalid server.met: {error}\n"),
+            );
+        }
+    };
+    apply_server_met(stream, state, &bytes, count, Some(&url))
+}
+
+/// Handles `POST /servers/load-file`: the body is the raw `server.met` file
+/// uploaded by the browser. Validates and imports it through the same
+/// session command path.
+fn handle_servers_load_file(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    if request.body.is_empty() {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "empty server.met file\n",
+        );
+    }
+    if request.body.len() > MAX_SERVER_MET_BYTES {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "server.met file too large\n",
+        );
+    }
+    let count = match lphant_ed2k::servermet::parse_server_met(&request.body) {
+        Ok(entries) => entries.len(),
+        Err(error) => {
+            return respond(
+                stream,
+                400,
+                "text/plain; charset=utf-8",
+                &format!("invalid server.met: {error}\n"),
+            );
+        }
+    };
+    apply_server_met(stream, state, &request.body, count, None)
+}
+
+fn valid_server_met_url(url: &str) -> bool {
+    (url.starts_with("http://") || url.starts_with("https://"))
+        && url.len() <= 2048
+        && !url.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+fn fetch_server_met(url: &str) -> Result<Vec<u8>, String> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .build()
+        .map_err(|error| format!("http client: {error}"))?;
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|error| format!("fetch {url}: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("fetch {url}: HTTP {}", response.status()));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_SERVER_MET_BYTES as u64)
+    {
+        return Err(format!("server.met exceeds {MAX_SERVER_MET_BYTES} bytes"));
+    }
+    let mut bytes = Vec::new();
+    response
+        .take(MAX_SERVER_MET_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("read {url}: {error}"))?;
+    if bytes.len() > MAX_SERVER_MET_BYTES {
+        return Err(format!("server.met exceeds {MAX_SERVER_MET_BYTES} bytes"));
+    }
+    Ok(bytes)
+}
+
+fn apply_server_met(
+    stream: &mut TcpStream,
+    state: &Arc<RwLock<WebState>>,
+    bytes: &[u8],
+    count: usize,
+    save_url: Option<&str>,
+) -> io::Result<()> {
+    let counter = SERVER_MET_UPLOAD_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "lphant-servermet-{}-{counter}.met",
+        std::process::id()
+    ));
+    if let Err(error) = std::fs::write(&path, bytes) {
+        return respond(
+            stream,
+            500,
+            "text/plain; charset=utf-8",
+            &format!("cannot stage server.met: {error}\n"),
+        );
+    }
+    if let Some(url) = save_url {
+        if let Err(error) = dispatch_web_command(state, &format!("setconfig ServerMetUri {url}")) {
+            let _ = std::fs::remove_file(&path);
+            return respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("save ServerMetUri failed: {error}\n"),
+            );
+        }
+    }
+    let command = format!("servers import {}", path.display());
+    match dispatch_web_command(state, &command) {
+        Ok(Some(reply)) if !reply.starts_with("servers loaded:") => {
+            let _ = std::fs::remove_file(&path);
+            let message = if reply.ends_with('\n') {
+                reply
+            } else {
+                format!("{reply}\n")
+            };
+            respond(stream, 400, "text/plain; charset=utf-8", &message)
+        }
+        Ok(_) => {
+            let message = format!("servers loaded: {count} server(s)\n");
+            respond(stream, 200, "text/plain; charset=utf-8", &message)
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&path);
+            respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("servers load failed: {error}\n"),
+            )
         }
     }
 }
@@ -898,6 +1085,9 @@ fn validate_control_command(raw: &str) -> Option<String> {
         "disconnect" if tokens.len() == 1 => Some("disconnect".to_string()),
         "servers" if tokens.len() == 2 && tokens[1] == "refresh" => {
             Some("servers refresh".to_string())
+        }
+        "servers" if tokens.len() >= 3 && matches!(tokens[1], "load" | "import") => {
+            Some(format!("servers {} {}", tokens[1], tokens[2..].join(" ")))
         }
         "priority" if tokens.len() == 4 && tokens[1] == "servers" && is_index(tokens[3]) => {
             let priority: u8 = tokens[2].parse().ok()?;
@@ -1344,6 +1534,7 @@ code{padding:2px 6px;border-radius:4px;background:var(--accent-soft);font-family
 .tiles .count{color:var(--accent);font-size:28px;font-weight:700;line-height:1}
 .field{display:flex;flex:1 1 260px;flex-direction:column;gap:6px;min-width:0}
 .card>form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:0}
+.card>form+form{margin-top:12px}
 label{display:block;color:var(--ink);font-size:14px;font-weight:600}
 input,select{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font:inherit;font-size:16px}
 input::placeholder{color:var(--muted)}
@@ -2005,6 +2196,13 @@ fn render_connection_details(state: &WebState, include_status: bool) -> String {
 fn render_server(state: &WebState) -> String {
     let connection = &state.ed2k_connection;
     let details = render_connection_details(state, true);
+    let server_met_uri = state
+        .config
+        .iter()
+        .find(|(key, _)| key == "ServerMetUri")
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("");
+    let server_met_uri = escape(server_met_uri);
     let mut actions = String::new();
     if connection.connected {
         actions.push_str(&server_action_form("disconnect", "Disconnect", "danger"));
@@ -2047,7 +2245,7 @@ fn render_server(state: &WebState) -> String {
     }
     if server_rows.is_empty() {
         server_rows.push_str(
-            "<tr><td class=\"empty\" colspan=\"10\">No servers loaded yet. Load a server.met with <code>--server-met PATH</code>.</td></tr>",
+            "<tr><td class=\"empty\" colspan=\"10\">No servers loaded yet. Load a server.met from URL or file above, or start with <code>--server-met PATH</code>.</td></tr>",
         );
     }
     let content = format!(
@@ -2056,6 +2254,16 @@ fn render_server(state: &WebState) -> String {
          <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div>\
          <div class=\"controls server-actions\">{actions}\
          <span id=\"server-action-status\" class=\"config-status\" role=\"status\" aria-live=\"polite\"></span></div></section>\
+         <section class=\"card\"><h2>Load server list</h2>\
+         <form id=\"server-load-url-form\" method=\"post\" action=\"/servers/load-url\">\
+         <div class=\"field\"><label for=\"server-met-uri\">server.met URI</label>\
+         <input id=\"server-met-uri\" name=\"url\" type=\"url\" value=\"{server_met_uri}\" placeholder=\"https://upd.emule-security.org/server.met\" required></div>\
+         <button type=\"submit\">Load from URL</button></form>\
+         <form id=\"server-load-file-form\" method=\"post\" action=\"/servers/load-file\">\
+         <div class=\"field\"><label for=\"server-met-file\">server.met file</label>\
+         <input id=\"server-met-file\" name=\"file\" type=\"file\" accept=\".met,application/octet-stream\" required></div>\
+         <button type=\"submit\" class=\"secondary\">Load from File</button></form>\
+         <p id=\"server-load-status\" class=\"config-status\" role=\"status\" aria-live=\"polite\"></p></section>\
          <section class=\"card\"><h2>eDonkey servers</h2>\
          <div class=\"table-wrap\"><table class=\"data-table\">\
          <thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Ping</th><th>Description</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>\
@@ -2138,6 +2346,64 @@ const SERVER_SCRIPT: &str = r#"<script>
       });
     });
   });
+  var loadStatus = document.getElementById('server-load-status');
+  function setLoadStatus(text, kind) {
+    if (!loadStatus) return;
+    loadStatus.textContent = text;
+    loadStatus.className = 'config-status' + (kind ? ' ' + kind : '');
+  }
+  function loadServerMet(form, submit) {
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var button = form.querySelector('button[type="submit"]');
+      if (!button || button.disabled) return;
+      var original = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Working…';
+      setLoadStatus('Working…', 'saving');
+      submit().then(function (response) {
+        if (!response.ok) {
+          return response.text().then(function (text) {
+            throw new Error(text.trim() || response.statusText);
+          });
+        }
+        return response.text().then(function (text) {
+          setLoadStatus(text.trim() || 'Done', 'saved');
+          setTimeout(function () { window.location.reload(); }, 500);
+        });
+      }).catch(function (error) {
+        button.disabled = false;
+        button.textContent = original;
+        setLoadStatus('Error: ' + error.message, 'error-text');
+      });
+    });
+  }
+  var loadUrlForm = document.getElementById('server-load-url-form');
+  if (loadUrlForm) {
+    loadServerMet(loadUrlForm, function () {
+      var body = new URLSearchParams();
+      var input = loadUrlForm.querySelector('input[name="url"]');
+      body.set('url', input ? input.value : '');
+      return fetch('/servers/load-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      });
+    });
+  }
+  var loadFileForm = document.getElementById('server-load-file-form');
+  if (loadFileForm) {
+    loadServerMet(loadFileForm, function () {
+      var input = loadFileForm.querySelector('input[type="file"]');
+      var file = input && input.files ? input.files[0] : null;
+      if (!file) return Promise.reject(new Error('Choose a server.met file'));
+      return fetch('/servers/load-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file
+      });
+    });
+  }
 })();
 </script>"#;
 
@@ -2559,7 +2825,7 @@ fn render_config(state: &WebState) -> String {
     for group in ConfigGroup::ORDER {
         let mut items = String::new();
         for (index, (key, value)) in state.config.iter().enumerate() {
-            if config_group(key) != group {
+            if key == "ServerMetUri" || config_group(key) != group {
                 continue;
             }
             let id = format!("cfg-{index}");
@@ -2954,6 +3220,44 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         response
+    }
+
+    /// Like [`http_request`], but sends arbitrary raw bytes (server.met uploads).
+    fn http_raw_request(
+        address: SocketAddr,
+        method: &str,
+        path: &str,
+        cookie: Option<&str>,
+        content_type: &str,
+        body: &[u8],
+    ) -> String {
+        let mut stream = TcpStream::connect(address).unwrap();
+        let mut request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        if let Some(cookie) = cookie {
+            request.push_str(&format!("Cookie: {cookie}\r\n"));
+        }
+        request.push_str("\r\n");
+        let mut bytes = request.into_bytes();
+        bytes.extend_from_slice(body);
+        stream.write_all(&bytes).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    fn sample_server_met(name: &str, port: u16) -> Vec<u8> {
+        let entry = lphant_ed2k::servermet::ServerMetEntry {
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port,
+            tags: vec![lphant_ed2k::tags::Tag::new(
+                lphant_ed2k::tags::TagId::Id(1),
+                lphant_ed2k::tags::TagValue::String(name.to_string()),
+            )],
+        };
+        lphant_ed2k::servermet::serialize_server_met(&[entry])
     }
 
     /// Extracts the `name=value` pair from the first `Set-Cookie` header.
@@ -3481,6 +3785,141 @@ mod tests {
                 "priority servers 2 1".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn servers_page_loads_server_met_from_file_and_url() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let met_url_addr = listener.local_addr().unwrap();
+        let met = sample_server_met("LoadedServer", 4661);
+        let served_met = met.clone();
+        let met_server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                served_met.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.write_all(&served_met).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        state.write().unwrap().config = vec![(
+            "ServerMetUri".into(),
+            "https://example.test/server.met".into(),
+        )];
+        let worker = std::thread::spawn(move || {
+            for _ in 0..6 {
+                let _ = server.serve_once();
+            }
+        });
+
+        let page = http_request(address, "GET", "/server", None, "");
+        assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+        assert!(page.contains("id=\"server-load-url-form\""), "{page}");
+        assert!(page.contains("action=\"/servers/load-url\""), "{page}");
+        assert!(page.contains("id=\"server-met-uri\""), "{page}");
+        assert!(
+            page.contains("value=\"https://example.test/server.met\""),
+            "{page}"
+        );
+        assert!(page.contains("id=\"server-load-file-form\""), "{page}");
+        assert!(page.contains("action=\"/servers/load-file\""), "{page}");
+        assert!(page.contains("type=\"file\""), "{page}");
+        assert!(page.contains("Load from URL"), "{page}");
+        assert!(page.contains("Load from File"), "{page}");
+        assert!(page.contains("fetch('/servers/load-url'"), "{page}");
+        assert!(page.contains("fetch('/servers/load-file'"), "{page}");
+
+        let config = http_request(address, "GET", "/config", None, "");
+        assert!(config.starts_with("HTTP/1.1 200 OK"), "{config}");
+        assert!(
+            !config.contains("data-config-key=\"ServerMetUri\""),
+            "{config}"
+        );
+
+        let bad_url = http_request(
+            address,
+            "POST",
+            "/servers/load-url",
+            None,
+            "url=file:///etc/passwd",
+        );
+        assert!(bad_url.starts_with("HTTP/1.1 400 Bad Request"), "{bad_url}");
+        assert!(state.read().unwrap().pending_commands.is_empty());
+
+        let bad_file = http_raw_request(
+            address,
+            "POST",
+            "/servers/load-file",
+            None,
+            "application/octet-stream",
+            b"not a server.met",
+        );
+        assert!(
+            bad_file.starts_with("HTTP/1.1 400 Bad Request"),
+            "{bad_file}"
+        );
+        assert!(state.read().unwrap().pending_commands.is_empty());
+
+        let file_response = http_raw_request(
+            address,
+            "POST",
+            "/servers/load-file",
+            None,
+            "application/octet-stream",
+            &met,
+        );
+        assert!(
+            file_response.starts_with("HTTP/1.1 200 OK"),
+            "{file_response}"
+        );
+        assert!(
+            file_response.contains("servers loaded: 1 server(s)"),
+            "{file_response}"
+        );
+        let commands = state.write().unwrap().take_commands();
+        assert_eq!(commands.len(), 1, "{commands:?}");
+        let upload_path = commands[0]
+            .strip_prefix("servers import ")
+            .expect("import command")
+            .to_string();
+        assert_eq!(std::fs::read(&upload_path).unwrap(), met);
+        let _ = std::fs::remove_file(&upload_path);
+
+        let url = format!("http://{met_url_addr}/server.met");
+        let url_response = http_request(
+            address,
+            "POST",
+            "/servers/load-url",
+            None,
+            &format!("url={url}"),
+        );
+        assert!(
+            url_response.starts_with("HTTP/1.1 200 OK"),
+            "{url_response}"
+        );
+        assert!(
+            url_response.contains("servers loaded: 1 server(s)"),
+            "{url_response}"
+        );
+        let commands = state.write().unwrap().take_commands();
+        assert_eq!(commands.len(), 2, "{commands:?}");
+        assert_eq!(commands[0], format!("setconfig ServerMetUri {url}"));
+        let upload_path = commands[1]
+            .strip_prefix("servers import ")
+            .expect("import command")
+            .to_string();
+        assert_eq!(std::fs::read(&upload_path).unwrap(), met);
+        let _ = std::fs::remove_file(&upload_path);
+
+        worker.join().unwrap();
+        met_server.join().unwrap();
     }
 
     #[test]
@@ -4188,6 +4627,14 @@ mod tests {
         assert_eq!(
             validate_control_command("servers refresh"),
             Some("servers refresh".to_string())
+        );
+        assert_eq!(
+            validate_control_command("servers load /tmp/server.met"),
+            Some("servers load /tmp/server.met".to_string())
+        );
+        assert_eq!(
+            validate_control_command("servers import /tmp/upload.met"),
+            Some("servers import /tmp/upload.met".to_string())
         );
         assert_eq!(
             validate_control_command("priority servers 3 1"),
