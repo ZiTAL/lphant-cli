@@ -45,6 +45,14 @@ bump de versión, tag ni publicación.
 - Web UI logo: embedded Wikimedia Commons `Lphant_logo.svg` (GPLv3,
   attribution in `engine/NOTICE`), served at `/assets/lphant-logo.svg`
   without login and used as the toolbar brand, login logo and favicon.
+- Web UI navigation: canonical clean routes for home (`/`) and login
+  (`/login`); login redirects to `/` after success, and legacy `.asp`/HTML
+  aliases (`WelcomePage.asp`, `LoginPage.asp`, `logon.asp`, ...) redirect to
+  the canonical routes.
+- Web UI feedback: Config auto-save uses one shared bottom-right status
+  bubble for all keys (`Saving…`/`Saved`/errors), with read-only keys marked
+  by a badge instead of per-row status text; Search submit button is labeled
+  `Search`.
 - Web UI polish (Cimientos de UI/UX): Status puts the server connection state
   as the focal heading with the version as a compact badge; Connected badges
   use semantic success color; form submissions and Server actions show

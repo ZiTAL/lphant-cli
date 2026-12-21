@@ -4,10 +4,9 @@
 //! In daemon mode `POST /control` forwards allow-listed download/BitTorrent
 //! commands to the daemon control socket configured in
 //! [`WebState::control_socket`]; in the foreground the pages show a notice
-//! pointing at the CLI instead. Pages follow the amuleweb templates of 1.09/3.51 (`LoginPage.asp`,
-//! `WelcomePage.asp`, `DownloadsPage.asp`, `ServersPage.asp`,
-//! `UploadsPage.asp`, `ConfigurationPage.asp`) and are also reachable under
-//! their clean names (`/login`, `/downloads`, ...).
+//! pointing at the CLI instead. Pages are served under clean canonical routes
+//! (`/`, `/login`, `/downloads`, ...); historical amuleweb `.asp` aliases
+//! (`LoginPage.asp`, `WelcomePage.asp`, ...) redirect to those routes.
 
 pub mod server;
 

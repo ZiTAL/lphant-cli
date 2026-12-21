@@ -72,7 +72,9 @@ lphant> web on 4711
 
 ## Login
 
-- The login form POSTs `Password` to `/LoginPage.asp`.
+- The login form POSTs `Password` to `/login`.
+- Canonical routes are `/` (home) and `/login`; historical `.asp` aliases
+  (`LoginPage.asp`, `WelcomePage.asp`, `logon.asp`, ...) redirect there.
 - `RemotePassword` stores `hex(MD5(bytes(char codes)))` of the value given to
   `setpass`; `CheckPw` hashes the submitted text the same way and compares.
 - Therefore the **stored value is not the login password**. Use the plaintext
@@ -109,8 +111,9 @@ The original `eLePhant.dll` is never modified. `--no-web-patch` disables it.
 
 ```
 GET  /                     -> 200 LoginPage, sets lphantSessionID
-POST /LoginPage.asp        -> 302 WelcomePage.asp (when password matches)
-GET  /WelcomePage.asp      -> 200 "Home" with nav (Downloads/Config/Servers/...)
+POST /login              -> 302 / (when password matches)
+GET  /                    -> 200 "Home" with nav (Downloads/Config/Servers/...)
+GET  /WelcomePage.asp     -> 302 / (legacy alias)
 POST /DownloadsPage.asp    -> op=addelink, elink=<ed2k link>
 GET  /DownloadsPage.asp    -> the added file appears
 ```

@@ -412,6 +412,10 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         );
     }
 
+    if let Some(location) = legacy_redirect_target(&request) {
+        return redirect(&mut stream, &location, None);
+    }
+
     let (stored_password, authenticated) = {
         let state = state
             .read()
@@ -435,7 +439,7 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
             {
                 let token = issue_session(state);
                 let cookie = format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict");
-                return redirect(&mut stream, "/WelcomePage.asp", Some(&cookie));
+                return redirect(&mut stream, "/", Some(&cookie));
             }
             return respond(
                 &mut stream,
@@ -446,7 +450,7 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         }
         // Already validated sessions skip the form (1.09 `m_ProcessLogonScreen`).
         if request.method == "GET" && authenticated {
-            return redirect(&mut stream, "/WelcomePage.asp", None);
+            return redirect(&mut stream, "/", None);
         }
         return respond(
             &mut stream,
@@ -1135,20 +1139,34 @@ fn request_param(request: &Request, keys: &[&str]) -> Option<String> {
 
 // --- amuleweb page names (1.09 templates / 3.51 `.asp` pages) ---------------
 
-/// Every page is reachable under its clean Rust name and its amuleweb name,
-/// e.g. `/login` and `/LoginPage.asp` render the same template.
+/// Clean routes are canonical; historical amuleweb `.asp` URLs redirect.
+fn legacy_redirect_target(request: &Request) -> Option<String> {
+    let base = if matches!(
+        request.path.as_str(),
+        "/LoginPage.asp" | "/LoginPage.html" | "/logon.asp"
+    ) {
+        "/login"
+    } else if matches!(
+        request.path.as_str(),
+        "/index.html" | "/WelcomePage.asp" | "/WelcomePage.html" | "/main.asp"
+    ) {
+        "/"
+    } else {
+        return None;
+    };
+    if request.query.is_empty() {
+        Some(base.to_string())
+    } else {
+        Some(format!("{base}?{}", request.query))
+    }
+}
+
 fn is_login_path(path: &str) -> bool {
-    matches!(
-        path,
-        "/login" | "/LoginPage.asp" | "/LoginPage.html" | "/logon.asp"
-    )
+    path == "/login"
 }
 
 fn is_welcome_path(path: &str) -> bool {
-    matches!(
-        path,
-        "/" | "/index.html" | "/WelcomePage.asp" | "/WelcomePage.html" | "/main.asp"
-    )
+    path == "/"
 }
 
 fn is_search_path(path: &str) -> bool {
@@ -1461,7 +1479,7 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
 }
 
 /// 1.09 `logon.asp` / 3.51 `LoginPage.asp`: sign-in form posting `Password`
-/// to `/LoginPage.asp`.
+/// to `/login`.
 fn render_login(error: bool) -> String {
     let message = if error {
         "<p class=\"error\" role=\"alert\">Incorrect password. Try again.</p>"
@@ -1475,7 +1493,7 @@ fn render_login(error: bool) -> String {
          <body><main class=\"login-wrap\"><section class=\"login-card\">\
          <img class=\"login-logo\" src=\"/assets/lphant-logo.svg\" alt=\"lphant\">\
          <p class=\"lead\">Sign in to manage your downloads.</p>{message}\
-         <form method=\"post\" action=\"/LoginPage.asp\">\
+         <form method=\"post\" action=\"/login\">\
          <div class=\"field\"><label for=\"password\">Password</label>\
          <input id=\"password\" type=\"password\" name=\"Password\" autocomplete=\"current-password\" autofocus></div>\
          <button type=\"submit\">Sign in</button></form></section></main>{FORM_BUSY_SCRIPT}</body></html>"
@@ -3870,106 +3888,71 @@ mod tests {
             }
         });
 
-        // 3.51 LoginPage.asp (and its clean `/login` alias): same template,
-        // posting `Password` to `/LoginPage.asp`, on the 1.09 `#d4d0cb` ground.
-        for path in ["/LoginPage.asp", "/login"] {
-            let response = http_request(address, "GET", path, None, "");
-            assert!(
-                response.starts_with("HTTP/1.1 200 OK"),
-                "{path}: {response}"
-            );
-            assert!(
-                response.contains("<title>Login</title>"),
-                "{path}: {response}"
-            );
-            assert!(
-                response.contains("<form method=\"post\" action=\"/LoginPage.asp\">"),
-                "{path}: {response}"
-            );
-            assert!(response.contains("name=\"Password\""), "{path}: {response}");
-            assert!(
-                response.contains(
-                    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-                ),
-                "{path}: {response}"
-            );
-            assert!(
-                response.contains("<label for=\"password\">Password</label>"),
-                "{path}: {response}"
-            );
-        }
+        // `/login` is canonical and posts back to `/login`.
+        let response = http_request(address, "GET", "/login", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.contains("<title>Login</title>"), "{response}");
+        assert!(
+            response.contains("<form method=\"post\" action=\"/login\">"),
+            "{response}"
+        );
+        assert!(response.contains("name=\"Password\""), "{response}");
+        assert!(response
+            .contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"));
+        assert!(response.contains("<label for=\"password\">Password</label>"));
+
+        // Legacy .asp routes redirect to clean canonical paths.
+        let response = http_request(address, "GET", "/LoginPage.asp", None, "");
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /login"), "{response}");
+        let response = http_request(address, "GET", "/logon.asp?psw=secret", None, "");
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(
+            response.contains("Location: /login?psw=secret"),
+            "{response}"
+        );
 
         // Wrong password re-renders the form with an alert, without a cookie.
-        let response = http_request(address, "POST", "/LoginPage.asp", None, "Password=wrong");
+        let response = http_request(address, "POST", "/login", None, "Password=wrong");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("Incorrect password. Try again."));
         assert!(response.contains("role=\"alert\""));
         assert!(!response.contains("Set-Cookie: lphant_session="));
 
-        // Correct password (3.51 field name) -> 302 to the welcome page.
-        let response = http_request(address, "POST", "/LoginPage.asp", None, "Password=secret");
+        // Correct password (3.51 field name) -> 302 to home (`/`).
+        let response = http_request(address, "POST", "/login", None, "Password=secret");
         assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /WelcomePage.asp"));
+        assert!(response.contains("Location: /\r\n"));
         let cookie = session_cookie(&response);
         assert_ne!(cookie, "lphant_session=ok");
         assert!(cookie.starts_with("lphant_session="));
 
-        // 3.51 WelcomePage: `<title>Home</title>`, amuleweb nav, real counts.
-        for path in ["/WelcomePage.asp", "/WelcomePage.html"] {
-            let response = http_request(address, "GET", path, Some(&cookie), "");
-            assert!(
-                response.starts_with("HTTP/1.1 200 OK"),
-                "{path}: {response}"
-            );
-            assert!(
-                response.contains("<title>Home</title>"),
-                "{path}: {response}"
-            );
-            assert!(
-                response.contains("<a href=\"/\" class=\"normal active\">Home</a>"),
-                "{path}: {response}"
-            );
-            assert!(
-                response.contains("<a href=\"/search\" class=\"normal\">Search</a>"),
-                "{path}: {response}"
-            );
-            assert!(
-                response.contains("<a href=\"/config\" class=\"normal\">Config</a>"),
-                "{path}: {response}"
-            );
-            assert!(
-                response.contains("<a href=\"/status\" class=\"normal\">Status</a>"),
-                "{path}: {response}"
-            );
-            assert!(
-                response.contains("<a href=\"/logout\" class=\"normal\">Logout</a>"),
-                "{path}: {response}"
-            );
-            assert!(
-                response.contains("<a href=\"/?network=ed2k\" class=\"filter\">eDonkey</a>"),
-                "{path}: {response}"
-            );
-            assert!(response.contains("<td>file.bin</td>"), "{path}: {response}");
-        }
+        // Home: `<title>Home</title>`, amuleweb nav, real counts.
+        let response = http_request(address, "GET", "/", Some(&cookie), "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.contains("<title>Home</title>"), "{response}");
+        assert!(response.contains("<a href=\"/\" class=\"normal active\">Home</a>"));
+        assert!(response.contains("<a href=\"/search\" class=\"normal\">Search</a>"));
+        assert!(response.contains("<a href=\"/config\" class=\"normal\">Config</a>"));
+        assert!(response.contains("<a href=\"/status\" class=\"normal\">Status</a>"));
+        assert!(response.contains("<a href=\"/logout\" class=\"normal\">Logout</a>"));
+        assert!(response.contains("<a href=\"/?network=ed2k\" class=\"filter\">eDonkey</a>"));
+        assert!(response.contains("<td>file.bin</td>"), "{response}");
+
+        // Legacy welcome routes redirect to `/`.
+        let response = http_request(address, "GET", "/WelcomePage.asp", Some(&cookie), "");
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /\r\n"), "{response}");
 
         // Unauthenticated .asp pages bounce to the login form, like `/`.
         let response = http_request(address, "GET", "/DownloadsPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 302 Found"));
         assert!(response.contains("Location: /login"));
 
-        // 1.09 logon: `GET /logon.asp?psw=...` also validates.
-        let response = http_request(address, "GET", "/logon.asp?psw=secret", None, "");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /WelcomePage.asp"));
-        let second_cookie = session_cookie(&response);
-        assert!(second_cookie.starts_with("lphant_session="));
-        assert_ne!(second_cookie, cookie);
-        assert_ne!(second_cookie, "lphant_session=ok");
-
-        // An already validated session is taken straight to the welcome page.
+        // An already validated session is taken straight home.
         let response = http_request(address, "GET", "/login", Some(&cookie), "");
         assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /WelcomePage.asp"));
+        assert!(response.contains("Location: /\r\n"));
 
         worker.join().unwrap();
     }
