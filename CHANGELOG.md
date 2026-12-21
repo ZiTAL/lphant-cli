@@ -6,17 +6,22 @@ Cambios posteriores a la release local `0.5.8` ya presentes en `main`, sin
 bump de versión, tag ni publicación.
 
 ### Added / Changed
-- Config: `Config::lphant_defaults()` provides the 55 standard Lphant 3.51
-  keys/types/values plus the engine extension `BTListenPort` (ushort, default
-  51413) — 56 keys total; `Session` uses them when no `--config` file is
-  loaded.
+- Config: `Config::lphant_defaults()` provides 43 keys: the standard
+  Lphant 3.51 keys/types/values plus the engine extension `BTListenPort`
+  (ushort, default 51413), after removing obsolete legacy options
+  (`WebCacheEnabled`/`WebCacheProxy`/`WebCacheProxyPort`,
+  `TelnetInterfaceEnabled`/`TelnetInterfacePort`,
+  `RemoteControlEnabled`/`RemoteControlPort`, `WebInterfaceUseNew`,
+  `UseSyncSockets`, `SocketsMode`, `OSigEnabled`,
+  `BTUpSpeedBalance`/`BTFixedSpeedBalance`); `Session` uses them when no
+  `--config` file is loaded.
   The CLI always runs with a `config.xml`: explicit `--config PATH`, otherwise
   `$XDG_CONFIG_HOME/lphant/config.xml` (fallback
-  `$HOME/.config/lphant/config.xml`). A missing file is created with the 56
+  `$HOME/.config/lphant/config.xml`). A missing file is created with the 43
   defaults (parent directories included) and loaded/written on every
-  `setconfig`/`setpass`; existing files missing `BTListenPort` are migrated
-  with 51413; malformed existing files fail with a clear error and are never
-  overwritten.
+  `setconfig`/`setpass`; existing files are migrated (obsolete keys dropped,
+  `BTListenPort` added if missing); malformed existing files fail with a
+  clear error and are never overwritten.
 - BitTorrent listen port: `BTListenPort` (BitTorrent tab in Config, 0–65535,
   default 51413) is used at startup; `--bt-port` overrides it and
   `--bt-port 0` disables the incoming listener (outgoing only). The old

@@ -2783,16 +2783,12 @@ fn config_group(key: &str) -> ConfigGroup {
         | "BTAutoaddTorrents"
         | "BTAutostartTorrents"
         | "BTCopyToIncoming"
-        | "BTUpSpeedBalance"
-        | "BTFixedSpeedBalance"
         | "BTSeedRatio"
         | "BTSeedTime" => ConfigGroup::BitTorrent,
         "TCPPort"
         | "UDPPort"
         | "UPNPEnabled"
         | "IPFilterEnabled"
-        | "SocketsMode"
-        | "UseSyncSockets"
         | "AutoReconnect"
         | "MaxServerFails"
         | "UpdateServerListFromServer"
@@ -2801,19 +2797,10 @@ fn config_group(key: &str) -> ConfigGroup {
         "SharedFolders" | "TempFolders" | "AllowViewShared" => ConfigGroup::Files,
         "WebInterfaceEnabled"
         | "WebInterfacePort"
-        | "WebInterfaceUseNew"
-        | "RemoteControlEnabled"
-        | "RemoteControlPort"
-        | "TelnetInterfaceEnabled"
-        | "TelnetInterfacePort"
         | "Language"
-        | "WebCacheEnabled"
-        | "WebCacheProxy"
-        | "WebCacheProxyPort"
         | "ClientObfuscationEnabled"
         | "ClientObfuscationRequested"
         | "ServerObfuscationEnabled"
-        | "OSigEnabled"
         | "ReceiveMessageFromFriendOnly"
         | "MessageFilter"
         | "DownloadServerMet"
@@ -2895,18 +2882,9 @@ fn config_numeric_bounds(
 ) -> (Option<&'static str>, Option<&'static str>, &'static str) {
     if matches!(
         key,
-        "TCPPort"
-            | "UDPPort"
-            | "BTListenPort"
-            | "WebInterfacePort"
-            | "TelnetInterfacePort"
-            | "RemoteControlPort"
-            | "WebCacheProxyPort"
+        "TCPPort" | "UDPPort" | "BTListenPort" | "WebInterfacePort"
     ) {
         return (Some("0"), Some("65535"), "1");
-    }
-    if key == "BTUpSpeedBalance" {
-        return (Some("0"), Some("1"), "0.01");
     }
     let step = if ty == "float" { "0.1" } else { "1" };
     let non_negative = matches!(
@@ -2921,7 +2899,6 @@ fn config_numeric_bounds(
             | "BTMaxConnectionsPerFile"
             | "BTSeedRatio"
             | "BTSeedTime"
-            | "SocketsMode"
             | "KadIP"
             | "ID"
     );
@@ -2943,7 +2920,6 @@ fn config_unit(key: &str) -> Option<&'static str> {
         "MaxServerFails" => Some("fails"),
         "BTSeedRatio" => Some("%"),
         "BTSeedTime" => Some("hours"),
-        "BTUpSpeedBalance" => Some("ratio (0–1)"),
         _ => None,
     }
 }
@@ -4332,10 +4308,8 @@ mod tests {
                 ("AutoReconnectKad".into(), "False".into()),
                 ("KadID".into(), String::new()),
                 ("WebInterfacePort".into(), "0".into()),
-                ("WebCacheEnabled".into(), "False".into()),
                 ("ClientObfuscationEnabled".into(), "True".into()),
                 ("BTListenPort".into(), "51413".into()),
-                ("BTUpSpeedBalance".into(), "0.5".into()),
                 ("BTSeedRatio".into(), "130".into()),
                 ("BTSeedTime".into(), "24".into()),
                 ("Language".into(), "en-US".into()),
@@ -4353,10 +4327,8 @@ mod tests {
                 ("AutoReconnectKad".into(), "bool".into()),
                 ("KadID".into(), "string".into()),
                 ("WebInterfacePort".into(), "ushort".into()),
-                ("WebCacheEnabled".into(), "bool".into()),
                 ("ClientObfuscationEnabled".into(), "bool".into()),
                 ("BTListenPort".into(), "ushort".into()),
-                ("BTUpSpeedBalance".into(), "float".into()),
                 ("BTSeedRatio".into(), "int".into()),
                 ("BTSeedTime".into(), "int".into()),
                 ("Language".into(), "string".into()),
@@ -4426,10 +4398,8 @@ mod tests {
         );
         assert!(html.contains("<span class=\"unit\">%</span>"), "{html}");
         assert!(html.contains("<span class=\"unit\">hours</span>"), "{html}");
-        assert!(
-            html.contains("<span class=\"unit\">ratio (0–1)</span>"),
-            "{html}"
-        );
+        assert!(!html.contains("WebCacheEnabled"), "{html}");
+        assert!(!html.contains("BTUpSpeedBalance"), "{html}");
         assert!(html.contains("min-height:44px"));
         assert!(html.contains("data-config-control"));
         assert!(html.contains("Saving…"));
@@ -4469,9 +4439,6 @@ mod tests {
         assert!(html.contains(
             "type=\"number\" step=\"1\" min=\"0\" max=\"65535\" data-config-control value=\"0\""
         ));
-        assert!(html.contains(
-            "type=\"number\" step=\"0.01\" min=\"0\" max=\"1\" data-config-control value=\"0.5\""
-        ));
         assert!(html.contains("<option value=\"en-US\" selected>en-US</option>"));
         // Runtime keys are not part of Config at all.
         assert!(!html.contains("<span class=\"badge\">Read-only</span>"));
@@ -4505,9 +4472,9 @@ mod tests {
     }
 
     #[test]
-    fn config_catalog_covers_all_56_default_keys() {
+    fn config_catalog_covers_all_43_default_keys() {
         let config = lphant_core::config::Config::lphant_defaults();
-        assert_eq!(config.properties.len(), 56);
+        assert_eq!(config.properties.len(), 43);
         for property in &config.properties {
             assert_ne!(
                 config_group(&property.key),
@@ -4530,7 +4497,6 @@ mod tests {
         assert_eq!(config_group("DownloadServerMet"), ConfigGroup::Advanced);
         assert_eq!(config_group("BTSeedRatio"), ConfigGroup::BitTorrent);
         assert_eq!(config_group("Language"), ConfigGroup::Advanced);
-        assert_eq!(config_group("WebCacheProxy"), ConfigGroup::Advanced);
         assert_eq!(config_group("MessageFilter"), ConfigGroup::Advanced);
         assert_eq!(config_group("TempFolders"), ConfigGroup::Files);
         assert_eq!(config_group("ID"), ConfigGroup::Runtime);
@@ -4539,7 +4505,6 @@ mod tests {
         assert_eq!(config_unit("MaxUploadRate"), Some("KB/s"));
         assert_eq!(config_unit("BTSeedRatio"), Some("%"));
         assert_eq!(config_unit("BTSeedTime"), Some("hours"));
-        assert_eq!(config_unit("BTUpSpeedBalance"), Some("ratio (0–1)"));
         assert_eq!(config_unit("TCPPort"), None);
         assert!(config_is_readonly("KadID"));
         assert!(config_is_readonly("KadIP"));
