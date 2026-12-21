@@ -488,6 +488,9 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     if request.path == "/servers/load-file" && request.method == "POST" {
         return handle_servers_load_file(&mut stream, &request, state);
     }
+    if request.path == "/status/username" && request.method == "POST" {
+        return handle_status_username(&mut stream, &request, state);
+    }
 
     // Add link: `POST /addlink` (clean form), `POST /DownloadsPage.asp`
     // with `op=addelink&elink=...` (3.51), or the 1.09 GET query form.
@@ -863,6 +866,45 @@ fn apply_server_met(
             )
         }
     }
+}
+
+fn handle_status_username(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    const MAX_USERNAME_LEN: usize = 256;
+    let username = request_param(request, &["username", "UserName"])
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if username.is_empty()
+        || username.chars().count() > MAX_USERNAME_LEN
+        || username.chars().any(char::is_control)
+    {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "invalid eDonkey username\n",
+        );
+    }
+    let command = format!("setconfig UserName {username}");
+    match dispatch_web_command(state, &command) {
+        Ok(Some(reply)) if reply.starts_with("setconfig:") => {
+            return respond(stream, 400, "text/plain; charset=utf-8", &reply);
+        }
+        Ok(_) => {}
+        Err(error) => {
+            return respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("setconfig failed: {error}\n"),
+            );
+        }
+    }
+    redirect(stream, "/status", None)
 }
 
 /// Handles `POST /search`: validates the query and always forwards both an
@@ -1593,6 +1635,8 @@ tr:last-child td{border-bottom:0}
 .status-table{min-width:0}
 .status-table th{width:160px;white-space:normal}
 .status-table td{overflow-wrap:anywhere}
+.inline-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0}
+.inline-form input{flex:1 1 220px;min-width:0;min-height:40px}
 .empty{padding:24px 16px;color:var(--muted);text-align:center}
 .error{margin:0 0 16px;color:var(--danger);font-weight:600}
 .filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 24px}
@@ -2498,10 +2542,7 @@ fn render_runtime_details(state: &WebState) -> String {
         .or_else(|| config_state_value(state, "ID").map(str::to_string))
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "—".to_string());
-    let ed2k_username = config_state_value(state, "UserName")
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| "—".to_string());
+    let ed2k_username = escape(config_state_value(state, "UserName").unwrap_or(""));
     let kad_id = state
         .kad
         .as_ref()
@@ -2516,11 +2557,12 @@ fn render_runtime_details(state: &WebState) -> String {
         .unwrap_or_else(|| "—".to_string());
     format!(
         "<tr><th>eDonkey ID</th><td>{}</td></tr>\
-         <tr><th>eDonkey Username</th><td>{}</td></tr>\
+         <tr><th>eDonkey Username</th><td><form method=\"post\" action=\"/status/username\" class=\"inline-form\">\
+         <input id=\"status-username\" name=\"username\" type=\"text\" value=\"{ed2k_username}\" maxlength=\"256\" required autocomplete=\"off\">\
+         <button type=\"submit\" class=\"secondary\">Save</button></form></td></tr>\
          <tr><th>Kad ID</th><td>{}</td></tr>\
          <tr><th>Kad IP</th><td>{}</td></tr>",
         escape(&ed2k_id),
-        escape(&ed2k_username),
         escape(&kad_id),
         escape(&kad_ip)
     )
@@ -3846,7 +3888,11 @@ mod tests {
         assert!(html.contains("Reconnects"));
         assert!(html.contains("<h2>Runtime</h2>"));
         assert!(html.contains("<tr><th>eDonkey ID</th><td>12345</td></tr>"));
-        assert!(html.contains("<tr><th>eDonkey Username</th><td>alice</td></tr>"));
+        assert!(html.contains(
+            "<tr><th>eDonkey Username</th><td><form method=\"post\" action=\"/status/username\" class=\"inline-form\">"
+        ));
+        assert!(html.contains("name=\"username\" type=\"text\" value=\"alice\""));
+        assert!(html.contains("<button type=\"submit\" class=\"secondary\">Save</button>"));
         assert!(html.contains("<tr><th>Kad ID</th><td>kad-node-id</td></tr>"));
         assert!(html.contains("<tr><th>Kad IP</th><td>10.0.0.5</td></tr>"));
         assert!(!html.contains("<h2>Servers</h2>"));
@@ -3870,9 +3916,62 @@ mod tests {
         let html = render_status(&state);
         assert!(html.contains("<h2>Runtime</h2>"));
         assert!(html.contains("<tr><th>eDonkey ID</th><td>777</td></tr>"));
-        assert!(html.contains("<tr><th>eDonkey Username</th><td>—</td></tr>"));
+        assert!(html.contains("name=\"username\" type=\"text\" value=\"\""));
         assert!(html.contains("<tr><th>Kad ID</th><td>config-kad-id</td></tr>"));
         assert!(html.contains("<tr><th>Kad IP</th><td>10.0.0.5</td></tr>"));
+    }
+
+    #[test]
+    fn status_username_updates_via_control_command() {
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state = server.state();
+        {
+            let mut guard = state.write().unwrap();
+            guard.password = Some(lphant_core::md5::md5_hex(b"secret"));
+            guard.sessions.push("test-token".into());
+        }
+        let worker = std::thread::spawn(move || {
+            for _ in 0..6 {
+                let _ = server.serve_once();
+            }
+        });
+        let cookie = Some("lphant_session=test-token");
+
+        // Requires login.
+        let response = http_request(address, "POST", "/status/username", None, "username=other");
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /login"), "{response}");
+
+        let response = http_request(
+            address,
+            "POST",
+            "/status/username",
+            cookie,
+            "username=new%20name",
+        );
+        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+        assert!(response.contains("Location: /status"), "{response}");
+
+        for bad in ["username=", "username=a%0Ab", "username=bad%0Dname"] {
+            let response = http_request(address, "POST", "/status/username", cookie, bad);
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "{bad}: {response}"
+            );
+        }
+        let too_long = format!("username={}", "a".repeat(257));
+        let response = http_request(address, "POST", "/status/username", cookie, &too_long);
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{response}"
+        );
+
+        worker.join().unwrap();
+        assert_eq!(
+            state.write().unwrap().take_commands(),
+            vec!["setconfig UserName new name".to_string()]
+        );
     }
 
     #[test]

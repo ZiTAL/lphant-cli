@@ -122,8 +122,8 @@ además de los campos previos):
   acotados con unidad visible como `KB/s`, `%`, `hours`, `ratio (0–1)` o
   `connections`, listas separadas por comas) y auto-save al cambiar. Las
   claves de runtime (`ID`, `UserName`, `KadID`, `KadIP`) se muestran en la
-  tarjeta **Runtime** de `/status` como `eDonkey ID`, `eDonkey Username`,
-  `Kad ID` y `Kad IP`. `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` =
+  tarjeta **Runtime** de `/status` como `eDonkey ID`, `eDonkey Username`
+  (editable con `POST /status/username`), `Kad ID` y `Kad IP`. `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` =
   ilimitado) están en **Network** y limitan el total combinado eDonkey/Kad +
   BitTorrent con reparto justo automático y cambios en caliente.
 - `/search`: una consulta lanza búsqueda eDonkey y Kad a la vez y muestra una

@@ -46,11 +46,13 @@ bump de versión, tag ni publicación.
   lives in the Servers tab instead of Config.
 - Status page focused on connection + version: shows the software version,
   the eDonkey connection summary (Connected/Not Connected, server, address,
-  HighID/LowID, client ID, reconnects, last error) and a read-only Runtime
-  card with eDonkey ID, eDonkey Username, Kad ID and Kad IP (using live
-  connection/Kad values with config fallbacks); removed the server table and
-  download/upload/Kad/BitTorrent summaries from Status while keeping the
-  server table in the Server tab and the full `/api/status`.
+  HighID/LowID, client ID, reconnects, last error) and a Runtime card with
+  read-only eDonkey ID, Kad ID and Kad IP plus an editable **eDonkey
+  Username** form (`POST /status/username` → `setconfig UserName`, requiring
+  login and validated; live connection/Kad values fall back to config);
+  removed the server table and download/upload/Kad/BitTorrent summaries from
+  Status while keeping the server table in the Server tab and the full
+  `/api/status`.
 - Files tab: new top-level `/files` section (aliases `/shared`,
   `/FilesPage.asp`, `/SharedPage.asp`) listing shared eDonkey files with
   size, hash, upload priority (auto-saved per row), path, total size and
@@ -83,8 +85,8 @@ bump de versión, tag ni publicación.
   use semantic success color; form submissions and Server actions show
   Working…/Done/Error feedback with disabled buttons; Search includes an
   inline explanation of the combined eDonkey + Kad lookup.
-- Tests: 324 in total (bittorrent 35, cli 67+3, core 26, ed2k 116, kad 34,
-  web 43).
+- Tests: 325 in total (bittorrent 35, cli 67+3, core 26, ed2k 116, kad 34,
+  web 44).
 
 ## 0.5.8 — 2026-12-20
 
