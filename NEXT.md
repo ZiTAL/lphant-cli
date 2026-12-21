@@ -286,7 +286,7 @@ disponible o hace falta una acción manual, detenerse con
 
 ### T41f-auto — Auditoría web automatizada con Playwright/Chromium
 
-- [ ] Arrancar el binario release `lphant-engine` con `config.xml` y
+- [x] Arrancar el binario release `lphant-engine` con `config.xml` y
   `server.met` de prueba (temporales en `/tmp/opencode/t41/browser`) y usar
   Playwright/Chromium para recorrer:
   - login (password correcta/incorrecta) y logout;

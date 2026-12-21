@@ -362,6 +362,114 @@ Al momento de esta revisión, `./tests/all.sh` está en verde. El informe no
 incluye evidencias inventadas: las transcripciones completas y datos de prueba
 permanecen solo en `/tmp/opencode/t41` (no versionados).
 
+## T41f-auto — Auditoría web automatizada con Playwright/Chromium
+
+Fecha: 2026-12-21. Binario release `engine/target/release/lphant-engine`
+(`lphant-engine 0.5.8`, recompilado con los cambios de `main`). Temporales,
+scripts, informes JSON y capturas solo en `/tmp/opencode/t41/browser` (fuera del
+repo). Se usaron mocks locales deterministas en loopback: servidor eDonkey TCP
+(3 resultados `alpha.bin` 5000 B, `beta.bin` 1000 B, `gamma.bin` 3000 B) y nodo
+Kad UDP (`kad-alpha.bin` 2048 B), `config.xml` y `server.met` de prueba. El
+script `node /tmp/opencode/t41/browser/audit2.js` lanza el binario release en
+primer plano con:
+
+```bash
+engine/target/release/lphant-engine \
+  --config /tmp/opencode/t41/browser/config-v2.xml \
+  --server-met /tmp/opencode/t41/browser/server.met \
+  --download-dir /tmp/opencode/t41/browser/dl-v2 \
+  --web-port <puerto> --web-password audit-secret \
+  --ed2k-server 127.0.0.1:<mock-ed2k> --kad-port 0 --bt-port 0
+```
+
+Scripts ejecutados con Playwright 1.62.1 + Chromium 158 (`/usr/bin/chromium`):
+`node /tmp/opencode/t41/browser/audit2.js` (flujo completo con datos) y
+`node /tmp/opencode/t41/browser/audit-empty.js` (estados vacíos móviles), más
+`node /tmp/opencode/t41/browser/audit.js` para login inválido/validación
+inicial. Informes: `audit-v2-report.json`, `audit-report.json` y
+`audit-empty-report.json`.
+Capturas relevantes en `/tmp/opencode/t41/browser`: `desktop-login.png`,
+`desktop-login-error.png`, `v3-home-empty.png`, `v3-home-populated.png`,
+`v3-addlink-invalid.png`, `v2-config-saved.png`, `v2-config-advanced.png`,
+`v2-config-bt.png`, `v3-servers-priority-saved.png`, `v2-servers.png`,
+`v2-servers-disconnected.png`, `v2-servers-reconnected.png`,
+`v2-status.png`, `v2-status-username-saved.png`, `v4-mobile-home-empty.png`,
+`v4-mobile-files-empty.png`, `v4-mobile-servers-empty.png`,
+`v2-mobile-home.png`, `v2-mobile-search.png`, `v2-mobile-files.png`,
+`v2-mobile-servers.png`, `v2-mobile-config.png`, `v2-mobile-status.png`.
+
+Flujo verificado en navegador (escritorio `1366×768` y móvil `390×844`):
+
+- Login: contraseña incorrecta muestra `Incorrect password. Try again.` sin
+  sesión; contraseña correcta entra a `/`; Logout redirige a `/login`.
+- Home: estados vacíos y con descarga (`audit-sample.bin`, 1048576 B,
+  `eDonkey`, controles Stop/Resume/Cancel), filtros `All` / `eDonkey / Kad` /
+  `Torrent`; el filtro Torrent muestra `No Torrent downloads yet.`.
+- Búsqueda combinada: `POST /search` devuelve resultados eDonkey + Kad
+  (`alpha.bin`, `beta.bin`, `gamma.bin`, `kad-alpha.bin`), la ordenación
+  `Size descending` queda `alpha.bin`, `gamma.bin`, `kad-alpha.bin`,
+  `beta.bin`; búsqueda sin resultados muestra `No results.` (el refresco de
+  carga tarda ~2,2 s en primer plano, ver observación).
+- Config: pestañas `eDonkey / Kad`, `BitTorrent`, `Network`,
+  `Files / Sharing`, `Advanced`; auto-save de `MaxConnections` 140→150 y
+  `Language` en-US→es-ES con toast `Saved` y valores persistidos en
+  `/api/status`; controles tipados y unidades visibles.
+- Servers: carga de `server.met` por fichero (HTTP 200, texto
+  `servers loaded: 2 server(s)`, 2 filas), cambio de prioridad a High
+  (`Saved`, `priority=2` en `/api/status`), Disconnect → `Not Connected` con
+  `Refresh list` deshabilitado, Connect → `Connected`.
+- Files: estado vacío (`0` ficheros, `0 bytes`, `Shared folders` y aviso de
+  que las descargas completadas se comparten).
+- Status: conexión, Runtime, guardado de `UserName` (`audit-user` en input y
+  en `/api/status`).
+- Consola/red: sin errores ni fallos de red inesperados; único 400 registrado
+  es el `POST /addlink` inválido intencional de la prueba. Sin overflow
+  horizontal del documento en móvil (`scrollWidth = clientWidth = 390`).
+
+Hallazgos concretos corregidos (con tests en
+`engine/crates/web/src/server.rs`):
+
+1. **Alta de enlace obsoleta y error crudo (UX 01/09, severidad 3)**: en modo
+   primer plano `POST /addlink` redirigía antes de que el bucle REPL ejecutara
+   el comando encolado; `/downloads` mostraba la lista vacía/antigua
+   (`hasRowImmediate=false`) y un enlace inválido reemplazaba la página por
+   texto plano `invalid eDonkey link`. Se añadió mejora progresiva al formulario
+   (`HOME_SCRIPT`): envía por `fetch`, muestra estado inline
+   `Sending…`/`Added`/error con `aria-live`, marca `aria-invalid`, conserva el
+   valor introducido y explica el formato esperado
+   (`ed2k://|file|<name>|<size>|<32-character hash>|/`), y navega a
+   `/downloads` tras 500 ms para reflejar el estado ya aplicado. Se aplicó el
+   mismo patrón al formulario de torrent (`bt-add-form` → `/control`). Test:
+   `home_forms_report_inline_feedback_and_refresh_state`. Verificado tras el
+   cambio: `inlineStatus="Added"`, `hasRowImmediate=true` y error inline
+   `Error: Use an eDonkey link like ...` con `aria-invalid="true"` en
+   `v3-addlink-invalid.png`.
+2. **Estados vacíos recortados en móvil (UI P03/responsive, severidad 2)**: las
+   tablas vacías conservaban `min-width:640px` y cabeceras `nowrap`, por lo que
+   el mensaje centrado se cortaba en `390px`. Se marca la tabla vacía con
+   `empty-table` en Home (descargas/uploads), Files y Servers y se aplica en
+   móvil un bloque a ancho completo sin cabeceras. Test:
+   `empty_tables_use_mobile_friendly_layout_class`. Verificado en
+   `v4-mobile-*-empty.png`: `tableViewportFit=true`, `emptyWithinWrap=true`.
+3. **Guardado de username de Status con página obsoleta (UX 01/09, severidad
+   3)**: el `POST /status/username` redirigía a `/status` antes de aplicar el
+   comando en primer plano y el campo seguía mostrando el valor anterior aunque
+   `/api/status` ya tuviera `audit-user`. Se añadió `STATUS_SCRIPT` con envío
+   `fetch`, estados `Saving…`/`Saved`/`Error`, `aria-invalid` y recarga de
+   `/status` a los 500 ms; se conserva el POST normal sin JavaScript. Test
+   ampliado en `status_page_shows_only_version_and_connection_details`.
+   Verificado: `value="audit-user"` y `apiUserName="audit-user"`.
+
+Observaciones sin cambio: en primer plano la búsqueda encola los comandos y
+`/search` usa `meta refresh` de 2 s, así que la página muestra
+`Searching eDonkey + Kad…` hasta ~2,2 s aunque el backend termine antes; se
+mantiene por compatibilidad con el refresco existente (los tests esperan
+`content="2;URL=..."`). La tabla de descargas en móvil conserva scroll
+horizontal interno para sus columnas de datos (patrón responsive existente).
+
+Esta tarea **no marca T41f, T41g ni T42**; el informe se mantiene pendiente de
+la firma visual del usuario en T41f y de supervisión para T41g/T42.
+
 ## Tareas gated y estado de T41
 
 T41 **no se marca como plenamente cerrado**. Quedan pendientes de supervisión

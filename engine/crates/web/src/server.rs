@@ -1587,6 +1587,7 @@ label{display:block;color:var(--ink);font-size:14px;font-weight:600}
 input,select{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font:inherit;font-size:16px}
 input::placeholder{color:var(--muted)}
 input[readonly]{background:var(--bg);color:var(--muted)}
+input[aria-invalid="true"]{border-color:var(--danger)}
 input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .config-list{display:grid;gap:12px}
 .tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 24px;padding:0;border-bottom:1px solid var(--line)}
@@ -1608,6 +1609,10 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .config-toast.saving{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
 .config-toast.saved{color:var(--ok);border-color:var(--ok-line);background:var(--ok-soft)}
 .config-toast.error-text{color:var(--danger);border-color:var(--danger-line);background:var(--danger-soft);border-radius:12px;white-space:normal}
+.form-status{flex-basis:100%;min-height:0;margin:0;color:var(--muted);font-size:14px;font-weight:600}
+.form-status.saving{color:var(--accent)}
+.form-status.saved{color:var(--ok)}
+.form-status.error-text{color:var(--danger)}
 .config-item button{min-width:80px;min-height:40px;padding:0 12px;font-size:14px}
 .priority-cell{display:flex;align-items:center;gap:8px}
 .priority-select{min-width:112px;min-height:36px;padding:0 8px;font-size:14px}
@@ -1656,7 +1661,7 @@ tr:last-child td{border-bottom:0}
 .login-card .field{flex:none}
 .login-card button{width:100%}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-@media(max-width:640px){.toolbar{padding:8px 16px}.toolbar .brand{width:100%;margin:0}.toolbar a[href='/logout']{margin-left:0}.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:1fr}}
+@media(max-width:640px){.toolbar{padding:8px 16px}.toolbar .brand{width:100%;margin:0}.toolbar a[href='/logout']{margin-left:0}.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:1fr}.empty-table{display:block;min-width:0;width:100%}.empty-table thead{display:none}.empty-table tbody,.empty-table tr{display:block}.empty-table td.empty{display:block;width:100%;text-align:left;overflow-wrap:anywhere}}
 </style>"#;
 
 const FORM_BUSY_SCRIPT: &str = r#"<script>
@@ -1816,7 +1821,8 @@ fn render_addlink_form() -> &'static str {
      <input type=\"hidden\" name=\"op\" value=\"addelink\">\
      <div class=\"field\"><label for=\"elink\">eDonkey link</label>\
      <input id=\"elink\" name=\"elink\" type=\"text\" placeholder=\"ed2k://|file|...\"></div>\
-     <button type=\"submit\">Add link</button></form>"
+     <button type=\"submit\">Add link</button>\
+     <p id=\"addlink-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form>"
 }
 
 fn stat(label: &str, value: &str) -> String {
@@ -1971,7 +1977,8 @@ fn render_home(state: &WebState, filter: Option<HomeFilter>) -> String {
         ));
     }
     let download_colspan = if controls { 8 } else { 7 };
-    if downloads.is_empty() {
+    let downloads_empty = downloads.is_empty();
+    if downloads_empty {
         let message = match filter {
             None => "No downloads yet. Add an eDonkey link or a torrent above.".to_string(),
             Some(network) => format!("No {} downloads yet.", network.label()),
@@ -1981,6 +1988,11 @@ fn render_home(state: &WebState, filter: Option<HomeFilter>) -> String {
             escape(&message)
         ));
     }
+    let downloads_class = if downloads_empty {
+        "data-table empty-table"
+    } else {
+        "data-table"
+    };
     let download_header = if controls {
         "<tr><th>Name</th><th>Network</th><th>Size</th><th>Progress</th><th>Speed</th><th>State</th><th>Uploaded</th><th>Controls</th></tr>"
     } else {
@@ -2013,7 +2025,8 @@ fn render_home(state: &WebState, filter: Option<HomeFilter>) -> String {
             escape(&torrent.state)
         ));
     }
-    if uploads.is_empty() {
+    let uploads_empty = uploads.is_empty();
+    if uploads_empty {
         let message = match filter {
             None => "No uploads right now.".to_string(),
             Some(network) => format!("No {} uploads right now.", network.label()),
@@ -2023,6 +2036,11 @@ fn render_home(state: &WebState, filter: Option<HomeFilter>) -> String {
             escape(&message)
         ));
     }
+    let uploads_class = if uploads_empty {
+        "data-table empty-table"
+    } else {
+        "data-table"
+    };
 
     let show_addlink = filter.is_none_or(|home| home == HomeFilter::Edk);
     let show_torrent = filter.is_none_or(|home| home == HomeFilter::Torrent);
@@ -2058,15 +2076,88 @@ fn render_home(state: &WebState, filter: Option<HomeFilter>) -> String {
          <nav class=\"filters\" aria-label=\"Network filter\">{filter_nav}</nav>\
          {forms}{kad_panel}\
          <section class=\"card\"><h2>Downloads</h2>\
-         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <div class=\"table-wrap\"><table class=\"{downloads_class}\">\
          <thead>{download_header}</thead><tbody>{downloads}</tbody></table></div></section>\
          <section class=\"card\"><h2>Uploads</h2>\
-         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <div class=\"table-wrap\"><table class=\"{uploads_class}\">\
          <thead><tr><th>Peer / Torrent</th><th>Network</th><th>Uploaded</th><th>Requested</th><th>Status</th></tr></thead>\
-         <tbody>{uploads}</tbody></table></div></section>"
+         <tbody>{uploads}</tbody></table></div></section>{HOME_SCRIPT}"
     );
     page_shell("Home", "Home", None, &content)
 }
+
+const HOME_SCRIPT: &str = r#"<script>
+(function () {
+  function setStatus(status, text, kind) {
+    if (!status) return;
+    status.textContent = text;
+    status.className = 'form-status' + (kind ? ' ' + kind : '');
+  }
+  function enhance(form, endpoint, status, input, invalidMessage, successUrl) {
+    if (!form) return;
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (!input) return;
+      var button = form.querySelector('button[type="submit"]');
+      if (button && button.disabled) return;
+      var original = button ? button.textContent : '';
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Working…';
+      }
+      input.removeAttribute('aria-invalid');
+      setStatus(status, 'Sending…', 'saving');
+      var body = new URLSearchParams();
+      new FormData(form).forEach(function (value, key) { body.set(key, value); });
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      }).then(function (response) {
+        if (!response.ok) {
+          if (response.status === 400) throw new Error(invalidMessage);
+          return response.text().then(function (text) {
+            throw new Error(text.trim() || response.statusText);
+          });
+        }
+        return response.text();
+      }).then(function () {
+        setStatus(status, 'Added', 'saved');
+        setTimeout(function () { window.location.href = successUrl; }, 500);
+      }).catch(function (error) {
+        if (button) {
+          button.disabled = false;
+          button.textContent = original;
+        }
+        input.setAttribute('aria-invalid', 'true');
+        setStatus(status, 'Error: ' + error.message, 'error-text');
+      });
+    });
+  }
+  var addlinkForm = document.querySelector('form[action="/addlink"]');
+  if (addlinkForm) {
+    enhance(
+      addlinkForm,
+      '/addlink',
+      document.getElementById('addlink-status'),
+      addlinkForm.querySelector('input[name="elink"]'),
+      'Use an eDonkey link like ed2k://|file|<name>|<size>|<32-character hash>|/.',
+      '/downloads'
+    );
+  }
+  var btForm = document.getElementById('bt-add-form');
+  if (btForm) {
+    enhance(
+      btForm,
+      '/control',
+      document.getElementById('bt-add-status'),
+      btForm.querySelector('input[name="target"]'),
+      'Enter a magnet link, a .torrent URL or a local .torrent path.',
+      '/'
+    );
+  }
+})();
+</script>"#;
 
 fn render_search_sort_controls(order: SearchOrder) -> String {
     let options = [
@@ -2358,11 +2449,17 @@ fn render_server(state: &WebState) -> String {
             control_form("connect", index, "/server", "Connect")
         ));
     }
-    if server_rows.is_empty() {
+    let server_rows_empty = server_rows.is_empty();
+    if server_rows_empty {
         server_rows.push_str(
             "<tr><td class=\"empty\" colspan=\"10\">No servers loaded yet. Load a server.met from URL or file above, or start with <code>--server-met PATH</code>.</td></tr>",
         );
     }
+    let server_rows_class = if server_rows_empty {
+        "data-table empty-table"
+    } else {
+        "data-table"
+    };
     let content = format!(
         "<h1>Servers</h1>\
          <section class=\"card\"><h2>Connection</h2>\
@@ -2380,7 +2477,7 @@ fn render_server(state: &WebState) -> String {
          <button type=\"submit\" class=\"secondary\">Load from File</button></form>\
          <p id=\"server-load-status\" class=\"config-status\" role=\"status\" aria-live=\"polite\"></p></section>\
          <section class=\"card\"><h2>eDonkey servers</h2>\
-         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <div class=\"table-wrap\"><table class=\"{server_rows_class}\">\
          <thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Ping</th><th>Description</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>\
          <tbody>{server_rows}</tbody></table></div></section>{SERVER_SCRIPT}"
     );
@@ -2555,7 +2652,8 @@ fn render_runtime_details(state: &WebState) -> String {
         "<tr><th>eDonkey ID</th><td>{}</td></tr>\
          <tr><th>eDonkey Username</th><td><form method=\"post\" action=\"/status/username\" class=\"inline-form\">\
          <input id=\"status-username\" name=\"username\" type=\"text\" value=\"{ed2k_username}\" maxlength=\"256\" required autocomplete=\"off\">\
-         <button type=\"submit\" class=\"secondary\">Save</button></form></td></tr>\
+         <button type=\"submit\" class=\"secondary\">Save</button>\
+         <p id=\"status-username-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form></td></tr>\
          <tr><th>Kad ID</th><td>{}</td></tr>\
          <tr><th>Kad IP</th><td>{}</td></tr>",
         escape(&ed2k_id),
@@ -2580,11 +2678,65 @@ fn render_status(state: &WebState) -> String {
          <span class=\"badge\">v{}</span></div>\
          <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div></section>\
          <section class=\"card\"><h2>Runtime</h2>\
-         <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{runtime}</tbody></table></div></section>",
+         <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{runtime}</tbody></table></div></section>{STATUS_SCRIPT}",
         escape(&state.version)
     );
     page_shell("Status", "Status", Some((20, "/status")), &content)
 }
+
+const STATUS_SCRIPT: &str = r#"<script>
+(function () {
+  var form = document.querySelector('form[action="/status/username"]');
+  if (!form) return;
+  var input = form.querySelector('input[name="username"]');
+  var status = document.getElementById('status-username-status');
+  function setStatus(text, kind) {
+    if (!status) return;
+    status.textContent = text;
+    status.className = 'form-status' + (kind ? ' ' + kind : '');
+  }
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    if (!input) return;
+    var button = form.querySelector('button[type="submit"]');
+    if (button && button.disabled) return;
+    var original = button ? button.textContent : '';
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Working…';
+    }
+    input.removeAttribute('aria-invalid');
+    setStatus('Saving…', 'saving');
+    var body = new URLSearchParams();
+    new FormData(form).forEach(function (value, key) { body.set(key, value); });
+    fetch('/status/username', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString()
+    }).then(function (response) {
+      if (!response.ok) {
+        if (response.status === 400) {
+          throw new Error('Enter a username between 1 and 256 characters.');
+        }
+        return response.text().then(function (text) {
+          throw new Error(text.trim() || response.statusText);
+        });
+      }
+      return response.text();
+    }).then(function () {
+      setStatus('Saved', 'saved');
+      setTimeout(function () { window.location.href = '/status'; }, 500);
+    }).catch(function (error) {
+      if (button) {
+        button.disabled = false;
+        button.textContent = original;
+      }
+      input.setAttribute('aria-invalid', 'true');
+      setStatus('Error: ' + error.message, 'error-text');
+    });
+  });
+})();
+</script>"#;
 
 fn shared_priority_select(hash: &str, priority: u8, name: &str) -> String {
     const OPTIONS: [(u8, &str); 5] = [
@@ -2652,17 +2804,23 @@ fn render_files(state: &WebState) -> String {
             shared_priority_select(&file.hash, file.priority, &file.name)
         ));
     }
-    if rows.is_empty() {
+    let rows_empty = rows.is_empty();
+    if rows_empty {
         rows.push_str(
             "<tr><td class=\"empty\" colspan=\"6\">No shared files yet. Completed downloads are shared automatically when an eDonkey service is running.</td></tr>",
         );
     }
+    let rows_class = if rows_empty {
+        "data-table empty-table"
+    } else {
+        "data-table"
+    };
     let content = format!(
         "<h1>Files</h1>\
          <div class=\"grid\">{}{}</div>\
          <section class=\"card\"><h2>Shared folders</h2><p>{folders_html}</p></section>\
          <section class=\"card\"><h2>Shared files</h2>\
-         <div class=\"table-wrap\"><table class=\"data-table\">\
+         <div class=\"table-wrap\"><table class=\"{rows_class}\">\
          <thead><tr><th>#</th><th>Name</th><th>Size</th><th>Hash</th><th>Priority</th><th>Path</th></tr></thead>\
          <tbody>{rows}</tbody></table></div></section>{FILES_SCRIPT}",
         stat("Shared files", &state.shared_files.len().to_string()),
@@ -2713,12 +2871,13 @@ const FILES_SCRIPT: &str = r#"<script>
 </script>"#;
 
 fn render_bt_add_form() -> &'static str {
-    "<form method=\"post\" action=\"/control\">\
+    "<form id=\"bt-add-form\" method=\"post\" action=\"/control\">\
      <input type=\"hidden\" name=\"action\" value=\"bt-add\">\
      <input type=\"hidden\" name=\"return_to\" value=\"/\">\
      <div class=\"field\"><label for=\"bt-target\">Magnet link, .torrent URL or path</label>\
      <input id=\"bt-target\" name=\"target\" type=\"text\" placeholder=\"magnet:..., https://... or .torrent path\" required></div>\
-     <button type=\"submit\" class=\"secondary\">Add torrent</button></form>"
+     <button type=\"submit\" class=\"secondary\">Add torrent</button>\
+     <p id=\"bt-add-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form>"
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3870,6 +4029,11 @@ mod tests {
         ));
         assert!(html.contains("name=\"username\" type=\"text\" value=\"alice\""));
         assert!(html.contains("<button type=\"submit\" class=\"secondary\">Save</button>"));
+        assert!(html.contains("id=\"status-username-status\""));
+        assert!(html.contains("fetch('/status/username'"));
+        assert!(html.contains("button.textContent = 'Working…'"));
+        assert!(html.contains("window.location.href = '/status'"));
+        assert!(html.contains("name=\"username\" type=\"text\" value=\"alice\""));
         assert!(html.contains("<tr><th>Kad ID</th><td>kad-node-id</td></tr>"));
         assert!(html.contains("<tr><th>Kad IP</th><td>10.0.0.5</td></tr>"));
         assert!(!html.contains("<h2>Servers</h2>"));
@@ -5991,6 +6155,68 @@ mod tests {
         assert!(page.contains("button.textContent = 'Working…'"));
         assert!(page.contains("button.disabled = true"));
         assert!(page.contains("form.addEventListener('submit'"));
+    }
+
+    #[test]
+    fn home_forms_report_inline_feedback_and_refresh_state() {
+        let home = render_home(&WebState::default(), None);
+        assert!(home.contains("id=\"addlink-status\""));
+        assert!(home.contains("role=\"status\" aria-live=\"polite\""));
+        assert!(home.contains("id=\"bt-add-status\""));
+        assert!(home.contains("fetch(endpoint"));
+        assert!(home.contains("button.textContent = 'Working…'"));
+        assert!(home.contains("setStatus(status, 'Added', 'saved')"));
+        assert!(home.contains("setStatus(status, 'Error: ' + error.message, 'error-text')"));
+        assert!(home.contains("input.setAttribute('aria-invalid', 'true')"));
+        assert!(home.contains("window.location.href = successUrl"));
+        assert!(home.contains("'/downloads'"));
+        assert!(home.contains("32-character hash"));
+    }
+
+    #[test]
+    fn empty_tables_use_mobile_friendly_layout_class() {
+        let empty_home = render_home(&WebState::default(), None);
+        assert!(empty_home.contains("<table class=\"data-table empty-table\">"));
+        assert!(empty_home.contains(".empty-table thead{display:none}"));
+        let empty_files = render_files(&WebState::default());
+        assert!(empty_files.contains("<table class=\"data-table empty-table\">"));
+        let empty_servers = render_server(&WebState::default());
+        assert!(empty_servers.contains("<table class=\"data-table empty-table\">"));
+
+        let mut populated = WebState::default();
+        populated.downloads.push(DownloadRow {
+            name: "file.bin".into(),
+            size: 10,
+            network: Network::Ed2k,
+            ..DownloadRow::default()
+        });
+        populated.uploads.push(UploadRow {
+            peer_name: "peer".into(),
+            requested: 10,
+            granted: 5,
+            status: "uploading".into(),
+            network: Network::Ed2k,
+        });
+        populated.shared_files.push(SharedRow {
+            name: "shared.bin".into(),
+            size: 10,
+            hash: "aa".repeat(16),
+            priority: 1,
+            ..SharedRow::default()
+        });
+        populated.servers.push(ServerRow {
+            name: "server".into(),
+            address: "127.0.0.1:4661".into(),
+            ..ServerRow::default()
+        });
+        for html in [
+            render_home(&populated, None),
+            render_files(&populated),
+            render_server(&populated),
+        ] {
+            assert!(html.contains("<table class=\"data-table\">"), "{html}");
+            assert!(!html.contains("data-table empty-table"), "{html}");
+        }
     }
 
     #[test]
