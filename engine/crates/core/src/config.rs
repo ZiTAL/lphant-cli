@@ -6,7 +6,7 @@
 //! <?xml version="1.0"?>
 //! <lphantKernel version="0.02">
 //!   <properties>
-//!     <property key="MaxConnections" value="140" type="int" />
+//!     <property key="MaxConnections" value="100" type="int" />
 //!     <property key="TempFolders" type="string[]">
 //!       <entry>/tmp/Lphant/Temp</entry>
 //!     </property>
@@ -83,7 +83,7 @@ impl Config {
     }
 
     /// Standard Lphant 3.51 configuration properties with obsolete legacy
-    /// options removed, plus the engine's `BTListenPort` extension (43 keys)
+    /// options removed, plus the engine's `BTListenPort` extension (41 keys)
     /// with default values. Used when no `config.xml` is supplied/readable so
     /// the CLI and web configuration page start with a complete, editable
     /// schema.
@@ -92,16 +92,16 @@ impl Config {
     /// and the folder arrays use portable `/tmp/Lphant/...` defaults.
     pub fn lphant_defaults() -> Self {
         use Value::{Bool, Float, Int, Short, String as Text, StringArray, UInt, UShort};
-        let entries: [(&str, &str, Value); 43] = [
-            ("MaxSourcesPerFile", "int", Int(900)),
+        let entries: [(&str, &str, Value); 41] = [
+            ("MaxSourcesPerFile", "int", Int(20)),
             ("ClientObfuscationEnabled", "bool", Bool(true)),
             ("MaxDownloadRate", "float", Float(55.0)),
             ("UserName", "string", Text("http://www.lphant.com".into())),
             ("UseEmuleProtocol", "bool", Bool(true)),
             ("ServerMetUri", "string", Text(String::new())),
             ("BTListenPort", "ushort", UShort(51413)),
-            ("BTMaxConnectionsTotal", "int", Int(45)),
-            ("AutoReconnectKad", "bool", Bool(false)),
+            ("BTMaxConnectionsTotal", "int", Int(100)),
+            ("AutoReconnectKad", "bool", Bool(true)),
             ("WebInterfaceEnabled", "bool", Bool(false)),
             ("BTAutoaddTorrents", "bool", Bool(true)),
             ("CompressionMethod", "enum", Text("Zip".into())),
@@ -110,7 +110,7 @@ impl Config {
                 "string[]",
                 StringArray(vec!["/tmp/Lphant/Temp".into()]),
             ),
-            ("MaxConnections", "int", Int(140)),
+            ("MaxConnections", "int", Int(100)),
             ("BTAutostartTorrents", "bool", Bool(true)),
             ("AutoReconnect", "bool", Bool(false)),
             ("Language", "string", Text("en-US".into())),
@@ -120,8 +120,7 @@ impl Config {
             ("MaxUploadRate", "float", Float(10.0)),
             ("MaxServerFails", "short", Short(2)),
             ("ReceiveMessageFromFriendOnly", "bool", Bool(false)),
-            ("BTMaxConnectionsPerFile", "int", Int(35)),
-            ("StartNextStoppedFile", "bool", Bool(false)),
+            ("BTMaxConnectionsPerFile", "int", Int(20)),
             ("TCPPort", "ushort", UShort(4662)),
             ("ICHEnabled", "bool", Bool(true)),
             ("DownloadServerMet", "bool", Bool(false)),
@@ -137,8 +136,7 @@ impl Config {
             ("KadIP", "int", Int(0)),
             ("ClientObfuscationRequested", "bool", Bool(false)),
             ("UDPPort", "ushort", UShort(4672)),
-            ("BTSeedRatio", "int", Int(130)),
-            ("BTSeedTime", "int", Int(0)),
+            ("BTSeedRatio", "int", Int(200)),
             ("MessageFilter", "string[]", StringArray(Vec::new())),
             ("UPNPEnabled", "bool", Bool(true)),
             ("WebInterfacePort", "ushort", UShort(0)),
@@ -490,11 +488,11 @@ mod tests {
     #[test]
     fn lphant_defaults_has_all_standard_properties() {
         let config = Config::lphant_defaults();
-        assert_eq!(config.properties.len(), 43);
+        assert_eq!(config.properties.len(), 41);
         let mut keys: Vec<&str> = config.properties.iter().map(|p| p.key.as_str()).collect();
         keys.sort_unstable();
         keys.dedup();
-        assert_eq!(keys.len(), 43, "default keys must be unique");
+        assert_eq!(keys.len(), 41, "default keys must be unique");
 
         assert_eq!(config.get_bool("ClientObfuscationEnabled"), Some(true));
         assert_eq!(config.get_bool("WebInterfaceEnabled"), Some(false));
@@ -502,7 +500,13 @@ mod tests {
         assert_eq!(config.get_ushort("UDPPort"), Some(4672));
         assert_eq!(config.get_ushort("BTListenPort"), Some(51413));
         assert_eq!(config.get_ushort("WebInterfacePort"), Some(0));
-        assert_eq!(config.get_int("MaxConnections"), Some(140));
+        assert_eq!(config.get_int("MaxConnections"), Some(100));
+        assert_eq!(config.get_int("MaxSourcesPerFile"), Some(20));
+        assert_eq!(config.get_int("BTMaxConnectionsPerFile"), Some(20));
+        assert_eq!(config.get_int("BTMaxConnectionsTotal"), Some(100));
+        assert_eq!(config.get_int("BTSeedRatio"), Some(200));
+        assert_eq!(config.get_bool("AutoReconnectKad"), Some(true));
+        assert!(config.get("StartNextStoppedFile").is_none());
         assert_eq!(config.get_float("MaxDownloadRate"), Some(55.0));
         assert_eq!(config.get_string("Language"), Some("en-US"));
         assert_eq!(config.get_string("CompressionMethod"), Some("Zip"));
@@ -513,8 +517,8 @@ mod tests {
         );
 
         let parsed = Config::parse(&config.to_xml()).unwrap();
-        assert_eq!(parsed.properties.len(), 43);
-        assert_eq!(parsed.get_int("MaxConnections"), Some(140));
+        assert_eq!(parsed.properties.len(), 41);
+        assert_eq!(parsed.get_int("MaxConnections"), Some(100));
     }
 
     #[test]

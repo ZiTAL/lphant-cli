@@ -7,15 +7,17 @@
 > (regresadas el 2026-12-18), auditoría de robustez de red y fallback Kad
 > corregido. En `main` hay trabajo posterior a `0.5.8` bajo `Unreleased` (330
 > tests): pestañas Servers/Files con carga de `server.met` por URL o fichero,
-> Config agrupada/tipada con auto-save, unidades y 43 claves tras eliminar 13
+> Config agrupada/tipada con auto-save, unidades y 41 claves tras eliminar 15
 > obsoletas, límites de banda compartidos y reales entre eDonkey/Kad y
 > BitTorrent, `config.xml` persistente en `~/.config/lphant/config.xml` con
 > creación/migración automática, `BTListenPort` (51413), Runtime
 > (`ID`/`UserName`/`KadID`/`KadIP`) en Status con username editable, búsqueda
 > unificada eDonkey+Kad, filtro Home eDonkey/Kad combinado, logo/favicon,
 > iconos de navegación, Logout en color danger, pulido Cimientos UI/UX y
-> comandos `connect`/`disconnect`/`servers refresh`/`sharedpriority`, sin bump
-> de versión ni tag. Ver `ROADMAP-REMAINING.md` para el historial de tareas y
+> comandos `connect`/`disconnect`/`servers refresh`/`sharedpriority`, descargas
+> eDonkey/Kad con CryptLayer, fuentes ofuscadas, tamaño de 64 bits y multi-peer
+> (3 fuentes), web viva con auto-refresh 5 s/columna Peers/tabla fija/filas
+> cebra y exportación de `server.met`, sin bump de versión ni tag. Ver `ROADMAP-REMAINING.md` para el historial de tareas y
 > `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
@@ -333,3 +335,32 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] CI de `engine/` con `cargo fmt`, `clippy --workspace --all-targets
   -- -D warnings`, tests y build de release; versión y documentación al día
   (`0.5.8`, release local).
+
+## Post-0.5.8 — descargas eDonkey/Kad, UI viva y Config (2026-12-21)
+
+Sesión de operación sobre `pi@opi5` (ARM64 Debian/Armbian, `lphant.service`
+activo; aMule detenido/deshabilitado) y mejoras en `main` sin bump de versión
+ni tag (`Unreleased`, 351 tests):
+
+- **eDonkey/Kad**: búsqueda global UDP (`FoundSources`/`GetSourcesObfu`), Kad,
+  fuentes ofuscadas, CryptLayer/RC4, `FileSizeHi` 64 bits, coordinador de hasta
+  3 peers por fichero con chunks verificados y rollback/reintento, reanudación
+  y eventos de progreso/velocidad. Validación real: descarga GTA avanzando con
+  peer eDonkey ofuscado (~50 KB/s).
+- **Web**: búsqueda paginada (25/50/100) y tamaños legibles; alta inline;
+  Home sin filtros con formularios separados; botones de control con iconos,
+  confirmación y toasts; tablas vacías `Empty`; Uploads activas; Files con
+  bytes subidos; Servers con `Load from File` primario, título `eDonkey / Kad`
+  y `Export server.met` azul dentro de **eDonkey servers**; Downloads con
+  columna **Peers** (`descargando/conectados`), auto-refresh cada 5 s sin
+  recargar, anchos fijos y filas alternas.
+- **Config**: 41 claves por defecto; `MaxSourcesPerFile=20`,
+  `AutoReconnectKad=True`, `MaxConnections=100`, `BTMaxConnectionsPerFile=20`,
+  `BTMaxConnectionsTotal=100`, `BTSeedRatio=200`; eliminadas
+  `StartNextStoppedFile` y `BTSeedTime`; `AutoReconnect`, `TCPPort`, `UDPPort`,
+  `MaxServerFails` y `UpdateServerListFromServer` en **eDonkey / Kad**.
+- **Despliegue**: binario ARM64 instalado en `/usr/local/bin/lphant-engine`,
+  `lphant.service` activo y `config.xml` de `opi5` con
+  `MaxDownloadRate=5120`, `BTMaxConnectionsPerFile=20`,
+  `BTMaxConnectionsTotal=100`, `BTSeedRatio=200`, `MaxSourcesPerFile=20`,
+  `AutoReconnectKad=True`, `MaxConnections=100` y sin claves eliminadas.

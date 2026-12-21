@@ -54,6 +54,7 @@ pub enum ServerCommand {
     GetSources = 0x19,
     CallBackRequest = 0x1C,
     QueryMoreResults = 0x21,
+    GetSourcesObfu = 0x23,
     ServerList = 0x32,
     SearchResult = 0x33,
     ServerState = 0x34,
@@ -62,6 +63,7 @@ pub enum ServerCommand {
     IDChange = 0x40,
     ServerIdent = 0x41,
     FoundSources = 0x42,
+    FoundSourcesObfu = 0x44,
 }
 
 impl ServerCommand {
@@ -74,6 +76,7 @@ impl ServerCommand {
             0x19 => Self::GetSources,
             0x1C => Self::CallBackRequest,
             0x21 => Self::QueryMoreResults,
+            0x23 => Self::GetSourcesObfu,
             0x32 => Self::ServerList,
             0x33 => Self::SearchResult,
             0x34 => Self::ServerState,
@@ -82,6 +85,7 @@ impl ServerCommand {
             0x40 => Self::IDChange,
             0x41 => Self::ServerIdent,
             0x42 => Self::FoundSources,
+            0x44 => Self::FoundSourcesObfu,
             _ => return None,
         })
     }
@@ -224,6 +228,7 @@ pub enum FileTag {
     Permissions = 0x16,
     UploadPriority = 0x17,
     Completed = 0x30,
+    FileSizeHi = 0x3A,
     Comment = 0x50,
     Rating = 0x51,
     Category = 0x53,
@@ -248,6 +253,7 @@ impl FileTag {
             0x16 => Self::Permissions,
             0x17 => Self::UploadPriority,
             0x30 => Self::Completed,
+            0x3A => Self::FileSizeHi,
             0x50 => Self::Comment,
             0x51 => Self::Rating,
             0x53 => Self::Category,

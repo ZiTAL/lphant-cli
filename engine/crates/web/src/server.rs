@@ -97,6 +97,9 @@ pub struct DownloadRow {
     /// Current download speed in bytes/second.
     pub speed: u64,
     pub network: Network,
+    pub stopped: bool,
+    pub peers_downloading: u32,
+    pub peers_connected: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -121,6 +124,7 @@ pub struct SharedRow {
     pub path: String,
     pub uploading: u32,
     pub waiting: u32,
+    pub uploaded: u64,
 }
 
 /// eDonkey connection summary shown on the Server page.
@@ -208,11 +212,27 @@ impl SortDir {
     }
 }
 
-/// Ordering requested by the `/search` query string.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+const SEARCH_PER_PAGE_DEFAULT: usize = 25;
+const SEARCH_PER_PAGE_OPTIONS: [usize; 3] = [25, 50, 100];
+
+/// Ordering and pagination requested by the `/search` query string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SearchOrder {
     sort: Option<SearchSort>,
     dir: SortDir,
+    page: usize,
+    per_page: usize,
+}
+
+impl Default for SearchOrder {
+    fn default() -> Self {
+        Self {
+            sort: None,
+            dir: SortDir::default(),
+            page: 1,
+            per_page: SEARCH_PER_PAGE_DEFAULT,
+        }
+    }
 }
 
 impl SearchOrder {
@@ -222,15 +242,40 @@ impl SearchOrder {
         let dir = request_param(request, &["dir", "direction"])
             .and_then(|value| SortDir::parse(&value))
             .unwrap_or_default();
-        Self { sort, dir }
+        let page = request_param(request, &["page"])
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .filter(|page| *page > 0)
+            .unwrap_or(1);
+        let per_page = request_param(request, &["per_page"])
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .filter(|per_page| SEARCH_PER_PAGE_OPTIONS.contains(per_page))
+            .unwrap_or(SEARCH_PER_PAGE_DEFAULT);
+        Self {
+            sort,
+            dir,
+            page,
+            per_page,
+        }
     }
 
-    /// Query string (starting with `?`) that reproduces this ordering, or an
-    /// empty string when no sort was requested.
+    /// Query string (starting with `?`) that reproduces this state, or an
+    /// empty string when all parameters are defaults.
     fn query_string(self) -> String {
-        match self.sort {
-            Some(sort) => format!("?sort={}&dir={}", sort.key(), self.dir.key()),
-            None => String::new(),
+        let mut params = Vec::new();
+        if let Some(sort) = self.sort {
+            params.push(format!("sort={}", sort.key()));
+            params.push(format!("dir={}", self.dir.key()));
+        }
+        if self.per_page != SEARCH_PER_PAGE_DEFAULT {
+            params.push(format!("per_page={}", self.per_page));
+        }
+        if self.page > 1 {
+            params.push(format!("page={}", self.page));
+        }
+        if params.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", params.join("&"))
         }
     }
 }
@@ -264,6 +309,8 @@ pub struct WebState {
     pub version: String,
     pub downloads: Vec<DownloadRow>,
     pub servers: Vec<ServerRow>,
+    /// Raw server.met entries mirrored from the session (preserves tags).
+    pub server_entries: Vec<lphant_ed2k::servermet::ServerMetEntry>,
     pub ed2k_connection: Ed2kConnectionRow,
     pub shared_files: Vec<SharedRow>,
     pub uploads: Vec<UploadRow>,
@@ -301,6 +348,7 @@ impl Default for WebState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             downloads: Vec::new(),
             servers: Vec::new(),
+            server_entries: Vec::new(),
             ed2k_connection: Ed2kConnectionRow::default(),
             shared_files: Vec::new(),
             uploads: Vec::new(),
@@ -482,6 +530,9 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         return redirect(&mut stream, "/login", None);
     }
 
+    if request.path == "/servers/export" && request.method == "GET" {
+        return handle_servers_export(&mut stream, state);
+    }
     if request.path == "/servers/load-url" && request.method == "POST" {
         return handle_servers_load_url(&mut stream, &request, state);
     }
@@ -592,8 +643,6 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut html = |body: String| respond(&mut stream, 200, "text/html; charset=utf-8", &body);
-    let network_filter =
-        request_param(&request, &["network"]).and_then(|value| HomeFilter::parse(&value));
     if is_search_path(&request.path) {
         html(render_search(&state, SearchOrder::from_request(&request)))
     } else if is_welcome_path(&request.path)
@@ -602,16 +651,7 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         || is_kad_path(&request.path)
         || is_bittorrent_path(&request.path)
     {
-        let filter = network_filter.or_else(|| {
-            if is_kad_path(&request.path) {
-                Some(HomeFilter::Edk)
-            } else if is_bittorrent_path(&request.path) {
-                Some(HomeFilter::Torrent)
-            } else {
-                None
-            }
-        });
-        html(render_home(&state, filter))
+        html(render_home(&state))
     } else if is_status_path(&request.path) {
         html(render_status(&state))
     } else if is_servers_path(&request.path) {
@@ -689,6 +729,24 @@ fn dispatch_web_command(
             Ok(None)
         }
     }
+}
+
+/// Handles `GET /servers/export`: returns the current server list as a
+/// downloadable `server.met` file.
+fn handle_servers_export(stream: &mut TcpStream, state: &Arc<RwLock<WebState>>) -> io::Result<()> {
+    let bytes = {
+        let state = state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        lphant_ed2k::servermet::serialize_server_met(&state.server_entries)
+    };
+    let headers = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"server.met\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        bytes.len()
+    );
+    stream.write_all(headers.as_bytes())?;
+    stream.write_all(&bytes)?;
+    stream.flush()
 }
 
 /// Handles `POST /servers/load-url`: fetches and validates a `server.met`
@@ -1012,11 +1070,7 @@ fn handle_search_download(
             );
         }
     }
-    redirect(
-        stream,
-        &format!("/?network={}", HomeFilter::Edk.key()),
-        None,
-    )
+    redirect(stream, "/search", None)
 }
 
 /// Computes the Kad keyword target: MD4 of the UTF-8 keyword with each
@@ -1547,7 +1601,7 @@ fn redirect(stream: &mut TcpStream, location: &str, cookie: Option<&str>) -> io:
 /// the presentation uses a small neutral/accent system, a four-step type
 /// scale, 44 px controls and responsive tables for the webview.
 const PAGE_STYLE: &str = r#"<style>
-:root{--bg:#f3f5f7;--surface:#fff;--surface-subtle:#f7f9fb;--row-hover:#fafbfc;--ink:#1f2933;--muted:#5a6675;--line:#d7dee5;--accent:#1f4e79;--accent-strong:#173b5c;--accent-soft:#e8f0f8;--ok:#17643b;--ok-soft:#e7f4ec;--ok-line:#b9dcc9;--danger:#a12622;--danger-soft:#fdf2f2;--danger-line:#e3bcbc;--radius:12px;--radius-sm:8px;--shadow:0 1px 2px rgba(16,24,40,.06)}
+:root{--bg:#f3f5f7;--surface:#fff;--surface-subtle:#f7f9fb;--row-hover:#eef3f8;--ink:#1f2933;--muted:#5a6675;--line:#d7dee5;--accent:#1f4e79;--accent-strong:#173b5c;--accent-soft:#e8f0f8;--ok:#17643b;--ok-soft:#e7f4ec;--ok-line:#b9dcc9;--danger:#a12622;--danger-soft:#fdf2f2;--danger-line:#e3bcbc;--radius:12px;--radius-sm:8px;--shadow:0 1px 2px rgba(16,24,40,.06)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:16px;line-height:1.5}
 a{color:var(--accent);text-decoration:none}
@@ -1604,11 +1658,11 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .config-status{color:var(--muted);font-size:14px;font-weight:600;text-align:right;white-space:nowrap}
 .config-status.saved{color:var(--accent)}
 .config-status.error-text{color:var(--danger);white-space:normal}
-.config-toast{position:fixed;right:24px;bottom:24px;z-index:1000;max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--muted);font-size:14px;font-weight:600;white-space:nowrap;box-shadow:0 8px 24px rgba(16,24,40,.16);opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .15s ease,transform .15s ease}
-.config-toast:not(:empty){opacity:1;transform:translateY(0)}
-.config-toast.saving{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
-.config-toast.saved{color:var(--ok);border-color:var(--ok-line);background:var(--ok-soft)}
-.config-toast.error-text{color:var(--danger);border-color:var(--danger-line);background:var(--danger-soft);border-radius:12px;white-space:normal}
+.toast{position:fixed;right:24px;bottom:24px;z-index:1000;max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--muted);font-size:14px;font-weight:600;white-space:nowrap;box-shadow:0 8px 24px rgba(16,24,40,.16);opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .15s ease,transform .15s ease}
+.toast:not(:empty){opacity:1;transform:translateY(0)}
+.toast.saving{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+.toast.saved{color:var(--ok);border-color:var(--ok-line);background:var(--ok-soft)}
+.toast.error-text{color:var(--danger);border-color:var(--danger-line);background:var(--danger-soft);border-radius:12px;white-space:normal}
 .form-status{flex-basis:100%;min-height:0;margin:0;color:var(--muted);font-size:14px;font-weight:600}
 .form-status.saving{color:var(--accent)}
 .form-status.saved{color:var(--ok)}
@@ -1629,14 +1683,36 @@ button.secondary{border-color:var(--line);background:var(--surface);color:var(--
 button.secondary:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 button.danger{border-color:var(--danger-line);background:var(--surface);color:var(--danger)}
 button.danger:hover{border-color:var(--danger);background:var(--danger-soft)}
+.button-link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--accent);color:var(--surface);font-size:16px;font-weight:600;text-decoration:none}
+.button-link:hover{border-color:var(--accent-strong);background:var(--accent-strong);color:var(--surface);text-decoration:none}
 .control{display:inline-flex;margin:0}
-.controls{display:flex;flex-wrap:wrap;gap:8px}
+.controls{display:flex;flex-wrap:nowrap;gap:8px;width:max-content}
 .controls button{min-height:44px;padding:0 12px;font-size:14px}
+.controls .icon-button{display:inline-flex;align-items:center;justify-content:center;width:44px;min-width:44px;padding:0}
+button.icon-button.success{border-color:var(--ok-line);background:var(--ok-soft);color:var(--ok)}
+button.icon-button.success:hover{border-color:var(--ok);background:var(--ok);color:var(--surface)}
+button.icon-button.accent{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+button.icon-button.accent:hover{border-color:var(--accent-strong);background:var(--accent);color:var(--surface)}
+.controls .icon-button:disabled,.controls .icon-button:disabled:hover{opacity:.25;filter:grayscale(1);border-color:var(--line);background:transparent;color:var(--muted);cursor:not-allowed}
+.control-icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.progress-cell{display:flex;min-width:180px;flex-direction:column;gap:6px}
+.progress-track{height:8px;overflow:hidden;border-radius:999px;background:var(--accent-soft)}
+.progress-fill{display:block;height:100%;border-radius:inherit;background:var(--accent)}
+.progress-meta{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.progress-percent{color:var(--ink);font-weight:600}
+.progress-bytes{color:var(--muted)}
+.peer-count{font-variant-numeric:tabular-nums;color:var(--muted);font-weight:600;white-space:nowrap}
+.modal-backdrop{position:fixed;inset:0;z-index:1100;display:grid;place-items:center;padding:24px;background:rgba(16,24,40,.45)}
+.modal-backdrop[hidden]{display:none}
+.modal{width:min(100%,420px);padding:24px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:0 18px 48px rgba(16,24,40,.25)}
+.modal h2{margin:0 0 20px;overflow-wrap:anywhere;font-size:20px}
+.modal-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
 table{width:100%;min-width:640px;border-collapse:collapse;font-size:14px}
 th,td{padding:12px 16px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
 th{background:var(--surface-subtle);color:var(--muted);font-size:14px;font-weight:600;white-space:nowrap}
 tr:last-child td{border-bottom:0}
+.data-table tbody tr:nth-child(even){background:var(--surface-subtle)}
 .data-table tbody tr:hover{background:var(--row-hover)}
 .status-table{min-width:0}
 .status-table th{width:160px;white-space:normal}
@@ -1653,6 +1729,36 @@ tr:last-child td{border-bottom:0}
 .forms-grid .card{margin:0}
 .badge{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:14px;font-weight:600;white-space:nowrap}
 .badge.ok{background:var(--ok-soft);color:var(--ok)}
+.data-table th.num,.data-table td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.downloads-table{table-layout:fixed;min-width:1040px}
+.downloads-table .col-name{width:auto}
+.downloads-table .col-network{width:120px}
+.downloads-table .col-size{width:120px}
+.downloads-table .col-progress{width:250px}
+.downloads-table .col-speed{width:124px}
+.downloads-table .col-peers{width:76px}
+.downloads-table .col-controls{width:184px}
+.downloads-table td{padding:12px}
+.downloads-table td:first-child,.downloads-table th:first-child{padding-left:16px}
+.downloads-table td:last-child,.downloads-table th:last-child{padding-right:16px}
+.downloads-table td:first-child{overflow-wrap:anywhere}
+.data-table .search-name{min-width:220px;overflow-wrap:anywhere}
+.data-table .search-network{white-space:nowrap}
+.data-table .search-hash{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
+.search-controls{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin:0 0 24px}
+.search-controls .filters{margin:0}
+.search-results{margin-top:24px}
+.per-page-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin:0}
+.per-page-form .field{flex:none;width:auto;min-width:140px}
+.per-page-form select{min-width:110px}
+.pagination{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:16px 0 0}
+.pagination-summary{margin:0;color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.pagination-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.pagination-link{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.pagination-link:hover{border-color:var(--accent);background:var(--accent-soft);text-decoration:none}
+.pagination-link.active{border-color:var(--accent);background:var(--accent);color:var(--surface)}
+.pagination-link.disabled{color:var(--muted);opacity:.55;pointer-events:none}
+.pagination-ellipsis{padding:0 4px;color:var(--muted)}
 .login-wrap{display:grid;min-height:100vh;place-items:center;padding:24px}
 .login-card{width:min(100%,420px);padding:32px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
 .login-card h1{margin-bottom:8px}
@@ -1666,6 +1772,144 @@ tr:last-child td{border-bottom:0}
 
 const FORM_BUSY_SCRIPT: &str = r#"<script>
 (function () {
+  var toast = document.getElementById('app-toast');
+  var hideTimer = null;
+  var flashKey = 'lphant-toast';
+  function applyToast(text, kind, duration) {
+    if (!toast) return;
+    if (hideTimer) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+    toast.textContent = text || '';
+    toast.className = 'toast' + (kind ? ' ' + kind : '');
+    if (!text) return;
+    var ms = typeof duration === 'number' && duration > 0
+      ? duration
+      : (kind === 'error-text' ? 5000 : kind === 'saving' ? 0 : 2200);
+    if (ms > 0) {
+      hideTimer = setTimeout(function () {
+        if (toast.textContent === text) {
+          toast.textContent = '';
+          toast.className = 'toast';
+        }
+      }, ms);
+    }
+  }
+  window.showToast = function (text, kind, duration) {
+    applyToast(text, kind, duration);
+  };
+  window.flashToast = function (text, kind, duration) {
+    try {
+      sessionStorage.setItem(flashKey, JSON.stringify({
+        text: text,
+        kind: kind || '',
+        duration: duration || 0
+      }));
+    } catch (e) {}
+  };
+  try {
+    var raw = sessionStorage.getItem(flashKey);
+    if (raw) {
+      sessionStorage.removeItem(flashKey);
+      var flash = JSON.parse(raw);
+      if (flash && flash.text) applyToast(flash.text, flash.kind, flash.duration);
+    }
+  } catch (e) {}
+  function controlMessages(action) {
+    switch (action) {
+      case 'stop': return ['Stopping…', 'Stopped'];
+      case 'resume': return ['Resuming…', 'Resumed'];
+      case 'cancel': return ['Cancelling…', 'Cancelled'];
+      case 'bt-pause': return ['Pausing…', 'Paused'];
+      case 'bt-resume': return ['Resuming…', 'Resumed'];
+      case 'bt-remove': return ['Removing…', 'Removed'];
+      case 'connect': return ['Connecting…', 'Done'];
+      case 'disconnect': return ['Disconnecting…', 'Done'];
+      case 'servers-refresh': return ['Refreshing…', 'Refreshed'];
+      default: return ['Working…', 'Done'];
+    }
+  }
+  var modal = document.getElementById('confirm-modal');
+  var confirmTitle = document.getElementById('confirm-title');
+  var confirmKeep = document.getElementById('confirm-keep');
+  var confirmOk = document.getElementById('confirm-ok');
+  var pendingForm = null;
+  var lastFocused = null;
+  function closeConfirm() {
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    pendingForm = null;
+    if (lastFocused && lastFocused.focus) lastFocused.focus();
+  }
+  function performControl(form) {
+    var button = form.querySelector('button[type="submit"]');
+    if (!button || button.disabled) return;
+    var body = new URLSearchParams();
+    new FormData(form).forEach(function (value, key) { body.set(key, value); });
+    var action = String(body.get('action') || '');
+    var messages = controlMessages(action);
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    applyToast(messages[0], 'saving');
+    fetch('/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString()
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          throw new Error(text.trim() || response.statusText);
+        });
+      }
+      applyToast(messages[1], 'saved');
+      window.flashToast(messages[1], 'saved');
+      setTimeout(function () { window.location.reload(); }, 450);
+    }).catch(function (error) {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      applyToast('Error: ' + error.message, 'error-text');
+    });
+  }
+  function openConfirm(form) {
+    if (!modal || !confirmTitle) {
+      performControl(form);
+      return;
+    }
+    pendingForm = form;
+    lastFocused = document.activeElement;
+    confirmTitle.textContent = form.getAttribute('data-confirm') || 'Confirm action';
+    modal.hidden = false;
+    if (confirmKeep) confirmKeep.focus();
+  }
+  if (modal && confirmKeep && confirmOk) {
+    confirmKeep.addEventListener('click', closeConfirm);
+    confirmOk.addEventListener('click', function () {
+      var form = pendingForm;
+      pendingForm = null;
+      modal.hidden = true;
+      if (form) performControl(form);
+    });
+    modal.addEventListener('click', function (event) {
+      if (event.target === modal) closeConfirm();
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && !modal.hidden) closeConfirm();
+    });
+  }
+  document.querySelectorAll('form[action="/control"]').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      if (event.defaultPrevented) return;
+      var button = form.querySelector('button[type="submit"]');
+      if (!button || button.disabled) return;
+      event.preventDefault();
+      if (form.getAttribute('data-confirm')) {
+        openConfirm(form);
+      } else {
+        performControl(form);
+      }
+    });
+  });
   document.querySelectorAll('form').forEach(function (form) {
     form.addEventListener('submit', function (event) {
       if (event.defaultPrevented) return;
@@ -1674,7 +1918,7 @@ const FORM_BUSY_SCRIPT: &str = r#"<script>
       setTimeout(function () {
         if (!button.disabled) {
           button.disabled = true;
-          button.textContent = 'Working…';
+          button.setAttribute('aria-busy', 'true');
         }
       }, 0);
     });
@@ -1753,7 +1997,7 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
          <body><header class=\"toolbar\"><a class=\"brand\" href=\"/\" aria-label=\"lphant home\">\
          <img class=\"brand-logo\" src=\"/assets/lphant-logo.svg\" alt=\"lphant\"></a>\
          <nav aria-label=\"Primary\">{nav}</nav></header>\
-         <main class=\"shell\">{content}</main>{FORM_BUSY_SCRIPT}</body></html>",
+         <main class=\"shell\">{content}</main><div id=\"app-toast\" class=\"toast\" role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></div><div id=\"confirm-modal\" class=\"modal-backdrop\" hidden><div class=\"modal\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"confirm-title\"><h2 id=\"confirm-title\">Confirm action</h2><div class=\"modal-actions\"><button type=\"button\" id=\"confirm-keep\" class=\"secondary\">Keep</button><button type=\"button\" id=\"confirm-ok\" class=\"danger\">Confirm</button></div></div></div>{FORM_BUSY_SCRIPT}</body></html>",
         escape(title)
     )
 }
@@ -1777,42 +2021,164 @@ fn render_login(error: bool) -> String {
          <input id=\"username\" class=\"sr-only\" type=\"text\" name=\"username\" value=\"lphant\" autocomplete=\"username\" tabindex=\"-1\" aria-hidden=\"true\" readonly>\
          <div class=\"field\"><label for=\"password\">Password</label>\
          <input id=\"password\" type=\"password\" name=\"Password\" autocomplete=\"current-password\" autofocus></div>\
-         <button type=\"submit\">Sign in</button></form></section></main>{FORM_BUSY_SCRIPT}</body></html>"
+         <button type=\"submit\">Sign in</button></form></section></main><div id=\"app-toast\" class=\"toast\" role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></div>{FORM_BUSY_SCRIPT}</body></html>"
     )
 }
 
-/// One `POST /control` button form (hidden structured fields).
-fn control_form(action: &str, index: usize, return_to: &str, label: &str) -> String {
-    let class = match action {
+fn control_icon(action: &str) -> &'static str {
+    match action {
+        "stop" => {
+            r#"<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>"#
+        }
+        "resume" | "bt-resume" => {
+            r#"<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.5v13l10.5-6.5z"/></svg>"#
+        }
+        "cancel" => {
+            r#"<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>"#
+        }
+        "bt-pause" => {
+            r#"<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="7" y="5" width="3.5" height="14" rx="1"/><rect x="13.5" y="5" width="3.5" height="14" rx="1"/></svg>"#
+        }
+        "bt-remove" => {
+            r#"<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M7 7l1 13h8l1-13"/><path d="M10 11v6M14 11v6"/></svg>"#
+        }
+        _ => "",
+    }
+}
+
+fn control_form_with(
+    action: &str,
+    index: usize,
+    return_to: &str,
+    label: &str,
+    title: &str,
+    disabled: bool,
+    confirm: Option<&str>,
+) -> String {
+    let tone = match action {
+        "resume" | "bt-resume" => "success",
+        "stop" | "bt-pause" => "accent",
         "cancel" | "bt-remove" => "danger",
         _ => "secondary",
     };
+    let icon = control_icon(action);
+    let disabled_attr = if disabled { " disabled" } else { "" };
+    let confirm_attr = confirm
+        .map(|message| format!(" data-confirm=\"{}\"", escape(message)))
+        .unwrap_or_default();
+    let button = if icon.is_empty() {
+        format!("<button type=\"submit\" class=\"{tone}\"{disabled_attr}>{label}</button>")
+    } else {
+        format!(
+            "<button type=\"submit\" class=\"icon-button {tone}\" aria-label=\"{label}\" title=\"{}\"{disabled_attr}>{icon}</button>",
+            escape(title)
+        )
+    };
     format!(
-        "<form method=\"post\" action=\"/control\" class=\"control\">\
+        "<form method=\"post\" action=\"/control\" class=\"control\"{confirm_attr}>\
          <input type=\"hidden\" name=\"action\" value=\"{action}\">\
          <input type=\"hidden\" name=\"index\" value=\"{index}\">\
          <input type=\"hidden\" name=\"return_to\" value=\"{return_to}\">\
-         <button type=\"submit\" class=\"{class}\">{label}</button></form>"
+         {button}</form>"
     )
 }
 
-/// `Stop`/`Resume`/`Cancel` buttons for the download at `index`.
-fn download_controls(index: usize) -> String {
+/// One `POST /control` icon button form (hidden structured fields).
+fn control_form(action: &str, index: usize, return_to: &str, label: &str) -> String {
+    control_form_with(action, index, return_to, label, label, false, None)
+}
+
+/// `Resume`/`Stop`/`Cancel` buttons for the download at `index`.
+fn download_controls(index: usize, name: &str, stopped: bool, complete: bool) -> String {
+    let confirm = format!("Cancel download \"{name}\"?");
+    let resume_title = if complete {
+        "Resume — completed"
+    } else if stopped {
+        "Resume — stopped"
+    } else {
+        "Resume — already active"
+    };
+    let stop_title = if complete {
+        "Stop — completed"
+    } else if stopped {
+        "Stop — already stopped"
+    } else {
+        "Stop — active"
+    };
     format!(
         "<div class=\"controls\">{} {} {}</div>",
-        control_form("stop", index, "/downloads", "Stop"),
-        control_form("resume", index, "/downloads", "Resume"),
-        control_form("cancel", index, "/downloads", "Cancel")
+        control_form_with(
+            "resume",
+            index,
+            "/downloads",
+            "Resume",
+            resume_title,
+            !stopped || complete,
+            None
+        ),
+        control_form_with(
+            "stop",
+            index,
+            "/downloads",
+            "Stop",
+            stop_title,
+            stopped || complete,
+            None
+        ),
+        control_form_with(
+            "cancel",
+            index,
+            "/downloads",
+            "Cancel",
+            "Cancel download",
+            false,
+            Some(&confirm)
+        )
     )
 }
 
-/// `Pause`/`Resume`/`Remove` buttons for torrent `id`.
-fn bt_controls(id: usize) -> String {
+/// `Resume`/`Pause`/`Remove` buttons for torrent `id`.
+fn bt_controls(id: usize, name: &str, paused: bool) -> String {
+    let confirm = format!("Remove torrent \"{name}\"?");
+    let resume_title = if paused {
+        "Resume — paused"
+    } else {
+        "Resume — already active"
+    };
+    let pause_title = if paused {
+        "Pause — already paused"
+    } else {
+        "Pause — active"
+    };
     format!(
         "<div class=\"controls\">{} {} {}</div>",
-        control_form("bt-pause", id, "/bittorrent", "Pause"),
-        control_form("bt-resume", id, "/bittorrent", "Resume"),
-        control_form("bt-remove", id, "/bittorrent", "Remove")
+        control_form_with(
+            "bt-resume",
+            id,
+            "/bittorrent",
+            "Resume",
+            resume_title,
+            !paused,
+            None
+        ),
+        control_form_with(
+            "bt-pause",
+            id,
+            "/bittorrent",
+            "Pause",
+            pause_title,
+            paused,
+            None
+        ),
+        control_form_with(
+            "bt-remove",
+            id,
+            "/bittorrent",
+            "Remove",
+            "Remove torrent",
+            false,
+            Some(&confirm)
+        )
     )
 }
 
@@ -1821,7 +2187,7 @@ fn render_addlink_form() -> &'static str {
      <input type=\"hidden\" name=\"op\" value=\"addelink\">\
      <div class=\"field\"><label for=\"elink\">eDonkey link</label>\
      <input id=\"elink\" name=\"elink\" type=\"text\" placeholder=\"ed2k://|file|...\"></div>\
-     <button type=\"submit\">Add link</button>\
+     <button type=\"submit\">Add</button>\
      <p id=\"addlink-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form>"
 }
 
@@ -1833,208 +2199,137 @@ fn stat(label: &str, value: &str) -> String {
     )
 }
 
-fn render_kad_details(state: &WebState) -> String {
-    match &state.kad {
-        Some(row) => {
-            if let Some(error) = &row.error {
-                format!(
-                    "<p class=\"error\" role=\"alert\">Kad error: {}</p>",
-                    escape(error)
-                )
-            } else {
-                format!(
-                    "<div class=\"table-wrap\"><table class=\"status-table\">\
-                     <tbody><tr><th>Listening</th><td>{}</td></tr>\
-                     <tr><th>Node ID</th><td>{}</td></tr>\
-                     <tr><th>Nodes</th><td>{}</td></tr>\
-                     <tr><th>Value keys</th><td>{}</td></tr></tbody></table></div>",
-                    escape(&row.addr),
-                    escape(&row.id),
-                    row.nodes,
-                    row.value_keys
-                )
-            }
-        }
-        None => "<p class=\"muted\">Kad is disabled. Start lphant-engine with <code>--kad-port</code> to enable it.</p>".to_string(),
-    }
-}
-
 fn network_badge(network: Network) -> String {
     format!("<span class=\"badge\">{}</span>", escape(network.label()))
 }
 
-/// Home network filter: eDonkey and Kad share one filter, BitTorrent has its
-/// own. `None` means all networks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HomeFilter {
-    Edk,
-    Torrent,
+fn render_progress(progress: u64, size: u64, row_attrs: &str) -> String {
+    let ratio = if size == 0 {
+        100.0
+    } else {
+        (progress as f64 * 100.0 / size as f64).clamp(0.0, 100.0)
+    };
+    let label = percent(progress, size);
+    let progress_label = format_size(progress);
+    let size_label = format_size(size);
+    format!(
+        "<div class=\"progress-cell\"{row_attrs}><div class=\"progress-track\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"{ratio:.1}\" aria-valuetext=\"{label} ({progress_label} / {size_label})\"><span class=\"progress-fill\" style=\"width:{ratio:.1}%\"></span></div><div class=\"progress-meta\"><span class=\"progress-percent\">{label}</span><span class=\"progress-bytes\" title=\"{progress} / {size} bytes\">{progress_label} / {size_label}</span></div></div>"
+    )
 }
 
-impl HomeFilter {
-    const fn key(self) -> &'static str {
-        match self {
-            Self::Edk => "edk",
-            Self::Torrent => "torrent",
-        }
-    }
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Edk => "eDonkey / Kad",
-            Self::Torrent => "Torrent",
-        }
-    }
-
-    fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "edk" | "edonkeykad" | "edonkey-kad" | "ed2k" | "edonkey" | "kad" | "kademlia" => {
-                Some(Self::Edk)
-            }
-            "torrent" | "bittorrent" | "bt" => Some(Self::Torrent),
-            _ => None,
-        }
-    }
-
-    fn matches(self, network: Network) -> bool {
-        match self {
-            Self::Edk => matches!(network, Network::Ed2k | Network::Kad),
-            Self::Torrent => network == Network::Torrent,
-        }
-    }
-}
-
-fn filter_matches(filter: Option<HomeFilter>, network: Network) -> bool {
-    filter.is_none_or(|selected| selected.matches(network))
-}
-
-fn render_home(state: &WebState, filter: Option<HomeFilter>) -> String {
-    let filters = [
-        ("all", "All", None),
-        ("edk", "eDonkey / Kad", Some(HomeFilter::Edk)),
-        ("torrent", "Torrent", Some(HomeFilter::Torrent)),
-    ];
-    let filter_nav = filters
-        .iter()
-        .map(|(key, label, value)| {
-            let active = if *value == filter { " active" } else { "" };
-            let href = if *key == "all" {
-                "/".to_string()
-            } else {
-                format!("/?network={key}")
-            };
-            format!("<a href=\"{href}\" class=\"filter{active}\">{label}</a>")
-        })
-        .collect::<String>();
+fn render_home(state: &WebState) -> String {
     let controls = state.control_enabled();
     let mut downloads = String::new();
     for (index, download) in state.downloads.iter().enumerate() {
-        if !filter_matches(filter, download.network) {
-            continue;
-        }
+        let complete = download.size > 0 && download.progress >= download.size;
         let actions = if controls {
-            format!("<td>{}</td>", download_controls(index))
+            format!(
+                "<td>{}</td>",
+                download_controls(index, &download.name, download.stopped, complete)
+            )
         } else {
             String::new()
         };
-        let state_label = if download.size > 0 && download.progress >= download.size {
-            "complete"
-        } else {
-            "active"
-        };
+        let row_attrs = format!(
+            " data-download-index=\"{index}\" data-download-name=\"{}\"",
+            escape(&download.name)
+        );
         downloads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td><td>{}</td><td>—</td>{actions}</tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{} bytes/s\">{}</td><td class=\"num\"><span class=\"peer-count\" title=\"{} downloading / {} connected\">{}/{}</span></td>{actions}</tr>",
             escape(&download.name),
             network_badge(download.network),
             download.size,
-            percent(download.progress, download.size),
-            download.progress,
-            download.size,
+            format_size(download.size),
+            render_progress(download.progress, download.size, &row_attrs),
+            download.speed,
             speed_label(download.speed),
-            state_label
+            download.peers_downloading,
+            download.peers_connected,
+            download.peers_downloading,
+            download.peers_connected
         ));
     }
     for torrent in &state.bittorrent {
-        if !filter_matches(filter, Network::Torrent) {
-            continue;
-        }
+        let paused = torrent.state == "paused";
         let actions = if controls {
-            format!("<td>{}</td>", bt_controls(torrent.id))
+            format!(
+                "<td>{}</td>",
+                bt_controls(torrent.id, &torrent.name, paused)
+            )
         } else {
             String::new()
         };
+        let row_attrs = format!(
+            " data-torrent-index=\"{}\" data-torrent-name=\"{}\"",
+            torrent.id,
+            escape(&torrent.name)
+        );
         downloads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{} ({} / {})</td><td>{}</td><td>{}</td><td>{}</td>{actions}</tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{} bytes/s\">{}</td><td class=\"num\">—</td>{actions}</tr>",
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.total_bytes,
-            percent(torrent.progress_bytes, torrent.total_bytes),
-            torrent.progress_bytes,
-            torrent.total_bytes,
-            speed_label(torrent.download_bytes_per_sec),
-            escape(&torrent.state),
-            torrent.uploaded_bytes
+            format_size(torrent.total_bytes),
+            render_progress(torrent.progress_bytes, torrent.total_bytes, &row_attrs),
+            torrent.download_bytes_per_sec,
+            speed_label(torrent.download_bytes_per_sec)
         ));
     }
-    let download_colspan = if controls { 8 } else { 7 };
+    let download_colspan = if controls { 7 } else { 6 };
     let downloads_empty = downloads.is_empty();
     if downloads_empty {
-        let message = match filter {
-            None => "No downloads yet. Add an eDonkey link or a torrent above.".to_string(),
-            Some(network) => format!("No {} downloads yet.", network.label()),
-        };
         downloads.push_str(&format!(
-            "<tr><td class=\"empty\" colspan=\"{download_colspan}\">{}</td></tr>",
-            escape(&message)
+            "<tr><td class=\"empty\" colspan=\"{download_colspan}\">Empty</td></tr>"
         ));
     }
     let downloads_class = if downloads_empty {
-        "data-table empty-table"
+        "data-table empty-table downloads-table"
     } else {
-        "data-table"
+        "data-table downloads-table"
     };
     let download_header = if controls {
-        "<tr><th>Name</th><th>Network</th><th>Size</th><th>Progress</th><th>Speed</th><th>State</th><th>Uploaded</th><th>Controls</th></tr>"
+        "<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th></tr>"
     } else {
-        "<tr><th>Name</th><th>Network</th><th>Size</th><th>Progress</th><th>Speed</th><th>State</th><th>Uploaded</th></tr>"
+        "<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th></tr>"
+    };
+    let downloads_colgroup = if controls {
+        "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
+    } else {
+        "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"></colgroup>"
     };
 
     let mut uploads = String::new();
     for upload in &state.uploads {
-        if !filter_matches(filter, upload.network) {
+        if upload.status != "uploading" {
             continue;
         }
         uploads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td></tr>",
             escape(&upload.peer_name),
             network_badge(upload.network),
             upload.granted,
+            format_size(upload.granted),
             upload.requested,
+            format_size(upload.requested),
             escape(&upload.status)
         ));
     }
     for torrent in &state.bittorrent {
-        if !filter_matches(filter, Network::Torrent) {
+        if torrent.upload_bytes_per_sec == 0 {
             continue;
         }
         uploads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>—</td><td>{}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\">—</td><td>{}</td></tr>",
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.uploaded_bytes,
+            format_size(torrent.uploaded_bytes),
             escape(&torrent.state)
         ));
     }
     let uploads_empty = uploads.is_empty();
     if uploads_empty {
-        let message = match filter {
-            None => "No uploads right now.".to_string(),
-            Some(network) => format!("No {} uploads right now.", network.label()),
-        };
-        uploads.push_str(&format!(
-            "<tr><td class=\"empty\" colspan=\"5\">{}</td></tr>",
-            escape(&message)
-        ));
+        uploads.push_str("<tr><td class=\"empty\" colspan=\"5\">Empty</td></tr>");
     }
     let uploads_class = if uploads_empty {
         "data-table empty-table"
@@ -2042,45 +2337,22 @@ fn render_home(state: &WebState, filter: Option<HomeFilter>) -> String {
         "data-table"
     };
 
-    let show_addlink = filter.is_none_or(|home| home == HomeFilter::Edk);
-    let show_torrent = filter.is_none_or(|home| home == HomeFilter::Torrent);
-    let mut forms = String::new();
-    if show_addlink {
-        forms.push_str(&format!(
-            "<section class=\"card\"><h2>Add eDonkey/Kad link</h2>{}</section>",
-            render_addlink_form()
-        ));
-    }
-    if show_torrent {
-        forms.push_str(&format!(
-            "<section class=\"card\"><h2>Add torrent</h2>{}</section>",
-            render_bt_add_form()
-        ));
-    }
-    let forms = if forms.is_empty() {
-        String::new()
-    } else {
-        format!("<div class=\"forms-grid\">{forms}</div>")
-    };
-    let kad_panel = if filter == Some(HomeFilter::Edk) {
-        format!(
-            "<section class=\"card\"><h2>Kad network</h2>{}</section>",
-            render_kad_details(state)
-        )
-    } else {
-        String::new()
-    };
+    let forms = format!(
+        "<div class=\"forms-grid\">\
+         <section class=\"card\"><h2>eDonkey / Kad</h2>{}</section>\
+         <section class=\"card\"><h2>Torrent</h2>{}</section></div>",
+        render_addlink_form(),
+        render_bt_add_form()
+    );
 
     let content = format!(
-        "<h1>Home</h1>\
-         <nav class=\"filters\" aria-label=\"Network filter\">{filter_nav}</nav>\
-         {forms}{kad_panel}\
+        "<h1>Home</h1>{forms}\
          <section class=\"card\"><h2>Downloads</h2>\
-         <div class=\"table-wrap\"><table class=\"{downloads_class}\">\
+         <div class=\"table-wrap\"><table class=\"{downloads_class}\">{downloads_colgroup}\
          <thead>{download_header}</thead><tbody>{downloads}</tbody></table></div></section>\
          <section class=\"card\"><h2>Uploads</h2>\
          <div class=\"table-wrap\"><table class=\"{uploads_class}\">\
-         <thead><tr><th>Peer / Torrent</th><th>Network</th><th>Uploaded</th><th>Requested</th><th>Status</th></tr></thead>\
+         <thead><tr><th>Peer / Torrent</th><th>Network</th><th class=\"num\">Uploaded</th><th class=\"num\">Requested</th><th>Status</th></tr></thead>\
          <tbody>{uploads}</tbody></table></div></section>{HOME_SCRIPT}"
     );
     page_shell("Home", "Home", None, &content)
@@ -2088,25 +2360,19 @@ fn render_home(state: &WebState, filter: Option<HomeFilter>) -> String {
 
 const HOME_SCRIPT: &str = r#"<script>
 (function () {
-  function setStatus(status, text, kind) {
-    if (!status) return;
-    status.textContent = text;
-    status.className = 'form-status' + (kind ? ' ' + kind : '');
-  }
-  function enhance(form, endpoint, status, input, invalidMessage, successUrl) {
+  function enhance(form, endpoint, input, invalidMessage, successUrl) {
     if (!form) return;
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       if (!input) return;
       var button = form.querySelector('button[type="submit"]');
       if (button && button.disabled) return;
-      var original = button ? button.textContent : '';
       if (button) {
         button.disabled = true;
-        button.textContent = 'Working…';
+        button.setAttribute('aria-busy', 'true');
       }
       input.removeAttribute('aria-invalid');
-      setStatus(status, 'Sending…', 'saving');
+      window.showToast('Sending…', 'saving');
       var body = new URLSearchParams();
       new FormData(form).forEach(function (value, key) { body.set(key, value); });
       fetch(endpoint, {
@@ -2122,15 +2388,16 @@ const HOME_SCRIPT: &str = r#"<script>
         }
         return response.text();
       }).then(function () {
-        setStatus(status, 'Added', 'saved');
+        window.showToast('Added', 'saved');
+        window.flashToast('Added', 'saved');
         setTimeout(function () { window.location.href = successUrl; }, 500);
       }).catch(function (error) {
         if (button) {
           button.disabled = false;
-          button.textContent = original;
+          button.removeAttribute('aria-busy');
         }
         input.setAttribute('aria-invalid', 'true');
-        setStatus(status, 'Error: ' + error.message, 'error-text');
+        window.showToast('Error: ' + error.message, 'error-text');
       });
     });
   }
@@ -2139,7 +2406,6 @@ const HOME_SCRIPT: &str = r#"<script>
     enhance(
       addlinkForm,
       '/addlink',
-      document.getElementById('addlink-status'),
       addlinkForm.querySelector('input[name="elink"]'),
       'Use an eDonkey link like ed2k://|file|<name>|<size>|<32-character hash>|/.',
       '/downloads'
@@ -2150,12 +2416,122 @@ const HOME_SCRIPT: &str = r#"<script>
     enhance(
       btForm,
       '/control',
-      document.getElementById('bt-add-status'),
       btForm.querySelector('input[name="target"]'),
       'Enter a magnet link, a .torrent URL or a local .torrent path.',
       '/'
     );
   }
+
+  function formatSize(bytes) {
+    var value = Number(bytes) || 0;
+    if (value < 1024) return value + ' B';
+    var units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    var unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value = value / 1024;
+      unit += 1;
+    }
+    return value.toFixed(2) + ' ' + units[unit];
+  }
+  function formatSpeed(bytes) {
+    return formatSize(bytes) + '/s';
+  }
+  function updateProgress(marker, progress, size) {
+    progress = Number(progress) || 0;
+    size = Number(size) || 0;
+    var ratio = size === 0 ? 100 : Math.max(0, Math.min(100, progress * 100 / size));
+    var pct = size === 0 ? '100%' : (progress * 100 / size).toFixed(1) + '%';
+    var progressLabel = formatSize(progress);
+    var sizeLabel = formatSize(size);
+    var track = marker.querySelector('.progress-track');
+    if (track) {
+      track.setAttribute('aria-valuenow', ratio.toFixed(1));
+      track.setAttribute('aria-valuetext', pct + ' (' + progressLabel + ' / ' + sizeLabel + ')');
+    }
+    var fill = marker.querySelector('.progress-fill');
+    if (fill) fill.style.width = ratio.toFixed(1) + '%';
+    var percent = marker.querySelector('.progress-percent');
+    if (percent) percent.textContent = pct;
+    var bytes = marker.querySelector('.progress-bytes');
+    if (bytes) {
+      bytes.textContent = progressLabel + ' / ' + sizeLabel;
+      bytes.title = progress + ' / ' + size + ' bytes';
+    }
+  }
+  function refreshStatus() {
+    if (document.hidden) return;
+    fetch('/api/status', {
+      headers: { 'Accept': 'application/json' },
+      cache: 'no-store'
+    }).then(function (response) {
+      if (!response.ok) throw new Error('status unavailable');
+      return response.json();
+    }).then(function (status) {
+      var markers = Array.prototype.slice.call(
+        document.querySelectorAll('[data-download-index]')
+      );
+      var downloads = (status && status.downloads) || [];
+      if (markers.length !== downloads.length) {
+        window.location.reload();
+        return;
+      }
+      for (var i = 0; i < markers.length; i++) {
+        var item = downloads[i];
+        if (!item || item.name !== markers[i].getAttribute('data-download-name')) {
+          window.location.reload();
+          return;
+        }
+      }
+      for (var i = 0; i < markers.length; i++) {
+        var marker = markers[i];
+        var download = downloads[i];
+        updateProgress(marker, download.progress, download.size);
+        var row = marker.closest('tr');
+        if (!row) continue;
+        var speedCell = row.querySelector('.download-speed');
+        if (speedCell) {
+          var speed = Number(download.speed) || 0;
+          speedCell.textContent = formatSpeed(speed);
+          speedCell.title = speed + ' bytes/s';
+        }
+        var peer = row.querySelector('.peer-count');
+        if (peer) {
+          var downloading = Number(download.peers_downloading) || 0;
+          var connected = Number(download.peers_connected) || 0;
+          peer.textContent = downloading + '/' + connected;
+          peer.title = downloading + ' downloading / ' + connected + ' connected';
+        }
+        var complete = Number(download.size) > 0 && Number(download.progress) >= Number(download.size);
+        var resume = row.querySelector('button[aria-label="Resume"]');
+        var stop = row.querySelector('button[aria-label="Stop"]');
+        if (resume) resume.disabled = !download.stopped || complete;
+        if (stop) stop.disabled = download.stopped || complete;
+      }
+      var torrentMarkers = Array.prototype.slice.call(
+        document.querySelectorAll('[data-torrent-index]')
+      );
+      var torrents = (status && status.bittorrent) || [];
+      if (torrentMarkers.length === torrents.length) {
+        for (var j = 0; j < torrentMarkers.length; j++) {
+          var tmarker = torrentMarkers[j];
+          var torrent = torrents[j];
+          if (!torrent || torrent.name !== tmarker.getAttribute('data-torrent-name')) continue;
+          updateProgress(tmarker, torrent.progress_bytes, torrent.total_bytes);
+          var trow = tmarker.closest('tr');
+          var tSpeed = trow ? trow.querySelector('.download-speed') : null;
+          if (tSpeed) {
+            var tSpeedValue = Number(torrent.download_bytes_per_sec) || 0;
+            tSpeed.textContent = formatSpeed(tSpeedValue);
+            tSpeed.title = tSpeedValue + ' bytes/s';
+          }
+        }
+      }
+    }).catch(function () {});
+  }
+  setInterval(refreshStatus, 5000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) refreshStatus();
+  });
 })();
 </script>"#;
 
@@ -2186,6 +2562,8 @@ fn render_search_sort_controls(order: SearchOrder) -> String {
                 &SearchOrder {
                     sort: Some(sort),
                     dir,
+                    page: 1,
+                    per_page: order.per_page,
                 }
                 .query_string(),
             );
@@ -2193,6 +2571,34 @@ fn render_search_sort_controls(order: SearchOrder) -> String {
         })
         .collect::<String>();
     format!("<nav class=\"filters\" aria-label=\"Sort search results\">{links}</nav>")
+}
+
+fn render_search_page_size_control(order: SearchOrder) -> String {
+    let options = SEARCH_PER_PAGE_OPTIONS
+        .iter()
+        .map(|&per_page| {
+            let selected = if per_page == order.per_page {
+                " selected"
+            } else {
+                ""
+            };
+            format!("<option value=\"{per_page}\"{selected}>{per_page}</option>")
+        })
+        .collect::<String>();
+    let mut hidden = String::new();
+    if let Some(sort) = order.sort {
+        hidden.push_str(&format!(
+            "<input type=\"hidden\" name=\"sort\" value=\"{}\"><input type=\"hidden\" name=\"dir\" value=\"{}\">",
+            sort.key(),
+            order.dir.key()
+        ));
+    }
+    format!(
+        "<form method=\"get\" action=\"/search\" class=\"per-page-form\">\
+         <div class=\"field\"><label for=\"search-per-page\">Results per page</label>\
+         <select id=\"search-per-page\" name=\"per_page\">{options}</select></div>{hidden}\
+         <button type=\"submit\" class=\"secondary\">Apply</button></form>"
+    )
 }
 
 fn search_query(state: &WebState) -> &str {
@@ -2221,6 +2627,108 @@ fn render_search_feedback(state: &WebState) -> String {
         ));
     }
     out
+}
+
+fn format_size(size: u64) -> String {
+    const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
+    if size < 1024 {
+        return format!("{size} B");
+    }
+    let mut value = size as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.2} {}", UNITS[unit])
+}
+
+enum SearchPageItem {
+    Page(usize),
+    Ellipsis,
+}
+
+fn search_page_items(current: usize, total_pages: usize) -> Vec<SearchPageItem> {
+    if total_pages <= 7 {
+        return (1..=total_pages).map(SearchPageItem::Page).collect();
+    }
+    let mut pages = vec![1, 2, total_pages.saturating_sub(1), total_pages];
+    for page in current.saturating_sub(1)..=(current + 1).min(total_pages) {
+        if page >= 1 {
+            pages.push(page);
+        }
+    }
+    pages.sort_unstable();
+    pages.dedup();
+    let mut items = Vec::new();
+    let mut previous = None;
+    for page in pages {
+        if let Some(previous) = previous {
+            if page > previous + 1 {
+                items.push(SearchPageItem::Ellipsis);
+            }
+        }
+        items.push(SearchPageItem::Page(page));
+        previous = Some(page);
+    }
+    items
+}
+
+fn render_search_pagination(total: usize, order: SearchOrder, start: usize, end: usize) -> String {
+    let total_pages = total.div_ceil(order.per_page).max(1);
+    let summary = format!(
+        "<p class=\"pagination-summary\">Showing {}–{} of {}</p>",
+        start + 1,
+        end,
+        total
+    );
+    if total_pages <= 1 {
+        return format!("<div class=\"pagination\">{summary}</div>");
+    }
+    let page_href = |page: usize| escape(&SearchOrder { page, ..order }.query_string());
+    let mut controls = String::new();
+    if order.page > 1 {
+        controls.push_str(&format!(
+            "<a class=\"pagination-link\" href=\"/search{}\" rel=\"prev\">Prev</a>",
+            page_href(order.page - 1)
+        ));
+    } else {
+        controls.push_str(
+            "<span class=\"pagination-link disabled\" aria-disabled=\"true\">Prev</span>",
+        );
+    }
+    for item in search_page_items(order.page, total_pages) {
+        match item {
+            SearchPageItem::Page(page) if page == order.page => {
+                controls.push_str(&format!(
+                    "<span class=\"pagination-link active\" aria-current=\"page\">{page}</span>"
+                ));
+            }
+            SearchPageItem::Page(page) => {
+                controls.push_str(&format!(
+                    "<a class=\"pagination-link\" href=\"/search{}\">{page}</a>",
+                    page_href(page)
+                ));
+            }
+            SearchPageItem::Ellipsis => {
+                controls.push_str("<span class=\"pagination-ellipsis\">…</span>");
+            }
+        }
+    }
+    if order.page < total_pages {
+        controls.push_str(&format!(
+            "<a class=\"pagination-link\" href=\"/search{}\" rel=\"next\">Next</a>",
+            page_href(order.page + 1)
+        ));
+    } else {
+        controls.push_str(
+            "<span class=\"pagination-link disabled\" aria-disabled=\"true\">Next</span>",
+        );
+    }
+    format!(
+        "<div class=\"pagination\">{summary}\
+         <nav class=\"pagination-controls\" aria-label=\"Search result pages\">{controls}</nav></div>"
+    )
 }
 
 fn render_search_results(state: &WebState, order: SearchOrder) -> String {
@@ -2257,26 +2765,33 @@ fn render_search_results(state: &WebState, order: SearchOrder) -> String {
         }
         return String::new();
     }
+    let total = ordered.len();
+    let total_pages = total.div_ceil(order.per_page).max(1);
+    let page = order.page.clamp(1, total_pages);
+    let start = (page - 1) * order.per_page;
+    let end = (start + order.per_page).min(total);
     let mut rows = String::new();
-    for (network, index, row) in ordered {
-        let sources = if network == Network::Ed2k {
-            format!("<td>{}</td>", row.sources)
+    for (network, index, row) in ordered.into_iter().skip(start).take(order.per_page) {
+        let (sources_class, sources) = if network == Network::Ed2k {
+            ("num", row.sources.to_string())
         } else {
-            "<td>—</td>".to_string()
+            ("num", "—".to_string())
         };
         rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td>{sources}<td>{}</td><td><form method=\"post\" action=\"/search-download\" class=\"control\"><input type=\"hidden\" name=\"engine\" value=\"{}\"><input type=\"hidden\" name=\"index\" value=\"{index}\"><button type=\"submit\" class=\"secondary\">Download</button></form></td></tr>",
+            "<tr><td class=\"search-name\">{}</td><td class=\"search-network\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"{sources_class}\">{sources}</td><td class=\"search-hash\">{}</td><td><form method=\"post\" action=\"/search-download\" class=\"control\"><input type=\"hidden\" name=\"engine\" value=\"{}\"><input type=\"hidden\" name=\"index\" value=\"{index}\"><button type=\"submit\" class=\"secondary\">Download</button></form></td></tr>",
             escape(&row.name),
             network_badge(network),
             row.size,
+            format_size(row.size),
             escape(&row.hash),
             network.key()
         ));
     }
+    let pagination = render_search_pagination(total, SearchOrder { page, ..order }, start, end);
     format!(
         "<div class=\"table-wrap\"><table class=\"data-table\">\
-         <thead><tr><th>Name</th><th>Network</th><th>Size</th><th>Sources</th><th>Hash</th><th>Action</th></tr></thead>\
-         <tbody>{rows}</tbody></table></div>"
+         <thead><tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th class=\"num\">Sources</th><th>Hash</th><th>Action</th></tr></thead>\
+         <tbody>{rows}</tbody></table></div>{pagination}"
     )
 }
 
@@ -2289,22 +2804,65 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
         ""
     };
     let sort_controls = render_search_sort_controls(order);
+    let page_size_control = render_search_page_size_control(order);
     let feedback = render_search_feedback(state);
     let results = render_search_results(state, order);
+    let results_block = if feedback.is_empty() && results.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"search-results\">{feedback}{results}</div>")
+    };
     let query = search_query(state);
     let content = format!(
-        "<h1>Search</h1>{sort_controls}\
+        "<h1>Search</h1><div class=\"search-controls\">{sort_controls}{page_size_control}</div>\
          <section class=\"card\"><h2>Search eDonkey + Kad</h2>\
-         <p class=\"muted\">Runs eDonkey server search and Kad keyword search together.</p>{kad_note}\
+         <p class=\"muted\">Runs eDonkey local + global server search and Kad keyword search together.</p>{kad_note}\
          <form method=\"post\" action=\"/search\">\
          <div class=\"field\"><label for=\"search-query\">File name or keyword</label>\
          <input id=\"search-query\" name=\"query\" type=\"text\" value=\"{}\" placeholder=\"ubuntu\" required></div>\
          <button type=\"submit\">Search</button></form>\
-         {feedback}{results}</section>",
+         {results_block}</section>{SEARCH_SCRIPT}",
         escape(query)
     );
     page_shell("Search", "Search", refresh, &content)
 }
+
+const SEARCH_SCRIPT: &str = r#"<script>
+(function () {
+  document.querySelectorAll('form[action="/search-download"]').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var button = form.querySelector('button[type="submit"]');
+      if (!button || button.disabled) return;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      window.showToast('Downloading…', 'saving');
+      var body = new URLSearchParams();
+      new FormData(form).forEach(function (value, key) { body.set(key, value); });
+      fetch('/search-download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.text().then(function (text) {
+            throw new Error(text.trim() || response.statusText);
+          });
+        }
+        return response.text();
+      }).then(function () {
+        window.showToast('Added', 'saved');
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+      }).catch(function (error) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        window.showToast('Error: ' + error.message, 'error-text');
+      });
+    });
+  });
+})();
+</script>"#;
 
 fn json_optional_string(value: Option<&str>) -> String {
     match value {
@@ -2462,7 +3020,7 @@ fn render_server(state: &WebState) -> String {
     };
     let content = format!(
         "<h1>Servers</h1>\
-         <section class=\"card\"><h2>Connection</h2>\
+         <section class=\"card\"><h2>eDonkey / Kad</h2>\
          <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div>\
          <div class=\"controls server-actions\">{actions}\
          <span id=\"server-action-status\" class=\"config-status\" role=\"status\" aria-live=\"polite\"></span></div></section>\
@@ -2474,54 +3032,19 @@ fn render_server(state: &WebState) -> String {
          <form id=\"server-load-file-form\" method=\"post\" action=\"/servers/load-file\">\
          <div class=\"field\"><label for=\"server-met-file\">server.met file</label>\
          <input id=\"server-met-file\" name=\"file\" type=\"file\" accept=\".met,application/octet-stream\" required></div>\
-         <button type=\"submit\" class=\"secondary\">Load from File</button></form>\
+         <button type=\"submit\">Load from File</button></form>\
          <p id=\"server-load-status\" class=\"config-status\" role=\"status\" aria-live=\"polite\"></p></section>\
          <section class=\"card\"><h2>eDonkey servers</h2>\
          <div class=\"table-wrap\"><table class=\"{server_rows_class}\">\
          <thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Ping</th><th>Description</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>\
-         <tbody>{server_rows}</tbody></table></div></section>{SERVER_SCRIPT}"
+         <tbody>{server_rows}</tbody></table></div>\
+         <div class=\"controls server-actions\"><a class=\"button-link\" href=\"/servers/export\" download=\"server.met\">Export server.met</a></div></section>{SERVER_SCRIPT}"
     );
     page_shell("Servers", "Servers", Some((20, "/servers")), &content)
 }
 
 const SERVER_SCRIPT: &str = r#"<script>
 (function () {
-  var actionStatus = document.getElementById('server-action-status');
-  function setActionStatus(text, kind) {
-    if (!actionStatus) return;
-    actionStatus.textContent = text;
-    actionStatus.className = 'config-status' + (kind ? ' ' + kind : '');
-  }
-  document.querySelectorAll('form[action="/control"]').forEach(function (form) {
-    form.addEventListener('submit', function (event) {
-      event.preventDefault();
-      var button = form.querySelector('button[type="submit"]');
-      if (!button || button.disabled) return;
-      var original = button.textContent;
-      button.disabled = true;
-      button.textContent = 'Working…';
-      setActionStatus('Working…', 'saving');
-      var body = new URLSearchParams();
-      new FormData(form).forEach(function (value, key) { body.set(key, value); });
-      fetch('/control', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
-      }).then(function (response) {
-        if (!response.ok) {
-          return response.text().then(function (text) {
-            throw new Error(text.trim() || response.statusText);
-          });
-        }
-        setActionStatus('Done', 'saved');
-        setTimeout(function () { window.location.reload(); }, 400);
-      }).catch(function (error) {
-        button.disabled = false;
-        button.textContent = original;
-        setActionStatus('Error: ' + error.message, 'error-text');
-      });
-    });
-  });
   document.querySelectorAll('[data-server-priority]').forEach(function (select) {
     var last = select.getAttribute('data-current') || select.value;
     var cell = select.closest('.priority-cell');
@@ -2558,21 +3081,14 @@ const SERVER_SCRIPT: &str = r#"<script>
       });
     });
   });
-  var loadStatus = document.getElementById('server-load-status');
-  function setLoadStatus(text, kind) {
-    if (!loadStatus) return;
-    loadStatus.textContent = text;
-    loadStatus.className = 'config-status' + (kind ? ' ' + kind : '');
-  }
   function loadServerMet(form, submit) {
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       var button = form.querySelector('button[type="submit"]');
       if (!button || button.disabled) return;
-      var original = button.textContent;
       button.disabled = true;
-      button.textContent = 'Working…';
-      setLoadStatus('Working…', 'saving');
+      button.setAttribute('aria-busy', 'true');
+      window.showToast('Working…', 'saving');
       submit().then(function (response) {
         if (!response.ok) {
           return response.text().then(function (text) {
@@ -2580,13 +3096,15 @@ const SERVER_SCRIPT: &str = r#"<script>
           });
         }
         return response.text().then(function (text) {
-          setLoadStatus(text.trim() || 'Done', 'saved');
+          var message = text.trim() || 'Done';
+          window.showToast(message, 'saved');
+          window.flashToast(message, 'saved');
           setTimeout(function () { window.location.reload(); }, 500);
         });
       }).catch(function (error) {
         button.disabled = false;
-        button.textContent = original;
-        setLoadStatus('Error: ' + error.message, 'error-text');
+        button.removeAttribute('aria-busy');
+        window.showToast('Error: ' + error.message, 'error-text');
       });
     });
   }
@@ -2689,24 +3207,17 @@ const STATUS_SCRIPT: &str = r#"<script>
   var form = document.querySelector('form[action="/status/username"]');
   if (!form) return;
   var input = form.querySelector('input[name="username"]');
-  var status = document.getElementById('status-username-status');
-  function setStatus(text, kind) {
-    if (!status) return;
-    status.textContent = text;
-    status.className = 'form-status' + (kind ? ' ' + kind : '');
-  }
   form.addEventListener('submit', function (event) {
     event.preventDefault();
     if (!input) return;
     var button = form.querySelector('button[type="submit"]');
     if (button && button.disabled) return;
-    var original = button ? button.textContent : '';
     if (button) {
       button.disabled = true;
-      button.textContent = 'Working…';
+      button.setAttribute('aria-busy', 'true');
     }
     input.removeAttribute('aria-invalid');
-    setStatus('Saving…', 'saving');
+    window.showToast('Saving…', 'saving');
     var body = new URLSearchParams();
     new FormData(form).forEach(function (value, key) { body.set(key, value); });
     fetch('/status/username', {
@@ -2724,15 +3235,16 @@ const STATUS_SCRIPT: &str = r#"<script>
       }
       return response.text();
     }).then(function () {
-      setStatus('Saved', 'saved');
+      window.showToast('Saved', 'saved');
+      window.flashToast('Saved', 'saved');
       setTimeout(function () { window.location.href = '/status'; }, 500);
     }).catch(function (error) {
       if (button) {
         button.disabled = false;
-        button.textContent = original;
+        button.removeAttribute('aria-busy');
       }
       input.setAttribute('aria-invalid', 'true');
-      setStatus('Error: ' + error.message, 'error-text');
+      window.showToast('Error: ' + error.message, 'error-text');
     });
   });
 })();
@@ -2797,17 +3309,20 @@ fn render_files(state: &WebState) -> String {
             escape(&file.path)
         };
         rows.push_str(&format!(
-            "<tr><td>{index}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{path}</td></tr>",
+            "<tr><td>{index}</td><td>{}</td><td class=\"num\" title=\"{size} bytes\">{}</td><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{path}</td></tr>",
             escape(&file.name),
-            file.size,
+            format_size(file.size),
             escape(&file.hash),
-            shared_priority_select(&file.hash, file.priority, &file.name)
+            shared_priority_select(&file.hash, file.priority, &file.name),
+            file.uploaded,
+            format_size(file.uploaded),
+            size = file.size
         ));
     }
     let rows_empty = rows.is_empty();
     if rows_empty {
         rows.push_str(
-            "<tr><td class=\"empty\" colspan=\"6\">No shared files yet. Completed downloads are shared automatically when an eDonkey service is running.</td></tr>",
+            "<tr><td class=\"empty\" colspan=\"7\">No shared files yet. Completed downloads are shared automatically when an eDonkey service is running.</td></tr>",
         );
     }
     let rows_class = if rows_empty {
@@ -2815,16 +3330,20 @@ fn render_files(state: &WebState) -> String {
     } else {
         "data-table"
     };
+    let total_size_stat = format!(
+        "<div class=\"stat\"><span class=\"stat-label\">Total size</span><strong title=\"{total_size} bytes\">{}</strong></div>",
+        format_size(total_size)
+    );
     let content = format!(
         "<h1>Files</h1>\
          <div class=\"grid\">{}{}</div>\
          <section class=\"card\"><h2>Shared folders</h2><p>{folders_html}</p></section>\
          <section class=\"card\"><h2>Shared files</h2>\
          <div class=\"table-wrap\"><table class=\"{rows_class}\">\
-         <thead><tr><th>#</th><th>Name</th><th>Size</th><th>Hash</th><th>Priority</th><th>Path</th></tr></thead>\
+         <thead><tr><th>#</th><th>Name</th><th class=\"num\">Size</th><th>Hash</th><th>Priority</th><th class=\"num\">Uploaded</th><th>Path</th></tr></thead>\
          <tbody>{rows}</tbody></table></div></section>{FILES_SCRIPT}",
         stat("Shared files", &state.shared_files.len().to_string()),
-        stat("Total size", &format!("{total_size} bytes"))
+        total_size_stat
     );
     page_shell("Files", "Files", Some((20, "/files")), &content)
 }
@@ -2876,7 +3395,7 @@ fn render_bt_add_form() -> &'static str {
      <input type=\"hidden\" name=\"return_to\" value=\"/\">\
      <div class=\"field\"><label for=\"bt-target\">Magnet link, .torrent URL or path</label>\
      <input id=\"bt-target\" name=\"target\" type=\"text\" placeholder=\"magnet:..., https://... or .torrent path\" required></div>\
-     <button type=\"submit\" class=\"secondary\">Add torrent</button>\
+     <button type=\"submit\">Add</button>\
      <p id=\"bt-add-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form>"
 }
 
@@ -2934,26 +3453,23 @@ fn config_group(key: &str) -> ConfigGroup {
         | "MaxConnections"
         | "MaxSourcesPerFile"
         | "QueueLength"
-        | "StartNextStoppedFile"
         | "AutoExtendSearch"
-        | "AutoReconnectKad" => ConfigGroup::Ed2k,
+        | "AutoReconnect"
+        | "AutoReconnectKad"
+        | "TCPPort"
+        | "UDPPort"
+        | "MaxServerFails"
+        | "UpdateServerListFromServer" => ConfigGroup::Ed2k,
         "BTListenPort"
         | "BTMaxConnectionsTotal"
         | "BTMaxConnectionsPerFile"
         | "BTAutoaddTorrents"
         | "BTAutostartTorrents"
         | "BTCopyToIncoming"
-        | "BTSeedRatio"
-        | "BTSeedTime" => ConfigGroup::BitTorrent,
-        "TCPPort"
-        | "UDPPort"
-        | "UPNPEnabled"
-        | "IPFilterEnabled"
-        | "AutoReconnect"
-        | "MaxServerFails"
-        | "UpdateServerListFromServer"
-        | "MaxDownloadRate"
-        | "MaxUploadRate" => ConfigGroup::Network,
+        | "BTSeedRatio" => ConfigGroup::BitTorrent,
+        "UPNPEnabled" | "IPFilterEnabled" | "MaxDownloadRate" | "MaxUploadRate" => {
+            ConfigGroup::Network
+        }
         "SharedFolders" | "TempFolders" | "AllowViewShared" => ConfigGroup::Files,
         "WebInterfaceEnabled"
         | "WebInterfacePort"
@@ -3058,7 +3574,6 @@ fn config_numeric_bounds(
             | "BTMaxConnectionsTotal"
             | "BTMaxConnectionsPerFile"
             | "BTSeedRatio"
-            | "BTSeedTime"
             | "KadIP"
             | "ID"
     );
@@ -3079,7 +3594,6 @@ fn config_unit(key: &str) -> Option<&'static str> {
         "QueueLength" => Some("files"),
         "MaxServerFails" => Some("fails"),
         "BTSeedRatio" => Some("%"),
-        "BTSeedTime" => Some("hours"),
         _ => None,
     }
 }
@@ -3210,7 +3724,7 @@ fn render_config(state: &WebState) -> String {
         ));
     }
     content.push_str(
-        "<div id=\"config-toast\" class=\"config-toast\" role=\"status\" aria-live=\"polite\"></div>",
+        "<div id=\"config-toast\" class=\"toast\" role=\"status\" aria-live=\"polite\"></div>",
     );
     content.push_str(CONFIG_SCRIPT);
     page_shell("Configuration", "Config", None, &content)
@@ -3229,7 +3743,7 @@ const CONFIG_SCRIPT: &str = r#"<script>
       hideTimer = null;
     }
     status.textContent = text;
-    status.className = 'config-toast' + (kind ? ' ' + kind : '');
+    status.className = 'toast' + (kind ? ' ' + kind : '');
   }
   function scheduleHideSaved() {
     hideTimer = setTimeout(function () {
@@ -3311,12 +3825,16 @@ fn render_json(state: &WebState) -> String {
         .iter()
         .map(|download| {
             format!(
-                "{{\"name\":\"{}\",\"size\":{},\"progress\":{},\"speed\":{},\"network\":\"{}\"}}",
+                "{{\"name\":\"{}\",\"size\":{},\"progress\":{},\"speed\":{},\"network\":\"{}\",\"stopped\":{},\"peers_downloading\":{},\"peers_connected\":{},\"peers\":{}}}",
                 escape_json(&download.name),
                 download.size,
                 download.progress,
                 download.speed,
-                download.network.key()
+                download.network.key(),
+                download.stopped,
+                download.peers_downloading,
+                download.peers_connected,
+                download.peers_connected
             )
         })
         .collect();
@@ -3428,14 +3946,15 @@ fn render_json(state: &WebState) -> String {
         .iter()
         .map(|file| {
             format!(
-                "{{\"name\":\"{}\",\"size\":{},\"hash\":\"{}\",\"priority\":{},\"path\":\"{}\",\"uploading\":{},\"waiting\":{}}}",
+                "{{\"name\":\"{}\",\"size\":{},\"hash\":\"{}\",\"priority\":{},\"path\":\"{}\",\"uploading\":{},\"waiting\":{},\"uploaded\":{}}}",
                 escape_json(&file.name),
                 file.size,
                 escape_json(&file.hash),
                 file.priority,
                 escape_json(&file.path),
                 file.uploading,
-                file.waiting
+                file.waiting,
+                file.uploaded
             )
         })
         .collect();
@@ -3482,11 +4001,7 @@ fn render_search_json(query: &str, results: &[SearchRow], error: Option<&str>) -
 }
 
 fn speed_label(bytes_per_sec: u64) -> String {
-    if bytes_per_sec == 0 {
-        "0KB/s".to_string()
-    } else {
-        format!("{}KB/s", (bytes_per_sec / 1024).max(1))
-    }
+    format!("{}/s", format_size(bytes_per_sec))
 }
 
 fn percent(progress: u64, size: u64) -> String {
@@ -3632,6 +4147,9 @@ mod tests {
                 progress: 50,
                 speed: 0,
                 network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -3666,6 +4184,9 @@ mod tests {
                 progress: 50,
                 speed: 7,
                 network: Network::Kad,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
             state.uploads.push(UploadRow {
                 peer_name: "peer-1".into(),
@@ -3703,7 +4224,7 @@ mod tests {
         // Existing fields keep their names and values.
         assert!(response.contains("\"version\":\""));
         assert!(response.contains(
-            "\"downloads\":[{\"name\":\"download.bin\",\"size\":100,\"progress\":50,\"speed\":7,\"network\":\"kad\"}]"
+            "\"downloads\":[{\"name\":\"download.bin\",\"size\":100,\"progress\":50,\"speed\":7,\"network\":\"kad\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0}]"
         ));
         assert!(response.contains("\"servers\":[]"));
         assert!(response.contains(
@@ -3781,6 +4302,9 @@ mod tests {
                 progress: 50,
                 speed: 0,
                 network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
             state.downloads.push(DownloadRow {
                 name: "a<b>.iso".into(),
@@ -3788,6 +4312,9 @@ mod tests {
                 progress: 0,
                 speed: 0,
                 network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
         }
 
@@ -3799,15 +4326,116 @@ mod tests {
         // Integrated addlink form posting to /addlink with the elink field.
         assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
         assert!(response.contains("name=\"elink\""));
-        assert!(response.contains("Add link"));
+        assert!(response.contains(">Add</button>"));
+        assert!(!response.contains("Add link"));
+        assert!(!response.contains("Add torrent"));
         // Listing table: name / network / size / progress columns.
-        assert!(response.contains("<th>Name</th><th>Network</th><th>Size</th><th>Progress</th>"));
+        assert!(response.contains("<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th></tr>"));
+        assert!(!response.contains("<th>Speed</th><th>Uploaded</th>"));
         assert!(response.contains("<td>file.bin</td>"));
-        assert!(response.contains("<td>200</td>"));
-        assert!(response.contains("25.0% (50 / 200)"));
+        assert!(response.contains("<td class=\"num\" title=\"200 bytes\">200 B</td>"));
+        assert!(
+            response.contains("<td class=\"num download-speed\" title=\"0 bytes/s\">0 B/s</td>")
+        );
+        assert!(response.contains(
+            "aria-valuenow=\"25.0\" aria-valuetext=\"25.0% (50 B / 200 B)\"><span class=\"progress-fill\" style=\"width:25.0%\"></span>"
+        ));
+        assert!(response.contains(
+            "<span class=\"progress-percent\">25.0%</span><span class=\"progress-bytes\" title=\"50 / 200 bytes\">50 B / 200 B</span>"
+        ));
         // Zero-size download renders 100% and the name is HTML-escaped.
         assert!(response.contains("<td>a&lt;b&gt;.iso</td>"));
-        assert!(response.contains("100% (0 / 0)"));
+        assert!(response.contains(
+            "aria-valuenow=\"100.0\" aria-valuetext=\"100% (0 B / 0 B)\"><span class=\"progress-fill\" style=\"width:100.0%\"></span>"
+        ));
+    }
+
+    #[test]
+    fn download_controls_reflect_state_without_state_column() {
+        let state = WebState {
+            downloads: vec![
+                DownloadRow {
+                    name: "stopped.bin".into(),
+                    size: 100,
+                    progress: 25,
+                    speed: 0,
+                    network: Network::Ed2k,
+                    stopped: true,
+                    peers_downloading: 0,
+                    peers_connected: 0,
+                },
+                DownloadRow {
+                    name: "active.bin".into(),
+                    size: 100,
+                    progress: 25,
+                    speed: 10,
+                    network: Network::Kad,
+                    stopped: false,
+                    peers_downloading: 0,
+                    peers_connected: 0,
+                },
+                DownloadRow {
+                    name: "complete.bin".into(),
+                    size: 100,
+                    progress: 100,
+                    speed: 0,
+                    network: Network::Ed2k,
+                    stopped: false,
+                    peers_downloading: 0,
+                    peers_connected: 0,
+                },
+            ],
+            ..WebState::default()
+        };
+        let html = render_home(&state);
+        assert!(!html.contains("<th>State</th>"));
+        assert!(!html.contains("state-badge"));
+        let row_for = |name: &str| {
+            html.split("<tr>")
+                .find(|row| row.contains(name))
+                .unwrap_or_else(|| panic!("missing row {name}"))
+        };
+        let stopped = row_for("stopped.bin");
+        assert!(stopped.contains("aria-label=\"Resume\" title=\"Resume — stopped\">"));
+        assert!(stopped.contains("aria-label=\"Stop\" title=\"Stop — already stopped\" disabled>"));
+        assert!(stopped.contains("aria-label=\"Cancel\" title=\"Cancel download\">"));
+        let active = row_for("active.bin");
+        assert!(
+            active.contains("aria-label=\"Resume\" title=\"Resume — already active\" disabled>")
+        );
+        assert!(active.contains("aria-label=\"Stop\" title=\"Stop — active\">"));
+        let complete = row_for("complete.bin");
+        assert!(complete.contains("aria-label=\"Resume\" title=\"Resume — completed\" disabled>"));
+        assert!(complete.contains("aria-label=\"Stop\" title=\"Stop — completed\" disabled>"));
+        assert!(complete.contains("aria-label=\"Cancel\" title=\"Cancel download\">"));
+        let json = render_json(&state);
+        assert!(json.contains("\"name\":\"stopped.bin\",\"size\":100,\"progress\":25,\"speed\":0,\"network\":\"ed2k\",\"stopped\":true,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0"));
+        assert!(json.contains("\"name\":\"active.bin\",\"size\":100,\"progress\":25,\"speed\":10,\"network\":\"kad\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0"));
+    }
+
+    #[test]
+    fn download_ui_shows_downloading_over_connected_peers() {
+        let state = WebState {
+            downloads: vec![DownloadRow {
+                name: "queued.bin".into(),
+                size: 100,
+                progress: 10,
+                speed: 0,
+                network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 2,
+            }],
+            ..WebState::default()
+        };
+        let html = render_home(&state);
+        assert!(html.contains(
+            "<span class=\"peer-count\" title=\"0 downloading / 2 connected\">0/2</span>"
+        ));
+        assert!(!html.contains("progress-peers"));
+        assert!(html.contains("<th class=\"num\">Peers</th>"));
+        let json = render_json(&state);
+        assert!(json.contains("\"peers_downloading\":0,\"peers_connected\":2,\"peers\":2"));
     }
 
     #[test]
@@ -3846,15 +4474,21 @@ mod tests {
 
         let response = http_request(address, "GET", "/KadPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("0.0.0.0:4672"));
-        assert!(response.contains("00112233445566778899aabbccddeeff"));
-        assert!(response.contains("<td>7</td>"));
+        assert!(response.contains("<title>Home</title>"));
+        assert!(response.contains("<h2>eDonkey / Kad</h2>"));
+        assert!(response.contains("<h2>Torrent</h2>"));
+        assert!(!response.contains("Kad network"));
 
         let response = http_request(address, "GET", "/bittorrent", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<td>payload.bin</td>"));
-        assert!(response.contains("50.0% (6 / 12)"));
-        assert!(response.contains("<td>2048</td>"));
+        assert!(response.contains(
+            "aria-valuenow=\"50.0\" aria-valuetext=\"50.0% (6 B / 12 B)\"><span class=\"progress-fill\" style=\"width:50.0%\"></span>"
+        ));
+        assert!(response.contains(
+            "<span class=\"progress-percent\">50.0%</span><span class=\"progress-bytes\" title=\"6 / 12 bytes\">6 B / 12 B</span>"
+        ));
+        assert!(response.contains("<td class=\"num\" title=\"2048 bytes\">2.00 KB</td>"));
         assert!(response.contains("<td>live</td>"));
 
         let response = http_request(address, "GET", "/api/status", None, "");
@@ -3880,9 +4514,7 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
         assert!(response.contains("name=\"elink\""));
-        assert!(response.contains(
-            "<tr><td class=\"empty\" colspan=\"8\">No downloads yet. Add an eDonkey link or a torrent above.</td></tr>"
-        ));
+        assert!(response.contains("<tr><td class=\"empty\" colspan=\"7\">Empty</td></tr>"));
     }
 
     #[test]
@@ -3904,6 +4536,7 @@ mod tests {
                 path: "/tmp/Lphant/Downloads/shared.bin".into(),
                 uploading: 1,
                 waiting: 2,
+                uploaded: 1536,
             }];
             state.uploads.push(UploadRow {
                 peer_name: "peer-1".into(),
@@ -3933,16 +4566,21 @@ mod tests {
         assert!(response.contains("<option value=\"2\" selected>High</option>"));
         assert!(response.contains("shared-priority"));
         assert!(response.contains(
-            "<thead><tr><th>#</th><th>Name</th><th>Size</th><th>Hash</th><th>Priority</th><th>Path</th></tr></thead>"
+            "<thead><tr><th>#</th><th>Name</th><th class=\"num\">Size</th><th>Hash</th><th>Priority</th><th class=\"num\">Uploaded</th><th>Path</th></tr></thead>"
         ));
         assert!(!response.contains("<th>Uploading</th>"));
         assert!(!response.contains("<th>Waiting</th>"));
         assert!(!response.contains("Uploading peers"));
         assert!(response.contains("<td>shared&lt;&amp;&gt;.bin</td>"));
+        assert!(response.contains("<td class=\"num\" title=\"123 bytes\">123 B</td>"));
+        assert!(response.contains("title=\"1536 bytes\">1.50 KB</td>"));
+        assert!(response.contains(
+            "<span class=\"stat-label\">Total size</span><strong title=\"123 bytes\">123 B</strong>"
+        ));
 
         let response = http_request(address, "GET", "/api/status", None, "");
         assert!(response.contains(
-            "\"shared\":[{\"name\":\"shared<&>.bin\",\"size\":123,\"hash\":\"4152056eb61a3333d54aeb51bc442b8d\",\"priority\":2,\"path\":\"/tmp/Lphant/Downloads/shared.bin\",\"uploading\":1,\"waiting\":2}]"
+            "\"shared\":[{\"name\":\"shared<&>.bin\",\"size\":123,\"hash\":\"4152056eb61a3333d54aeb51bc442b8d\",\"priority\":2,\"path\":\"/tmp/Lphant/Downloads/shared.bin\",\"uploading\":1,\"waiting\":2,\"uploaded\":1536}]"
         ));
         worker.join().unwrap();
 
@@ -4031,7 +4669,10 @@ mod tests {
         assert!(html.contains("<button type=\"submit\" class=\"secondary\">Save</button>"));
         assert!(html.contains("id=\"status-username-status\""));
         assert!(html.contains("fetch('/status/username'"));
-        assert!(html.contains("button.textContent = 'Working…'"));
+        assert!(html.contains("window.showToast('Saving…', 'saving')"));
+        assert!(html.contains("window.showToast('Saved', 'saved')"));
+        assert!(html.contains("window.flashToast('Saved', 'saved')"));
+        assert!(!html.contains("button.textContent"));
         assert!(html.contains("window.location.href = '/status'"));
         assert!(html.contains("name=\"username\" type=\"text\" value=\"alice\""));
         assert!(html.contains("<tr><th>Kad ID</th><td>kad-node-id</td></tr>"));
@@ -4238,6 +4879,60 @@ mod tests {
     }
 
     #[test]
+    fn servers_export_downloads_current_server_met() {
+        let source = sample_server_met("ExportedServer", 4661);
+        let entries = lphant_ed2k::servermet::parse_server_met(&source).unwrap();
+        let server = WebServer::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let state_ref = server.state();
+        {
+            let mut state = state_ref.write().unwrap();
+            state.server_entries = entries;
+            state.servers.push(ServerRow {
+                name: "ExportedServer".into(),
+                address: "127.0.0.1:4661".into(),
+                ..ServerRow::default()
+            });
+        }
+        let page = {
+            let state = state_ref.read().unwrap();
+            render_server(&state)
+        };
+        assert!(page.contains("href=\"/servers/export\""));
+        assert!(page.contains("Export server.met"));
+        assert!(
+            page.find("<h2>eDonkey servers</h2>").unwrap()
+                < page.find("href=\"/servers/export\"").unwrap()
+        );
+        assert!(page.contains(
+            ".button-link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--accent);color:var(--surface)"
+        ));
+
+        let worker = std::thread::spawn(move || server.serve_once());
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .write_all(
+                b"GET /servers/export HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        worker.join().unwrap().unwrap();
+        let split = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .unwrap();
+        let headers = String::from_utf8_lossy(&response[..split]);
+        let body = &response[split + 4..];
+        assert!(headers.contains("HTTP/1.1 200 OK"), "{headers}");
+        assert!(headers.contains("Content-Type: application/octet-stream"));
+        assert!(headers.contains("Content-Disposition: attachment; filename=\"server.met\""));
+        let exported = lphant_ed2k::servermet::parse_server_met(body).unwrap();
+        assert_eq!(exported.len(), 1);
+        assert_eq!(exported[0].name(), Some("ExportedServer"));
+    }
+
+    #[test]
     fn servers_page_loads_server_met_from_file_and_url() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let met_url_addr = listener.local_addr().unwrap();
@@ -4281,8 +4976,18 @@ mod tests {
         assert!(page.contains("id=\"server-load-file-form\""), "{page}");
         assert!(page.contains("action=\"/servers/load-file\""), "{page}");
         assert!(page.contains("type=\"file\""), "{page}");
-        assert!(page.contains("Load from URL"), "{page}");
-        assert!(page.contains("Load from File"), "{page}");
+        assert!(
+            page.contains("<button type=\"submit\">Load from URL</button>"),
+            "{page}"
+        );
+        assert!(
+            page.contains("<button type=\"submit\">Load from File</button>"),
+            "{page}"
+        );
+        assert!(
+            !page.contains("class=\"secondary\">Load from File"),
+            "{page}"
+        );
         assert!(page.contains("fetch('/servers/load-url'"), "{page}");
         assert!(page.contains("fetch('/servers/load-file'"), "{page}");
 
@@ -4464,6 +5169,9 @@ mod tests {
                 ("MaxDownloadRate".into(), "55".into()),
                 ("CompressionMethod".into(), "Zip".into()),
                 ("TCPPort".into(), "4662".into()),
+                ("UDPPort".into(), "4672".into()),
+                ("MaxServerFails".into(), "2".into()),
+                ("UpdateServerListFromServer".into(), "True".into()),
                 (
                     "ServerMetUri".into(),
                     "https://example.test/server.met".into(),
@@ -4476,7 +5184,6 @@ mod tests {
                 ("ClientObfuscationEnabled".into(), "True".into()),
                 ("BTListenPort".into(), "51413".into()),
                 ("BTSeedRatio".into(), "130".into()),
-                ("BTSeedTime".into(), "24".into()),
                 ("Language".into(), "en-US".into()),
                 ("ID".into(), "0".into()),
                 ("CustomThing".into(), "x".into()),
@@ -4486,6 +5193,9 @@ mod tests {
                 ("MaxDownloadRate".into(), "float".into()),
                 ("CompressionMethod".into(), "enum".into()),
                 ("TCPPort".into(), "ushort".into()),
+                ("UDPPort".into(), "ushort".into()),
+                ("MaxServerFails".into(), "short".into()),
+                ("UpdateServerListFromServer".into(), "bool".into()),
                 ("ServerMetUri".into(), "string".into()),
                 ("AllowViewShared".into(), "enum".into()),
                 ("TempFolders".into(), "string[]".into()),
@@ -4495,7 +5205,6 @@ mod tests {
                 ("ClientObfuscationEnabled".into(), "bool".into()),
                 ("BTListenPort".into(), "ushort".into()),
                 ("BTSeedRatio".into(), "int".into()),
-                ("BTSeedTime".into(), "int".into()),
                 ("Language".into(), "string".into()),
                 ("ID".into(), "uint".into()),
                 ("CustomThing".into(), "string".into()),
@@ -4562,7 +5271,7 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<span class=\"unit\">%</span>"), "{html}");
-        assert!(html.contains("<span class=\"unit\">hours</span>"), "{html}");
+        assert!(!html.contains("BTSeedTime"), "{html}");
         assert!(!html.contains("WebCacheEnabled"), "{html}");
         assert!(!html.contains("BTUpSpeedBalance"), "{html}");
         assert!(html.contains("min-height:44px"));
@@ -4616,7 +5325,7 @@ mod tests {
         assert!(!html.contains(">eDonkey Username</label>"));
         assert!(!html.contains("<span class=\"config-status\" aria-live=\"polite\"></span>"));
         assert!(html.contains(
-            "<div id=\"config-toast\" class=\"config-toast\" role=\"status\" aria-live=\"polite\"></div>"
+            "<div id=\"config-toast\" class=\"toast\" role=\"status\" aria-live=\"polite\"></div>"
         ));
         assert!(html.contains("position:fixed;right:24px;bottom:24px"));
         // Keys inside each panel are sorted alphabetically by visible label.
@@ -4627,19 +5336,41 @@ mod tests {
             assert!(position >= previous_key, "unexpected key order at {key}");
             previous_key = position;
         }
-        // The shared rate limits now live in the Network tab.
-        let max_download = html.find("<code>MaxDownloadRate</code>").unwrap();
+        // eDonkey ports moved to eDonkey / Kad while shared rate limits stay in Network.
+        let ed2k_panel = html.find("id=\"panel-ed2k\"").unwrap();
+        let bt_panel = html.find("id=\"panel-bittorrent\"").unwrap();
+        let network_panel = html.find("id=\"panel-network\"").unwrap();
+        let files_panel = html.find("id=\"panel-files\"").unwrap();
         let tcp_port = html.find("<code>TCPPort</code>").unwrap();
-        assert!(max_download < tcp_port, "unexpected Network key order");
+        let udp_port = html.find("<code>UDPPort</code>").unwrap();
+        let max_server_fails = html.find("<code>MaxServerFails</code>").unwrap();
+        let update_server_list = html
+            .find("<code>UpdateServerListFromServer</code>")
+            .unwrap();
+        let max_download = html.find("<code>MaxDownloadRate</code>").unwrap();
+        assert!(ed2k_panel < tcp_port && tcp_port < bt_panel);
+        assert!(ed2k_panel < udp_port && udp_port < bt_panel);
+        assert!(ed2k_panel < max_server_fails && max_server_fails < bt_panel);
+        assert!(ed2k_panel < update_server_list && update_server_list < bt_panel);
+        assert!(network_panel < max_download && max_download < files_panel);
+        for key in [
+            "TCPPort",
+            "UDPPort",
+            "MaxServerFails",
+            "UpdateServerListFromServer",
+        ] {
+            assert!(!html[network_panel..files_panel].contains(&format!("<code>{key}</code>")));
+        }
         assert!(html.contains("<span class=\"unit\">KB/s</span>"));
         // Unknown keys land in Other and remain editable.
         assert!(html.contains("data-config-key=\"CustomThing\""));
     }
 
     #[test]
-    fn config_catalog_covers_all_43_default_keys() {
+    fn config_catalog_covers_all_41_default_keys() {
         let config = lphant_core::config::Config::lphant_defaults();
-        assert_eq!(config.properties.len(), 43);
+        assert_eq!(config.properties.len(), 41);
+        assert!(config.get("StartNextStoppedFile").is_none());
         for property in &config.properties {
             assert_ne!(
                 config_group(&property.key),
@@ -4653,9 +5384,19 @@ mod tests {
         assert_eq!(config_label("BTListenPort"), "BitTorrent Listen Port");
         assert_eq!(config_group("MaxConnections"), ConfigGroup::Ed2k);
         assert_eq!(config_group("AutoReconnectKad"), ConfigGroup::Ed2k);
+        assert_eq!(config_group("AutoReconnect"), ConfigGroup::Ed2k);
+        assert_eq!(config_unit("AutoReconnect"), None);
         assert_eq!(config_group("KadID"), ConfigGroup::Runtime);
         assert_eq!(config_group("KadIP"), ConfigGroup::Runtime);
-        assert_eq!(config_group("TCPPort"), ConfigGroup::Network);
+        assert_eq!(config_group("TCPPort"), ConfigGroup::Ed2k);
+        assert_eq!(config_group("UDPPort"), ConfigGroup::Ed2k);
+        assert_eq!(config_group("MaxServerFails"), ConfigGroup::Ed2k);
+        assert_eq!(
+            config_group("UpdateServerListFromServer"),
+            ConfigGroup::Ed2k
+        );
+        assert_eq!(config_group("UPNPEnabled"), ConfigGroup::Network);
+        assert_eq!(config_group("IPFilterEnabled"), ConfigGroup::Network);
         assert_eq!(config_group("MaxDownloadRate"), ConfigGroup::Network);
         assert_eq!(config_group("MaxUploadRate"), ConfigGroup::Network);
         assert_eq!(config_group("ServerMetUri"), ConfigGroup::Advanced);
@@ -4669,7 +5410,8 @@ mod tests {
         assert_eq!(config_unit("MaxDownloadRate"), Some("KB/s"));
         assert_eq!(config_unit("MaxUploadRate"), Some("KB/s"));
         assert_eq!(config_unit("BTSeedRatio"), Some("%"));
-        assert_eq!(config_unit("BTSeedTime"), Some("hours"));
+        assert_eq!(config_unit("BTSeedTime"), None);
+        assert!(config.get("BTSeedTime").is_none());
         assert_eq!(config_unit("TCPPort"), None);
         assert!(config_is_readonly("KadID"));
         assert!(config_is_readonly("KadIP"));
@@ -4803,6 +5545,22 @@ mod tests {
                 status: "uploading".into(),
                 network: Network::Ed2k,
             });
+            state.bittorrent.push(BtRow {
+                id: 1,
+                name: "idle-seed.bin".into(),
+                state: "live".into(),
+                uploaded_bytes: 9000,
+                upload_bytes_per_sec: 0,
+                ..BtRow::default()
+            });
+            state.bittorrent.push(BtRow {
+                id: 2,
+                name: "active-seed.bin".into(),
+                state: "live".into(),
+                uploaded_bytes: 2048,
+                upload_bytes_per_sec: 512,
+                ..BtRow::default()
+            });
         }
 
         let worker = std::thread::spawn(move || {
@@ -4814,14 +5572,21 @@ mod tests {
         let response = http_request(address, "GET", "/uploads", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains(
-            "<th>Peer / Torrent</th><th>Network</th><th>Uploaded</th><th>Requested</th><th>Status</th>"
+            "<th>Peer / Torrent</th><th>Network</th><th class=\"num\">Uploaded</th><th class=\"num\">Requested</th><th>Status</th>"
         ));
-        assert!(response.contains(
-            "<td>peer-1</td><td><span class=\"badge\">eDonkey</span></td><td>0</td><td>1000</td><td>waiting</td>"
+        let uploads_html = response
+            .split("<h2>Uploads</h2>")
+            .nth(1)
+            .expect("uploads section");
+        assert!(!uploads_html.contains("<td>peer-1</td>"));
+        assert!(!uploads_html.contains("<td>waiting</td>"));
+        assert!(uploads_html.contains(
+            "<td>a&lt;b&gt;</td><td><span class=\"badge\">eDonkey</span></td><td class=\"num\" title=\"250 bytes\">250 B</td><td class=\"num\" title=\"5000 bytes\">4.88 KB</td><td>uploading</td>"
         ));
-        assert!(response.contains(
-            "<td>a&lt;b&gt;</td><td><span class=\"badge\">eDonkey</span></td><td>250</td><td>5000</td><td>uploading</td>"
+        assert!(uploads_html.contains(
+            "<td>active-seed.bin</td><td><span class=\"badge\">Torrent</span></td><td class=\"num\" title=\"2048 bytes\">2.00 KB</td><td class=\"num\">—</td><td>live</td>"
         ));
+        assert!(!uploads_html.contains("idle-seed.bin"));
 
         let response = http_request(address, "GET", "/api/status", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
@@ -4846,8 +5611,7 @@ mod tests {
         worker.join().unwrap().unwrap();
 
         assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response
-            .contains("<tr><td class=\"empty\" colspan=\"5\">No uploads right now.</td></tr>"));
+        assert!(response.contains("<tr><td class=\"empty\" colspan=\"5\">Empty</td></tr>"));
     }
 
     #[test]
@@ -4864,6 +5628,9 @@ mod tests {
                 progress: 50,
                 speed: 0,
                 network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -4935,7 +5702,10 @@ mod tests {
         assert_nav(&response, "/config", "normal", "Config");
         assert_nav(&response, "/status", "normal", "Status");
         assert_nav(&response, "/logout", "normal", "Logout");
-        assert!(response.contains("<a href=\"/?network=edk\" class=\"filter\">eDonkey / Kad</a>"));
+        assert!(!response.contains("aria-label=\"Network filter\""));
+        assert!(!response.contains("?network="));
+        assert!(response.contains("<h2>eDonkey / Kad</h2>"));
+        assert!(response.contains("<h2>Torrent</h2>"));
         assert!(response.contains("<td>file.bin</td>"), "{response}");
 
         // Legacy welcome routes redirect to `/`.
@@ -5012,6 +5782,9 @@ mod tests {
                 progress: 50,
                 speed: 0,
                 network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -5047,7 +5820,7 @@ mod tests {
         assert_nav(&response, "/", "normal active", "Home");
         assert!(response.contains("<input type=\"hidden\" name=\"op\" value=\"addelink\">"));
         assert!(response.contains("<td>file.bin</td>"));
-        assert!(response.contains("25.0% (50 / 200)"));
+        assert!(response.contains("aria-valuetext=\"25.0% (50 B / 200 B)\""));
 
         // ServersPage.asp renders the dedicated Server tab with the table.
         let response = http_request(address, "GET", "/ServersPage.asp", None, "");
@@ -5062,7 +5835,9 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<title>Home</title>"));
         assert!(response.contains("<td>peer-1</td>"));
-        assert!(response.contains("<td>250</td><td>1000</td><td>uploading</td>"));
+        assert!(response.contains(
+            "<td class=\"num\" title=\"250 bytes\">250 B</td><td class=\"num\" title=\"1000 bytes\">1000 B</td><td>uploading</td>"
+        ));
 
         // ConfigurationPage.asp renders the editable config state.
         let response = http_request(address, "GET", "/ConfigurationPage.asp", None, "");
@@ -5247,6 +6022,9 @@ mod tests {
                 progress: 10,
                 speed: 0,
                 network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
             state.bittorrent.push(BtRow {
                 id: 0,
@@ -5351,6 +6129,9 @@ mod tests {
                 progress: 10,
                 speed: 0,
                 network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
             state.bittorrent.push(BtRow {
                 id: 3,
@@ -5535,6 +6316,9 @@ mod tests {
                 progress: 25,
                 speed: 0,
                 network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
             state.downloads.push(DownloadRow {
                 name: "kad.bin".into(),
@@ -5542,6 +6326,9 @@ mod tests {
                 progress: 50,
                 speed: 0,
                 network: Network::Kad,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
             state.uploads.push(UploadRow {
                 peer_name: "peer-ed2k".into(),
@@ -5582,39 +6369,48 @@ mod tests {
         assert_nav(&home, "/config", "normal", "Config");
         assert_nav(&home, "/status", "normal", "Status");
         assert_nav(&home, "/logout", "normal", "Logout");
-        assert!(home.contains("<a href=\"/?network=edk\" class=\"filter\">eDonkey / Kad</a>"));
-        assert!(home.contains("<a href=\"/?network=torrent\" class=\"filter\">Torrent</a>"));
-        assert!(!home.contains("?network=ed2k"));
-        assert!(!home.contains("?network=kad"));
+        assert!(!home.contains("aria-label=\"Network filter\""));
+        assert!(!home.contains("?network="));
+        assert!(!home.contains("Kad network"));
+        assert!(home.contains("<h2>eDonkey / Kad</h2>"));
+        assert!(home.contains("<h2>Torrent</h2>"));
+        assert!(!home.contains("Add link"));
+        assert!(!home.contains("Add torrent"));
+        assert_eq!(
+            home.matches("<button type=\"submit\">Add</button>").count(),
+            2
+        );
         assert!(home.contains("ed2k.bin"));
         assert!(home.contains("kad.bin"));
         assert!(home.contains("torrent.bin"));
         assert!(home.contains("peer-ed2k"));
         assert!(home.contains("peer-kad"));
+        assert!(home.contains("<span class=\"badge\">eDonkey</span>"));
+        assert!(home.contains("<span class=\"badge\">Kad</span>"));
+        assert!(home.contains("<span class=\"badge\">Torrent</span>"));
 
-        // eDonkey and Kad are filtered together, including legacy links.
-        for query in ["edk", "ed2k", "kad"] {
-            let edk = http_request(address, "GET", &format!("/?network={query}"), None, "");
-            assert!(edk.contains("ed2k.bin"), "{query}: {edk}");
-            assert!(edk.contains("kad.bin"), "{query}: {edk}");
-            assert!(edk.contains("peer-ed2k"), "{query}: {edk}");
-            assert!(edk.contains("peer-kad"), "{query}: {edk}");
-            assert!(edk.contains("Kad network"), "{query}: {edk}");
-            assert!(!edk.contains("<td>torrent.bin</td>"), "{query}: {edk}");
+        // All legacy home aliases and network query filters render the same unfiltered home.
+        for path in [
+            "/?network=edk",
+            "/?network=torrent",
+            "/downloads",
+            "/kad",
+            "/bittorrent",
+        ] {
+            let page = http_request(address, "GET", path, None, "");
+            assert!(page.contains("ed2k.bin"), "{path}: {page}");
+            assert!(page.contains("kad.bin"), "{path}: {page}");
+            assert!(page.contains("torrent.bin"), "{path}: {page}");
+            assert!(page.contains("peer-ed2k"), "{path}: {page}");
+            assert!(page.contains("peer-kad"), "{path}: {page}");
+            assert!(page.contains("<h2>eDonkey / Kad</h2>"), "{path}: {page}");
+            assert!(page.contains("<h2>Torrent</h2>"), "{path}: {page}");
             assert!(
-                edk.contains("<a href=\"/?network=edk\" class=\"filter active\">eDonkey / Kad</a>"),
-                "{query}: {edk}"
+                !page.contains("aria-label=\"Network filter\""),
+                "{path}: {page}"
             );
+            assert!(!page.contains("Kad network"), "{path}: {page}");
         }
-        let torrent = http_request(address, "GET", "/?network=torrent", None, "");
-        assert!(torrent.contains("torrent.bin"));
-        assert!(!torrent.contains("<td>ed2k.bin</td>"));
-        assert!(!torrent.contains("<td>kad.bin</td>"));
-        assert!(!torrent.contains("<td>peer-ed2k</td>"));
-        assert!(!torrent.contains("<td>peer-kad</td>"));
-        let fallback = http_request(address, "GET", "/?network=bogus", None, "");
-        assert!(fallback.contains("kad.bin"));
-        assert!(fallback.contains("torrent.bin"));
 
         let search = http_request(address, "GET", "/search", None, "");
         assert!(search.contains("<title>Search</title>"));
@@ -5656,17 +6452,23 @@ mod tests {
             }];
         }
         let results = http_request(address, "GET", "/search", None, "");
-        assert!(results.contains("<tr><th>Name</th><th>Network</th><th>Size</th><th>Sources</th><th>Hash</th><th>Action</th></tr>"));
+        assert!(results.contains("<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th class=\"num\">Sources</th><th>Hash</th><th>Action</th></tr>"));
         assert!(results.contains("found&lt;1&gt;"));
         assert!(results.contains("kad-file"));
         assert!(results.contains("<span class=\"badge\">eDonkey</span>"));
         assert!(results.contains("<span class=\"badge\">Kad</span>"));
-        assert!(results.contains("<td>4</td>"));
-        assert!(results.contains("<td>—</td>"));
+        assert!(results.contains("<td class=\"num\">4</td>"));
+        assert!(results.contains("<td class=\"num\">—</td>"));
         assert!(results.contains("action=\"/search-download\""));
         assert!(results.contains("name=\"engine\" value=\"ed2k\""));
         assert!(results.contains("name=\"engine\" value=\"kad\""));
         assert!(results.contains("name=\"index\" value=\"0\""));
+        assert!(results.contains("<div class=\"search-results\">"));
+        assert!(results.contains(".search-results{margin-top:24px}"));
+        assert!(results.contains("form[action=\"/search-download\"]"));
+        assert!(results.contains("window.showToast('Downloading…', 'saving')"));
+        assert!(results.contains("window.showToast('Added', 'saved')"));
+        assert!(results.contains("button.disabled = false"));
         let response = http_request(
             address,
             "POST",
@@ -5675,7 +6477,7 @@ mod tests {
             "engine=ed2k&index=0",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /?network=edk"));
+        assert!(response.contains("Location: /search\r\n"));
         let response = http_request(
             address,
             "POST",
@@ -5684,7 +6486,7 @@ mod tests {
             "engine=kad&index=0",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /?network=edk"));
+        assert!(response.contains("Location: /search\r\n"));
         {
             let guard = state.read().unwrap();
             assert_eq!(
@@ -5828,6 +6630,160 @@ mod tests {
     }
 
     #[test]
+    fn speeds_are_human_readable_with_exact_title() {
+        assert_eq!(speed_label(0), "0 B/s");
+        assert_eq!(speed_label(500), "500 B/s");
+        assert_eq!(speed_label(1024), "1.00 KB/s");
+        assert_eq!(speed_label(3_374_387), "3.22 MB/s");
+        assert_eq!(speed_label(2_224_007_168), "2.07 GB/s");
+
+        let state = WebState {
+            downloads: vec![DownloadRow {
+                name: "fast.bin".into(),
+                size: 1_000_000,
+                progress: 100_000,
+                speed: 1_572_864,
+                network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
+            }],
+            ..WebState::default()
+        };
+        let html = render_home(&state);
+        assert!(html
+            .contains("<td class=\"num download-speed\" title=\"1572864 bytes/s\">1.50 MB/s</td>"));
+    }
+
+    #[test]
+    fn search_sizes_are_human_readable_with_exact_title() {
+        assert_eq!(format_size(0), "0 B");
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(1024), "1.00 KB");
+        assert_eq!(format_size(3_374_387), "3.22 MB");
+        assert_eq!(format_size(2_224_007_168), "2.07 GB");
+
+        let state = WebState {
+            ed2k_search_results: vec![SearchRow {
+                name: "ubuntu.iso".into(),
+                size: 2_224_007_168,
+                hash: "aa".into(),
+                sources: 6,
+            }],
+            ..WebState::default()
+        };
+        let html = render_search(&state, SearchOrder::default());
+        assert!(html.contains("title=\"2224007168 bytes\">2.07 GB</td>"));
+        assert!(html.contains("<td class=\"num\">6</td>"));
+    }
+
+    #[test]
+    fn search_pagination_keeps_order_and_original_download_index() {
+        let mut state = WebState {
+            ed2k_search_query: "ubuntu".into(),
+            kad_search_query: "ubuntu".into(),
+            ..WebState::default()
+        };
+        state.ed2k_search_results = (0..60)
+            .map(|index| SearchRow {
+                name: format!("file-{index:02}"),
+                size: 100 + index as u64,
+                hash: format!("hash-{index:02}"),
+                sources: index as u32,
+            })
+            .collect();
+        let order = SearchOrder {
+            sort: Some(SearchSort::Size),
+            dir: SortDir::Desc,
+            page: 2,
+            per_page: 25,
+        };
+        let html = render_search(&state, order);
+        assert!(html.contains("Showing 26–50 of 60"));
+        assert!(html.contains("file-34"));
+        assert!(html.contains("name=\"index\" value=\"34\""));
+        assert!(!html.contains(">file-59<"));
+        assert!(!html.contains(">file-09<"));
+        assert!(html.contains("href=\"/search?sort=size&amp;dir=desc\" rel=\"prev\""));
+        assert!(html.contains("href=\"/search?sort=size&amp;dir=desc&amp;page=3\" rel=\"next\""));
+        assert!(html.contains("aria-current=\"page\">2</span>"));
+        assert!(html.contains("id=\"search-per-page\""));
+        assert!(html.contains("<option value=\"25\" selected>25</option>"));
+        assert!(html.contains("href=\"/search?sort=size&amp;dir=asc\""));
+        assert!(html.contains("href=\"/search?sort=size&amp;dir=desc\""));
+
+        let custom = render_search(
+            &state,
+            SearchOrder {
+                sort: Some(SearchSort::Size),
+                dir: SortDir::Asc,
+                page: 3,
+                per_page: 50,
+            },
+        );
+        assert!(custom.contains("<option value=\"50\" selected>50</option>"));
+        assert!(custom.contains("href=\"/search?sort=size&amp;dir=desc&amp;per_page=50\""));
+        assert!(!custom.contains("page=3&amp;sort="));
+
+        let clamped = render_search(
+            &state,
+            SearchOrder {
+                page: 999,
+                ..SearchOrder::default()
+            },
+        );
+        assert!(clamped.contains("Showing 51–60 of 60"));
+        assert!(clamped.contains("aria-current=\"page\">3</span>"));
+        assert!(clamped.contains("aria-disabled=\"true\">Next</span>"));
+    }
+
+    #[test]
+    fn search_page_items_collapse_long_ranges() {
+        let items = search_page_items(13, 26)
+            .into_iter()
+            .map(|item| match item {
+                SearchPageItem::Page(page) => page.to_string(),
+                SearchPageItem::Ellipsis => "…".to_string(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            items,
+            vec!["1", "2", "…", "12", "13", "14", "…", "25", "26"]
+        );
+    }
+
+    #[test]
+    fn search_order_parses_and_serializes_pagination() {
+        let request = Request {
+            method: "GET".into(),
+            path: "/search".into(),
+            query: "page=2&per_page=50&sort=size&dir=desc".into(),
+            cookie: String::new(),
+            body: Vec::new(),
+        };
+        let order = SearchOrder::from_request(&request);
+        assert_eq!(
+            order,
+            SearchOrder {
+                sort: Some(SearchSort::Size),
+                dir: SortDir::Desc,
+                page: 2,
+                per_page: 50,
+            }
+        );
+        assert_eq!(
+            order.query_string(),
+            "?sort=size&dir=desc&per_page=50&page=2"
+        );
+
+        let invalid = Request {
+            query: "page=0&per_page=33".into(),
+            ..request
+        };
+        assert_eq!(SearchOrder::from_request(&invalid), SearchOrder::default());
+    }
+
+    #[test]
     fn logo_asset_is_served_without_login_and_used_in_pages() {
         let server = WebServer::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
@@ -5849,7 +6805,11 @@ mod tests {
         assert!(login.contains("class=\"login-logo\""), "{login}");
         assert!(login.contains("src=\"/assets/lphant-logo.svg\""), "{login}");
         assert!(login.contains("rel=\"icon\""), "{login}");
-        assert!(login.contains("button.textContent = 'Working…'"), "{login}");
+        assert!(
+            login.contains("button.setAttribute('aria-busy', 'true')"),
+            "{login}"
+        );
+        assert!(!login.contains("button.textContent"), "{login}");
         worker.join().unwrap();
 
         let page = page_shell("Home", "Home", None, "<p>content</p>");
@@ -5888,6 +6848,98 @@ mod tests {
     }
 
     #[test]
+    fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
+        let active = download_controls(3, "file.bin", false, false);
+        for (action, label, tone) in [
+            ("resume", "Resume", "success"),
+            ("stop", "Stop", "accent"),
+            ("cancel", "Cancel", "danger"),
+        ] {
+            assert!(active.contains(&format!("name=\"action\" value=\"{action}\"")));
+            assert!(active.contains(&format!(
+                "class=\"icon-button {tone}\" aria-label=\"{label}\""
+            )));
+            assert!(active.contains("class=\"control-icon\""));
+            assert!(!active.contains(&format!(">{label}</button>")));
+        }
+        let positions = ["value=\"resume\"", "value=\"stop\"", "value=\"cancel\""]
+            .map(|needle| active.find(needle).unwrap());
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(active.contains(
+            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — already active\" disabled>"
+        ));
+        assert!(active
+            .contains("class=\"icon-button accent\" aria-label=\"Stop\" title=\"Stop — active\">"));
+        assert!(active.contains(
+            "class=\"icon-button danger\" aria-label=\"Cancel\" title=\"Cancel download\">"
+        ));
+        assert!(active.contains("data-confirm=\"Cancel download &quot;file.bin&quot;?\""));
+
+        let stopped = download_controls(4, "paused file.bin", true, false);
+        assert!(stopped.contains(
+            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — stopped\">"
+        ));
+        assert!(stopped.contains(
+            "class=\"icon-button accent\" aria-label=\"Stop\" title=\"Stop — already stopped\" disabled>"
+        ));
+        assert!(stopped.contains("data-confirm=\"Cancel download &quot;paused file.bin&quot;?\""));
+
+        let complete = download_controls(5, "done.bin", false, true);
+        assert!(complete.contains(
+            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — completed\" disabled>"
+        ));
+        assert!(complete.contains(
+            "class=\"icon-button accent\" aria-label=\"Stop\" title=\"Stop — completed\" disabled>"
+        ));
+        assert!(complete.contains(
+            "class=\"icon-button danger\" aria-label=\"Cancel\" title=\"Cancel download\">"
+        ));
+
+        let live = bt_controls(2, "torrent.bin", false);
+        for (action, label, tone) in [
+            ("bt-resume", "Resume", "success"),
+            ("bt-pause", "Pause", "accent"),
+            ("bt-remove", "Remove", "danger"),
+        ] {
+            assert!(live.contains(&format!("name=\"action\" value=\"{action}\"")));
+            assert!(live.contains(&format!(
+                "class=\"icon-button {tone}\" aria-label=\"{label}\""
+            )));
+            assert!(live.contains("class=\"control-icon\""));
+            assert!(!live.contains(&format!(">{label}</button>")));
+        }
+        let positions = [
+            "value=\"bt-resume\"",
+            "value=\"bt-pause\"",
+            "value=\"bt-remove\"",
+        ]
+        .map(|needle| live.find(needle).unwrap());
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(live.contains(
+            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — already active\" disabled>"
+        ));
+        assert!(live.contains(
+            "class=\"icon-button accent\" aria-label=\"Pause\" title=\"Pause — active\">"
+        ));
+        assert!(live.contains(
+            "class=\"icon-button danger\" aria-label=\"Remove\" title=\"Remove torrent\">"
+        ));
+        assert!(live.contains("data-confirm=\"Remove torrent &quot;torrent.bin&quot;?\""));
+
+        let paused = bt_controls(3, "torrent.bin", true);
+        assert!(paused.contains(
+            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — paused\">"
+        ));
+        assert!(paused.contains(
+            "class=\"icon-button accent\" aria-label=\"Pause\" title=\"Pause — already paused\" disabled>"
+        ));
+        assert!(active.contains("<path d=\"M8 5.5v13l10.5-6.5z\"/>"));
+        assert!(active.contains("<path d=\"M6 6l12 12M18 6 6 18\"/>"));
+        assert!(live.contains("<rect x=\"7\" y=\"5\" width=\"3.5\" height=\"14\" rx=\"1\"/>"));
+        assert!(live.contains("<path d=\"M4 7h16\"/>"));
+    }
+
+    #[test]
     fn pages_share_accessible_responsive_shell() {
         let server = WebServer::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
@@ -5900,6 +6952,9 @@ mod tests {
                 progress: 50,
                 speed: 0,
                 network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
             });
             state.config = vec![("MaxConnections".into(), "140".into())];
             state.config_types = vec![("MaxConnections".into(), "int".into())];
@@ -5915,9 +6970,40 @@ mod tests {
             .contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"));
         assert!(downloads.contains("@media(max-width:640px)"));
         assert!(downloads.contains("min-height:44px"));
+        assert!(downloads
+            .contains(".controls{display:flex;flex-wrap:nowrap;gap:8px;width:max-content}"));
+        assert!(downloads
+            .contains(".data-table tbody tr:nth-child(even){background:var(--surface-subtle)}"));
+        assert!(downloads.contains("--row-hover:#eef3f8"));
+        assert!(
+            downloads.find("tr:nth-child(even)").unwrap() < downloads.find("tr:hover").unwrap()
+        );
+        assert!(downloads.contains(".downloads-table{table-layout:fixed;min-width:1040px}"));
+        assert!(downloads.contains(".downloads-table .col-speed{width:124px}"));
+        assert!(downloads.contains(
+            "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
+        ));
+        assert!(downloads.contains(
+            ".controls .icon-button:disabled,.controls .icon-button:disabled:hover{opacity:.25;filter:grayscale(1)"
+        ));
+        assert!(downloads.contains("button.icon-button.success{border-color:var(--ok-line)"));
+        assert!(downloads.contains("button.icon-button.accent{border-color:var(--accent)"));
+        assert!(downloads.contains("role=\"progressbar\""));
         assert!(downloads.contains("<label for=\"elink\">eDonkey link</label>"));
-        assert!(downloads.contains("class=\"secondary\">Stop</button>"));
-        assert!(downloads.contains("class=\"danger\">Cancel</button>"));
+        assert!(downloads
+            .contains("class=\"icon-button accent\" aria-label=\"Stop\" title=\"Stop — active\""));
+        assert!(downloads.contains(
+            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — already active\" disabled"
+        ));
+        assert!(downloads.contains(
+            "class=\"icon-button danger\" aria-label=\"Cancel\" title=\"Cancel download\""
+        ));
+        assert!(downloads.contains("class=\"control-icon\""));
+        assert!(downloads.contains("data-confirm=\"Cancel download &quot;file.bin&quot;?\""));
+        assert!(!downloads.contains("<th>State</th>"));
+        assert!(!downloads.contains(">Stop</button>"));
+        assert!(!downloads.contains(">Resume</button>"));
+        assert!(!downloads.contains(">Cancel</button>"));
 
         let config = http_request(address, "GET", "/config", None, "");
         assert!(config.contains("<h2>eDonkey / Kad</h2>"));
@@ -5926,7 +7012,9 @@ mod tests {
         let bittorrent = http_request(address, "GET", "/bittorrent", None, "");
         assert!(bittorrent
             .contains("<label for=\"bt-target\">Magnet link, .torrent URL or path</label>"));
-        assert!(bittorrent.contains("Add torrent"));
+        assert!(bittorrent.contains("<h2>Torrent</h2>"));
+        assert!(bittorrent.contains(">Add</button>"));
+        assert!(!bittorrent.contains("Add torrent"));
 
         let servers = http_request(address, "GET", "/servers", None, "");
         assert!(servers.contains("No servers loaded yet."));
@@ -5962,7 +7050,7 @@ mod tests {
             "engine=ed2k&index=0",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /?network=edk"), "{response}");
+        assert!(response.contains("Location: /search\r\n"), "{response}");
         let response = http_request(
             address,
             "POST",
@@ -5971,7 +7059,7 @@ mod tests {
             "engine=kad&index=0",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /?network=edk"), "{response}");
+        assert!(response.contains("Location: /search\r\n"), "{response}");
 
         worker.join().unwrap();
         mock.join().unwrap();
@@ -6016,8 +7104,8 @@ mod tests {
         assert!(html.contains("<span class=\"badge\">Kad</span>"));
         assert!(html.contains("ed2k&lt;file&gt;"));
         assert!(html.contains("kad-file"));
-        assert!(html.contains("<td>3</td>"));
-        assert!(html.contains("<td>—</td>"));
+        assert!(html.contains("<td class=\"num\">3</td>"));
+        assert!(html.contains("<td class=\"num\">—</td>"));
         assert!(html.contains("name=\"engine\" value=\"ed2k\""));
         assert!(html.contains("name=\"engine\" value=\"kad\""));
         assert!(!html.contains("No results."));
@@ -6080,6 +7168,7 @@ mod tests {
             SearchOrder {
                 sort: Some(SearchSort::Size),
                 dir: SortDir::Desc,
+                ..SearchOrder::default()
             },
         );
         assert!(pending.contains("Searching eDonkey + Kad…"));
@@ -6120,11 +7209,10 @@ mod tests {
         assert!(server.contains("id=\"server-action-status\""));
         assert!(server.contains("aria-live=\"polite\""));
         assert!(server.contains("fetch('/control'"));
-        assert!(server.contains("button.textContent = 'Working…'"));
-        assert!(server.contains("button.textContent = original"));
-        assert!(server.contains("setActionStatus('Working…', 'saving')"));
-        assert!(server.contains("setActionStatus('Done', 'saved')"));
-        assert!(server.contains("setActionStatus('Error: ' + error.message, 'error-text')"));
+        assert!(!server.contains("button.textContent"));
+        assert!(!server.contains("setActionStatus"));
+        assert!(server.contains("window.showToast('Working…', 'saving')"));
+        assert!(server.contains("window.flashToast(message, 'saved')"));
         assert!(server.contains("setStatus('Saving…', 'saving')"));
         assert!(server.contains("setStatus('Saved', 'saved')"));
         assert!(server.contains("setStatus('Error: ' + error.message, 'error-text')"));
@@ -6152,31 +7240,73 @@ mod tests {
         assert_eq!(config.matches("id=\"config-toast\"").count(), 1);
 
         let page = page_shell("Home", "Home", None, "<p>content</p>");
-        assert!(page.contains("button.textContent = 'Working…'"));
-        assert!(page.contains("button.disabled = true"));
+        assert!(page.contains("id=\"app-toast\" class=\"toast\""));
+        assert!(page.contains("window.showToast = function"));
+        assert!(page.contains("window.flashToast = function"));
+        assert!(page.contains("sessionStorage"));
+        assert!(page.contains("button.setAttribute('aria-busy', 'true')"));
+        assert!(!page.contains("button.textContent"));
+        assert!(page.contains("form[action=\"/control\"]"));
+        assert!(page.contains("case 'stop': return ['Stopping…', 'Stopped']"));
+        assert!(page.contains("case 'resume': return ['Resuming…', 'Resumed']"));
+        assert!(page.contains("case 'cancel': return ['Cancelling…', 'Cancelled']"));
+        assert!(page.contains("window.location.reload()"));
         assert!(page.contains("form.addEventListener('submit'"));
+        assert!(page.contains("id=\"confirm-modal\" class=\"modal-backdrop\" hidden"));
+        assert!(
+            page.contains("role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"confirm-title\"")
+        );
+        assert!(page.contains("id=\"confirm-title\""));
+        assert!(page.contains("id=\"confirm-keep\""));
+        assert!(page.contains("id=\"confirm-ok\""));
+        assert!(page.contains("form.getAttribute('data-confirm')"));
+        assert!(page.contains("confirmKeep.addEventListener('click', closeConfirm)"));
+        assert!(page.contains("confirmOk.addEventListener('click'"));
+        assert!(page.contains("event.key === 'Escape'"));
+        assert!(page.contains("function performControl(form)"));
     }
 
     #[test]
     fn home_forms_report_inline_feedback_and_refresh_state() {
-        let home = render_home(&WebState::default(), None);
+        let home = render_home(&WebState::default());
         assert!(home.contains("id=\"addlink-status\""));
         assert!(home.contains("role=\"status\" aria-live=\"polite\""));
         assert!(home.contains("id=\"bt-add-status\""));
         assert!(home.contains("fetch(endpoint"));
-        assert!(home.contains("button.textContent = 'Working…'"));
-        assert!(home.contains("setStatus(status, 'Added', 'saved')"));
-        assert!(home.contains("setStatus(status, 'Error: ' + error.message, 'error-text')"));
+        assert!(!home.contains("button.textContent"));
+        assert!(home.contains("window.showToast('Sending…', 'saving')"));
+        assert!(home.contains("window.showToast('Added', 'saved')"));
+        assert!(home.contains("window.flashToast('Added', 'saved')"));
+        assert!(home.contains("window.showToast('Error: ' + error.message, 'error-text')"));
         assert!(home.contains("input.setAttribute('aria-invalid', 'true')"));
         assert!(home.contains("window.location.href = successUrl"));
+        assert!(home.contains("setInterval(refreshStatus, 5000)"));
+        assert!(home.contains("fetch('/api/status'"));
+        assert!(home.contains("download.peers_downloading"));
+        assert!(home.contains("function formatSpeed"));
+        assert!(home.contains("document.hidden"));
+        assert!(!home.contains("progress-peers"));
         assert!(home.contains("'/downloads'"));
         assert!(home.contains("32-character hash"));
+        assert!(home.contains("<h2>eDonkey / Kad</h2>"));
+        assert!(home.contains("<h2>Torrent</h2>"));
+        assert_eq!(
+            home.matches("<button type=\"submit\">Add</button>").count(),
+            2
+        );
+        assert!(!home.contains("aria-label=\"Network filter\""));
+        assert!(!home.contains("Kad network"));
     }
 
     #[test]
     fn empty_tables_use_mobile_friendly_layout_class() {
-        let empty_home = render_home(&WebState::default(), None);
-        assert!(empty_home.contains("<table class=\"data-table empty-table\">"));
+        let empty_home = render_home(&WebState::default());
+        assert!(empty_home.contains("<table class=\"data-table empty-table downloads-table\">"));
+        assert!(empty_home.contains(
+            "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
+        ));
+        assert!(empty_home.contains("<td class=\"empty\" colspan=\"7\">Empty</td>"));
+        assert!(empty_home.contains("<td class=\"empty\" colspan=\"5\">Empty</td>"));
         assert!(empty_home.contains(".empty-table thead{display:none}"));
         let empty_files = render_files(&WebState::default());
         assert!(empty_files.contains("<table class=\"data-table empty-table\">"));
@@ -6210,7 +7340,7 @@ mod tests {
             ..ServerRow::default()
         });
         for html in [
-            render_home(&populated, None),
+            render_home(&populated),
             render_files(&populated),
             render_server(&populated),
         ] {

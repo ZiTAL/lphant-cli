@@ -6,7 +6,7 @@ Motor **Lphant** en Rust: cliente de consola y front-end web para eDonkey2000,
 Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
-`bittorrent`, `web` y `cli`, y el binario `lphant-engine`. Incluye **330
+`bittorrent`, `web` y `cli`, y el binario `lphant-engine`. Incluye **351
 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
@@ -17,15 +17,19 @@ en `0.5.8` (release local).
 
 En `main` hay además cambios posteriores a `0.5.8` bajo `Unreleased` (sin
 bump de versión ni tag): pestañas **Servers** (`/server`, con carga de
-`server.met` por URL o fichero) y **Files** (`/files`), **Config** agrupada en
-pestañas con controles tipados/unidades/auto-save y 43 claves tras eliminar 13
+`server.met` por URL o fichero y exportación `server.met`) y **Files** (`/files`), **Config** agrupada en
+pestañas con controles tipados/unidades/auto-save y 41 claves tras eliminar 15
 obsoletas, límites de banda compartidos y reales entre eDonkey/Kad y
 BitTorrent, `config.xml` persistente en `~/.config/lphant/config.xml` con
 creación/migración automática, `BTListenPort` (51413), Runtime en **Status**
 (username editable), búsqueda unificada eDonkey+Kad, filtro Home combinado
 eDonkey/Kad, logo/favicon Lphant, iconos de navegación, Logout en color
 danger, pulido Cimientos UI/UX y comandos CLI `connect`, `disconnect`,
-`servers refresh` y `sharedpriority`.
+`servers refresh` y `sharedpriority`. Descargas eDonkey/Kad con búsqueda UDP
+global, fuentes ofuscadas, CryptLayer (RC4), tamaño de fichero de 64 bits,
+multi-peer (hasta 3 fuentes por fichero con chunks verificados) y web viva
+(Peers en columna propia, auto-refresh cada 5 s, tabla de ancho fijo y filas
+cebra).
 
 ## Uso
 

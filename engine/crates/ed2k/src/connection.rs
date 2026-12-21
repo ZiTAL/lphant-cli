@@ -1,15 +1,16 @@
 //! Blocking TCP connection to an eDonkey server or peer.
 
-use std::io;
+use std::io::{self, Cursor, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lphant_core::rate_limit::TokenBucket;
 
-use crate::client::{parse_found_sources, Source};
+use crate::client::{parse_found_sources, parse_found_sources_obfuscated, Source};
+use crate::obfuscation::{start_client_obfuscation, Rc4, MAGIC_VALUE_SYNC};
 use crate::packet::Packet;
-use crate::protocol::ServerCommand;
+use crate::protocol::{ProtocolType, ServerCommand};
 use crate::server::{
     CallbackRequest, GetServerListRequest, GetSourcesRequest, LoginRequest, SearchRequest,
 };
@@ -21,6 +22,8 @@ pub struct Connection {
     stream: TcpStream,
     download_limiter: Option<Arc<TokenBucket>>,
     upload_limiter: Option<Arc<TokenBucket>>,
+    send_cipher: Option<Rc4>,
+    recv_cipher: Option<Rc4>,
 }
 
 /// A connection to an eDonkey server.
@@ -60,6 +63,8 @@ impl Connection {
                         stream,
                         download_limiter: None,
                         upload_limiter: None,
+                        send_cipher: None,
+                        recv_cipher: None,
                     });
                 }
                 Err(error) => last_error = Some((address, error)),
@@ -86,7 +91,50 @@ impl Connection {
             stream,
             download_limiter: None,
             upload_limiter: None,
+            send_cipher: None,
+            recv_cipher: None,
         }
+    }
+
+    /// Performs the eMule/aMule client-to-client obfuscation handshake and
+    /// leaves this connection transparently RC4-encrypted afterwards.
+    pub fn enable_client_obfuscation(
+        &mut self,
+        peer_user_hash: &[u8; 16],
+        key_part: [u8; 4],
+        marker: u8,
+        padding: &[u8],
+    ) -> io::Result<()> {
+        let mut crypt = start_client_obfuscation(peer_user_hash, key_part, marker, padding);
+        self.stream.write_all(&crypt.request)?;
+
+        let mut magic = [0u8; 4];
+        self.stream.read_exact(&mut magic)?;
+        crypt.recv.apply(&mut magic);
+        if u32::from_le_bytes(magic) != MAGIC_VALUE_SYNC {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "obfuscation handshake: wrong magic value",
+            ));
+        }
+        let mut meta = [0u8; 2];
+        self.stream.read_exact(&mut meta)?;
+        crypt.recv.apply(&mut meta);
+        if meta[0] != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("obfuscation handshake: unsupported method {}", meta[0]),
+            ));
+        }
+        let padding_len = meta[1] as usize;
+        if padding_len > 0 {
+            let mut padding = vec![0u8; padding_len];
+            self.stream.read_exact(&mut padding)?;
+            crypt.recv.apply(&mut padding);
+        }
+        self.send_cipher = Some(crypt.send);
+        self.recv_cipher = Some(crypt.recv);
+        Ok(())
     }
 
     /// Attaches shared download/upload bandwidth limiters to this peer
@@ -115,11 +163,49 @@ impl Connection {
                 limiter.acquire(frame_bytes as u64);
             }
         }
-        packet.write(&mut self.stream)
+        if let Some(cipher) = self.send_cipher.as_mut() {
+            let mut bytes = Vec::with_capacity(frame_bytes + 1);
+            packet.write(&mut bytes)?;
+            cipher.apply(&mut bytes);
+            self.stream.write_all(&bytes)
+        } else {
+            packet.write(&mut self.stream)
+        }
     }
 
     pub fn recv(&mut self) -> io::Result<Packet> {
-        let packet = Packet::read(&mut self.stream)?;
+        let packet = if let Some(cipher) = self.recv_cipher.as_mut() {
+            let mut header = [0u8; 6];
+            self.stream.read_exact(&mut header)?;
+            cipher.apply(&mut header);
+            let length = u32::from_le_bytes(header[1..5].try_into().unwrap());
+            if length == 0 || length > 16 * 1024 * 1024 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("unreasonable encrypted packet length {length}"),
+                ));
+            }
+            let payload_len = (length - 1) as usize;
+            let mut payload = vec![0u8; payload_len];
+            if payload_len > 0 {
+                self.stream.read_exact(&mut payload)?;
+                cipher.apply(&mut payload);
+            }
+            // Preserve packed-payload decompression in Packet::read.
+            let protocol = ProtocolType::from_u8(header[0]).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("unknown protocol byte 0x{:02x}", header[0]),
+                )
+            })?;
+            let mut frame = Vec::with_capacity(6 + payload_len);
+            frame.push(protocol as u8);
+            frame.extend_from_slice(&header[1..]);
+            frame.extend_from_slice(&payload);
+            Packet::read(&mut Cursor::new(frame))?
+        } else {
+            Packet::read(&mut self.stream)?
+        };
         let frame_bytes = packet.payload.len() + 5;
         if frame_bytes >= 512 {
             if let Some(limiter) = &self.download_limiter {
@@ -141,6 +227,10 @@ impl Connection {
         self.send(&GetSourcesRequest::new(*file_hash).to_packet())
     }
 
+    pub fn get_sources_obfuscated(&mut self, file_hash: &[u8; 16]) -> io::Result<()> {
+        self.send(&GetSourcesRequest::obfuscated(*file_hash).to_packet())
+    }
+
     /// Asks the server for file sources and waits up to `timeout` for a
     /// matching `FoundSources` reply. An empty result on timeout is not an
     /// error so callers can keep their previous source list.
@@ -149,7 +239,7 @@ impl Connection {
         file_hash: &[u8; 16],
         timeout: Duration,
     ) -> io::Result<Vec<Source>> {
-        self.get_sources(file_hash)?;
+        self.get_sources_obfuscated(file_hash)?;
         let previous_timeout = self.stream.read_timeout().ok().flatten();
         let _ = self.set_read_timeout(Some(timeout));
         let deadline = Instant::now() + timeout;
@@ -161,8 +251,16 @@ impl Connection {
             }
             let _ = self.set_read_timeout(Some(remaining));
             match self.recv() {
-                Ok(packet) if packet.command == ServerCommand::FoundSources as u8 => {
-                    match parse_found_sources(&packet.payload) {
+                Ok(packet)
+                    if packet.command == ServerCommand::FoundSources as u8
+                        || packet.command == ServerCommand::FoundSourcesObfu as u8 =>
+                {
+                    let parsed = if packet.command == ServerCommand::FoundSourcesObfu as u8 {
+                        parse_found_sources_obfuscated(&packet.payload)
+                    } else {
+                        parse_found_sources(&packet.payload)
+                    };
+                    match parsed {
                         Ok(entries) => {
                             for entry in entries {
                                 if entry.file_hash == *file_hash {
@@ -473,6 +571,78 @@ mod tests {
     }
 
     #[test]
+    fn client_obfuscation_handshake_and_encrypted_packets_round_trip() {
+        use crate::obfuscation::{Rc4, MAGIC_VALUE_SYNC};
+        use lphant_core::md5::md5;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer_hash = [0x42u8; 16];
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut prefix = [0u8; 5];
+            stream.read_exact(&mut prefix).unwrap();
+            assert!(!matches!(prefix[0], 0xE3 | 0xC5 | 0xD4));
+            let key_part = [prefix[1], prefix[2], prefix[3], prefix[4]];
+            let mut data = [0u8; 21];
+            data[..16].copy_from_slice(&peer_hash);
+            data[17..].copy_from_slice(&key_part);
+
+            // Incoming side: receive key uses magic 34, send key uses 203.
+            data[16] = 34;
+            let mut recv = Rc4::new(&md5(&data));
+            recv.discard(1024);
+            data[16] = 203;
+            let mut send = Rc4::new(&md5(&data));
+            send.discard(1024);
+
+            let mut head = [0u8; 7];
+            stream.read_exact(&mut head).unwrap();
+            recv.apply(&mut head);
+            assert_eq!(
+                u32::from_le_bytes(head[..4].try_into().unwrap()),
+                MAGIC_VALUE_SYNC
+            );
+            assert_eq!(&head[4..7], &[0, 0, 2]);
+            let mut padding = [0u8; 2];
+            stream.read_exact(&mut padding).unwrap();
+            recv.apply(&mut padding);
+
+            let mut response = MAGIC_VALUE_SYNC.to_le_bytes().to_vec();
+            response.extend_from_slice(&[0, 1]);
+            response.push(0xAB);
+            send.apply(&mut response);
+            stream.write_all(&response).unwrap();
+
+            let packet = Packet::new(0x4C, vec![1, 2, 3]);
+            let mut frame = Vec::new();
+            packet.write(&mut frame).unwrap();
+            send.apply(&mut frame);
+            stream.write_all(&frame).unwrap();
+
+            let mut header = [0u8; 6];
+            stream.read_exact(&mut header).unwrap();
+            recv.apply(&mut header);
+            let length = u32::from_le_bytes(header[1..5].try_into().unwrap()) as usize;
+            let mut payload = vec![0u8; length - 1];
+            stream.read_exact(&mut payload).unwrap();
+            recv.apply(&mut payload);
+            assert_eq!(header[5], 0x01);
+            assert_eq!(payload, vec![5, 6]);
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        connection
+            .enable_client_obfuscation(&peer_hash, [1, 2, 3, 4], 0x7A, &[9, 8])
+            .unwrap();
+        let received = connection.recv().unwrap();
+        assert_eq!(received.command, 0x4C);
+        assert_eq!(received.payload, vec![1, 2, 3]);
+        connection.send(&Packet::new(0x01, vec![5, 6])).unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
     fn request_sources_parses_matching_found_sources() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -481,7 +651,7 @@ mod tests {
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let request = Packet::read(&mut stream).unwrap();
-            assert_eq!(request.command, ServerCommand::GetSources as u8);
+            assert_eq!(request.command, ServerCommand::GetSourcesObfu as u8);
             assert_eq!(request.payload, hash);
 
             // Ignore an unrelated packet before the actual reply.
@@ -509,6 +679,8 @@ mod tests {
             vec![Source {
                 ip: u32::from_le_bytes([127, 0, 0, 9]),
                 port: 5000,
+                crypt_options: 0,
+                user_hash: None,
             }]
         );
         server.join().unwrap();

@@ -4,7 +4,7 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T44, G1–G5 y T41a–T41e completadas** (330 tests;
+Estado actual: **T20–T44, G1–G5 y T41a–T41e completadas** (351 tests;
 versión `0.5.8` con parsers eDonkey/Kad/BitTorrent/web endurecidos contra
 entradas malformadas, límites de memoria/tiempo, CI con `clippy -D warnings`,
 fallback Kad corregido, cierre de pulido web/CLI y validación T41a–T41e en
@@ -15,7 +15,7 @@ producto. T40 se completó como release local `v0.5.8` (commit `4092534`, sin
 tag `v0.5.8` ni publicación). En `main` hay cambios posteriores a `0.5.8`
 bajo `Unreleased` (ver sección J): pestañas Servers/Files con carga de
 `server.met` por URL/fichero, Config agrupada/tipada con auto-save, unidades y
-43 claves tras retirar 13 obsoletas, límites de banda compartidos y reales
+41 claves tras retirar 15 obsoletas, límites de banda compartidos y reales
 eDonkey/BitTorrent, `config.xml` persistente con creación/migración
 automática, `BTListenPort` (51413), Runtime en Status con username editable,
 búsqueda unificada eDonkey+Kad, filtro Home eDonkey/Kad, logo/favicon, iconos
@@ -220,7 +220,7 @@ tras T44 el bucle debe detenerse en T41f con `SUPERVISION_NEEDED`.
 ## J. Post-0.5.8 — mejoras acumuladas en `main` (sin release)
 
 Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased`
-(sin bump de versión, tag ni publicación; 330 tests y clippy limpio):
+(sin bump de versión, tag ni publicación; 351 tests y clippy limpio):
 
 - **UI web**: iconos SVG en la navegación (Home/Search/Files/Servers/Config/
   Status/Logout) y Logout en color danger; Home con filtros `All` /
@@ -228,9 +228,9 @@ Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased`
   Files sin columnas Uploading/Waiting ni tile Uploading peers; Status/Servers
   sin fila Target inactiva; login con campo username oculto para gestor de
   contraseñas.
-- **Config**: 13 claves obsoletas retiradas (WebCache*, RemoteControl*,
+- **Config**: 15 claves obsoletas retiradas (WebCache*, RemoteControl*,
   Telnet*, `WebInterfaceUseNew`, `UseSyncSockets`, `SocketsMode`,
-  `OSigEnabled`, `BT*SpeedBalance`); 43 claves vigentes; orden alfabético por
+  `OSigEnabled`, `BT*SpeedBalance`, `StartNextStoppedFile`, `BTSeedTime`); 41 claves vigentes; orden alfabético por
   pestaña y etiquetas/unidades (`KB/s`, `%`, `hours`, etc.); Runtime movido a
   Status (`eDonkey ID`, `eDonkey Username` editable, `Kad ID`, `Kad IP`);
   `BTListenPort` añadido (51413 por defecto).
@@ -242,6 +242,21 @@ Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased`
 - **Red/límites**: `MaxDownloadRate`/`MaxUploadRate` en Network; limitación
   real del payload P2P combinado eDonkey/Kad + BitTorrent con reparto justo
   automático, `0` = ilimitado y cambios en caliente.
+- **Descargas eDonkey/Kad**: búsqueda global UDP + Kad, fuentes ofuscadas,
+  CryptLayer/RC4, `FileSizeHi` 64 bits, coordinador multi-peer (hasta 3
+  fuentes/fichero) con chunks verificados y reintentos, reanudación de chunks
+  parciales y eventos de progreso/velocidad.
+- **Web viva**: búsqueda paginada (25/50/100), alta inline, botones de control
+  con iconos/confirmación/toast, Uploads activas, Files con bytes subidos,
+  Servers con `Load from File` primario, título `eDonkey / Kad` y
+  `Export server.met` azul dentro de **eDonkey servers**; Downloads con
+  columna **Peers**, auto-refresh cada 5 s sin recargar, anchos fijos y filas
+  pares alternas.
+- **ConfigDefaults/migración**: `MaxSourcesPerFile=20`,
+  `AutoReconnectKad=True`, `MaxConnections=100`,
+  `BTMaxConnectionsPerFile=20`, `BTMaxConnectionsTotal=100`,
+  `BTSeedRatio=200`; `AutoReconnect`, `TCPPort`, `UDPPort`, `MaxServerFails` y
+  `UpdateServerListFromServer` en **eDonkey / Kad**.
 - **Pendientes gated**: T41f (revisión visual en navegador real), T41g
   (seeding BitTorrent entrante público con port-forward) y T42 (publicación en
   GitHub; decidir versión/tag, p. ej. bump a `0.5.9`).

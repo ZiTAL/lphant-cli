@@ -4,12 +4,13 @@
 //! `server.met`, server login and search (blocking TCP).
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io;
 use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -26,8 +27,9 @@ use lphant_ed2k::servermet::{
 };
 use lphant_ed2k::service::{Ed2kConfig, Ed2kService, TransferEvent};
 use lphant_ed2k::{
-    parse_server_list, CreditLedger, Download, IdChange, LoginRequest, SearchResultItem,
-    ServerCommand, ServerConnection, ServerIdent, ServerListEntry, UploadQueue,
+    global_search_udp, merge_search_results, parse_server_list, CreditLedger, Download, IdChange,
+    LoginRequest, SearchResultItem, ServerCommand, ServerConnection, ServerIdent, ServerListEntry,
+    UploadQueue,
 };
 use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
 use lphant_web::{
@@ -114,6 +116,13 @@ pub struct Session {
     pub ed2k_error: Option<String>,
     /// Last transfer error per file hash.
     pub transfer_errors: HashMap<[u8; 16], String>,
+    /// Hashes of downloads scheduled to (re)start, with their next attempt.
+    pending_transfers: HashMap<[u8; 16], Instant>,
+    /// Async Kad source lookups, their in-flight/done tracking and results.
+    kad_source_queries: Vec<([u8; 16], Receiver<([u8; 16], Vec<Source>)>)>,
+    kad_lookup_inflight: HashSet<[u8; 16]>,
+    kad_lookup_done: HashSet<[u8; 16]>,
+    kad_source_cache: HashMap<[u8; 16], Vec<Source>>,
     /// Download speed samples per file hash (for `status`/`files`/web).
     download_speeds: HashMap<[u8; 16], SpeedSample>,
     /// Upload-byte counter sample for `status`.
@@ -227,7 +236,9 @@ fn write_config_file(path: &Path, config: &Config) -> Result<(), String> {
 /// does not exist. Existing malformed files are reported and left untouched.
 /// Obsolete legacy keys removed from the schema; existing `config.xml` files
 /// are migrated by dropping them when loaded.
-pub const OBSOLETE_CONFIG_KEYS: [&str; 13] = [
+pub const OBSOLETE_CONFIG_KEYS: [&str; 15] = [
+    "StartNextStoppedFile",
+    "BTSeedTime",
     "WebCacheEnabled",
     "WebCacheProxy",
     "WebCacheProxyPort",
@@ -318,6 +329,11 @@ impl Session {
             ed2k: None,
             ed2k_error: None,
             transfer_errors: HashMap::new(),
+            pending_transfers: HashMap::new(),
+            kad_source_queries: Vec::new(),
+            kad_lookup_inflight: HashSet::new(),
+            kad_lookup_done: HashSet::new(),
+            kad_source_cache: HashMap::new(),
             download_speeds: HashMap::new(),
             last_uploaded: Cell::new(0),
             last_upload_at: Cell::new(Instant::now()),
@@ -376,6 +392,13 @@ impl Session {
             session.download_dir = Some(dir.to_path_buf());
             if let Ok(queue) = DownloadQueue::load_from_dir(dir) {
                 session.downloads = queue;
+                let now = Instant::now();
+                session.pending_transfers = session
+                    .downloads
+                    .iter()
+                    .filter(|download| !download.is_complete() && !download.is_stopped())
+                    .map(|download| (download.file_hash, now))
+                    .collect();
             }
         }
         session.start_services(services);
@@ -430,6 +453,10 @@ impl Session {
             config.listen_port = Some(config.tcp_port);
             config.download_limiter = Some(edk_download_limiter);
             config.upload_limiter = Some(edk_upload_limiter);
+            config.upload_stats_path = self
+                .download_dir
+                .as_ref()
+                .map(|dir| dir.join("uploaded.stats"));
             match Ed2kService::start(config) {
                 Ok(service) => {
                     register_completed_files(
@@ -557,6 +584,15 @@ impl Session {
                     progress: download.progress_bytes(),
                     speed: self.speed_for(&download.file_hash),
                     network: self.network_for_download(&download.file_hash),
+                    stopped: download.is_stopped(),
+                    peers_downloading: self
+                        .ed2k
+                        .as_ref()
+                        .map_or(0, |service| service.peer_counts(&download.file_hash).0),
+                    peers_connected: self
+                        .ed2k
+                        .as_ref()
+                        .map_or(0, |service| service.peer_counts(&download.file_hash).1),
                 })
                 .collect(),
             ..Default::default()
@@ -566,6 +602,7 @@ impl Session {
             .as_ref()
             .filter(|status| status.connected)
             .and_then(|status| status.server);
+        state.server_entries = self.servers.clone();
         state.servers = self
             .servers
             .iter()
@@ -679,7 +716,7 @@ impl Session {
             .iter()
             .map(|item| SearchRow {
                 name: item.name().unwrap_or("(unnamed)").to_string(),
-                size: u64::from(item.size().unwrap_or(0)),
+                size: item.size64().unwrap_or(0),
                 hash: hex(&item.hash),
                 sources: item.sources().unwrap_or(0),
             })
@@ -1001,50 +1038,88 @@ impl Session {
         ))
     }
 
+    fn global_search_targets(&self) -> Vec<SocketAddr> {
+        let connected = self
+            .ed2k
+            .as_ref()
+            .and_then(|service| service.status().server);
+        self.servers
+            .iter()
+            .filter_map(|server| {
+                let ip = Ipv4Addr::from(server.ip.to_le_bytes());
+                let udp_port = server.port.checked_add(4)?;
+                let target = SocketAddr::V4(SocketAddrV4::new(ip, udp_port));
+                if connected.is_some_and(|active| {
+                    active.ip() == target.ip() && active.port().checked_add(4) == Some(udp_port)
+                }) {
+                    return None;
+                }
+                Some(target)
+            })
+            .collect()
+    }
+
     pub fn search(&mut self, query: &str) -> Result<Vec<SearchResultItem>, String> {
-        if let Some(service) = &self.ed2k {
-            let results = service
+        let targets = self.global_search_targets();
+        let global_handle = (!targets.is_empty()).then(|| {
+            let query = query.to_string();
+            std::thread::spawn(move || global_search_udp(&targets, &query, Duration::from_secs(3)))
+        });
+
+        let local_result: Result<Vec<SearchResultItem>, String> = if let Some(service) = &self.ed2k
+        {
+            service
                 .search(query, Duration::from_secs(5))
-                .map_err(|error| error.to_string())?;
-            self.search_results = results.clone();
-            self.ed2k_search_error = None;
-            return Ok(results);
-        }
+                .map_err(|error| error.to_string())
+        } else if let Some(connection) = self.connection.as_mut() {
+            let result = (|| -> Result<Vec<SearchResultItem>, String> {
+                connection
+                    .search(query)
+                    .map_err(|error| error.to_string())?;
+                let mut results = Vec::new();
+                loop {
+                    match connection.recv() {
+                        Ok(packet) if packet.command == ServerCommand::SearchResult as u8 => {
+                            results.extend(
+                                SearchResultItem::parse_all(&packet.payload)
+                                    .map_err(|error| error.to_string())?,
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::WouldBlock
+                                    | io::ErrorKind::TimedOut
+                                    | io::ErrorKind::UnexpectedEof
+                                    | io::ErrorKind::ConnectionReset
+                            ) =>
+                        {
+                            break;
+                        }
+                        Err(error) => return Err(error.to_string()),
+                    }
+                }
+                Ok(results)
+            })();
+            result
+        } else {
+            Err("not connected".to_string())
+        };
 
-        let connection = self
-            .connection
-            .as_mut()
-            .ok_or_else(|| "not connected".to_string())?;
-
-        connection
-            .search(query)
-            .map_err(|error| error.to_string())?;
-
+        let global_results = global_handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
         let mut results = Vec::new();
-        loop {
-            match connection.recv() {
-                Ok(packet) if packet.command == ServerCommand::SearchResult as u8 => {
-                    results.extend(
-                        SearchResultItem::parse_all(&packet.payload)
-                            .map_err(|error| error.to_string())?,
-                    );
+        match local_result {
+            Ok(local) => merge_search_results(&mut results, local),
+            Err(error) => {
+                if global_results.is_empty() {
+                    return Err(error);
                 }
-                Ok(_) => {}
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock
-                            | io::ErrorKind::TimedOut
-                            | io::ErrorKind::UnexpectedEof
-                            | io::ErrorKind::ConnectionReset
-                    ) =>
-                {
-                    break;
-                }
-                Err(error) => return Err(error.to_string()),
             }
         }
-
+        merge_search_results(&mut results, global_results);
         self.search_results = results.clone();
         self.ed2k_search_error = None;
         Ok(results)
@@ -1067,6 +1142,8 @@ impl Session {
             let initial = vec![Source {
                 ip: item.ip,
                 port: item.port,
+                crypt_options: 0,
+                user_hash: None,
             }];
             let name = download.name.clone();
             let size = download.size;
@@ -1084,12 +1161,16 @@ impl Session {
         let mut sources = vec![Source {
             ip: item.ip,
             port: item.port,
+            crypt_options: 0,
+            user_hash: None,
         }];
         for result in &self.search_results {
             if result.hash == download.file_hash {
                 let source = Source {
                     ip: result.ip,
                     port: result.port,
+                    crypt_options: 0,
+                    user_hash: None,
                 };
                 if !sources.contains(&source) {
                     sources.push(source);
@@ -1226,6 +1307,8 @@ impl Session {
                 (port != 0).then_some(Source {
                     ip: source.ip,
                     port,
+                    crypt_options: 0,
+                    user_hash: None,
                 })
             })
             .collect();
@@ -1303,7 +1386,21 @@ impl Session {
                 pad_right(&truncate_chars(&download.name, 28), 28),
                 pad_left(&size_to_string(download.size), 9),
                 pad_left(&format!("{percent}%"), 4),
-                pad_left("0/0/0", 11),
+                pad_left(
+                    &format!(
+                        "{}/{}/{}",
+                        self.ed2k
+                            .as_ref()
+                            .map_or(0, |service| service.sources(&download.file_hash).len()),
+                        self.ed2k
+                            .as_ref()
+                            .map_or(0, |service| service.peer_counts(&download.file_hash).0),
+                        self.ed2k
+                            .as_ref()
+                            .map_or(0, |service| service.peer_counts(&download.file_hash).1)
+                    ),
+                    11
+                ),
                 pad_left(&speed_to_string(self.speed_for(&download.file_hash)), 11,),
             );
         }
@@ -1597,6 +1694,9 @@ impl Session {
         if stopped == 0 {
             return "stop: no matching file\n".to_string();
         }
+        for hash in &hashes {
+            self.pending_transfers.remove(hash);
+        }
         if let Some(service) = &self.ed2k {
             for hash in &hashes {
                 service.cancel_transfer(hash);
@@ -1625,8 +1725,27 @@ impl Session {
             return "resume: no matching file\n".to_string();
         }
         for download in &to_restart {
+            let file_hash = download.file_hash;
+            self.pending_transfers.remove(&file_hash);
+            self.kad_lookup_done.remove(&file_hash);
+            self.kad_source_cache.remove(&file_hash);
             let attempts = transfer_attempts(download);
-            let _ = self.start_transfer(download, Vec::new(), attempts);
+            match self.start_transfer(download, Vec::new(), attempts) {
+                Ok(0) => {
+                    self.transfer_errors
+                        .insert(file_hash, "no sources yet".to_string());
+                    self.pending_transfers
+                        .insert(file_hash, Instant::now() + Duration::from_secs(30));
+                }
+                Ok(_) => {
+                    self.transfer_errors.remove(&file_hash);
+                }
+                Err(error) => {
+                    self.transfer_errors.insert(file_hash, error);
+                    self.pending_transfers
+                        .insert(file_hash, Instant::now() + Duration::from_secs(10));
+                }
+            }
         }
         let _ = self.persist_downloads();
         format!("resumed {resumed} file(s)\n")
@@ -1644,6 +1763,10 @@ impl Session {
             return "cancel: invalid file index\n".to_string();
         };
         self.download_origins.remove(&file_hash);
+        self.pending_transfers.remove(&file_hash);
+        self.kad_lookup_done.remove(&file_hash);
+        self.kad_source_cache.remove(&file_hash);
+        self.transfer_errors.remove(&file_hash);
         let _ = self.persist_downloads();
         format!("cancelled {}\n", download.name)
     }
@@ -1670,7 +1793,17 @@ impl Session {
             let mut out = String::new();
             for (position, source) in sources.iter().enumerate() {
                 let ip = Ipv4Addr::from(source.ip.to_le_bytes());
-                let _ = writeln!(out, "{position:>4}: {ip}:{}", source.port);
+                if let Some(user_hash) = source.user_hash {
+                    let _ = writeln!(
+                        out,
+                        "{position:>4}: {ip}:{} crypt=0x{:02x} userhash={}",
+                        source.port,
+                        source.crypt_options,
+                        hex(&user_hash)
+                    );
+                } else {
+                    let _ = writeln!(out, "{position:>4}: {ip}:{}", source.port);
+                }
             }
             return out;
         }
@@ -1706,10 +1839,25 @@ impl Session {
             "DownloadPriority : {}",
             priority_name(download.down_priority)
         );
-        let _ = writeln!(out, "DownSpeed : 0");
+        let _ = writeln!(
+            out,
+            "DownSpeed : {}",
+            speed_to_string(self.speed_for(&download.file_hash))
+        );
         let _ = writeln!(out, "MaxSources : 0");
-        let _ = writeln!(out, "nSources : 0");
-        let _ = writeln!(out, "nTransferringSources : 0");
+        let _ = writeln!(
+            out,
+            "nSources : {}",
+            self.ed2k
+                .as_ref()
+                .map_or(0, |service| service.sources(&download.file_hash).len())
+        );
+        let (download_peers, connected_peers) = self
+            .ed2k
+            .as_ref()
+            .map_or((0, 0), |service| service.peer_counts(&download.file_hash));
+        let _ = writeln!(out, "nTransferringSources : {download_peers}");
+        let _ = writeln!(out, "nConnectedSources : {connected_peers}");
         let _ = writeln!(out, "PercentCompleted : {percent}");
         let _ = writeln!(out, "RemainingBytes : {}", download.size - progress);
         let _ = writeln!(out, "Size : {}", download.size);
@@ -1771,7 +1919,7 @@ impl Session {
         match sort {
             Some(SearchSort::Size) => self
                 .search_results
-                .sort_by_key(|item| item.size().unwrap_or(0)),
+                .sort_by_key(|item| item.size64().unwrap_or(0)),
             Some(SearchSort::Availability) => self
                 .search_results
                 .sort_by_key(|item| item.sources().unwrap_or(0)),
@@ -1865,6 +2013,7 @@ impl Session {
                         .iter()
                         .filter(|peer| peer.file_hash == Some(file.file_hash))
                         .count() as u32,
+                    uploaded: service.uploaded_for_file(&file.file_hash),
                 })
                 .collect();
         }
@@ -1897,6 +2046,7 @@ impl Session {
                         .iter()
                         .filter(|peer| peer.file_hash == Some(file_hash))
                         .count() as u32,
+                    uploaded: 0,
                 }
             })
             .collect()
@@ -1907,9 +2057,144 @@ impl Session {
     /// the foreground loop and the daemon accept loop while idle.
     pub fn tick(&mut self) {
         self.drain_transfer_events();
+        self.poll_kad_source_queries();
+        self.retry_pending_transfers();
         self.sample_rate_usage();
         self.apply_rate_limits();
         self.refresh_web();
+    }
+
+    fn poll_kad_source_queries(&mut self) {
+        if self.kad_source_queries.is_empty() {
+            return;
+        }
+        let mut remaining = Vec::new();
+        for (file_hash, receiver) in self.kad_source_queries.drain(..) {
+            match receiver.try_recv() {
+                Ok((hash, sources)) => {
+                    self.kad_lookup_inflight.remove(&hash);
+                    self.kad_lookup_done.insert(hash);
+                    if !sources.is_empty() {
+                        self.kad_source_cache.insert(hash, sources);
+                    }
+                    let active = self
+                        .downloads
+                        .find_by_hash(&hash)
+                        .and_then(|index| self.downloads.get(index))
+                        .is_some_and(|download| !download.is_complete() && !download.is_stopped());
+                    let transferring = self
+                        .ed2k
+                        .as_ref()
+                        .is_some_and(|service| service.is_transferring(&hash));
+                    if active && !transferring {
+                        self.pending_transfers.insert(hash, Instant::now());
+                    }
+                }
+                Err(TryRecvError::Empty) => remaining.push((file_hash, receiver)),
+                Err(TryRecvError::Disconnected) => {
+                    self.kad_lookup_inflight.remove(&file_hash);
+                    self.kad_lookup_done.insert(file_hash);
+                }
+            }
+        }
+        self.kad_source_queries = remaining;
+    }
+
+    fn start_kad_source_lookup(&mut self, file_hash: [u8; 16]) -> bool {
+        let Some(kad) = self.kad.clone() else {
+            return false;
+        };
+        if self.kad_lookup_inflight.contains(&file_hash) {
+            return true;
+        }
+        self.kad_lookup_inflight.insert(file_hash);
+        let (sender, receiver) = mpsc::channel();
+        self.kad_source_queries.push((file_hash, receiver));
+        std::thread::spawn(move || {
+            let sources = kad
+                .lookup_sources(NodeId(file_hash), Duration::from_secs(3))
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|source| {
+                    let port = if source.tcp_port != 0 {
+                        source.tcp_port
+                    } else {
+                        source.udp_port
+                    };
+                    (port != 0).then_some(Source {
+                        ip: source.ip,
+                        port,
+                        crypt_options: 0,
+                        user_hash: None,
+                    })
+                })
+                .collect();
+            let _ = sender.send((file_hash, sources));
+        });
+        true
+    }
+
+    fn retry_pending_transfers(&mut self) {
+        if self.pending_transfers.is_empty() {
+            return;
+        }
+        if !self
+            .ed2k
+            .as_ref()
+            .is_some_and(|service| service.status().connected)
+        {
+            return;
+        }
+        let now = Instant::now();
+        let due: Vec<[u8; 16]> = self
+            .pending_transfers
+            .iter()
+            .filter(|(_, next_attempt)| **next_attempt <= now)
+            .map(|(file_hash, _)| *file_hash)
+            .collect();
+        for file_hash in due {
+            if self.kad.is_some() && !self.kad_lookup_done.contains(&file_hash) {
+                if !self.kad_lookup_inflight.contains(&file_hash) {
+                    self.start_kad_source_lookup(file_hash);
+                }
+                continue;
+            }
+            if self.kad_lookup_inflight.contains(&file_hash) {
+                continue;
+            }
+            self.pending_transfers.remove(&file_hash);
+            let Some(index) = self.downloads.find_by_hash(&file_hash) else {
+                continue;
+            };
+            let Some(download) = self.downloads.get(index).cloned() else {
+                continue;
+            };
+            if download.is_complete() || download.is_stopped() {
+                continue;
+            }
+            let attempts = transfer_attempts(&download);
+            let initial = self
+                .kad_source_cache
+                .get(&file_hash)
+                .cloned()
+                .unwrap_or_default();
+            match self.start_transfer_with_sources(&download, initial, attempts) {
+                Ok(0) => {
+                    self.transfer_errors
+                        .insert(file_hash, "no sources yet".to_string());
+                    self.pending_transfers
+                        .insert(file_hash, Instant::now() + Duration::from_secs(30));
+                }
+                Ok(_) => {
+                    self.transfer_errors.remove(&file_hash);
+                }
+                Err(error) => {
+                    self.transfer_errors.insert(file_hash, error);
+                    self.pending_transfers
+                        .insert(file_hash, Instant::now() + Duration::from_secs(10));
+                }
+            }
+        }
     }
 
     fn sample_rate_usage(&mut self) {
@@ -2048,6 +2333,21 @@ impl Session {
             .map_err(|error| error.to_string())
     }
 
+    fn start_transfer_with_sources(
+        &self,
+        download: &Download,
+        initial_sources: Vec<Source>,
+        attempts: usize,
+    ) -> Result<usize, String> {
+        let Some(service) = &self.ed2k else {
+            return Ok(0);
+        };
+        let path = self.part_path_for(download)?;
+        service
+            .download_with_server_sources(download.clone(), path, initial_sources, attempts)
+            .map_err(|error| error.to_string())
+    }
+
     fn share_completed_hash(&self, file_hash: &[u8; 16]) {
         let Some(service) = &self.ed2k else {
             return;
@@ -2115,13 +2415,24 @@ impl Session {
                     }
                     if complete {
                         self.transfer_errors.remove(&file_hash);
+                        self.pending_transfers.remove(&file_hash);
                         self.share_completed_hash(&file_hash);
                     }
                 }
                 TransferEvent::Failed { file_hash, error } => {
+                    let should_retry = self
+                        .downloads
+                        .find_by_hash(&file_hash)
+                        .and_then(|index| self.downloads.get(index))
+                        .is_some_and(|download| !download.is_complete() && !download.is_stopped());
                     self.transfer_errors.insert(file_hash, error);
+                    if should_retry {
+                        self.pending_transfers
+                            .insert(file_hash, Instant::now() + Duration::from_secs(10));
+                    }
                 }
                 TransferEvent::Cancelled { file_hash } => {
+                    self.pending_transfers.remove(&file_hash);
                     if let Some(index) = self.downloads.find_by_hash(&file_hash) {
                         if let Some(download) = self.downloads.get_mut(index) {
                             if !download.is_complete() {
@@ -2487,7 +2798,7 @@ impl Session {
                 out,
                 "{index:>4}: {} ({} bytes) sources={}",
                 item.name().unwrap_or("(unnamed)"),
-                item.size().unwrap_or(0),
+                item.size64().unwrap_or(0),
                 item.sources().unwrap_or(0)
             );
         }
@@ -2683,6 +2994,7 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.version = snapshot.version;
     target.downloads = snapshot.downloads;
     target.servers = snapshot.servers;
+    target.server_entries = snapshot.server_entries;
     target.ed2k_connection = snapshot.ed2k_connection;
     target.shared_files = snapshot.shared_files;
     target.uploads = snapshot.uploads;
@@ -2973,7 +3285,9 @@ mod tests {
             "{response}"
         );
         assert!(
-            response.contains("\"progress\":0,\"speed\":0,\"network\":\"ed2k\"}"),
+            response.contains(
+                "\"progress\":0,\"speed\":0,\"network\":\"ed2k\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0}"
+            ),
             "{response}"
         );
         assert!(
@@ -3046,7 +3360,7 @@ mod tests {
                     Ok(packet) => packet,
                     Err(_) => break,
                 };
-                if sources.command != ServerCommand::GetSources as u8 {
+                if sources.command != ServerCommand::GetSourcesObfu as u8 {
                     continue;
                 }
                 let mut payload = sources.payload.clone();
@@ -3278,7 +3592,7 @@ mod tests {
                 .unwrap();
 
             let request = Packet::read(&mut stream).unwrap();
-            assert_eq!(request.command, ServerCommand::GetSources as u8);
+            assert_eq!(request.command, ServerCommand::GetSourcesObfu as u8);
             let mut payload = hash.to_vec();
             payload.push(1);
             let peer_ip = match peer {
@@ -4108,6 +4422,47 @@ mod tests {
     }
 
     #[test]
+    fn search_falls_back_to_global_udp_when_local_is_unavailable() {
+        let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let udp_addr = server.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let mut buffer = [0u8; 2048];
+            let (length, sender) = server.recv_from(&mut buffer).unwrap();
+            assert_eq!(
+                &buffer[..length],
+                lphant_ed2k::GlobalSearchRequest::new("zital")
+                    .to_udp_bytes()
+                    .as_slice()
+            );
+            let mut datagram = vec![0xE3, 0x99];
+            datagram.extend_from_slice(&[0x55; 16]);
+            datagram.extend_from_slice(&0u32.to_le_bytes());
+            datagram.extend_from_slice(&0u16.to_le_bytes());
+            datagram.extend_from_slice(&2u32.to_le_bytes());
+            Tag::new(TagId::Id(1), TagValue::String("zital-global.bin".into()))
+                .write(&mut datagram)
+                .unwrap();
+            Tag::new(TagId::Id(2), TagValue::Uint32(1_234))
+                .write(&mut datagram)
+                .unwrap();
+            server.send_to(&datagram, sender).unwrap();
+        });
+        let entry = ServerMetEntry {
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: udp_addr.port() - 4,
+            tags: Vec::new(),
+        };
+        let mut session = Session::new(Config::new("0.02"), vec![entry]);
+        let results = session.search("zital").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].hash, [0x55; 16]);
+        assert_eq!(results[0].name(), Some("zital-global.bin"));
+        assert_eq!(results[0].size(), Some(1_234));
+        assert_eq!(session.last_search_results().len(), 1);
+        handle.join().unwrap();
+    }
+
+    #[test]
     fn server_list_merges_deduplicates_and_persists() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -4531,7 +4886,7 @@ mod tests {
     #[test]
     fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
         let mut session = Session::load(None, None);
-        assert_eq!(session.config.properties.len(), 43);
+        assert_eq!(session.config.properties.len(), 41);
         assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
         assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
         assert!(session.kad.is_none());
@@ -4540,7 +4895,15 @@ mod tests {
 
         let config_text = session.render_config();
         assert!(
-            config_text.contains("MaxConnections = 140"),
+            config_text.contains("MaxConnections = 100"),
+            "{config_text}"
+        );
+        assert!(
+            config_text.contains("MaxSourcesPerFile = 20"),
+            "{config_text}"
+        );
+        assert!(
+            config_text.contains("AutoReconnectKad = True"),
             "{config_text}"
         );
         assert!(
@@ -4554,8 +4917,8 @@ mod tests {
 
         session.start_web(0, None).unwrap();
         let snapshot = session.web_snapshot();
-        assert_eq!(snapshot.config.len(), 43);
-        assert_eq!(snapshot.config_types.len(), 43);
+        assert_eq!(snapshot.config.len(), 41);
+        assert_eq!(snapshot.config_types.len(), 41);
         assert!(snapshot
             .config_types
             .iter()
@@ -4563,7 +4926,7 @@ mod tests {
         assert!(snapshot
             .config
             .iter()
-            .any(|(key, value)| key == "MaxConnections" && value == "140"));
+            .any(|(key, value)| key == "MaxConnections" && value == "100"));
         assert!(snapshot
             .config
             .iter()
@@ -4596,7 +4959,7 @@ mod tests {
         assert_eq!(session.config_error, None);
         assert!(path.exists());
         let created = Config::parse_file(&path).unwrap();
-        assert_eq!(created.properties.len(), 43);
+        assert_eq!(created.properties.len(), 41);
         assert_eq!(created.get_ushort("TCPPort"), Some(4662));
         assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
 
@@ -4664,7 +5027,7 @@ mod tests {
             .config_error
             .as_deref()
             .is_some_and(|message| message.contains("load")));
-        assert_eq!(session.config.properties.len(), 43);
+        assert_eq!(session.config.properties.len(), 41);
         assert_eq!(std::fs::read(&path).unwrap(), broken);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -4858,10 +5221,14 @@ mod tests {
         let active = Source {
             ip: peer_ip,
             port: peer_addr.port(),
+            crypt_options: 0,
+            user_hash: None,
         };
         let inactive = Source {
             ip: u32::from_le_bytes([10, 0, 0, 9]),
             port: 5000,
+            crypt_options: 0,
+            user_hash: None,
         };
         let peer = thread::spawn(move || {
             let (stream, _) = peer_listener.accept().unwrap();
@@ -4885,7 +5252,7 @@ mod tests {
                     Ok(packet) => packet,
                     Err(_) => break,
                 };
-                if request.command != ServerCommand::GetSources as u8 {
+                if request.command != ServerCommand::GetSourcesObfu as u8 {
                     continue;
                 }
                 assert_eq!(request.payload, hash);
@@ -5036,8 +5403,8 @@ mod tests {
         assert!(dir.join("001.part.met").exists());
 
         // A fresh session loading the same directory restores the queue
-        // with gaps and hashes intact.
-        let restored = Session::load_with_download_dir(None, None, Some(&dir));
+        // with gaps and hashes intact and schedules incomplete work.
+        let mut restored = Session::load_with_download_dir(None, None, Some(&dir));
         assert_eq!(restored.download_dir.as_deref(), Some(dir.as_path()));
         assert_eq!(restored.downloads.len(), 1);
         let restored_download = restored.downloads.get(0).unwrap();
@@ -5047,11 +5414,105 @@ mod tests {
         assert!(restored
             .render_files(FilesFilter::default())
             .contains("saved.bin"));
+        assert!(restored.pending_transfers.contains_key(&[0xAB; 16]));
+        restored.stop_downloads(Some(0), false);
+        assert!(!restored.pending_transfers.contains_key(&[0xAB; 16]));
 
         // Without a download directory, persisting is a no-op.
         let ephemeral = Session::new(Config::new("0.02"), Vec::new());
         assert!(ephemeral.persist_downloads().is_ok());
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn restored_download_resumes_and_failed_transfer_is_retried() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "lphant-session-resume-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let hash = [0xAB; 16];
+        let mut download = Download::new(hash, 1_000, vec![[0xCD; 16]]);
+        download.name = "restored.bin".into();
+        download.receive(100, 200);
+        let mut saved = Session::new(Config::new("0.02"), Vec::new());
+        saved.download_dir = Some(dir.clone());
+        saved.downloads.add(download);
+        saved.persist_downloads().unwrap();
+        drop(saved);
+
+        let requested = Arc::new(AtomicBool::new(false));
+        let server_requested = Arc::clone(&requested);
+        let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = server_listener.accept().unwrap();
+            let _login = Packet::read(&mut stream).unwrap();
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            loop {
+                let packet = match Packet::read(&mut stream) {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if packet.command != ServerCommand::GetSourcesObfu as u8 {
+                    continue;
+                }
+                assert_eq!(packet.payload, hash);
+                let mut reply = hash.to_vec();
+                reply.push(1);
+                reply.extend_from_slice(&u32::from_le_bytes([127, 0, 0, 1]).to_le_bytes());
+                reply.extend_from_slice(&9u16.to_le_bytes());
+                Packet::new(ServerCommand::FoundSources as u8, reply)
+                    .write(&mut stream)
+                    .unwrap();
+                server_requested.store(true, Ordering::Relaxed);
+            }
+        });
+
+        let mut session = Session::load_with_services(
+            None,
+            None,
+            Some(&dir),
+            &ServiceConfig {
+                ed2k_server: Some(server_addr),
+                ..ServiceConfig::default()
+            },
+        );
+        assert!(session.pending_transfers.contains_key(&hash));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && !requested.load(Ordering::Relaxed) {
+            session.tick();
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            requested.load(Ordering::Relaxed),
+            "restored download never started"
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline
+            && !session.pending_transfers.contains_key(&hash)
+            && !session.transfer_errors.contains_key(&hash)
+        {
+            session.tick();
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            session.transfer_errors.contains_key(&hash),
+            "failed worker error was not recorded"
+        );
+        assert!(
+            session.pending_transfers.contains_key(&hash),
+            "failed transfer was not scheduled for retry"
+        );
+        drop(session);
+        server.join().unwrap();
         std::fs::remove_dir_all(&dir).ok();
     }
 

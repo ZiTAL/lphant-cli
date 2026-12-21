@@ -6,18 +6,19 @@ Cambios posteriores a la release local `0.5.8` ya presentes en `main`, sin
 bump de versión, tag ni publicación.
 
 ### Added / Changed
-- Config: `Config::lphant_defaults()` provides 43 keys: the standard
+- Config: `Config::lphant_defaults()` provides 41 keys: the standard
   Lphant 3.51 keys/types/values plus the engine extension `BTListenPort`
   (ushort, default 51413), after removing obsolete legacy options
   (`WebCacheEnabled`/`WebCacheProxy`/`WebCacheProxyPort`,
   `TelnetInterfaceEnabled`/`TelnetInterfacePort`,
   `RemoteControlEnabled`/`RemoteControlPort`, `WebInterfaceUseNew`,
   `UseSyncSockets`, `SocketsMode`, `OSigEnabled`,
-  `BTUpSpeedBalance`/`BTFixedSpeedBalance`); `Session` uses them when no
+  `BTUpSpeedBalance`/`BTFixedSpeedBalance`, `StartNextStoppedFile`,
+  `BTSeedTime`); `Session` uses them when no
   `--config` file is loaded.
   The CLI always runs with a `config.xml`: explicit `--config PATH`, otherwise
   `$XDG_CONFIG_HOME/lphant/config.xml` (fallback
-  `$HOME/.config/lphant/config.xml`). A missing file is created with the 43
+  `$HOME/.config/lphant/config.xml`). A missing file is created with the 41
   defaults (parent directories included) and loaded/written on every
   `setconfig`/`setpass`; existing files are migrated (obsolete keys dropped,
   `BTListenPort` added if missing); malformed existing files fail with a
@@ -39,7 +40,12 @@ bump de versión, tag ni publicación.
   form was removed. Runtime keys (`ID`, `UserName`, `KadID`, `KadIP`) are no
   longer shown in Config; they live in the Status page Runtime card as
   `eDonkey ID` / `eDonkey Username` / `Kad ID` / `Kad IP`. `MaxDownloadRate`
-  and `MaxUploadRate` moved to the **Network** tab.
+  and `MaxUploadRate` moved to the **Network** tab. Defaults updated:
+  `MaxSourcesPerFile=20`, `AutoReconnectKad=True`, `MaxConnections=100`,
+  `BTMaxConnectionsPerFile=20`, `BTMaxConnectionsTotal=100`,
+  `BTSeedRatio=200`. `AutoReconnect`, `TCPPort`, `UDPPort`,
+  `MaxServerFails` and `UpdateServerListFromServer` grouped under
+  **eDonkey / Kad**.
 - Bandwidth limits: shared `RateLimiter` in `lphant-core` enforces
   `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` = unlimited) over the
   **combined** payload of eDonkey/Kad and BitTorrent. Each direction uses a
@@ -104,8 +110,25 @@ bump de versión, tag ni publicación.
   use semantic success color; form submissions and Server actions show
   Working…/Done/Error feedback with disabled buttons; Search includes an
   inline explanation of the combined eDonkey + Kad lookup.
-- Tests: 330 in total (bittorrent 35, cli 72+3, core 26, ed2k 116, kad 34,
-  web 44).
+- eDonkey/Kad downloads: búsqueda global por UDP (`OP_FOUNDSOURCES`/
+  `OP_GETSOURCES_OBFU`) además de TCP y Kad; soporte de fuentes ofuscadas
+  (`UserHash`/`crypt_options`); capa CryptLayer/obfuscation con RC4 y
+  handshake cifrado; tamaño de fichero de 64 bits (`FileSizeHi`); coordinador
+  multi-peer con hasta 3 fuentes activas por fichero y scheduler de chunks
+  compartido con verificación, rollback/reintento y refresco de fuentes;
+  reanudación de chunks parciales y eventos de progreso/velocidad.
+- Web UI: búsqueda con paginación 25/50/100 y tamaños legibles; alta inline de
+  enlaces/torrents sin recargar; Home sin filtros con formularios eDonkey/Kad
+  y Torrent, botones de acción con iconos, estados deshabilitados y modal de
+  confirmación; tablas vacías con `Empty`; Uploads solo activas; Files con
+  bytes subidos persistentes; Servers con `Load from File` como botón primario,
+  tarjeta `eDonkey / Kad` y `Export server.met` azul dentro de
+  **eDonkey servers**; Downloads con columna **Peers**
+  (`descargando/conectados`), auto-refresh de progreso/velocidad/peers cada
+  5 s sin recargar (pausado con pestaña oculta), anchos fijos de columna y
+  filas pares con fondo alterno.
+- Tests: 351 in total (bittorrent 35, cli 74+3, core 26, ed2k 124, kad 34,
+  web 55).
 
 ## 0.5.8 — 2026-12-20
 

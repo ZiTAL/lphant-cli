@@ -685,6 +685,19 @@ impl FileReaskResponse {
 pub struct Source {
     pub ip: u32,
     pub port: u16,
+    pub crypt_options: u8,
+    pub user_hash: Option<[u8; 16]>,
+}
+
+impl Source {
+    pub const fn plain(ip: u32, port: u16) -> Self {
+        Self {
+            ip,
+            port,
+            crypt_options: 0,
+            user_hash: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -693,7 +706,18 @@ pub struct FileSources {
     pub sources: Vec<Source>,
 }
 
+/// `CryptHasUserHash` bit in an obfuscated source entry.
+pub const CRYPT_HAS_USER_HASH: u8 = 0x80;
+
 pub fn parse_found_sources(payload: &[u8]) -> io::Result<Vec<FileSources>> {
+    parse_found_sources_inner(payload, false)
+}
+
+pub fn parse_found_sources_obfuscated(payload: &[u8]) -> io::Result<Vec<FileSources>> {
+    parse_found_sources_inner(payload, true)
+}
+
+fn parse_found_sources_inner(payload: &[u8], obfuscated: bool) -> io::Result<Vec<FileSources>> {
     let mut cursor = Cursor::new(payload);
     let mut result = Vec::new();
 
@@ -707,9 +731,26 @@ pub fn parse_found_sources(payload: &[u8]) -> io::Result<Vec<FileSources>> {
 
         let mut sources = Vec::with_capacity(count as usize);
         for _ in 0..count {
+            let ip = read_u32(&mut cursor)?;
+            let port = read_u16(&mut cursor)?;
+            let (crypt_options, user_hash) = if obfuscated {
+                let options = read_u8(&mut cursor)?;
+                let hash = if options & CRYPT_HAS_USER_HASH != 0 {
+                    let mut hash = [0u8; 16];
+                    cursor.read_exact(&mut hash)?;
+                    Some(hash)
+                } else {
+                    None
+                };
+                (options, hash)
+            } else {
+                (0, None)
+            };
             sources.push(Source {
-                ip: read_u32(&mut cursor)?,
-                port: read_u16(&mut cursor)?,
+                ip,
+                port,
+                crypt_options,
+                user_hash,
             });
         }
         result.push(FileSources { file_hash, sources });
@@ -945,6 +986,32 @@ mod tests {
         assert_eq!(result[0].sources[0].port, 5000);
         assert_eq!(result[1].file_hash, [0xBB; 16]);
         assert_eq!(result[1].sources[0].port, 5002);
+    }
+
+    #[test]
+    fn found_sources_obfuscated_parses_crypt_options_and_user_hash() {
+        let user_hash = [0x5Au8; 16];
+        let mut payload = [0xAA; 16].to_vec();
+        payload.push(2);
+        payload.extend_from_slice(&0x0102_0304u32.to_le_bytes());
+        payload.extend_from_slice(&5000u16.to_le_bytes());
+        payload.push(super::CRYPT_HAS_USER_HASH | 0x01);
+        payload.extend_from_slice(&user_hash);
+        payload.extend_from_slice(&0x0506_0708u32.to_le_bytes());
+        payload.extend_from_slice(&5001u16.to_le_bytes());
+        payload.push(0x01);
+
+        let entries = super::parse_found_sources_obfuscated(&payload).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].sources.len(), 2);
+        let first = entries[0].sources[0];
+        assert_eq!(first.port, 5000);
+        assert_eq!(first.crypt_options, super::CRYPT_HAS_USER_HASH | 0x01);
+        assert_eq!(first.user_hash, Some(user_hash));
+        let second = entries[0].sources[1];
+        assert_eq!(second.port, 5001);
+        assert_eq!(second.crypt_options, 0x01);
+        assert_eq!(second.user_hash, None);
     }
 
     #[test]

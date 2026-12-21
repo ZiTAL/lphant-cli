@@ -64,7 +64,7 @@ impl Download {
     }
 
     pub fn from_search(item: &SearchResultItem) -> Option<Self> {
-        let size = item.size()? as u64;
+        let size = item.size64()?;
         // A single-part file has the same hash as its only chunk. Larger files
         // need the hashset from the peer.
         let chunk_hashes = if size > 0 && size <= PART_SIZE {
@@ -156,7 +156,18 @@ impl Download {
         {
             tags.push(Tag::new(
                 TagId::Id(FileTag::Size as u8),
-                TagValue::Uint32(self.size.min(u32::MAX as u64) as u32),
+                TagValue::Uint32((self.size & u32::MAX as u64) as u32),
+            ));
+        }
+        let high_size = (self.size >> 32) as u32;
+        if high_size > 0
+            && !tags
+                .iter()
+                .any(|tag| tag.id == TagId::Id(FileTag::FileSizeHi as u8))
+        {
+            tags.push(Tag::new(
+                TagId::Id(FileTag::FileSizeHi as u8),
+                TagValue::Uint32(high_size),
             ));
         }
 
@@ -190,7 +201,12 @@ impl Download {
 
     /// Rebuilds the download from a `.part.met` structure.
     pub fn from_part_file(part: &PartFile) -> Self {
-        let size = part.file_size().unwrap_or(0) as u64;
+        let low = part.file_size().unwrap_or(0) as u64;
+        let high = match part.tag_value(FileTag::FileSizeHi) {
+            Some(TagValue::Uint32(value)) => *value as u64,
+            _ => 0,
+        };
+        let size = low | (high << 32);
 
         let mut starts: HashMap<String, u32> = HashMap::new();
         let mut gaps = GapList::new();
@@ -392,7 +408,13 @@ impl DownloadQueue {
             };
             let mut download = Download::from_part_file(&part);
             if let Ok(metadata) = fs::metadata(&part_path) {
-                if metadata.len() < download.size {
+                if download.size == u32::MAX as u64 && metadata.len() > download.size {
+                    // Repair legacy 32-bit-truncated metadata when the
+                    // preallocated .part still carries the true 64-bit size.
+                    let old_size = download.size;
+                    download.size = metadata.len();
+                    download.gaps.add(old_size, download.size);
+                } else if metadata.len() < download.size {
                     download.gaps.add(metadata.len(), download.size);
                 }
             }

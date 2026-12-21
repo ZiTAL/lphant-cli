@@ -5,11 +5,11 @@
 //! talks to it through a command channel and reads a shared status
 //! snapshot, so `status`/`search` never block on the socket for long.
 
-use std::collections::HashMap;
-use std::fs::File;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{self, File};
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -22,12 +22,13 @@ use lphant_core::partfile::PartFileStore;
 use lphant_core::rate_limit::TokenBucket;
 
 use crate::client::{
-    parse_found_sources, AcceptUploadRequest, BlockRequest, ClientHello, FileStatus, HelloInfo,
-    SetRequestFileId, Source, StartUploadRequest,
+    parse_found_sources, parse_found_sources_obfuscated, AcceptUploadRequest, BlockRequest,
+    ClientHello, FileStatus, HelloInfo, SetRequestFileId, Source, StartUploadRequest,
 };
 use crate::connection::{Connection, ServerConnection};
 use crate::download::{Download, PRIORITY_NORMAL};
-use crate::downloader::download_from_peer_cancellable;
+use crate::downloader::{download_chunk_from_peer, prepare_peer_download};
+use crate::obfuscation::random_client_material;
 use crate::packet::Packet;
 use crate::protocol::{ClientCommand, ServerCommand};
 use crate::server::{
@@ -62,6 +63,8 @@ pub struct Ed2kConfig {
     pub download_limiter: Option<Arc<TokenBucket>>,
     /// Shared upload bandwidth limiter for peer transfers.
     pub upload_limiter: Option<Arc<TokenBucket>>,
+    /// Optional file used to persist per-file uploaded byte counters.
+    pub upload_stats_path: Option<PathBuf>,
 }
 
 impl Ed2kConfig {
@@ -75,10 +78,11 @@ impl Ed2kConfig {
             reconnect_delay: Duration::from_secs(5),
             listen_port: None,
             peer_read_timeout: Duration::from_secs(10),
-            peer_connect_timeout: Duration::from_secs(5),
+            peer_connect_timeout: Duration::from_secs(3),
             retry_delay: Duration::from_secs(1),
             download_limiter: None,
             upload_limiter: None,
+            upload_stats_path: None,
         }
     }
 }
@@ -175,6 +179,7 @@ enum Command {
         part_path: PathBuf,
         initial_sources: Vec<Source>,
         attempts: usize,
+        lookup_server: bool,
         reply: SyncSender<io::Result<usize>>,
     },
     Shutdown,
@@ -184,19 +189,22 @@ enum Command {
 struct ActiveSource {
     source: Source,
     cancel: Arc<AtomicBool>,
+    connected: bool,
+    downloading: bool,
 }
 
 /// Handle to the background server thread.
 pub struct Ed2kService {
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
-    active_sources: Arc<Mutex<HashMap<[u8; 16], ActiveSource>>>,
+    active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
     shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
     uploads: Arc<Mutex<UploadQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
+    file_uploaded: Arc<Mutex<HashMap<[u8; 16], u64>>>,
     listen_addr: Option<SocketAddr>,
     commands: Sender<Command>,
     stop: Arc<AtomicBool>,
@@ -219,6 +227,13 @@ impl Ed2kService {
         let shared = Arc::new(Mutex::new(HashMap::new()));
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
+        let file_uploaded = Arc::new(Mutex::new(
+            config
+                .upload_stats_path
+                .as_deref()
+                .map(load_upload_stats)
+                .unwrap_or_default(),
+        ));
         let (commands, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -235,6 +250,7 @@ impl Ed2kService {
                 let listener_shared = Arc::clone(&shared);
                 let listener_uploads = Arc::clone(&uploads);
                 let listener_credits = Arc::clone(&credits);
+                let listener_file_uploaded = Arc::clone(&file_uploaded);
                 listener_thread = Some(
                     thread::Builder::new()
                         .name("lphant-ed2k-uploads".to_string())
@@ -246,6 +262,7 @@ impl Ed2kService {
                                 listener_shared,
                                 listener_uploads,
                                 listener_credits,
+                                listener_file_uploaded,
                             )
                         })?,
                 );
@@ -289,6 +306,7 @@ impl Ed2kService {
             shared,
             uploads,
             credits,
+            file_uploaded,
             listen_addr,
             commands,
             stop,
@@ -420,6 +438,14 @@ impl Ed2kService {
         lock(&self.credits).uploaded
     }
 
+    /// Total bytes uploaded for one shared file.
+    pub fn uploaded_for_file(&self, file_hash: &[u8; 16]) -> u64 {
+        lock(&self.file_uploaded)
+            .get(file_hash)
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// Drains the progress events produced by the transfer workers.
     pub fn take_events(&self) -> Vec<TransferEvent> {
         std::mem::take(&mut *lock(&self.events))
@@ -453,12 +479,36 @@ impl Ed2kService {
         initial_sources: Vec<Source>,
         attempts: usize,
     ) -> io::Result<usize> {
+        self.download_with_options(download, part_path, initial_sources, attempts, false)
+    }
+
+    /// Starts a download and also asks the connected server for fresh
+    /// sources even when initial (e.g. Kad) sources are supplied.
+    pub fn download_with_server_sources(
+        &self,
+        download: Download,
+        part_path: PathBuf,
+        initial_sources: Vec<Source>,
+        attempts: usize,
+    ) -> io::Result<usize> {
+        self.download_with_options(download, part_path, initial_sources, attempts, true)
+    }
+
+    fn download_with_options(
+        &self,
+        download: Download,
+        part_path: PathBuf,
+        initial_sources: Vec<Source>,
+        attempts: usize,
+        lookup_server: bool,
+    ) -> io::Result<usize> {
         let (reply, response) = mpsc::sync_channel(1);
         self.send(Command::Download {
             download,
             part_path,
             initial_sources,
             attempts,
+            lookup_server,
             reply,
         })?;
         match response.recv_timeout(Duration::from_secs(6)) {
@@ -482,7 +532,29 @@ impl Ed2kService {
     pub fn active_source(&self, file_hash: &[u8; 16]) -> Option<Source> {
         lock(&self.active_sources)
             .get(file_hash)
+            .and_then(|active| active.first())
             .map(|active| active.source)
+    }
+
+    /// Number of peer connections currently active for `file_hash`.
+    pub fn active_peer_count(&self, file_hash: &[u8; 16]) -> usize {
+        lock(&self.active_sources)
+            .get(file_hash)
+            .map_or(0, Vec::len)
+    }
+
+    /// `(downloading, connected)` peer counts for `file_hash`.
+    pub fn peer_counts(&self, file_hash: &[u8; 16]) -> (u32, u32) {
+        let active = lock(&self.active_sources);
+        let Some(entries) = active.get(file_hash) else {
+            return (0, 0);
+        };
+        let downloading = entries
+            .iter()
+            .filter(|entry| entry.connected && entry.downloading)
+            .count() as u32;
+        let connected = entries.iter().filter(|entry| entry.connected).count() as u32;
+        (downloading, connected)
     }
 
     /// Asks the server for sources of `file_hash` and waits for the reply.
@@ -585,6 +657,7 @@ fn upload_listener(
     shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
     uploads: Arc<Mutex<UploadQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
+    file_uploaded: Arc<Mutex<HashMap<[u8; 16], u64>>>,
 ) {
     while !stop.load(Ordering::Relaxed) {
         match listener.accept() {
@@ -593,10 +666,18 @@ fn upload_listener(
                 let shared = Arc::clone(&shared);
                 let uploads = Arc::clone(&uploads);
                 let credits = Arc::clone(&credits);
+                let file_uploaded = Arc::clone(&file_uploaded);
                 let _ = thread::Builder::new()
                     .name("lphant-ed2k-upload".to_string())
                     .spawn(move || {
-                        handle_upload_peer(stream, &config, &shared, &uploads, &credits)
+                        handle_upload_peer(
+                            stream,
+                            &config,
+                            &shared,
+                            &uploads,
+                            &credits,
+                            &file_uploaded,
+                        )
                     });
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -661,6 +742,7 @@ fn handle_upload_peer(
     shared: &Mutex<HashMap<[u8; 16], SharedFile>>,
     uploads: &Mutex<UploadQueue>,
     credits: &Mutex<CreditLedger>,
+    file_uploaded: &Mutex<HashMap<[u8; 16], u64>>,
 ) {
     let mut connection = Connection::from_stream(stream);
     connection.set_rate_limiters(
@@ -784,27 +866,37 @@ fn handle_upload_peer(
                 let Ok(mut file) = File::open(&shared_file.path) else {
                     break;
                 };
-                let mut uploads = lock(uploads);
-                uploads.enqueue_with_priority(
-                    UploadPeer::new(user_hash, user_name.clone(), shared_file.size)
-                        .with_file_hash(shared_file.file_hash),
-                    shared_file.priority,
-                );
-                uploads.grant_next();
-                let mut credits = lock(credits);
-                if upload_file_to_peer(
-                    &mut connection,
-                    &mut uploads,
-                    &mut credits,
-                    &user_hash,
-                    file_hash,
-                    &mut file,
-                    shared_file.size,
-                    &request.blocks,
-                )
-                .is_err()
-                {
-                    break;
+                let result = {
+                    let mut uploads = lock(uploads);
+                    uploads.enqueue_with_priority(
+                        UploadPeer::new(user_hash, user_name.clone(), shared_file.size)
+                            .with_file_hash(shared_file.file_hash),
+                        shared_file.priority,
+                    );
+                    uploads.grant_next();
+                    let mut credits = lock(credits);
+                    upload_file_to_peer(
+                        &mut connection,
+                        &mut uploads,
+                        &mut credits,
+                        &user_hash,
+                        file_hash,
+                        &mut file,
+                        shared_file.size,
+                        &request.blocks,
+                    )
+                };
+                match result {
+                    Ok(sent) if sent > 0 => {
+                        let mut counters = lock(file_uploaded);
+                        let entry = counters.entry(file_hash).or_insert(0);
+                        *entry = entry.saturating_add(sent);
+                        if let Some(path) = &config.upload_stats_path {
+                            let _ = save_upload_stats(path, &counters);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
                 }
             }
             Some(ClientCommand::CancelTransfer) => break,
@@ -820,7 +912,7 @@ fn run(
     config: Ed2kConfig,
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
-    active_sources: Arc<Mutex<HashMap<[u8; 16], ActiveSource>>>,
+    active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -980,7 +1072,7 @@ fn session_loop(
     connection: &mut ServerConnection,
     status: &Mutex<Ed2kStatus>,
     sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
-    active_sources: &Arc<Mutex<HashMap<[u8; 16], ActiveSource>>>,
+    active_sources: &Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     events: &Arc<Mutex<Vec<TransferEvent>>>,
     transfers: &Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: &Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -1055,12 +1147,13 @@ fn session_loop(
                     part_path,
                     initial_sources,
                     attempts,
+                    lookup_server,
                     reply,
                 } => {
                     let file_hash = download.file_hash;
                     let mut peers = initial_sources;
                     peers.extend(lock(sources).get(&file_hash).cloned().unwrap_or_default());
-                    if peers.is_empty() {
+                    if peers.is_empty() || lookup_server {
                         match run_sources(
                             connection,
                             status,
@@ -1073,15 +1166,19 @@ fn session_loop(
                                 if !found.is_empty() {
                                     lock(sources).insert(file_hash, found.clone());
                                 }
-                                peers = found;
+                                peers.extend(found);
                             }
                             Err(error) => {
-                                let retry = is_low_id_retry_error(&error);
-                                let _ = reply.send(Err(error));
-                                if retry {
-                                    return Some("retrying connection after low ID".to_string());
+                                if peers.is_empty() {
+                                    let retry = is_low_id_retry_error(&error);
+                                    let _ = reply.send(Err(error));
+                                    if retry {
+                                        return Some(
+                                            "retrying connection after low ID".to_string(),
+                                        );
+                                    }
+                                    continue;
                                 }
-                                continue;
                             }
                         }
                     }
@@ -1104,6 +1201,28 @@ fn session_loop(
                         let retry_delay = config.retry_delay;
                         let download_limiter = config.download_limiter.clone();
                         let upload_limiter = config.upload_limiter.clone();
+                        let client_id = lock(status).client_id.unwrap_or(0);
+                        let (server_ip, server_port) = match config.server {
+                            SocketAddr::V4(address) => {
+                                (u32::from_le_bytes(address.ip().octets()), address.port())
+                            }
+                            SocketAddr::V6(_) => (0, 0),
+                        };
+                        let user_hash = if config.user_hash == [0u8; 16] {
+                            md4(b"lphant-engine")
+                        } else {
+                            config.user_hash
+                        };
+                        let hello = ClientHello {
+                            user_hash,
+                            user_id: client_id,
+                            tcp_port: config.tcp_port,
+                            user_name: config.nick.clone(),
+                            udp_port: config.udp_port,
+                            server_ip,
+                            server_port,
+                            response: false,
+                        };
                         let handle = thread::Builder::new()
                             .name(format!("lphant-transfer-{}", hex(&file_hash)))
                             .spawn(move || {
@@ -1112,6 +1231,7 @@ fn session_loop(
                                     part_path,
                                     peers,
                                     attempts,
+                                    hello,
                                     cancel,
                                     worker_events,
                                     worker_active_sources,
@@ -1226,14 +1346,19 @@ fn run_sources(
     low_id_retry: &mut LowIdRetryHelper,
     config: &Ed2kConfig,
 ) -> io::Result<Vec<Source>> {
-    connection.get_sources(file_hash)?;
+    connection.get_sources_obfuscated(file_hash)?;
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut sources = Vec::new();
     while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
         match connection.recv() {
             Ok(packet) => match ServerCommand::from_u8(packet.command) {
-                Some(ServerCommand::FoundSources) => {
-                    for entry in parse_found_sources(&packet.payload)? {
+                Some(ServerCommand::FoundSources) | Some(ServerCommand::FoundSourcesObfu) => {
+                    let parsed = if packet.command == ServerCommand::FoundSourcesObfu as u8 {
+                        parse_found_sources_obfuscated(&packet.payload)?
+                    } else {
+                        parse_found_sources(&packet.payload)?
+                    };
+                    for entry in parsed {
                         if entry.file_hash == *file_hash {
                             sources.extend(entry.sources);
                         }
@@ -1340,9 +1465,14 @@ fn run_callback(
     ))
 }
 
+fn valid_peer_source(source: &Source) -> bool {
+    let octets = source.ip.to_le_bytes();
+    source.port != 0 && octets[0] != 0 && octets[0] < 224 && octets[3] != 0
+}
+
 fn dedupe_sources(sources: &mut Vec<Source>) {
     let mut seen = std::collections::HashSet::new();
-    sources.retain(|source| seen.insert((source.ip, source.port)));
+    sources.retain(|source| valid_peer_source(source) && seen.insert((source.ip, source.port)));
 }
 
 /// Fresh sources first, then any previous source not already present.
@@ -1391,19 +1521,330 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn parse_upload_hash(text: &str) -> Option<[u8; 16]> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 32 {
+        return None;
+    }
+    let nibble = |byte: u8| -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out = [0u8; 16];
+    for index in 0..16 {
+        let high = nibble(bytes[index * 2])?;
+        let low = nibble(bytes[index * 2 + 1])?;
+        out[index] = (high << 4) | low;
+    }
+    Some(out)
+}
+
+fn load_upload_stats(path: &Path) -> HashMap<[u8; 16], u64> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let mut counters = HashMap::new();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(hash) = parts.next().and_then(parse_upload_hash) else {
+            continue;
+        };
+        let Some(count) = parts.next().and_then(|value| value.parse::<u64>().ok()) else {
+            continue;
+        };
+        counters.insert(hash, count);
+    }
+    counters
+}
+
+fn save_upload_stats(path: &Path, counters: &HashMap<[u8; 16], u64>) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut lines: Vec<String> = counters
+        .iter()
+        .map(|(hash, count)| format!("{} {count}", hex(hash)))
+        .collect();
+    lines.sort();
+    let mut body = lines.join("\n");
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, body)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
 fn push_event(events: &Mutex<Vec<TransferEvent>>, event: TransferEvent) {
     lock(events).push(event);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn transfer_worker(
-    mut download: Download,
+const MAX_PEERS_PER_FILE: usize = 3;
+
+struct TransferProgress {
+    download: Download,
+    claimed: HashSet<usize>,
+    completed: bool,
+}
+
+#[derive(Clone)]
+struct PeerWorkerContext {
+    file_hash: [u8; 16],
     part_path: PathBuf,
-    mut sources: Vec<Source>,
+    progress: Arc<Mutex<TransferProgress>>,
+    events: Arc<Mutex<Vec<TransferEvent>>>,
+    active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
+    sources: Arc<Mutex<VecDeque<Source>>>,
+    cancel: Arc<AtomicBool>,
+    hello: ClientHello,
+    read_timeout: Duration,
+    connect_timeout: Duration,
+    download_limiter: Option<Arc<TokenBucket>>,
+    upload_limiter: Option<Arc<TokenBucket>>,
+    last_error: Arc<Mutex<String>>,
+}
+
+fn merge_chunk_received(shared: &mut Download, local: &Download, chunk_start: u64, chunk_end: u64) {
+    let mut cursor = chunk_start;
+    for &(gap_start, gap_end) in local.gaps.ranges() {
+        if gap_end <= chunk_start || gap_start >= chunk_end {
+            continue;
+        }
+        let missing_start = gap_start.max(chunk_start);
+        let missing_end = gap_end.min(chunk_end);
+        if missing_start > cursor {
+            shared.receive(cursor, missing_start);
+        }
+        if missing_end > cursor {
+            cursor = missing_end;
+        }
+    }
+    if cursor < chunk_end {
+        shared.receive(cursor, chunk_end);
+    }
+}
+
+fn run_peer_worker(ctx: PeerWorkerContext) {
+    let file_hash = ctx.file_hash;
+    let mut store = match PartFileStore::open(&ctx.part_path) {
+        Ok(mut store) => {
+            let expected = lock(&ctx.progress).download.size;
+            let _ = store.set_len(expected);
+            store
+        }
+        Err(error) => {
+            *lock(&ctx.last_error) = format!("{}: {error}", ctx.part_path.display());
+            return;
+        }
+    };
+    loop {
+        if ctx.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(source) = lock(&ctx.sources).pop_front() else {
+            return;
+        };
+        let address = SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
+        let mut connection = match ServerConnection::connect_timeout(address, ctx.connect_timeout) {
+            Ok(connection) => connection,
+            Err(error) => {
+                *lock(&ctx.last_error) = format!("{address}: {error}");
+                continue;
+            }
+        };
+        let _ = connection.set_read_timeout(Some(ctx.read_timeout));
+        let _ = connection.set_write_timeout(Some(Duration::from_secs(5)));
+        if let Some(user_hash) = source.user_hash {
+            let (key_part, marker, padding) = random_client_material();
+            if let Err(error) =
+                connection.enable_client_obfuscation(&user_hash, key_part, marker, &padding)
+            {
+                *lock(&ctx.last_error) = format!("{address}: obfuscation handshake: {error}");
+                continue;
+            }
+        }
+        connection.set_rate_limiters(ctx.download_limiter.clone(), ctx.upload_limiter.clone());
+
+        add_active_source(&ctx.active_sources, file_hash, source, &ctx.cancel);
+        let mut local_download = lock(&ctx.progress).download.clone();
+        if let Err(error) = prepare_peer_download(
+            &mut connection,
+            &mut local_download,
+            ctx.hello.clone(),
+            &|| ctx.cancel.load(Ordering::Relaxed),
+        ) {
+            remove_active_source(&ctx.active_sources, file_hash, source, &ctx.cancel);
+            *lock(&ctx.last_error) = format!("{address}: {error}");
+            continue;
+        }
+        {
+            let mut progress = lock(&ctx.progress);
+            let need_hashes = progress.download.chunk_count() > 0
+                && progress.download.chunk_hashes.len() != progress.download.chunk_count()
+                && local_download.chunk_hashes.len() == local_download.chunk_count();
+            if need_hashes {
+                progress.download.chunk_hashes = local_download.chunk_hashes.clone();
+            }
+            local_download.chunk_hashes = progress.download.chunk_hashes.clone();
+        }
+        mark_active_connected(&ctx.active_sources, file_hash, source, &ctx.cancel);
+
+        let mut source_ok = true;
+        while source_ok {
+            if ctx.cancel.load(Ordering::Relaxed) {
+                remove_active_source(&ctx.active_sources, file_hash, source, &ctx.cancel);
+                return;
+            }
+            let claim = {
+                let mut progress = lock(&ctx.progress);
+                if progress.download.is_complete() {
+                    progress.completed = true;
+                    None
+                } else {
+                    let count = progress.download.chunk_count();
+                    let candidate = (0..count).find(|index| {
+                        !progress.download.chunk_complete(*index)
+                            && !progress.claimed.contains(index)
+                    });
+                    if let Some(index) = candidate {
+                        progress.claimed.insert(index);
+                        let (start, end) = progress.download.chunk_range(index);
+                        local_download = progress.download.clone();
+                        Some((index, start, end))
+                    } else {
+                        None
+                    }
+                }
+            };
+            let Some((index, chunk_start, chunk_end)) = claim else {
+                let (complete, any_claimed) = {
+                    let progress = lock(&ctx.progress);
+                    (
+                        progress.download.is_complete(),
+                        !progress.claimed.is_empty(),
+                    )
+                };
+                if complete || !any_claimed {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+                continue;
+            };
+            let result = {
+                let progress = Arc::clone(&ctx.progress);
+                let events = Arc::clone(&ctx.events);
+                let active_sources = Arc::clone(&ctx.active_sources);
+                let cancel = Arc::clone(&ctx.cancel);
+                let mut on_progress = |local: &Download| {
+                    mark_active_downloading(&active_sources, file_hash, source, &cancel, true);
+                    let mut shared = lock(&progress);
+                    merge_chunk_received(&mut shared.download, local, chunk_start, chunk_end);
+                    let snapshot = shared.download.clone();
+                    drop(shared);
+                    push_event(
+                        &events,
+                        TransferEvent::Progress {
+                            file_hash,
+                            download: snapshot,
+                        },
+                    );
+                };
+                download_chunk_from_peer(
+                    &mut connection,
+                    &mut local_download,
+                    &mut store,
+                    index,
+                    &mut on_progress,
+                    &|| ctx.cancel.load(Ordering::Relaxed),
+                )
+            };
+            match result {
+                Ok(()) => {
+                    mark_active_downloading(
+                        &ctx.active_sources,
+                        file_hash,
+                        source,
+                        &ctx.cancel,
+                        false,
+                    );
+                    let mut progress = lock(&ctx.progress);
+                    progress.claimed.remove(&index);
+                    progress.download.gaps.fill(chunk_start, chunk_end);
+                    let complete = progress.download.is_complete();
+                    if complete {
+                        progress.completed = true;
+                    }
+                    let snapshot = progress.download.clone();
+                    drop(progress);
+                    push_event(
+                        &ctx.events,
+                        TransferEvent::Progress {
+                            file_hash,
+                            download: snapshot,
+                        },
+                    );
+                    if complete {
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                    let mut progress = lock(&ctx.progress);
+                    progress.claimed.remove(&index);
+                    progress.download.gaps.add(chunk_start, chunk_end);
+                    drop(progress);
+                    remove_active_source(&ctx.active_sources, file_hash, source, &ctx.cancel);
+                    return;
+                }
+                Err(error) => {
+                    mark_active_downloading(
+                        &ctx.active_sources,
+                        file_hash,
+                        source,
+                        &ctx.cancel,
+                        false,
+                    );
+                    let mut progress = lock(&ctx.progress);
+                    progress.claimed.remove(&index);
+                    progress.download.gaps.add(chunk_start, chunk_end);
+                    let snapshot = progress.download.clone();
+                    drop(progress);
+                    push_event(
+                        &ctx.events,
+                        TransferEvent::Progress {
+                            file_hash,
+                            download: snapshot,
+                        },
+                    );
+                    *lock(&ctx.last_error) = format!("{address}: {error}");
+                    source_ok = false;
+                }
+            }
+        }
+        remove_active_source(&ctx.active_sources, file_hash, source, &ctx.cancel);
+        if lock(&ctx.progress).download.is_complete() {
+            return;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transfer_worker(
+    download: Download,
+    part_path: PathBuf,
+    sources: Vec<Source>,
     attempts: usize,
+    hello: ClientHello,
     cancel: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
-    active_sources: Arc<Mutex<HashMap<[u8; 16], ActiveSource>>>,
+    active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     commands: Sender<Command>,
     read_timeout: Duration,
@@ -1413,115 +1854,80 @@ fn transfer_worker(
     upload_limiter: Option<Arc<TokenBucket>>,
 ) {
     let file_hash = download.file_hash;
-    let mut store = match PartFileStore::open(&part_path) {
-        Ok(mut store) => {
-            let _ = store.set_len(download.size);
-            store
+    {
+        match PartFileStore::open(&part_path) {
+            Ok(mut store) => {
+                let _ = store.set_len(download.size);
+            }
+            Err(error) => {
+                push_event(
+                    &events,
+                    TransferEvent::Failed {
+                        file_hash,
+                        error: format!("{}: {error}", part_path.display()),
+                    },
+                );
+                finish_transfer(&transfers, file_hash, &cancel);
+                return;
+            }
         }
-        Err(error) => {
-            clear_active_source(&active_sources, file_hash, &cancel);
-            push_event(
-                &events,
-                TransferEvent::Failed {
-                    file_hash,
-                    error: format!("{}: {error}", part_path.display()),
-                },
-            );
-            finish_transfer(&transfers, file_hash, &cancel);
-            return;
-        }
-    };
-
-    let mut last_error = "no sources".to_string();
+    }
+    let progress = Arc::new(Mutex::new(TransferProgress {
+        download,
+        claimed: HashSet::new(),
+        completed: false,
+    }));
+    let last_error = Arc::new(Mutex::new("no sources".to_string()));
+    let mut current_sources = sources;
     for attempt in 0..attempts.max(1) {
         if cancel.load(Ordering::Relaxed) {
             return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
         }
-        for source in &sources {
-            if cancel.load(Ordering::Relaxed) {
-                return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
-            }
-            let address = SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
-            let mut connection = match ServerConnection::connect_timeout(address, connect_timeout) {
-                Ok(connection) => connection,
-                Err(error) => {
-                    last_error = format!("{address}: {error}");
-                    continue;
-                }
-            };
-            connection.set_rate_limiters(download_limiter.clone(), upload_limiter.clone());
-            let _ = connection.set_read_timeout(Some(read_timeout));
-            lock(&active_sources).insert(
+        if lock(&progress).download.is_complete() {
+            break;
+        }
+        let queue = Arc::new(Mutex::new(
+            current_sources.iter().copied().collect::<VecDeque<_>>(),
+        ));
+        let workers = current_sources.len().min(MAX_PEERS_PER_FILE).max(1);
+        let mut handles = Vec::new();
+        for _ in 0..workers {
+            let ctx = PeerWorkerContext {
                 file_hash,
-                ActiveSource {
-                    source: *source,
-                    cancel: Arc::clone(&cancel),
-                },
-            );
-
-            let result = download_from_peer_cancellable(
-                &mut connection,
-                &mut download,
-                &mut store,
-                |progress| {
-                    push_event(
-                        &events,
-                        TransferEvent::Progress {
-                            file_hash,
-                            download: progress.clone(),
-                        },
-                    );
-                },
-                || cancel.load(Ordering::Relaxed),
-            );
-            clear_active_source(&active_sources, file_hash, &cancel);
-
-            match result {
-                Ok(_) => {
-                    push_event(
-                        &events,
-                        TransferEvent::Completed {
-                            file_hash,
-                            download: download.clone(),
-                        },
-                    );
-                    finish_transfer(&transfers, file_hash, &cancel);
-                    return;
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                    return cancel_transfer(
-                        &events,
-                        &active_sources,
-                        &transfers,
-                        file_hash,
-                        &cancel,
-                    );
-                }
-                Err(error) => {
-                    if cancel.load(Ordering::Relaxed) {
-                        return cancel_transfer(
-                            &events,
-                            &active_sources,
-                            &transfers,
-                            file_hash,
-                            &cancel,
-                        );
-                    }
-                    last_error = format!("{address}: {error}");
-                }
+                part_path: part_path.clone(),
+                progress: Arc::clone(&progress),
+                events: Arc::clone(&events),
+                active_sources: Arc::clone(&active_sources),
+                sources: Arc::clone(&queue),
+                cancel: Arc::clone(&cancel),
+                hello: hello.clone(),
+                read_timeout,
+                connect_timeout,
+                download_limiter: download_limiter.clone(),
+                upload_limiter: upload_limiter.clone(),
+                last_error: Arc::clone(&last_error),
+            };
+            if let Ok(handle) = thread::Builder::new()
+                .name(format!("lphant-peer-{}", hex(&file_hash)))
+                .spawn(move || run_peer_worker(ctx))
+            {
+                handles.push(handle);
             }
         }
+        for handle in handles {
+            let _ = handle.join();
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
+        }
+        if lock(&progress).download.is_complete() {
+            break;
+        }
         if attempt + 1 < attempts.max(1) {
-            if cancel.load(Ordering::Relaxed) {
-                return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
-            }
             thread::sleep(retry_delay);
             if cancel.load(Ordering::Relaxed) {
                 return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
             }
-            // Ask the server thread for fresh sources between attempts
-            // instead of retrying only the initial list. A failed or
-            // empty refresh keeps the previous sources.
             if let Some(fresh) = refresh_sources(&commands, &file_hash, &cancel) {
                 if cancel.load(Ordering::Relaxed) {
                     return cancel_transfer(
@@ -1533,40 +1939,113 @@ fn transfer_worker(
                     );
                 }
                 if !fresh.is_empty() {
-                    sources = merge_sources(fresh, sources);
+                    current_sources = merge_sources(fresh, current_sources);
                 }
             }
         }
     }
-
-    clear_active_source(&active_sources, file_hash, &cancel);
-    push_event(
-        &events,
-        TransferEvent::Failed {
-            file_hash,
-            error: last_error,
-        },
-    );
+    let (complete, snapshot) = {
+        let progress = lock(&progress);
+        (progress.download.is_complete(), progress.download.clone())
+    };
+    if complete {
+        push_event(
+            &events,
+            TransferEvent::Completed {
+                file_hash,
+                download: snapshot,
+            },
+        );
+    } else {
+        let error = lock(&last_error).clone();
+        push_event(&events, TransferEvent::Failed { file_hash, error });
+    }
     finish_transfer(&transfers, file_hash, &cancel);
 }
 
+fn add_active_source(
+    active_sources: &Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>,
+    file_hash: [u8; 16],
+    source: Source,
+    cancel: &Arc<AtomicBool>,
+) {
+    let mut active = lock(active_sources);
+    let entries = active.entry(file_hash).or_default();
+    if !entries.iter().any(|entry| entry.source == source) {
+        entries.push(ActiveSource {
+            source,
+            cancel: Arc::clone(cancel),
+            connected: false,
+            downloading: false,
+        });
+    }
+}
+
+fn mark_active_connected(
+    active_sources: &Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>,
+    file_hash: [u8; 16],
+    source: Source,
+    cancel: &Arc<AtomicBool>,
+) {
+    let mut active = lock(active_sources);
+    if let Some(entry) = active.get_mut(&file_hash).and_then(|entries| {
+        entries
+            .iter_mut()
+            .find(|entry| entry.source == source && Arc::ptr_eq(&entry.cancel, cancel))
+    }) {
+        entry.connected = true;
+    }
+}
+
+fn mark_active_downloading(
+    active_sources: &Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>,
+    file_hash: [u8; 16],
+    source: Source,
+    cancel: &Arc<AtomicBool>,
+    downloading: bool,
+) {
+    let mut active = lock(active_sources);
+    if let Some(entry) = active.get_mut(&file_hash).and_then(|entries| {
+        entries
+            .iter_mut()
+            .find(|entry| entry.source == source && Arc::ptr_eq(&entry.cancel, cancel))
+    }) {
+        entry.downloading = downloading;
+    }
+}
+
+fn remove_active_source(
+    active_sources: &Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>,
+    file_hash: [u8; 16],
+    source: Source,
+    cancel: &Arc<AtomicBool>,
+) {
+    let mut active = lock(active_sources);
+    if let Some(entries) = active.get_mut(&file_hash) {
+        entries.retain(|entry| !(entry.source == source && Arc::ptr_eq(&entry.cancel, cancel)));
+        if entries.is_empty() {
+            active.remove(&file_hash);
+        }
+    }
+}
+
 fn clear_active_source(
-    active_sources: &Mutex<HashMap<[u8; 16], ActiveSource>>,
+    active_sources: &Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>,
     file_hash: [u8; 16],
     cancel: &Arc<AtomicBool>,
 ) {
     let mut active = lock(active_sources);
-    let is_current = active
-        .get(&file_hash)
-        .is_some_and(|entry| Arc::ptr_eq(&entry.cancel, cancel));
-    if is_current {
-        active.remove(&file_hash);
+    if let Some(entries) = active.get_mut(&file_hash) {
+        entries.retain(|entry| !Arc::ptr_eq(&entry.cancel, cancel));
+        if entries.is_empty() {
+            active.remove(&file_hash);
+        }
     }
 }
 
 fn cancel_transfer(
     events: &Mutex<Vec<TransferEvent>>,
-    active_sources: &Mutex<HashMap<[u8; 16], ActiveSource>>,
+    active_sources: &Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>,
     transfers: &Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>,
     file_hash: [u8; 16],
     cancel: &Arc<AtomicBool>,
@@ -1788,7 +2267,7 @@ mod tests {
             .unwrap();
 
             let sources = Packet::read(&mut stream).unwrap();
-            assert_eq!(sources.command, ServerCommand::GetSources as u8);
+            assert_eq!(sources.command, ServerCommand::GetSourcesObfu as u8);
             assert_eq!(sources.payload, [0xAB; 16]);
             let mut payload = [0xAB; 16].to_vec();
             payload.push(1);
@@ -1839,7 +2318,9 @@ mod tests {
             sources,
             vec![Source {
                 ip: u32::from_le_bytes([10, 0, 0, 1]),
-                port: 5000
+                port: 5000,
+                crypt_options: 0,
+                user_hash: None,
             }]
         );
         assert_eq!(service.sources(&[0xAB; 16]), sources);
@@ -1962,7 +2443,7 @@ mod tests {
                 .unwrap();
 
             let request = Packet::read(&mut stream).unwrap();
-            assert_eq!(request.command, ServerCommand::GetSources as u8);
+            assert_eq!(request.command, ServerCommand::GetSourcesObfu as u8);
             let mut payload = hash.to_vec();
             payload.push(1);
             payload.extend_from_slice(&peer_ip.to_le_bytes());
@@ -2029,7 +2510,7 @@ mod tests {
         });
 
         let mut config = Ed2kConfig::new(server_addr);
-        assert_eq!(config.peer_connect_timeout, Duration::from_secs(5));
+        assert_eq!(config.peer_connect_timeout, Duration::from_secs(3));
         config.peer_connect_timeout = Duration::from_millis(50);
         let service = Ed2kService::start(config).unwrap();
         assert!(wait_for(|| service.status().client_id.is_some()));
@@ -2046,6 +2527,8 @@ mod tests {
         let unreachable = Source {
             ip: u32::from_le_bytes([192, 0, 2, 1]),
             port: 9,
+            crypt_options: 0,
+            user_hash: None,
         };
         let started = Instant::now();
         let count = service
@@ -2078,19 +2561,22 @@ mod tests {
     fn serves_shared_files_to_incoming_peers() {
         let data: Vec<u8> = (0..60_000u32).map(|i| (i * 17 + 5) as u8).collect();
         let hash = lphant_core::md4::md4(&data);
-        let path = std::env::temp_dir().join(format!(
-            "lphant-shared-{}-{}.part",
+        let unique = format!(
+            "{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
-        ));
+        );
+        let path = std::env::temp_dir().join(format!("lphant-shared-{unique}.part"));
+        let stats_path = std::env::temp_dir().join(format!("lphant-uploaded-{unique}.stats"));
         std::fs::write(&path, &data).unwrap();
 
         let mut config = Ed2kConfig::new("127.0.0.1:1".parse().unwrap());
         config.listen_port = Some(0);
         config.reconnect_delay = Duration::from_millis(50);
+        config.upload_stats_path = Some(stats_path.clone());
         let service = Ed2kService::start(config).unwrap();
         let listen_addr = service.listen_addr().expect("upload listener");
         service
@@ -2178,10 +2664,21 @@ mod tests {
 
         peer.join().unwrap();
         assert!(wait_for(|| service.uploaded_bytes() >= data.len() as u64));
+        assert!(wait_for(
+            || service.uploaded_for_file(&hash) >= data.len() as u64
+        ));
+        let saved = std::fs::read_to_string(&stats_path).unwrap();
+        assert!(
+            saved.contains(&format!("{} {}", hex(&hash), data.len())),
+            "{saved}"
+        );
+        let loaded = load_upload_stats(&stats_path);
+        assert_eq!(loaded.get(&hash).copied(), Some(data.len() as u64));
         service.unshare_file(&hash);
         assert!(service.shared_files().is_empty());
         drop(service);
         let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(stats_path);
     }
 
     #[test]
@@ -2383,10 +2880,14 @@ mod tests {
         let dead = Source {
             ip: u32::from_le_bytes([127, 0, 0, 1]),
             port: 1,
+            crypt_options: 0,
+            user_hash: None,
         };
         let working = Source {
             ip: peer_ip,
             port: peer_addr.port(),
+            crypt_options: 0,
+            user_hash: None,
         };
         let download = Download::new(hash, data.len() as u64, vec![hash]);
         let sources = service
@@ -2425,6 +2926,8 @@ mod tests {
         let working = Source {
             ip: peer_ip,
             port: peer_addr.port(),
+            crypt_options: 0,
+            user_hash: None,
         };
         let peer_data = data.clone();
         let peer = thread::spawn(move || {
@@ -2469,7 +2972,7 @@ mod tests {
             // download started with a dead initial source, so the server
             // thread is asked for sources between attempts.
             let request = Packet::read(&mut stream).unwrap();
-            assert_eq!(request.command, ServerCommand::GetSources as u8);
+            assert_eq!(request.command, ServerCommand::GetSourcesObfu as u8);
             assert_eq!(request.payload, hash);
             let mut payload = hash.to_vec();
             payload.push(1);
@@ -2497,6 +3000,8 @@ mod tests {
         let dead = Source {
             ip: u32::from_le_bytes([127, 0, 0, 1]),
             port: 1,
+            crypt_options: 0,
+            user_hash: None,
         };
         let download = Download::new(hash, data.len() as u64, vec![hash]);
         let sources = service
@@ -2585,6 +3090,8 @@ mod tests {
         let source = Source {
             ip: peer_ip,
             port: peer_addr.port(),
+            crypt_options: 0,
+            user_hash: None,
         };
         let download = Download::new(hash, data.len() as u64, vec![hash]);
         service
@@ -2666,10 +3173,14 @@ mod tests {
         let dead = Source {
             ip: u32::from_le_bytes([127, 0, 0, 1]),
             port: 1,
+            crypt_options: 0,
+            user_hash: None,
         };
         let active = Source {
             ip: peer_ip,
             port: peer_addr.port(),
+            crypt_options: 0,
+            user_hash: None,
         };
         let download = Download::new(hash, data.len() as u64, vec![hash]);
         let count = service
@@ -2742,6 +3253,8 @@ mod tests {
         let active = Source {
             ip: peer_ip,
             port: peer_addr.port(),
+            crypt_options: 0,
+            user_hash: None,
         };
         let download = Download::new(hash, data.len() as u64, vec![hash]);
         service
@@ -2789,6 +3302,8 @@ mod tests {
         let active = Source {
             ip: peer_ip,
             port: peer_addr.port(),
+            crypt_options: 0,
+            user_hash: None,
         };
         let download = Download::new(hash, data.len() as u64, vec![hash]);
         service
@@ -2881,6 +3396,8 @@ mod tests {
         let source = Source {
             ip: peer_ip,
             port: peer_addr.port(),
+            crypt_options: 0,
+            user_hash: None,
         };
         let download = Download::new(hash, data.len() as u64, vec![hash]);
         service

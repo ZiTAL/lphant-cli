@@ -42,12 +42,9 @@ pub fn download_from_peer_cancellable(
     connection: &mut Connection,
     download: &mut Download,
     store: &mut PartFileStore,
-    mut on_chunk: impl FnMut(&Download),
+    on_chunk: impl FnMut(&Download),
     should_stop: impl Fn() -> bool,
 ) -> io::Result<usize> {
-    if should_stop() {
-        return Err(cancelled());
-    }
     // Real eMule/aMule peers expect a client-to-client Hello first.
     let hello = ClientHello {
         user_hash: md4(b"lphant-engine"),
@@ -59,6 +56,27 @@ pub fn download_from_peer_cancellable(
         server_port: 0,
         response: false,
     };
+    download_from_peer_cancellable_with_hello(
+        connection,
+        download,
+        store,
+        hello,
+        on_chunk,
+        should_stop,
+    )
+}
+
+/// Performs the peer handshake (`Hello`, file status, hashset, upload slot)
+/// so the connection can subsequently download individual chunks.
+pub fn prepare_peer_download(
+    connection: &mut Connection,
+    download: &mut Download,
+    hello: ClientHello,
+    should_stop: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    if should_stop() {
+        return Err(cancelled());
+    }
     connection.send(&hello.to_packet())?;
     wait_for_hello_answer(connection)?;
 
@@ -86,6 +104,32 @@ pub fn download_from_peer_cancellable(
         .to_packet(),
     )?;
     wait_for_upload_slot(connection, download)?;
+    Ok(())
+}
+
+/// Downloads one specific chunk from an already-prepared peer connection.
+pub fn download_chunk_from_peer(
+    connection: &mut Connection,
+    download: &mut Download,
+    store: &mut PartFileStore,
+    index: usize,
+    on_progress: &mut dyn FnMut(&Download),
+    should_stop: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    download_chunk(connection, download, store, index, on_progress, should_stop)
+}
+
+/// Like [`download_from_peer_cancellable`], using the supplied client
+/// `Hello` (real client ID, ports and server address).
+pub fn download_from_peer_cancellable_with_hello(
+    connection: &mut Connection,
+    download: &mut Download,
+    store: &mut PartFileStore,
+    hello: ClientHello,
+    mut on_chunk: impl FnMut(&Download),
+    should_stop: impl Fn() -> bool,
+) -> io::Result<usize> {
+    prepare_peer_download(connection, download, hello, &should_stop)?;
 
     let mut fetched = 0;
     for index in 0..download.chunk_count() {
@@ -95,7 +139,14 @@ pub fn download_from_peer_cancellable(
         if should_stop() {
             return Err(cancelled());
         }
-        download_chunk(connection, download, store, index, &should_stop)?;
+        download_chunk(
+            connection,
+            download,
+            store,
+            index,
+            &mut on_chunk,
+            &should_stop,
+        )?;
         fetched += 1;
         on_chunk(download);
     }
@@ -251,6 +302,7 @@ fn download_chunk(
     download: &mut Download,
     store: &mut PartFileStore,
     index: usize,
+    on_progress: &mut dyn FnMut(&Download),
     should_stop: &dyn Fn() -> bool,
 ) -> io::Result<()> {
     let (start, end) = download.chunk_range(index);
@@ -261,6 +313,11 @@ fn download_chunk(
             return Err(cancelled());
         }
         let block_end = (offset + BLOCK_SIZE).min(end);
+        if !download.gaps.intersects(offset, block_end) {
+            // Already received and persisted before a restart/reconnect.
+            offset = block_end;
+            continue;
+        }
         let block_len = (block_end - offset) as usize;
         let block_request = BlockRequest {
             file_hash: download.file_hash,
@@ -324,6 +381,9 @@ fn download_chunk(
                     store.write_at(offset, &data)?;
                     download.receive(offset, block_end);
                     received_until = block_end;
+                    if block_end < end {
+                        on_progress(download);
+                    }
                 }
                 continue;
             }
@@ -364,6 +424,9 @@ fn download_chunk(
             store.write_at(part.start as u64, &part.data)?;
             download.receive(part.start as u64, part.end as u64);
             received_until = received_until.max(part.end as u64);
+            if !(part.end == block_end as u32 && block_end == end) {
+                on_progress(download);
+            }
         }
 
         offset = block_end;

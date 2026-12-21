@@ -8,6 +8,7 @@ pub mod client;
 pub mod connection;
 pub mod download;
 pub mod downloader;
+pub mod obfuscation;
 pub mod packet;
 pub mod part;
 pub mod protocol;

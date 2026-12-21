@@ -4,10 +4,11 @@
 //! `CServerSearchResults` and `CServerRequestSearch`.
 
 use std::io::{self, Cursor, Read};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::time::{Duration, Instant};
 
 use crate::packet::Packet;
-use crate::protocol::{FileTag, ServerCommand};
+use crate::protocol::{FileTag, ProtocolType, ServerCommand};
 use crate::tags::{read_u16, read_u32, Tag, TagId, TagValue};
 
 /// Highest user ID still considered a LowID (`Protocol.LowIDLimit` in
@@ -373,15 +374,31 @@ impl GetServerListRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GetSourcesRequest {
     pub file_hash: [u8; 16],
+    pub obfuscated: bool,
 }
 
 impl GetSourcesRequest {
     pub fn new(file_hash: [u8; 16]) -> Self {
-        Self { file_hash }
+        Self {
+            file_hash,
+            obfuscated: false,
+        }
+    }
+
+    pub fn obfuscated(file_hash: [u8; 16]) -> Self {
+        Self {
+            file_hash,
+            obfuscated: true,
+        }
     }
 
     pub fn to_packet(&self) -> Packet {
-        Packet::new(ServerCommand::GetSources as u8, self.file_hash.to_vec())
+        let command = if self.obfuscated {
+            ServerCommand::GetSourcesObfu
+        } else {
+            ServerCommand::GetSources
+        };
+        Packet::new(command as u8, self.file_hash.to_vec())
     }
 }
 
@@ -408,6 +425,151 @@ impl SearchRequest {
     }
 }
 
+/// eDonkey UDP server command for a global search request (`0x92`).
+pub const GLOBAL_SEARCH_REQUEST: u8 = 0x92;
+/// eDonkey UDP server command for a global search result (`0x99`).
+pub const GLOBAL_SEARCH_RESULT: u8 = 0x99;
+
+/// UDP global search request sent to every known server (legacy
+/// `GlobalSearchRequest2`, Lphant 1.09 `CServerRequestSearch`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlobalSearchRequest {
+    pub query: String,
+}
+
+impl GlobalSearchRequest {
+    pub fn new(query: impl Into<String>) -> Self {
+        Self {
+            query: query.into(),
+        }
+    }
+
+    pub fn to_udp_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![ProtocolType::EDonkey as u8, GLOBAL_SEARCH_REQUEST];
+        bytes.push(0x01); // string expression
+        let query = self.query.as_bytes();
+        let query = &query[..query.len().min(u16::MAX as usize)];
+        bytes.extend_from_slice(&(query.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(query);
+        bytes
+    }
+}
+
+/// Parses a `GlobalSearchResult` UDP datagram. A datagram starts with
+/// `0xE3 0x99` and may contain multiple result entries, each optionally
+/// preceded by another `0xE3 0x99` header.
+pub fn parse_global_search_results(datagram: &[u8]) -> io::Result<Vec<SearchResultItem>> {
+    if datagram.len() < 2
+        || datagram[0] != ProtocolType::EDonkey as u8
+        || datagram[1] != GLOBAL_SEARCH_RESULT
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a global search result datagram",
+        ));
+    }
+    let mut offset = 2;
+    let mut items = Vec::new();
+    while offset < datagram.len() {
+        if datagram.len() - offset >= 2
+            && datagram[offset] == ProtocolType::EDonkey as u8
+            && datagram[offset + 1] == GLOBAL_SEARCH_RESULT
+        {
+            offset += 2;
+            continue;
+        }
+        let mut cursor = Cursor::new(&datagram[offset..]);
+        items.push(SearchResultItem::parse_one(&mut cursor)?);
+        let consumed = cursor.position() as usize;
+        if consumed == 0 {
+            break;
+        }
+        offset += consumed;
+    }
+    Ok(items)
+}
+
+/// Sends a global search request to all `targets` over UDP and collects
+/// responses until `timeout` expires. Only datagrams from known targets are
+/// accepted; invalid payloads are ignored.
+pub fn global_search_udp(
+    targets: &[SocketAddr],
+    query: &str,
+    timeout: Duration,
+) -> Vec<SearchResultItem> {
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) else {
+        return Vec::new();
+    };
+    let request = GlobalSearchRequest::new(query).to_udp_bytes();
+    for target in targets {
+        let _ = socket.send_to(&request, target);
+    }
+    let deadline = Instant::now() + timeout;
+    let mut idle_deadline = None;
+    let mut results = Vec::new();
+    loop {
+        let now = Instant::now();
+        let limit = idle_deadline.map_or(deadline, |idle| deadline.min(idle));
+        if now >= limit {
+            break;
+        }
+        if socket.set_read_timeout(Some(limit - now)).is_err() {
+            break;
+        }
+        let mut buffer = vec![0u8; 65_535];
+        match socket.recv_from(&mut buffer) {
+            Ok((length, sender)) => {
+                if targets.contains(&sender) {
+                    if let Ok(mut items) = parse_global_search_results(&buffer[..length]) {
+                        if !items.is_empty() {
+                            results.append(&mut items);
+                            idle_deadline = Some(Instant::now() + Duration::from_millis(300));
+                        }
+                    }
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                if error.kind() != io::ErrorKind::Interrupted {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    results
+}
+
+/// Merges `incoming` search results into `results`, deduplicating by file
+/// hash and summing the availability/sources tag on duplicates.
+pub fn merge_search_results(results: &mut Vec<SearchResultItem>, incoming: Vec<SearchResultItem>) {
+    for item in incoming {
+        if let Some(existing) = results.iter_mut().find(|known| known.hash == item.hash) {
+            let total = existing
+                .sources()
+                .unwrap_or(0)
+                .saturating_add(item.sources().unwrap_or(0));
+            let id = TagId::Id(FileTag::Sources as u8);
+            if let Some(tag) = existing.tags.iter_mut().find(|tag| tag.id == id) {
+                tag.value = TagValue::Uint32(total);
+            } else {
+                existing.tags.push(Tag::new(id, TagValue::Uint32(total)));
+            }
+        } else {
+            results.push(item);
+        }
+    }
+}
+
 /// One entry of a `SearchResult` (server command 0x33).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchResultItem {
@@ -418,6 +580,37 @@ pub struct SearchResultItem {
 }
 
 impl SearchResultItem {
+    fn parse_fields(cursor: &mut Cursor<&[u8]>, hash: [u8; 16]) -> io::Result<Self> {
+        let ip = read_u32(cursor)?;
+        let port = read_u16(cursor)?;
+        let tag_count = read_u32(cursor)? as usize;
+        if tag_count > MAX_ITEMS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "too many tags in search result",
+            ));
+        }
+
+        let mut tags = Vec::with_capacity(tag_count);
+        for _ in 0..tag_count {
+            tags.push(Tag::read(cursor)?);
+        }
+
+        Ok(Self {
+            hash,
+            ip,
+            port,
+            tags,
+        })
+    }
+
+    /// Parses one result entry (hash, ip, port, tags) from `cursor`.
+    pub fn parse_one(cursor: &mut Cursor<&[u8]>) -> io::Result<Self> {
+        let mut hash = [0u8; 16];
+        cursor.read_exact(&mut hash)?;
+        Self::parse_fields(cursor, hash)
+    }
+
     pub fn parse_all(payload: &[u8]) -> io::Result<Vec<Self>> {
         let mut cursor = Cursor::new(payload);
         let count = read_u32(&mut cursor)? as usize;
@@ -435,27 +628,7 @@ impl SearchResultItem {
                 }
                 return Err(error);
             }
-            let ip = read_u32(&mut cursor)?;
-            let port = read_u16(&mut cursor)?;
-            let tag_count = read_u32(&mut cursor)? as usize;
-            if tag_count > MAX_ITEMS {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "too many tags in search result",
-                ));
-            }
-
-            let mut tags = Vec::with_capacity(tag_count);
-            for _ in 0..tag_count {
-                tags.push(Tag::read(&mut cursor)?);
-            }
-
-            items.push(Self {
-                hash,
-                ip,
-                port,
-                tags,
-            });
+            items.push(Self::parse_fields(&mut cursor, hash)?);
         }
         Ok(items)
     }
@@ -486,6 +659,14 @@ impl SearchResultItem {
 
     pub fn size(&self) -> Option<u32> {
         self.uint_tag(FileTag::Size)
+    }
+
+    /// 64-bit file size combining the low `Size` tag and optional
+    /// `FileSizeHi` tag used for files larger than 4 GiB.
+    pub fn size64(&self) -> Option<u64> {
+        let low = self.size()? as u64;
+        let high = self.uint_tag(FileTag::FileSizeHi).unwrap_or(0) as u64;
+        Some(low | (high << 32))
     }
 
     pub fn sources(&self) -> Option<u32> {
@@ -551,6 +732,106 @@ mod tests {
         let mut payload = vec![0x01u8, 0x09, 0x00];
         payload.extend_from_slice(b"testquery");
         assert_eq!(packet.payload, payload);
+    }
+
+    fn global_result_entry(hash: [u8; 16], name: &str, size: u32, sources: u32) -> Vec<u8> {
+        let mut bytes = hash.to_vec();
+        bytes.extend_from_slice(&0x0102_0304u32.to_le_bytes());
+        bytes.extend_from_slice(&4661u16.to_le_bytes());
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        for tag in [
+            Tag::new(
+                TagId::Id(FileTag::Name as u8),
+                TagValue::String(name.to_string()),
+            ),
+            Tag::new(TagId::Id(FileTag::Size as u8), TagValue::Uint32(size)),
+            Tag::new(TagId::Id(FileTag::Sources as u8), TagValue::Uint32(sources)),
+        ] {
+            tag.write(&mut bytes).unwrap();
+        }
+        bytes
+    }
+
+    #[test]
+    fn global_search_request_wire_layout() {
+        let bytes = GlobalSearchRequest::new("zital").to_udp_bytes();
+        assert_eq!(
+            bytes,
+            vec![0xE3, 0x92, 0x01, 0x05, 0x00, b'z', b'i', b't', b'a', b'l']
+        );
+    }
+
+    #[test]
+    fn parses_multiple_global_search_entries_per_datagram() {
+        let mut datagram = vec![0xE3, 0x99];
+        datagram.extend_from_slice(&global_result_entry([0x11; 16], "zital-one.bin", 1_000, 4));
+        datagram.extend_from_slice(&[0xE3, 0x99]);
+        datagram.extend_from_slice(&global_result_entry([0x22; 16], "zital-two.bin", 2_000, 7));
+        let items = parse_global_search_results(&datagram).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].hash, [0x11; 16]);
+        assert_eq!(items[0].name(), Some("zital-one.bin"));
+        assert_eq!(items[0].sources(), Some(4));
+        assert_eq!(items[1].hash, [0x22; 16]);
+        assert_eq!(items[1].name(), Some("zital-two.bin"));
+        assert_eq!(items[1].sources(), Some(7));
+        assert!(parse_global_search_results(&[0xE3, 0x92]).is_err());
+    }
+
+    #[test]
+    fn merge_search_results_deduplicates_and_sums_sources() {
+        let item = |hash: [u8; 16], name: &str, sources: u32| SearchResultItem {
+            hash,
+            ip: 0x0102_0304,
+            port: 4661,
+            tags: vec![
+                Tag::new(
+                    TagId::Id(FileTag::Name as u8),
+                    TagValue::String(name.to_string()),
+                ),
+                Tag::new(TagId::Id(FileTag::Sources as u8), TagValue::Uint32(sources)),
+            ],
+        };
+        let mut results = vec![item([0x33; 16], "local.bin", 3)];
+        merge_search_results(
+            &mut results,
+            vec![
+                item([0x33; 16], "global.bin", 4),
+                item([0x44; 16], "other.bin", 1),
+            ],
+        );
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].name(), Some("local.bin"));
+        assert_eq!(results[0].sources(), Some(7));
+        assert_eq!(results[1].hash, [0x44; 16]);
+        assert_eq!(results[1].sources(), Some(1));
+    }
+
+    #[test]
+    fn global_search_udp_sends_request_and_collects_response() {
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let server_addr = server.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut buffer = [0u8; 2048];
+            let (length, sender) = server.recv_from(&mut buffer).unwrap();
+            assert_eq!(
+                &buffer[..length],
+                GlobalSearchRequest::new("zital").to_udp_bytes().as_slice()
+            );
+            let mut datagram = vec![0xE3, 0x99];
+            datagram.extend_from_slice(&global_result_entry(
+                [0x44; 16],
+                "zital-found.bin",
+                3_000,
+                5,
+            ));
+            server.send_to(&datagram, sender).unwrap();
+        });
+        let items = global_search_udp(&[server_addr], "zital", Duration::from_secs(1));
+        handle.join().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name(), Some("zital-found.bin"));
+        assert_eq!(items[0].sources(), Some(5));
     }
 
     #[test]
