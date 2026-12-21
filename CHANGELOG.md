@@ -53,8 +53,8 @@ bump de versión, tag ni publicación.
   server table in the Server tab and the full `/api/status`.
 - Files tab: new top-level `/files` section (aliases `/shared`,
   `/FilesPage.asp`, `/SharedPage.asp`) listing shared eDonkey files with
-  size, hash, upload priority (auto-saved per row), path, uploading/waiting
-  peers, total size and configured `SharedFolders`; `/api/status` exposes the
+  size, hash, upload priority (auto-saved per row), path, total size and
+  configured `SharedFolders` (upload progress/peers stay on Home); `/api/status` exposes the
   `shared` array and the new `sharedpriority <hash-hex> <priority>` command
   updates priority by file hash.
 - CLI: new commands `connect [<n>]`, `disconnect`, `servers refresh` and

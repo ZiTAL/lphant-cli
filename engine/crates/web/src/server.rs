@@ -2532,31 +2532,28 @@ fn render_files(state: &WebState) -> String {
             escape(&file.path)
         };
         rows.push_str(&format!(
-            "<tr><td>{index}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{path}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td>{index}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{path}</td></tr>",
             escape(&file.name),
             file.size,
             escape(&file.hash),
-            shared_priority_select(&file.hash, file.priority, &file.name),
-            file.uploading,
-            file.waiting
+            shared_priority_select(&file.hash, file.priority, &file.name)
         ));
     }
     if rows.is_empty() {
         rows.push_str(
-            "<tr><td class=\"empty\" colspan=\"8\">No shared files yet. Completed downloads are shared automatically when an eDonkey service is running.</td></tr>",
+            "<tr><td class=\"empty\" colspan=\"6\">No shared files yet. Completed downloads are shared automatically when an eDonkey service is running.</td></tr>",
         );
     }
     let content = format!(
         "<h1>Files</h1>\
-         <div class=\"grid\">{}{}{}</div>\
+         <div class=\"grid\">{}{}</div>\
          <section class=\"card\"><h2>Shared folders</h2><p>{folders_html}</p></section>\
          <section class=\"card\"><h2>Shared files</h2>\
          <div class=\"table-wrap\"><table class=\"data-table\">\
-         <thead><tr><th>#</th><th>Name</th><th>Size</th><th>Hash</th><th>Priority</th><th>Path</th><th>Uploading</th><th>Waiting</th></tr></thead>\
+         <thead><tr><th>#</th><th>Name</th><th>Size</th><th>Hash</th><th>Priority</th><th>Path</th></tr></thead>\
          <tbody>{rows}</tbody></table></div></section>{FILES_SCRIPT}",
         stat("Shared files", &state.shared_files.len().to_string()),
-        stat("Total size", &format!("{total_size} bytes")),
-        stat("Uploading peers", &state.uploads.iter().filter(|upload| upload.status == "uploading").count().to_string())
+        stat("Total size", &format!("{total_size} bytes"))
     );
     page_shell("Files", "Files", Some((20, "/files")), &content)
 }
@@ -3669,7 +3666,13 @@ mod tests {
         assert!(response.contains("data-shared-priority"));
         assert!(response.contains("<option value=\"2\" selected>High</option>"));
         assert!(response.contains("shared-priority"));
-        assert!(response.contains("<td>1</td><td>2</td>"));
+        assert!(response.contains(
+            "<thead><tr><th>#</th><th>Name</th><th>Size</th><th>Hash</th><th>Priority</th><th>Path</th></tr></thead>"
+        ));
+        assert!(!response.contains("<th>Uploading</th>"));
+        assert!(!response.contains("<th>Waiting</th>"));
+        assert!(!response.contains("Uploading peers"));
+        assert!(response.contains("<td>shared&lt;&amp;&gt;.bin</td>"));
 
         let response = http_request(address, "GET", "/api/status", None, "");
         assert!(response.contains(
