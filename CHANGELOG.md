@@ -15,7 +15,9 @@ bump de versión, tag ni publicación.
   tab are sorted alphabetically by visible label) with typed controls per
   key: selectors for booleans/enums/languages, bounded number inputs for
   integers/floats/ports, comma-separated text for `string[]`, read-only
-  fields for runtime keys (`KadID`, `KadIP`, `ID`), and visible unit suffixes
+  fields for runtime keys (`KadID`, `KadIP`, `ID`, `UserName`, with `ID` and
+  `UserName` labeled `eDonkey ID` / `eDonkey Username` and all Kad IDs under
+  Runtime), and visible unit suffixes
   (`KB/s`, `connections`, `%`, `hours`, `ratio (0–1)`, etc.). Groups are
   organized as tabs and every editable row auto-saves on change (immediate
   for selects, debounced for text/number fields); the custom-key form was

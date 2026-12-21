@@ -2626,9 +2626,7 @@ fn config_group(key: &str) -> ConfigGroup {
         | "MaxUploadRate"
         | "StartNextStoppedFile"
         | "AutoExtendSearch"
-        | "AutoReconnectKad"
-        | "KadID"
-        | "KadIP" => ConfigGroup::Ed2k,
+        | "AutoReconnectKad" => ConfigGroup::Ed2k,
         "BTMaxConnectionsTotal"
         | "BTMaxConnectionsPerFile"
         | "BTAutoaddTorrents"
@@ -2667,7 +2665,7 @@ fn config_group(key: &str) -> ConfigGroup {
         | "MessageFilter"
         | "DownloadServerMet"
         | "ServerMetUri" => ConfigGroup::Advanced,
-        "ID" | "UserName" => ConfigGroup::Runtime,
+        "ID" | "UserName" | "KadID" | "KadIP" => ConfigGroup::Runtime,
         _ => ConfigGroup::Other,
     }
 }
@@ -2687,6 +2685,12 @@ fn config_type<'a>(state: &'a WebState, key: &str) -> &'a str {
 
 /// CamelCase key to a readable label (`MaxConnections` → `Max Connections`).
 fn config_label(key: &str) -> String {
+    if key == "ID" {
+        return "eDonkey ID".to_string();
+    }
+    if key == "UserName" {
+        return "eDonkey Username".to_string();
+    }
     let chars: Vec<char> = key.chars().collect();
     let mut out = String::with_capacity(key.len() + 4);
     for (index, character) in chars.iter().enumerate() {
@@ -4210,7 +4214,6 @@ mod tests {
         let ordered_keys = [
             "AutoReconnectKad",
             "CompressionMethod",
-            "KadID",
             "MaxConnections",
             "MaxDownloadRate",
         ];
@@ -4220,6 +4223,17 @@ mod tests {
             assert!(position >= previous_key, "unexpected key order at {key}");
             previous_key = position;
         }
+        let runtime_keys = ["ID", "KadID"];
+        let mut previous_key = 0;
+        for key in runtime_keys {
+            let position = html.find(&format!("<code>{key}</code>")).unwrap();
+            assert!(
+                position >= previous_key,
+                "unexpected runtime key order at {key}"
+            );
+            previous_key = position;
+        }
+        assert!(html.contains(">eDonkey ID</label>"));
         // Unknown keys land in Other and remain editable.
         assert!(html.contains("data-config-key=\"CustomThing\""));
     }
@@ -4238,8 +4252,8 @@ mod tests {
         }
         assert_eq!(config_group("MaxConnections"), ConfigGroup::Ed2k);
         assert_eq!(config_group("AutoReconnectKad"), ConfigGroup::Ed2k);
-        assert_eq!(config_group("KadID"), ConfigGroup::Ed2k);
-        assert_eq!(config_group("KadIP"), ConfigGroup::Ed2k);
+        assert_eq!(config_group("KadID"), ConfigGroup::Runtime);
+        assert_eq!(config_group("KadIP"), ConfigGroup::Runtime);
         assert_eq!(config_group("TCPPort"), ConfigGroup::Network);
         assert_eq!(config_group("ServerMetUri"), ConfigGroup::Advanced);
         assert_eq!(config_group("DownloadServerMet"), ConfigGroup::Advanced);
@@ -4261,6 +4275,8 @@ mod tests {
         assert!(config_is_readonly("ID"));
         assert_eq!(config_label("MaxConnections"), "Max Connections");
         assert_eq!(config_label("TCPPort"), "TCP Port");
+        assert_eq!(config_label("ID"), "eDonkey ID");
+        assert_eq!(config_label("UserName"), "eDonkey Username");
     }
 
     #[test]

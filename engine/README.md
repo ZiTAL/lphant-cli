@@ -120,7 +120,8 @@ además de los campos previos):
   controles tipados (selectores, números
   acotados con unidad visible como `KB/s`, `%`, `hours`, `ratio (0–1)` o
   `connections`, listas separadas por comas), campos read-only para claves de
-  runtime y auto-save al cambiar.
+  runtime (`ID`/`UserName` como `eDonkey ID`/`eDonkey Username`, junto con
+  `KadID`/`KadIP`) y auto-save al cambiar.
 - `/search`: una consulta lanza búsqueda eDonkey y Kad a la vez y muestra una
   tabla combinada con badge de red, orden `size`/`availability` y errores
   independientes; conserva las acciones de descarga.
