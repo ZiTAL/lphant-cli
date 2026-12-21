@@ -3,6 +3,15 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
+Estado actual (2026-12-21): **330 tests**; todas las tareas autónomas
+(T20–T44) están completas. El trabajo posterior a `0.5.8` está resumido en
+`CHANGELOG.md` → `Unreleased`, en `ROADMAP.md` y en la sección J de
+`ROADMAP-REMAINING.md` (UI, Config de 43 claves con obsoletas eliminadas,
+`config.xml` persistente, límites compartidos, `BTListenPort` 51413, Runtime
+en Status). No queda cola automática: las únicas tareas sin marcar son las
+gated T41f, T41g y T42; el bucle debe detenerse en T41f con
+`SUPERVISION_NEEDED`.
+
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
@@ -282,8 +291,9 @@ disponible o hace falta una acción manual, detenerse con
   `v0.5.8` y publicar release/paquete si el usuario lo aprueba.
 - Aceptación: aprobación explícita del usuario antes de cualquier bump de
   versión, tag o publicación; el bucle debe detenerse aquí.
-- Completado como release local `v0.5.8` (commit + tag) por aprobación
-  explícita del usuario; sin push ni publicación en GitHub.
+- Completado como release local `v0.5.8` (commit `4092534`) por aprobación
+  explícita del usuario; sin tag `v0.5.8` presente, sin push ni publicación en
+  GitHub.
 
 ### T41 — Validación manual en red real y navegador (paraguas; ver T41a–T41g)
 
@@ -303,9 +313,10 @@ disponible o hace falta una acción manual, detenerse con
 - Aceptación: requiere abrir reenvío de puertos y red pública; el bucle debe
   detenerse con `SUPERVISION_NEEDED: T41g: ...`.
 
-### T42 — Publicación de v0.5.8 en GitHub
+### T42 — Publicación de v0.5.8 / siguiente release en GitHub
 
-- [ ] Publicar `v0.5.8`: push de `main` y tag, crear release en GitHub y
+- [ ] Publicar la release (decidir antes si publicar `v0.5.9` con los cambios
+  `Unreleased` o `v0.5.8`): push de `main` y tag, crear release en GitHub y
   opcionalmente ejecutar `engine/scripts/package.sh` y adjuntar el paquete.
 - Aceptación: requiere aprobación explícita del usuario antes de cualquier
   push, tag remoto o publicación; el bucle debe detenerse con

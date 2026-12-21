@@ -1,21 +1,28 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-21): release local `v0.5.8`; port R3 completado. Host
-> Mono/C# retirado en 0.5.0 y producto único el workspace Rust `engine/` con
-> eDonkey, Kad, BitTorrent, CLI, web, empaquetado y CI; G4 y la validación en
-> red real completas (regresadas el 2026-12-18), auditoría de robustez de red y
-> fallback Kad corregido. En `main` hay trabajo web/CLI posterior a `0.5.8`
-> bajo `Unreleased` (pestañas Servers/Files, Config agrupada con controles
-> tipados y auto-save, búsqueda unificada eDonkey+Kad, logo/favicon, pulido
-> Cimientos UI/UX y comandos `connect`/`disconnect`/`servers refresh`/
-> `sharedpriority`), sin bump de versión ni tag. Ver `ROADMAP-REMAINING.md`
-> para el historial de tareas y `CHANGELOG.md`.
+> Estado actual (2026-12-21): release local `v0.5.8` (commit local, sin tag
+> `v0.5.8` ni publicación); port R3 completado. Host Mono/C# retirado en 0.5.0
+> y producto único el workspace Rust `engine/` con eDonkey, Kad, BitTorrent,
+> CLI, web, empaquetado y CI; G4 y la validación en red real completas
+> (regresadas el 2026-12-18), auditoría de robustez de red y fallback Kad
+> corregido. En `main` hay trabajo posterior a `0.5.8` bajo `Unreleased` (330
+> tests): pestañas Servers/Files con carga de `server.met` por URL o fichero,
+> Config agrupada/tipada con auto-save, unidades y 43 claves tras eliminar 13
+> obsoletas, límites de banda compartidos y reales entre eDonkey/Kad y
+> BitTorrent, `config.xml` persistente en `~/.config/lphant/config.xml` con
+> creación/migración automática, `BTListenPort` (51413), Runtime
+> (`ID`/`UserName`/`KadID`/`KadIP`) en Status con username editable, búsqueda
+> unificada eDonkey+Kad, filtro Home eDonkey/Kad combinado, logo/favicon,
+> iconos de navegación, Logout en color danger, pulido Cimientos UI/UX y
+> comandos `connect`/`disconnect`/`servers refresh`/`sharedpriority`, sin bump
+> de versión ni tag. Ver `ROADMAP-REMAINING.md` para el historial de tareas y
+> `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
 - Release actual: `v0.5.8` (local; publicación en GitHub pendiente de aprobación)
 - Pendientes gated tras `0.5.8`: T41f (comprobación visual en navegador real),
   T41g (seeding BitTorrent entrante público con port-forward) y T42
-  (publicación de `v0.5.8` en GitHub).
+  (publicación en GitHub; decidir versión/tag antes de publicar).
 
 ## Estado de partida (v0.1, verificado)
 

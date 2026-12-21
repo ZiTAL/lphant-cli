@@ -15,12 +15,16 @@ en `0.5.5`, se auditó la robustez de red en `0.5.6`, se corrigió el fallback
 de búsqueda Kad en `0.5.7` tras la regresión real y se cerró el pulido web/CLI
 en `0.5.8` (release local).
 
-En `main` hay además cambios web/CLI posteriores a `0.5.8` bajo `Unreleased`
-(sin bump de versión ni tag): pestañas **Servers** (`/server`) y **Files**
-(`/files`), **Config** agrupada en pestañas con controles tipados/read-only y
-auto-save, búsqueda unificada eDonkey+Kad con badges y errores independientes,
-logo/favicon Lphant (`/assets/lphant-logo.svg`), pulido Cimientos UI/UX con
-feedback Working/Done/Error y comandos CLI `connect`, `disconnect`,
+En `main` hay además cambios posteriores a `0.5.8` bajo `Unreleased` (sin
+bump de versión ni tag): pestañas **Servers** (`/server`, con carga de
+`server.met` por URL o fichero) y **Files** (`/files`), **Config** agrupada en
+pestañas con controles tipados/unidades/auto-save y 43 claves tras eliminar 13
+obsoletas, límites de banda compartidos y reales entre eDonkey/Kad y
+BitTorrent, `config.xml` persistente en `~/.config/lphant/config.xml` con
+creación/migración automática, `BTListenPort` (51413), Runtime en **Status**
+(username editable), búsqueda unificada eDonkey+Kad, filtro Home combinado
+eDonkey/Kad, logo/favicon Lphant, iconos de navegación, Logout en color
+danger, pulido Cimientos UI/UX y comandos CLI `connect`, `disconnect`,
 `servers refresh` y `sharedpriority`.
 
 ## Uso
@@ -98,8 +102,9 @@ ejecución.
   `analysis/t41-release-validation.md`. Los cambios web/CLI posteriores están
   en `main` bajo `CHANGELOG.md` → `Unreleased` (sin versión/tag nuevos).
 - **Pendientes gated:** T41f (comprobación visual en navegador real), T41g
-  (seeding BitTorrent entrante público con port-forward) y T42 (publicación de
-  `v0.5.8` en GitHub) requieren supervisión explícita del usuario.
+  (seeding BitTorrent entrante público con port-forward) y T42 (publicación en
+  GitHub; decidir versión/tag antes de publicar) requieren supervisión
+  explícita del usuario.
 
 Ver `ROADMAP.md`, `ROADMAP-REMAINING.md` y `analysis/hito3.md`.
 
