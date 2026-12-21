@@ -1336,13 +1336,18 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .tab{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:var(--radius-sm) var(--radius-sm) 0 0;background:var(--surface);color:var(--muted);font-size:14px;font-weight:600;cursor:pointer}
 .tab:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .tab[aria-selected="true"]{border-color:var(--accent);background:var(--accent);color:var(--surface)}
-.config-item{display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(200px,1fr) minmax(70px,auto);gap:12px;align-items:center;margin:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle)}
+.config-item{display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(200px,1fr);gap:12px;align-items:center;margin:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle)}
 .config-item .config-info{display:flex;flex-direction:column;gap:4px;min-width:0}
 .config-item .config-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .config-item .config-meta code{overflow-wrap:anywhere}
 .config-status{color:var(--muted);font-size:14px;font-weight:600;text-align:right;white-space:nowrap}
 .config-status.saved{color:var(--accent)}
 .config-status.error-text{color:var(--danger);white-space:normal}
+.config-toast{position:fixed;right:24px;bottom:24px;z-index:1000;max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--muted);font-size:14px;font-weight:600;white-space:nowrap;box-shadow:0 8px 24px rgba(16,24,40,.16);opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .15s ease,transform .15s ease}
+.config-toast:not(:empty){opacity:1;transform:translateY(0)}
+.config-toast.saving{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+.config-toast.saved{color:var(--ok);border-color:var(--ok-line);background:var(--ok-soft)}
+.config-toast.error-text{color:var(--danger);border-color:var(--danger-line);background:var(--danger-soft);border-radius:12px;white-space:normal}
 .config-item button{min-width:80px;min-height:40px;padding:0 12px;font-size:14px}
 .priority-cell{display:flex;align-items:center;gap:8px}
 .priority-select{min-width:112px;min-height:36px;padding:0 8px;font-size:14px}
@@ -2549,17 +2554,15 @@ fn render_config(state: &WebState) -> String {
                 items.push_str(&format!(
                     "<div class=\"config-item\">\
                      <div class=\"config-info\"><label for=\"{id}\">{label}</label>\
-                     <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge\">{type_badge}</span></div></div>\
-                     <div class=\"config-control\">{control}</div>\
-                     <span class=\"config-status\">Read-only</span></div>"
+                     <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge\">{type_badge}</span><span class=\"badge\">Read-only</span></div></div>\
+                     <div class=\"config-control\">{control}</div></div>"
                 ));
             } else {
                 items.push_str(&format!(
                     "<div class=\"config-item\" data-config-key=\"{key_escaped}\">\
                      <div class=\"config-info\"><label for=\"{id}\">{label}</label>\
                      <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge\">{type_badge}</span></div></div>\
-                     <div class=\"config-control\">{control}</div>\
-                     <span class=\"config-status\" aria-live=\"polite\"></span></div>"
+                     <div class=\"config-control\">{control}</div></div>"
                 ));
             }
         }
@@ -2587,6 +2590,9 @@ fn render_config(state: &WebState) -> String {
             "<nav class=\"tabs\" role=\"tablist\" aria-label=\"Configuration sections\">{tabs}</nav>{panels}"
         ));
     }
+    content.push_str(
+        "<div id=\"config-toast\" class=\"config-toast\" role=\"status\" aria-live=\"polite\"></div>",
+    );
     content.push_str(CONFIG_SCRIPT);
     page_shell("Configuration", "Config", None, &content)
 }
@@ -2595,6 +2601,22 @@ const CONFIG_SCRIPT: &str = r#"<script>
 (function () {
   var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
   var panels = Array.prototype.slice.call(document.querySelectorAll('[role="tabpanel"]'));
+  var status = document.getElementById('config-toast');
+  var hideTimer = null;
+  function setStatus(text, kind) {
+    if (!status) return;
+    if (hideTimer) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+    status.textContent = text;
+    status.className = 'config-toast' + (kind ? ' ' + kind : '');
+  }
+  function scheduleHideSaved() {
+    hideTimer = setTimeout(function () {
+      if (status && status.textContent === 'Saved') setStatus('', '');
+    }, 1500);
+  }
   function selectTab(tab) {
     tabs.forEach(function (candidate) {
       var active = candidate === tab;
@@ -2623,15 +2645,9 @@ const CONFIG_SCRIPT: &str = r#"<script>
   document.querySelectorAll('.config-item[data-config-key]').forEach(function (item) {
     var key = item.getAttribute('data-config-key');
     var control = item.querySelector('[data-config-control]');
-    var status = item.querySelector('.config-status');
     if (!control) return;
     var lastSaved = control.value;
     var timer = null;
-    function setStatus(text, kind) {
-      if (!status) return;
-      status.textContent = text;
-      status.className = 'config-status' + (kind ? ' ' + kind : '');
-    }
     function save() {
       clearTimeout(timer);
       timer = null;
@@ -2653,7 +2669,7 @@ const CONFIG_SCRIPT: &str = r#"<script>
         }
         lastSaved = value;
         setStatus('Saved', 'saved');
-        setTimeout(function () { if (status && status.textContent === 'Saved') setStatus('', ''); }, 1500);
+        scheduleHideSaved();
       }).catch(function (error) {
         setStatus('Error: ' + error.message, 'error-text');
         control.value = lastSaved;
@@ -3618,7 +3634,13 @@ mod tests {
         ));
         assert!(html.contains("<option value=\"en-US\" selected>en-US</option>"));
         // Runtime keys are read-only (not editable auto-save items).
-        assert!(html.contains("<span class=\"config-status\">Read-only</span>"));
+        assert!(html.contains("<span class=\"badge\">Read-only</span>"));
+        assert!(!html.contains("<span class=\"config-status\">Read-only</span>"));
+        assert!(!html.contains("<span class=\"config-status\" aria-live=\"polite\"></span>"));
+        assert!(html.contains(
+            "<div id=\"config-toast\" class=\"config-toast\" role=\"status\" aria-live=\"polite\"></div>"
+        ));
+        assert!(html.contains("position:fixed;right:24px;bottom:24px"));
         assert!(!html.contains("data-config-key=\"KadID\""));
         assert!(!html.contains("data-config-key=\"ID\""));
         assert!(html.contains("value=\"0\" readonly aria-readonly=\"true\""));
@@ -5094,11 +5116,13 @@ mod tests {
         let config = render_config(&state);
         assert!(config.contains("data-config-key=\"Language\""));
         assert!(config.contains("fetch('/config'"));
+        assert!(config.contains("getElementById('config-toast')"));
         assert!(config.contains("setStatus('Saving…', 'saving')"));
         assert!(config.contains("setStatus('Saved', 'saved')"));
         assert!(config.contains("setStatus('Error: ' + error.message, 'error-text')"));
         assert!(config.contains("control.value = lastSaved"));
         assert!(config.contains("setTimeout(save, 500)"));
+        assert_eq!(config.matches("id=\"config-toast\"").count(), 1);
 
         let page = page_shell("Home", "Home", None, "<p>content</p>");
         assert!(page.contains("button.textContent = 'Working…'"));
