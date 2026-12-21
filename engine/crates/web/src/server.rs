@@ -1869,7 +1869,7 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
          <form method=\"post\" action=\"/search\">\
          <div class=\"field\"><label for=\"search-query\">File name or keyword</label>\
          <input id=\"search-query\" name=\"query\" type=\"text\" value=\"{}\" placeholder=\"ubuntu\" required></div>\
-         <button type=\"submit\">Search eDonkey + Kad</button></form>\
+         <button type=\"submit\">Search</button></form>\
          {feedback}{results}</section>",
         escape(query)
     );
@@ -4601,7 +4601,7 @@ mod tests {
         assert!(search.contains("<a href=\"/search\" class=\"normal active\">Search</a>"));
         assert!(search.contains("<h2>Search eDonkey + Kad</h2>"));
         assert!(search.contains("<label for=\"search-query\">File name or keyword</label>"));
-        assert!(search.contains("<button type=\"submit\">Search eDonkey + Kad</button>"));
+        assert!(search.contains("<button type=\"submit\">Search</button>"));
         assert!(!search.contains("name=\"engine\" value=\"ed2k\""));
         assert!(!search.contains("name=\"engine\" value=\"kad\""));
 
