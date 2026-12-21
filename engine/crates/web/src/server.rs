@@ -2777,7 +2777,8 @@ fn config_group(key: &str) -> ConfigGroup {
         | "StartNextStoppedFile"
         | "AutoExtendSearch"
         | "AutoReconnectKad" => ConfigGroup::Ed2k,
-        "BTMaxConnectionsTotal"
+        "BTListenPort"
+        | "BTMaxConnectionsTotal"
         | "BTMaxConnectionsPerFile"
         | "BTAutoaddTorrents"
         | "BTAutostartTorrents"
@@ -2843,6 +2844,9 @@ fn config_label(key: &str) -> String {
     if key == "UserName" {
         return "eDonkey Username".to_string();
     }
+    if key == "BTListenPort" {
+        return "BitTorrent Listen Port".to_string();
+    }
     let chars: Vec<char> = key.chars().collect();
     let mut out = String::with_capacity(key.len() + 4);
     for (index, character) in chars.iter().enumerate() {
@@ -2893,6 +2897,7 @@ fn config_numeric_bounds(
         key,
         "TCPPort"
             | "UDPPort"
+            | "BTListenPort"
             | "WebInterfacePort"
             | "TelnetInterfacePort"
             | "RemoteControlPort"
@@ -4329,6 +4334,7 @@ mod tests {
                 ("WebInterfacePort".into(), "0".into()),
                 ("WebCacheEnabled".into(), "False".into()),
                 ("ClientObfuscationEnabled".into(), "True".into()),
+                ("BTListenPort".into(), "51413".into()),
                 ("BTUpSpeedBalance".into(), "0.5".into()),
                 ("BTSeedRatio".into(), "130".into()),
                 ("BTSeedTime".into(), "24".into()),
@@ -4349,6 +4355,7 @@ mod tests {
                 ("WebInterfacePort".into(), "ushort".into()),
                 ("WebCacheEnabled".into(), "bool".into()),
                 ("ClientObfuscationEnabled".into(), "bool".into()),
+                ("BTListenPort".into(), "ushort".into()),
                 ("BTUpSpeedBalance".into(), "float".into()),
                 ("BTSeedRatio".into(), "int".into()),
                 ("BTSeedTime".into(), "int".into()),
@@ -4449,6 +4456,13 @@ mod tests {
         assert!(html.contains("<option value=\"Friends\">Friends</option>"));
         assert!(html.contains("<option value=\"All\">All</option>"));
         assert!(html.contains("placeholder=\"comma-separated list\""));
+        assert!(html.contains("data-config-key=\"BTListenPort\""), "{html}");
+        assert!(
+            html.contains(
+                "type=\"number\" step=\"1\" min=\"0\" max=\"65535\" data-config-control value=\"51413\""
+            ),
+            "{html}"
+        );
         // Kad bool select; Web port bounds; BT decimal bounds; Language select.
         assert!(html.contains("<option value=\"False\" selected>False</option>"));
         assert!(html.contains("<option value=\"True\">True</option>"));
@@ -4491,9 +4505,9 @@ mod tests {
     }
 
     #[test]
-    fn config_catalog_covers_all_55_default_keys() {
+    fn config_catalog_covers_all_56_default_keys() {
         let config = lphant_core::config::Config::lphant_defaults();
-        assert_eq!(config.properties.len(), 55);
+        assert_eq!(config.properties.len(), 56);
         for property in &config.properties {
             assert_ne!(
                 config_group(&property.key),
@@ -4502,6 +4516,9 @@ mod tests {
                 property.key
             );
         }
+        assert_eq!(config_group("BTListenPort"), ConfigGroup::BitTorrent);
+        assert_eq!(config_unit("BTListenPort"), None);
+        assert_eq!(config_label("BTListenPort"), "BitTorrent Listen Port");
         assert_eq!(config_group("MaxConnections"), ConfigGroup::Ed2k);
         assert_eq!(config_group("AutoReconnectKad"), ConfigGroup::Ed2k);
         assert_eq!(config_group("KadID"), ConfigGroup::Runtime);

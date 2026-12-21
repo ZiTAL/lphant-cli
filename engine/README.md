@@ -123,7 +123,8 @@ además de los campos previos):
   `connections`, listas separadas por comas) y auto-save al cambiar. El CLI
   usa siempre un `config.xml`: `--config PATH` o por defecto
   `$XDG_CONFIG_HOME/lphant/config.xml` (`~/.config/lphant/config.xml`); si no
-  existe se crea con las 55 claves por defecto. Las
+  existe se crea con las 56 claves por defecto (55 de Lphant 3.51 +
+  `BTListenPort`, puerto BitTorrent por defecto 51413). Las
   claves de runtime (`ID`, `UserName`, `KadID`, `KadIP`) se muestran en la
   tarjeta **Runtime** de `/status` como `eDonkey ID`, `eDonkey Username`
   (editable con `POST /status/username`), `Kad ID` y `Kad IP`. `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` =

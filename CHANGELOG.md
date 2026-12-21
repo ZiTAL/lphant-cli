@@ -7,13 +7,20 @@ bump de versión, tag ni publicación.
 
 ### Added / Changed
 - Config: `Config::lphant_defaults()` provides the 55 standard Lphant 3.51
-  keys/types/values; `Session` uses them when no `--config` file is loaded.
+  keys/types/values plus the engine extension `BTListenPort` (ushort, default
+  51413) — 56 keys total; `Session` uses them when no `--config` file is
+  loaded.
   The CLI always runs with a `config.xml`: explicit `--config PATH`, otherwise
   `$XDG_CONFIG_HOME/lphant/config.xml` (fallback
-  `$HOME/.config/lphant/config.xml`). A missing file is created with the 55
+  `$HOME/.config/lphant/config.xml`). A missing file is created with the 56
   defaults (parent directories included) and loaded/written on every
-  `setconfig`/`setpass`; malformed existing files fail with a clear error and
-  are never overwritten.
+  `setconfig`/`setpass`; existing files missing `BTListenPort` are migrated
+  with 51413; malformed existing files fail with a clear error and are never
+  overwritten.
+- BitTorrent listen port: `BTListenPort` (BitTorrent tab in Config, 0–65535,
+  default 51413) is used at startup; `--bt-port` overrides it and
+  `--bt-port 0` disables the incoming listener (outgoing only). The old
+  fallback to eDonkey `TCPPort` (4662) was removed.
   The web Config page groups keys (`eDonkey / Kad`, `BitTorrent`,
   `Network`, `Files / Sharing`, `Advanced`, `Other`;
   Kad lives inside the eDonkey tab and Web/Cache/Privacy plus
@@ -92,7 +99,7 @@ bump de versión, tag ni publicación.
   use semantic success color; form submissions and Server actions show
   Working…/Done/Error feedback with disabled buttons; Search includes an
   inline explanation of the combined eDonkey + Kad lookup.
-- Tests: 329 in total (bittorrent 35, cli 71+3, core 26, ed2k 116, kad 34,
+- Tests: 330 in total (bittorrent 35, cli 72+3, core 26, ed2k 116, kad 34,
   web 44).
 
 ## 0.5.8 — 2026-12-20

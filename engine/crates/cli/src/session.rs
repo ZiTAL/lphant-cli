@@ -227,12 +227,31 @@ fn write_config_file(path: &Path, config: &Config) -> Result<(), String> {
 /// does not exist. Existing malformed files are reported and left untouched.
 pub fn load_or_create_config(path: &Path) -> Result<Config, String> {
     if path.exists() {
-        return Config::parse_file(path)
-            .map_err(|error| format!("load {}: {error}", path.display()));
+        let mut config = Config::parse_file(path)
+            .map_err(|error| format!("load {}: {error}", path.display()))?;
+        if config.get("BTListenPort").is_none() {
+            let port = Config::lphant_defaults()
+                .get_ushort("BTListenPort")
+                .unwrap_or(51413);
+            config.set("BTListenPort", "ushort", Value::UShort(port));
+            write_config_file(path, &config)?;
+        }
+        return Ok(config);
     }
     let config = Config::lphant_defaults();
     write_config_file(path, &config)?;
     Ok(config)
+}
+
+fn resolve_bt_listen_port(override_port: Option<u16>, configured: Option<u16>) -> Option<u16> {
+    match override_port {
+        Some(0) => None,
+        Some(port) => Some(port),
+        None => match configured.unwrap_or(51413) {
+            0 => None,
+            port => Some(port),
+        },
+    }
 }
 
 /// Ensures `path` exists and parses, creating it with defaults when missing.
@@ -401,10 +420,8 @@ impl Session {
             || services.bt_dir.is_some()
             || self.config.get_bool("BitTorrentEnabled").unwrap_or(false);
         if bt_enabled {
-            let port = services
-                .bt_port
-                .or_else(|| self.config.get_ushort("TCPPort"))
-                .filter(|port| *port != 0);
+            let port =
+                resolve_bt_listen_port(services.bt_port, self.config.get_ushort("BTListenPort"));
             let dir = services
                 .bt_dir
                 .clone()
@@ -4488,8 +4505,9 @@ mod tests {
     #[test]
     fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
         let mut session = Session::load(None, None);
-        assert_eq!(session.config.properties.len(), 55);
+        assert_eq!(session.config.properties.len(), 56);
         assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
+        assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
         assert!(session.kad.is_none());
         assert!(session.ed2k.is_none());
         assert!(session.bittorrent.is_none());
@@ -4510,8 +4528,8 @@ mod tests {
 
         session.start_web(0, None).unwrap();
         let snapshot = session.web_snapshot();
-        assert_eq!(snapshot.config.len(), 55);
-        assert_eq!(snapshot.config_types.len(), 55);
+        assert_eq!(snapshot.config.len(), 56);
+        assert_eq!(snapshot.config_types.len(), 56);
         assert!(snapshot
             .config_types
             .iter()
@@ -4552,8 +4570,9 @@ mod tests {
         assert_eq!(session.config_error, None);
         assert!(path.exists());
         let created = Config::parse_file(&path).unwrap();
-        assert_eq!(created.properties.len(), 55);
+        assert_eq!(created.properties.len(), 56);
         assert_eq!(created.get_ushort("TCPPort"), Some(4662));
+        assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
 
         let output = session.set_config_value("MaxConnections", "222");
         assert!(output.contains("MaxConnections = 222"), "{output}");
@@ -4565,21 +4584,32 @@ mod tests {
     }
 
     #[test]
-    fn existing_config_file_is_loaded_without_overwrite() {
+    fn existing_config_file_is_loaded_and_migrated_without_overwrite() {
         let dir = unique_path("config-existing");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.xml");
         let mut config = Config::new("0.02");
         config.set("MaxConnections", "int", Value::Int(111));
         config.write_file(&path).unwrap();
-        let before = std::fs::read(&path).unwrap();
 
         assert!(ensure_config_file(&path).is_ok());
+        let migrated = Config::parse_file(&path).unwrap();
+        assert_eq!(migrated.get_int("MaxConnections"), Some(111));
+        assert_eq!(migrated.get_ushort("BTListenPort"), Some(51413));
         let session = Session::load(Some(&path), None);
         assert_eq!(session.config_error, None);
         assert_eq!(session.config.get_int("MaxConnections"), Some(111));
-        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bit_torrent_listen_port_resolution_prefers_cli_then_config() {
+        assert_eq!(resolve_bt_listen_port(None, None), Some(51413));
+        assert_eq!(resolve_bt_listen_port(None, Some(6881)), Some(6881));
+        assert_eq!(resolve_bt_listen_port(None, Some(0)), None);
+        assert_eq!(resolve_bt_listen_port(Some(51500), Some(6881)), Some(51500));
+        assert_eq!(resolve_bt_listen_port(Some(0), Some(6881)), None);
     }
 
     #[test]
@@ -4599,7 +4629,7 @@ mod tests {
             .config_error
             .as_deref()
             .is_some_and(|message| message.contains("load")));
-        assert_eq!(session.config.properties.len(), 55);
+        assert_eq!(session.config.properties.len(), 56);
         assert_eq!(std::fs::read(&path).unwrap(), broken);
         let _ = std::fs::remove_dir_all(dir);
     }

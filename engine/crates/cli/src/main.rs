@@ -291,7 +291,7 @@ fn print_usage() {
     println!("  --download-dir PATH  restore/persist the download queue (.part + .part.met) here (optional)");
     println!("  --kad-port PORT    start the Kad UDP node on PORT (0 = random)");
     println!(
-        "  --bt-port PORT     start the BitTorrent session on PORT (0 = random/outgoing only)"
+        "  --bt-port PORT     override BitTorrent listen port (default: config BTListenPort = 51413; 0 = outgoing only)"
     );
     println!("  --bt-dir PATH      BitTorrent download folder (default: --download-dir or .)");
     println!("  --web-port PORT    serve the web UI on PORT (0 = random)");
