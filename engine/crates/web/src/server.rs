@@ -2593,7 +2593,7 @@ impl ConfigGroup {
         match self {
             Self::Ed2k => "eDonkey / Kad",
             Self::BitTorrent => "BitTorrent",
-            Self::Network => "Network / Servers",
+            Self::Network => "Network",
             Self::Files => "Files / Sharing",
             Self::Advanced => "Advanced",
             Self::Runtime => "Runtime",
@@ -2646,9 +2646,7 @@ fn config_group(key: &str) -> ConfigGroup {
         | "UseSyncSockets"
         | "AutoReconnect"
         | "MaxServerFails"
-        | "UpdateServerListFromServer"
-        | "DownloadServerMet"
-        | "ServerMetUri" => ConfigGroup::Network,
+        | "UpdateServerListFromServer" => ConfigGroup::Network,
         "SharedFolders" | "TempFolders" | "AllowViewShared" => ConfigGroup::Files,
         "WebInterfaceEnabled"
         | "WebInterfacePort"
@@ -2666,7 +2664,9 @@ fn config_group(key: &str) -> ConfigGroup {
         | "ServerObfuscationEnabled"
         | "OSigEnabled"
         | "ReceiveMessageFromFriendOnly"
-        | "MessageFilter" => ConfigGroup::Advanced,
+        | "MessageFilter"
+        | "DownloadServerMet"
+        | "ServerMetUri" => ConfigGroup::Advanced,
         "ID" | "UserName" => ConfigGroup::Runtime,
         _ => ConfigGroup::Other,
     }
@@ -4087,7 +4087,7 @@ mod tests {
         for heading in [
             "<h2>eDonkey / Kad</h2>",
             "<h2>BitTorrent</h2>",
-            "<h2>Network / Servers</h2>",
+            "<h2>Network</h2>",
             "<h2>Files / Sharing</h2>",
             "<h2>Advanced</h2>",
             "<h2>Runtime</h2>",
@@ -4217,7 +4217,8 @@ mod tests {
         assert_eq!(config_group("KadID"), ConfigGroup::Ed2k);
         assert_eq!(config_group("KadIP"), ConfigGroup::Ed2k);
         assert_eq!(config_group("TCPPort"), ConfigGroup::Network);
-        assert_eq!(config_group("ServerMetUri"), ConfigGroup::Network);
+        assert_eq!(config_group("ServerMetUri"), ConfigGroup::Advanced);
+        assert_eq!(config_group("DownloadServerMet"), ConfigGroup::Advanced);
         assert_eq!(config_group("BTSeedRatio"), ConfigGroup::BitTorrent);
         assert_eq!(config_group("Language"), ConfigGroup::Advanced);
         assert_eq!(config_group("WebCacheProxy"), ConfigGroup::Advanced);

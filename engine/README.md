@@ -115,7 +115,7 @@ además de los campos previos):
 - `/files`: ficheros eDonkey compartidos con tamaño, hash, prioridad de subida
   auto-guardada, ruta, peers y carpetas compartidas configuradas.
 - `/config`: claves agrupadas en pestañas (`eDonkey / Kad`, `BitTorrent`,
-  `Network / Servers`, `Files / Sharing`, `Advanced`, `Runtime`, `Other`) con
+  `Network`, `Files / Sharing`, `Advanced`, `Runtime`, `Other`) con
   controles tipados (selectores, números
   acotados con unidad visible como `KB/s`, `%`, `hours`, `ratio (0–1)` o
   `connections`, listas separadas por comas), campos read-only para claves de
