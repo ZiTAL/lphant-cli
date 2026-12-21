@@ -590,7 +590,7 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut html = |body: String| respond(&mut stream, 200, "text/html; charset=utf-8", &body);
     let network_filter =
-        request_param(&request, &["network"]).and_then(|value| Network::parse(&value));
+        request_param(&request, &["network"]).and_then(|value| HomeFilter::parse(&value));
     if is_search_path(&request.path) {
         html(render_search(&state, SearchOrder::from_request(&request)))
     } else if is_welcome_path(&request.path)
@@ -601,9 +601,9 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     {
         let filter = network_filter.or_else(|| {
             if is_kad_path(&request.path) {
-                Some(Network::Kad)
+                Some(HomeFilter::Edk)
             } else if is_bittorrent_path(&request.path) {
-                Some(Network::Torrent)
+                Some(HomeFilter::Torrent)
             } else {
                 None
             }
@@ -970,7 +970,11 @@ fn handle_search_download(
             );
         }
     }
-    redirect(stream, &format!("/?network={}", engine.key()), None)
+    redirect(
+        stream,
+        &format!("/?network={}", HomeFilter::Edk.key()),
+        None,
+    )
 }
 
 /// Computes the Kad keyword target: MD4 of the UTF-8 keyword with each
@@ -1808,16 +1812,56 @@ fn network_badge(network: Network) -> String {
     format!("<span class=\"badge\">{}</span>", escape(network.label()))
 }
 
-fn filter_matches(filter: Option<Network>, network: Network) -> bool {
-    filter.is_none_or(|selected| selected == network)
+/// Home network filter: eDonkey and Kad share one filter, BitTorrent has its
+/// own. `None` means all networks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HomeFilter {
+    Edk,
+    Torrent,
 }
 
-fn render_home(state: &WebState, filter: Option<Network>) -> String {
+impl HomeFilter {
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Edk => "edk",
+            Self::Torrent => "torrent",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Edk => "eDonkey / Kad",
+            Self::Torrent => "Torrent",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "edk" | "edonkeykad" | "edonkey-kad" | "ed2k" | "edonkey" | "kad" | "kademlia" => {
+                Some(Self::Edk)
+            }
+            "torrent" | "bittorrent" | "bt" => Some(Self::Torrent),
+            _ => None,
+        }
+    }
+
+    fn matches(self, network: Network) -> bool {
+        match self {
+            Self::Edk => matches!(network, Network::Ed2k | Network::Kad),
+            Self::Torrent => network == Network::Torrent,
+        }
+    }
+}
+
+fn filter_matches(filter: Option<HomeFilter>, network: Network) -> bool {
+    filter.is_none_or(|selected| selected.matches(network))
+}
+
+fn render_home(state: &WebState, filter: Option<HomeFilter>) -> String {
     let filters = [
         ("all", "All", None),
-        ("ed2k", "eDonkey", Some(Network::Ed2k)),
-        ("kad", "Kad", Some(Network::Kad)),
-        ("torrent", "Torrent", Some(Network::Torrent)),
+        ("edk", "eDonkey / Kad", Some(HomeFilter::Edk)),
+        ("torrent", "Torrent", Some(HomeFilter::Torrent)),
     ];
     let filter_nav = filters
         .iter()
@@ -1935,8 +1979,8 @@ fn render_home(state: &WebState, filter: Option<Network>) -> String {
         ));
     }
 
-    let show_addlink = filter.is_none_or(|network| matches!(network, Network::Ed2k | Network::Kad));
-    let show_torrent = filter.is_none_or(|network| network == Network::Torrent);
+    let show_addlink = filter.is_none_or(|home| home == HomeFilter::Edk);
+    let show_torrent = filter.is_none_or(|home| home == HomeFilter::Torrent);
     let mut forms = String::new();
     if show_addlink {
         forms.push_str(&format!(
@@ -1955,7 +1999,7 @@ fn render_home(state: &WebState, filter: Option<Network>) -> String {
     } else {
         format!("<div class=\"forms-grid\">{forms}</div>")
     };
-    let kad_panel = if filter == Some(Network::Kad) {
+    let kad_panel = if filter == Some(HomeFilter::Edk) {
         format!(
             "<section class=\"card\"><h2>Kad network</h2>{}</section>",
             render_kad_details(state)
@@ -4649,7 +4693,7 @@ mod tests {
         assert_nav(&response, "/config", "normal", "Config");
         assert_nav(&response, "/status", "normal", "Status");
         assert_nav(&response, "/logout", "normal", "Logout");
-        assert!(response.contains("<a href=\"/?network=ed2k\" class=\"filter\">eDonkey</a>"));
+        assert!(response.contains("<a href=\"/?network=edk\" class=\"filter\">eDonkey / Kad</a>"));
         assert!(response.contains("<td>file.bin</td>"), "{response}");
 
         // Legacy welcome routes redirect to `/`.
@@ -5285,7 +5329,7 @@ mod tests {
             });
         }
         let worker = std::thread::spawn(move || {
-            for _ in 0..12 {
+            for _ in 0..13 {
                 let _ = server.serve_once();
             }
         });
@@ -5296,28 +5340,36 @@ mod tests {
         assert_nav(&home, "/config", "normal", "Config");
         assert_nav(&home, "/status", "normal", "Status");
         assert_nav(&home, "/logout", "normal", "Logout");
-        assert!(home.contains("<a href=\"/?network=ed2k\" class=\"filter\">eDonkey</a>"));
-        assert!(home.contains("<a href=\"/?network=kad\" class=\"filter\">Kad</a>"));
+        assert!(home.contains("<a href=\"/?network=edk\" class=\"filter\">eDonkey / Kad</a>"));
         assert!(home.contains("<a href=\"/?network=torrent\" class=\"filter\">Torrent</a>"));
+        assert!(!home.contains("?network=ed2k"));
+        assert!(!home.contains("?network=kad"));
         assert!(home.contains("ed2k.bin"));
         assert!(home.contains("kad.bin"));
         assert!(home.contains("torrent.bin"));
         assert!(home.contains("peer-ed2k"));
         assert!(home.contains("peer-kad"));
 
-        let kad = http_request(address, "GET", "/?network=kad", None, "");
-        assert!(kad.contains("kad.bin"));
-        assert!(kad.contains("peer-kad"));
-        assert!(kad.contains("Kad network"));
-        assert!(!kad.contains("<td>ed2k.bin</td>"));
-        assert!(!kad.contains("<td>torrent.bin</td>"));
+        // eDonkey and Kad are filtered together, including legacy links.
+        for query in ["edk", "ed2k", "kad"] {
+            let edk = http_request(address, "GET", &format!("/?network={query}"), None, "");
+            assert!(edk.contains("ed2k.bin"), "{query}: {edk}");
+            assert!(edk.contains("kad.bin"), "{query}: {edk}");
+            assert!(edk.contains("peer-ed2k"), "{query}: {edk}");
+            assert!(edk.contains("peer-kad"), "{query}: {edk}");
+            assert!(edk.contains("Kad network"), "{query}: {edk}");
+            assert!(!edk.contains("<td>torrent.bin</td>"), "{query}: {edk}");
+            assert!(
+                edk.contains("<a href=\"/?network=edk\" class=\"filter active\">eDonkey / Kad</a>"),
+                "{query}: {edk}"
+            );
+        }
         let torrent = http_request(address, "GET", "/?network=torrent", None, "");
         assert!(torrent.contains("torrent.bin"));
+        assert!(!torrent.contains("<td>ed2k.bin</td>"));
         assert!(!torrent.contains("<td>kad.bin</td>"));
+        assert!(!torrent.contains("<td>peer-ed2k</td>"));
         assert!(!torrent.contains("<td>peer-kad</td>"));
-        let ed2k = http_request(address, "GET", "/?network=ed2k", None, "");
-        assert!(ed2k.contains("ed2k.bin"));
-        assert!(!ed2k.contains("<td>kad.bin</td>"));
         let fallback = http_request(address, "GET", "/?network=bogus", None, "");
         assert!(fallback.contains("kad.bin"));
         assert!(fallback.contains("torrent.bin"));
@@ -5381,7 +5433,7 @@ mod tests {
             "engine=ed2k&index=0",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /?network=ed2k"));
+        assert!(response.contains("Location: /?network=edk"));
         let response = http_request(
             address,
             "POST",
@@ -5390,7 +5442,7 @@ mod tests {
             "engine=kad&index=0",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /?network=kad"));
+        assert!(response.contains("Location: /?network=edk"));
         {
             let guard = state.read().unwrap();
             assert_eq!(
@@ -5664,7 +5716,7 @@ mod tests {
             "engine=ed2k&index=0",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /?network=ed2k"), "{response}");
+        assert!(response.contains("Location: /?network=edk"), "{response}");
         let response = http_request(
             address,
             "POST",
@@ -5673,7 +5725,7 @@ mod tests {
             "engine=kad&index=0",
         );
         assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /?network=kad"), "{response}");
+        assert!(response.contains("Location: /?network=edk"), "{response}");
 
         worker.join().unwrap();
         mock.join().unwrap();

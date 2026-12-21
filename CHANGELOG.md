@@ -91,7 +91,9 @@ bump de versión, tag ni publicación.
 ### Added / Changed
 - Web: five-tab shell (`Home`, `Search`, `Config`, `Status`, `Logout`);
   Home stacks Downloads and Uploads with network filters
-  (`All`/`eDonkey`/`Kad`/`Torrent`), network badges, combined torrent rows and
+  (`All`/`eDonkey / Kad`/`Torrent`; legacy `network=ed2k`/`network=kad`
+  links resolve to the combined eDonkey / Kad filter), network badges,
+  combined torrent rows and
   Kad status on the Kad filter. Legacy `.asp` routes remain aliases.
 - Search page: eDonkey server search and Kad keyword search (MD4 wire order)
   with escaped result tables and Download actions; Kad-origin downloads are
