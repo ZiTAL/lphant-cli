@@ -1,14 +1,21 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-20): release local `v0.5.8`; port R3 completado. Host
+> Estado actual (2026-12-21): release local `v0.5.8`; port R3 completado. Host
 > Mono/C# retirado en 0.5.0 y producto único el workspace Rust `engine/` con
 > eDonkey, Kad, BitTorrent, CLI, web, empaquetado y CI; G4 y la validación en
 > red real completas (regresadas el 2026-12-18), auditoría de robustez de red y
-> fallback Kad corregido. Ver `ROADMAP-REMAINING.md` para el historial de
-> tareas y `CHANGELOG.md`.
+> fallback Kad corregido. En `main` hay trabajo web/CLI posterior a `0.5.8`
+> bajo `Unreleased` (pestañas Servers/Files, Config agrupada con controles
+> tipados y auto-save, búsqueda unificada eDonkey+Kad, logo/favicon, pulido
+> Cimientos UI/UX y comandos `connect`/`disconnect`/`servers refresh`/
+> `sharedpriority`), sin bump de versión ni tag. Ver `ROADMAP-REMAINING.md`
+> para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
 - Release actual: `v0.5.8` (local; publicación en GitHub pendiente de aprobación)
+- Pendientes gated tras `0.5.8`: T41f (comprobación visual en navegador real),
+  T41g (seeding BitTorrent entrante público con port-forward) y T42
+  (publicación de `v0.5.8` en GitHub).
 
 ## Estado de partida (v0.1, verificado)
 
@@ -248,6 +255,15 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] Plantillas amuleweb 1.09/3.51 exactas y paridad de páginas.
 - [x] Controles `POST /control` (stop/resume/cancel y BitTorrent) con
   allow-list: reenvío al socket en daemon y cola para el REPL en primer plano.
+- [x] Pestañas `Servers` (`/server`) y `Files` (`/files`) con estado de
+  conexión/prioridades, acciones `connect`/`refresh`/`disconnect` y prioridad
+  de subida por fichero compartido con auto-save; `Status` centrado en versión
+  y conexión; `ConfigurationPage.asp` agrupada en pestañas con controles
+  tipados/read-only y auto-save por campo.
+- [x] Búsqueda unificada eDonkey+Kad en una sola consulta/resultado con badge
+  de red, ordenación `size`/`availability` y errores independientes; logo
+  Lphant y favicon en `/assets/lphant-logo.svg`; feedback Working/Done/Error y
+  pulido UI/UX (Cimientos) en acciones y formularios.
 
 ### M6 — CLI ✅
 
@@ -259,7 +275,8 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 - [x] `setconfig`/`setpass` persistentes (password con MD5, como el kernel).
 - [x] `priority`, `stop`/`resume`, `cancel`, `sources`, `fileinfo`,
   `filenames`, `filecomments`, `shared`, `threads`, `memory`, `addlink`,
-  `displaysearch`.
+  `displaysearch`, `disconnect`, `servers refresh` y `sharedpriority`
+  (prioridad de subida por hash compartido).
 - [x] Foreground y daemon; Kad/BitTorrent/web arrancados desde el CLI.
 - [x] Servicio eDonkey persistente (`--ed2k-server`): login, `IDChange`,
   `ServerIdent`, búsquedas, fuentes (`sources`) y reconexión con backoff.

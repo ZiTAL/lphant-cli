@@ -3,8 +3,12 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2026-12-20): port completado en la versión `0.5.8` (release local), con validación real
-G4/G5 y suite completa en verde.
+(2026-12-21): port completado en la versión `0.5.8` (release local), con
+validación real G4/G5 y suite completa en verde. En `main` hay trabajo
+web/CLI posterior a `0.5.8` bajo `Unreleased` (sin bump de versión ni tag):
+pestañas Servers/Files, Config agrupada con controles tipados y auto-save,
+búsqueda unificada eDonkey+Kad, logo/favicon, pulido Cimientos UI/UX y
+comandos `connect`, `disconnect`, `servers refresh` y `sharedpriority`.
 
 ## Estado
 
@@ -13,8 +17,8 @@ G4/G5 y suite completa en verde.
 | eDonkey (login, búsqueda, descargas/subidas, fuentes, LowID/callback) | ✅ con tests y validación real |
 | Kad (routing, bootstrap, búsqueda de fuentes/keyword, firewall, refresh) | ✅ con tests y validación real |
 | BitTorrent (`.torrent`, magnet, tracker/peer, fachada `librqbit`, seeding) | ✅ con tests y validación real |
-| Web (amuleweb, login por sesión, búsqueda, configuración, `/control`, `/api/status`) | ✅ con tests |
-| CLI (comandos de sesión, daemon, tablas ASCII, señales, prioridades) | ✅ con tests |
+| Web (shell Home/Search/Files/Servers/Config/Status, alias amuleweb, login por sesión, Config tipada/auto-save, búsqueda unificada, `/control`, `/api/status`, logo) | ✅ con tests |
+| CLI (comandos de sesión, daemon, tablas ASCII, señales, prioridades, `connect`/`disconnect`/`servers refresh`/`sharedpriority`) | ✅ con tests |
 | Velocidades y métricas reales en `status`, `files`, web y `/api/status` | ✅ con tests |
 | Empaquetado, CI (fmt/clippy/tests/release) y documentación | ✅ |
 
@@ -35,7 +39,7 @@ G4/G5 y suite completa en verde.
 | `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
 | `crates/ed2k` | Servicio persistente (login/search/fuentes/descargas/subidas) | ✅ con tests |
 | `crates/ed2k` | Lista de servidores (`GetServerList`) y merge persistente | ✅ con tests |
-| `crates/web` | HTTP + login/cookie, `addlink`, `config`/`uploads` | ✅ con tests |
+| `crates/web` | HTTP + login/cookie por sesión, `addlink`, Config agrupada/tipada con auto-save, `/files`, `/servers`, búsqueda unificada, logo/favicon | ✅ con tests |
 | `crates/kad` | `NodeId` 128-bit, routing, mensajes Kad2 y nodo UDP | ✅ con tests |
 | `crates/kad` | `KadService` (hilo receptor, bootstrap/get_peers/publish) | ✅ con tests |
 | `crates/bittorrent` | bencode, `.torrent`, tracker, peer wire y SHA-1 | ✅ con tests |
@@ -50,10 +54,11 @@ cargo run -p lphant-cli-engine --bin lphant-engine
 ```
 
 `lphant-engine` carga `config.xml`/`server.met`, arranca los servicios de red
-que se le pidan y responde a `help`, `status`, `config`, `servers`,
-`connect`, `search`, `download`, `files`, `uploads`, `status` real,
-`setconfig`, `setpass`, `priority`, `stop`/`resume`/`cancel`, `sources`,
-`fileinfo`, `shared`, `threads`, `memory`, `addlink`, `kad` y `bt`:
+que se le pidan y responde a `help`, `status`, `config`, `servers` (y
+`servers refresh`), `connect`, `disconnect`, `search`, `download`, `files`,
+`uploads`, `status` real, `setconfig`, `setpass`, `priority`,
+`sharedpriority`, `stop`/`resume`/`cancel`, `sources`, `fileinfo`, `shared`,
+`threads`, `memory`, `addlink`, `kad` y `bt`:
 
 ```bash
 # Kad + BitTorrent + web, en primer plano
@@ -74,6 +79,12 @@ bt add /path/file.torrent
 bt add "magnet:?xt=urn:btih:..."
 bt
 bt pause 0
+
+# Servidores y ficheros compartidos
+servers refresh
+connect 1
+disconnect
+sharedpriority 4152056EB61A3333D54AEB51BC442B8D 2
 ```
 
 `kad search` busca fuentes por hash de fichero y `kad searchkey` busca
@@ -88,9 +99,29 @@ worker, `resume` lo relanza y `cancel` lo elimina. El servicio abre además
 (`shared`/`uploads` muestran su estado). En modo `--daemon`, la web incluye
 botones de stop/resume/cancel y BitTorrent que reenvían por `/control`.
 
-La web sirve `/KadPage.asp` y `/BittorrentPage.asp` (además de las páginas
-amuleweb existentes) y expone el estado en `/api/status`. Con
-`--daemon`, los mismos flags se reenvían al proceso hijo.
+La web actual sirve una shell con navegación **Home**, **Search**, **Files**,
+**Servers**, **Config**, **Status** y **Logout**, manteniendo los alias `.asp`
+heredados (`/KadPage.asp`, `/BittorrentPage.asp`, etc.) y exponiendo estado en
+`/api/status` (con `network`, `config`, búsqueda eDonkey/Kad y array `shared`
+además de los campos previos):
+
+- `/server` (alias `/servers`): estado de conexión eDonkey, ID/HighID/LowID,
+  reconexiones y último error; tabla `server.met` con usuarios, ficheros, ping,
+  prioridad auto-guardada y acciones `Connect`/`Refresh list`/`Disconnect`.
+- `/files`: ficheros eDonkey compartidos con tamaño, hash, prioridad de subida
+  auto-guardada, ruta, peers y carpetas compartidas configuradas.
+- `/config`: claves agrupadas en pestañas (`eDonkey / Network`, `Kad`,
+  `BitTorrent`, `Web / Remote / Interfaces`, `Advanced`, `Other`) con
+  controles tipados (selectores, números acotados, listas separadas por comas),
+  campos read-only para claves de runtime y auto-save al cambiar.
+- `/search`: una consulta lanza búsqueda eDonkey y Kad a la vez y muestra una
+  tabla combinada con badge de red, orden `size`/`availability` y errores
+  independientes; conserva las acciones de descarga.
+- `/assets/lphant-logo.svg`: logo/favicon servido sin login; el pulido
+  Cimientos UI/UX añade jerarquía en Status, badges semánticos y feedback
+  Working/Done/Error en formularios y acciones de servidor.
+
+Con `--daemon`, los mismos flags se reenvían al proceso hijo.
 
 Licencia: **GPL-3.0-or-later** (ver `engine/LICENSE` y `engine/NOTICE`), con
 atribución a Lphant, aMule (Kad) y librqbit (BitTorrent).
@@ -154,8 +185,10 @@ se construye, prueba y empaqueta sin Mono. La red pública real quedó validada
 en `0.5.1`–`0.5.7` y regresada el 2026-12-18 (eDonkey con descarga pública
 real y fallback de fuentes, Kad, BitTorrent/magnet, seeding local y seeding
 entrante público con port-forward TCP `51500`); `0.5.8` cierra el pulido
-web/CLI como release local (T41 de validación manual en red real/navegador
-queda pendiente). Ver
-`../analysis/g4-network-validation.md`. La suite se ejecuta con
-`../tests/all.sh` (fmt, tests y build de release) y el CI añade
+web/CLI como release local (validación T41a–T41e en
+`../analysis/t41-release-validation.md`). Los cambios web/CLI posteriores en
+`main` están bajo `Unreleased` sin bump de versión; T41f (navegador real),
+T41g (seeding entrante público) y T42 (publicación en GitHub) quedan gated por
+supervisión humana. Ver `../analysis/g4-network-validation.md`. La suite se
+ejecuta con `../tests/all.sh` (fmt, tests y build de release) y el CI añade
 `clippy --workspace --all-targets -- -D warnings`.

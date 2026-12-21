@@ -248,7 +248,7 @@ disponible o hace falta una acción manual, detenerse con
 
 ### T43 — Sincronizar documentación con los cambios web post-0.5.8
 
-- [ ] Actualizar `ROADMAP.md`, `ROADMAP-REMAINING.md`, `README.md`,
+- [x] Actualizar `ROADMAP.md`, `ROADMAP-REMAINING.md`, `README.md`,
   `engine/README.md`, `analysis/web-interface.md` y `CHANGELOG.md` para reflejar
   el trabajo ya presente en `main` bajo `Unreleased`: pestañas Servers/Files,
   Config agrupada con controles tipados y auto-save, búsqueda unificada

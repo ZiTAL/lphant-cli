@@ -1,5 +1,55 @@
 # Web interface (amuleweb style)
 
+> **Estado actual del port Rust (`main`, `Unreleased` posterior a `0.5.8`):**
+> el front-end web de `lphant-engine` conserva la inspiración amuleweb y los
+> alias `.asp`, pero sirve una shell propia con navegación **Home**, **Search**,
+> **Files**, **Servers**, **Config**, **Status** y **Logout**. La versión
+> publicada localmente sigue siendo `v0.5.8` (sin bump ni tag por estos
+> cambios). Capacidades presentes:
+>
+> - **Login/sesión:** password con hash, token de sesión aleatorio por login
+>   (cookie `HttpOnly; SameSite=Strict`), rechazo de cookies falsificadas,
+>   revocación al hacer logout o cambiar la password y conexiones atendidas de
+>   forma concurrente.
+> - **Servers (`/server`, alias `/servers`/`ServerPage.asp`/`ServersPage.asp`):**
+>   resumen de conexión eDonkey (servidor, dirección, HighID/LowID, client ID,
+>   reconexiones, último error), tabla de `server.met` con usuarios, ficheros,
+>   ping, prioridad auto-guardada y acciones `Connect`, `Refresh list` y
+>   `Disconnect`.
+> - **Files (`/files`, alias `/shared`/`FilesPage.asp`/`SharedPage.asp`):**
+>   ficheros eDonkey compartidos con tamaño, hash, prioridad de subida
+>   auto-guardada por fila, ruta, peers y `SharedFolders` configuradas.
+> - **Config (`/config`, alias `.asp`):** claves agrupadas en pestañas
+>   (`eDonkey / Network`, `Kad`, `BitTorrent`, `Web / Remote / Interfaces`,
+>   `Advanced`, `Other`) con controles tipados por tipo (selectores para
+>   bool/enum/idioma, números acotados, listas separadas por comas), campos
+>   read-only para claves de runtime (`KadID`, `KadIP`, `ID`) y auto-save al
+>   cambiar cada campo editable.
+> - **Search (`/search`):** una sola consulta ejecuta búsqueda eDonkey y Kad a
+>   la vez y pinta una tabla combinada con badge de red, ordenación
+>   `size`/`availability` (`asc`/`desc`), acciones de descarga y errores
+>   independientes por motor.
+> - **Status (`/status`):** centrado en versión y conexión eDonkey; el detalle
+>   completo sigue en `/api/status`, que mantiene compatibilidad y añade
+>   `network`, `config`, búsqueda eDonkey/Kad y `shared`.
+> - **Controles:** `POST /control` con allow-list reenvía al socket del daemon
+>   o encola para el REPL en primer plano (stop/resume/cancel y BitTorrent);
+>   los formularios muestran feedback Working…/Done/Error y botones
+>   deshabilitados mientras trabajan.
+> - **Marca y pulido:** `/assets/lphant-logo.svg` (sin login) como logo de
+>   toolbar/login y favicon; pulido Cimientos de UI/UX en jerarquía, badges
+>   semánticos y accesibilidad.
+> - **CLI relacionado:** `connect`, `disconnect`, `servers refresh` y
+>   `sharedpriority <hash-hex> <priority>`.
+>
+> Validación automatizada en `engine/crates/web` y CLI/config; T41f
+> (comprobación visual en navegador real), T41g (seeding BitTorrent entrante
+> público) y T42 (publicación de `v0.5.8` en GitHub) quedan gated por
+> supervisión humana. El resto de este documento describe el kernel histórico
+> 3.51.
+
+## Kernel original 3.51 (referencia histórica)
+
 Lphant 3.51 already ships a browser UI inside the kernel. It is not an ASP.NET
 application: `de : eo` is a raw `TcpListener` and `al` parses HTTP requests and
 renders embedded templates.

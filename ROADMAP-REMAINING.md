@@ -4,15 +4,21 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T39, G1–G5 completadas** (292 tests; versión `0.5.8`
-con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas
-malformadas, límites de memoria/tiempo, CI con `clippy -D warnings`, fallback
-Kad corregido y cierre de pulido web/CLI). G4 se validó manualmente en red real
+Estado actual: **T20–T39, G1–G5 y T41a–T41e completadas** (307 tests;
+versión `0.5.8` con parsers eDonkey/Kad/BitTorrent/web endurecidos contra
+entradas malformadas, límites de memoria/tiempo, CI con `clippy -D warnings`,
+fallback Kad corregido, cierre de pulido web/CLI y validación T41a–T41e en
+`analysis/t41-release-validation.md`). G4 se validó manualmente en red real
 el 2026-12-18 y se regresó sobre `0.5.6` (arreglo publicado en `0.5.7`; ver
 `analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
 producto. T40 se completó como release local `v0.5.8` (sin push ni
-publicación); T41 (validación manual en red real/navegador) queda pendiente de
-supervisión.
+publicación). En `main` hay cambios web/CLI posteriores a `0.5.8` bajo
+`Unreleased` (pestañas Servers/Files, Config agrupada/tipada con auto-save,
+búsqueda unificada eDonkey+Kad, logo/favicon, pulido Cimientos y comandos CLI
+`connect`/`disconnect`/`servers refresh`/`sharedpriority`); T43 sincroniza
+esta documentación y T44 amplía cobertura/calidad. Quedan pendientes de
+supervisión T41f (navegador real), T41g (seeding entrante público) y T42
+(publicación en GitHub).
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -198,11 +204,13 @@ visual en navegador real, T41g seeding BitTorrent entrante público
 ## I. Cierre de cambios post-0.5.8 sin release (T43–T44)
 
 Tareas autónomas (bucle, una por iteración): T43 sincronización de
-documentación/roadmap con el trabajo web ya en `main` (`Unreleased`), y T44
-cobertura de tests y calidad (fmt, clippy y `./tests/all.sh`) de Config,
+documentación/roadmap con el trabajo web ya en `main` (`Unreleased`) —este
+documento, `ROADMAP.md`, `README.md`, `engine/README.md`,
+`analysis/web-interface.md` y `CHANGELOG.md` reflejan ya esas capacidades—, y
+T44 cobertura de tests y calidad (fmt, clippy y `./tests/all.sh`) de Config,
 Server, Files, búsqueda unificada, logo y feedback. No incluyen bump de
-versión, tag, push ni publicación; tras T44 el bucle debe detenerse en T41f
-con `SUPERVISION_NEEDED`.
+versión, tag, push ni publicación; la release local sigue siendo `v0.5.8` y
+tras T44 el bucle debe detenerse en T41f con `SUPERVISION_NEEDED`.
 
 ## Criterio de terminación del bucle
 

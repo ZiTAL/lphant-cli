@@ -15,6 +15,14 @@ en `0.5.5`, se auditó la robustez de red en `0.5.6`, se corrigió el fallback
 de búsqueda Kad en `0.5.7` tras la regresión real y se cerró el pulido web/CLI
 en `0.5.8` (release local).
 
+En `main` hay además cambios web/CLI posteriores a `0.5.8` bajo `Unreleased`
+(sin bump de versión ni tag): pestañas **Servers** (`/server`) y **Files**
+(`/files`), **Config** agrupada en pestañas con controles tipados/read-only y
+auto-save, búsqueda unificada eDonkey+Kad con badges y errores independientes,
+logo/favicon Lphant (`/assets/lphant-logo.svg`), pulido Cimientos UI/UX con
+feedback Working/Done/Error y comandos CLI `connect`, `disconnect`,
+`servers refresh` y `sharedpriority`.
+
 ## Uso
 
 ```bash
@@ -33,11 +41,19 @@ cargo run -p lphant-cli-engine --bin lphant-engine -- \
   --web-port 8080 --web-password secret
 ```
 
-Comandos disponibles: `help`, `status`, `config`, `servers`, `connect`,
-`search`, `download`, `files`, `uploads`, `setconfig`, `setpass`, `priority`,
+Comandos disponibles: `help`, `status`, `config`, `servers` (y
+`servers refresh`), `connect`, `disconnect`, `search`, `download`, `files`,
+`uploads`, `setconfig`, `setpass`, `priority`, `sharedpriority`,
 `stop`/`resume`/`cancel`, `sources`, `fileinfo`, `filenames`, `filecomments`,
 `shared`, `threads`, `memory`, `addlink`, `displaysearch`, `kad` y `bt`. Ver
 `engine/README.md` para el detalle de cada uno.
+
+La web incluye navegación **Home**, **Search**, **Files**, **Servers**,
+**Config**, **Status** y **Logout** (manteniendo alias `.asp` heredados): estado
+de conexión/prioridades y acciones de servidor, ficheros compartidos con
+prioridad auto-guardada, configuración agrupada con controles tipados y
+auto-save, búsqueda combinada eDonkey+Kad ordenable, y controles de descargas y
+BitTorrent vía `/control`.
 
 ## Build y paquete
 
@@ -78,6 +94,12 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release local `v0.5.8`:** validada en `0.5.8` con evidencias T41a–T41e en
+  `analysis/t41-release-validation.md`. Los cambios web/CLI posteriores están
+  en `main` bajo `CHANGELOG.md` → `Unreleased` (sin versión/tag nuevos).
+- **Pendientes gated:** T41f (comprobación visual en navegador real), T41g
+  (seeding BitTorrent entrante público con port-forward) y T42 (publicación de
+  `v0.5.8` en GitHub) requieren supervisión explícita del usuario.
 
 Ver `ROADMAP.md`, `ROADMAP-REMAINING.md` y `analysis/hito3.md`.
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Cambios posteriores a la release local `0.5.8` ya presentes en `main`, sin
+bump de versión, tag ni publicación.
+
 ### Added / Changed
 - Config: `Config::lphant_defaults()` provides the 55 standard Lphant 3.51
   keys/types/values; `Session` uses them when no `--config` file is loaded.
@@ -32,6 +35,9 @@
   peers, total size and configured `SharedFolders`; `/api/status` exposes the
   `shared` array and the new `sharedpriority <hash-hex> <priority>` command
   updates priority by file hash.
+- CLI: new commands `connect [<n>]`, `disconnect`, `servers refresh` and
+  `sharedpriority <hash-hex> <priority>` wired to the eDonkey service/shared
+  files and exposed through the web Server/Files actions.
 - Search page unified: a single query form always searches both eDonkey
   servers and Kad, and renders one combined result table with a Network badge
   per row, shared sorting by size/availability, per-engine Download actions
@@ -84,8 +90,10 @@
   lists `memory`, `threads` and `kad download`.
 - Docs (T35): roadmap M7–M9 marked complete, stale limitations removed from
   `engine/README.md`, `analysis/hito1.md` and `analysis/hito2.md`.
-- Release local `v0.5.8` (T40) sin push ni publicación en GitHub; T41
-  (validación manual en red real/navegador) queda pendiente.
+- Release local `v0.5.8` (T40) sin push ni publicación en GitHub; T41a–T41e
+  documentadas en `analysis/t41-release-validation.md` y quedan pendientes
+  gated T41f (comprobación visual en navegador real), T41g (seeding BitTorrent
+  entrante público con port-forward) y T42 (publicación en GitHub).
 - Tests: 292 in total (bittorrent 34, cli 60+3, core 20, ed2k 115, kad 34,
   web 26).
 
