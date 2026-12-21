@@ -2567,30 +2567,42 @@ fn render_bt_add_form() -> &'static str {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConfigGroup {
     Ed2k,
+    Network,
     Kad,
-    Web,
     BitTorrent,
+    Web,
+    WebCache,
+    Files,
+    Privacy,
     Advanced,
     Other,
 }
 
 impl ConfigGroup {
-    const ORDER: [Self; 6] = [
+    const ORDER: [Self; 10] = [
         Self::Ed2k,
+        Self::Network,
         Self::Kad,
         Self::BitTorrent,
         Self::Web,
+        Self::WebCache,
+        Self::Files,
+        Self::Privacy,
         Self::Advanced,
         Self::Other,
     ];
 
     fn title(self) -> &'static str {
         match self {
-            Self::Ed2k => "eDonkey / Network",
+            Self::Ed2k => "eDonkey / Transfer",
+            Self::Network => "Network / Servers",
             Self::Kad => "Kad",
-            Self::Web => "Web / Remote / Interfaces",
             Self::BitTorrent => "BitTorrent",
-            Self::Advanced => "Advanced",
+            Self::Web => "Web / Remote / Interfaces",
+            Self::WebCache => "Web Cache / Proxy",
+            Self::Files => "Files / Sharing",
+            Self::Privacy => "Privacy / Obfuscation",
+            Self::Advanced => "Advanced / Runtime",
             Self::Other => "Other",
         }
     }
@@ -2598,9 +2610,13 @@ impl ConfigGroup {
     fn key(self) -> &'static str {
         match self {
             Self::Ed2k => "ed2k",
+            Self::Network => "network",
             Self::Kad => "kad",
-            Self::Web => "web",
             Self::BitTorrent => "bittorrent",
+            Self::Web => "web",
+            Self::WebCache => "webcache",
+            Self::Files => "files",
+            Self::Privacy => "privacy",
             Self::Advanced => "advanced",
             Self::Other => "other",
         }
@@ -2609,19 +2625,28 @@ impl ConfigGroup {
 
 fn config_group(key: &str) -> ConfigGroup {
     match key {
-        "KadID" | "KadIP" | "ID" => ConfigGroup::Advanced,
+        "UseEmuleProtocol"
+        | "CompressionMethod"
+        | "ICHEnabled"
+        | "MaxConnections"
+        | "MaxSourcesPerFile"
+        | "QueueLength"
+        | "MaxDownloadRate"
+        | "MaxUploadRate"
+        | "StartNextStoppedFile"
+        | "AutoExtendSearch" => ConfigGroup::Ed2k,
+        "TCPPort"
+        | "UDPPort"
+        | "UPNPEnabled"
+        | "IPFilterEnabled"
+        | "SocketsMode"
+        | "UseSyncSockets"
+        | "AutoReconnect"
+        | "MaxServerFails"
+        | "UpdateServerListFromServer"
+        | "DownloadServerMet"
+        | "ServerMetUri" => ConfigGroup::Network,
         "AutoReconnectKad" => ConfigGroup::Kad,
-        "WebInterfaceEnabled"
-        | "WebInterfacePort"
-        | "WebInterfaceUseNew"
-        | "RemoteControlEnabled"
-        | "RemoteControlPort"
-        | "TelnetInterfaceEnabled"
-        | "TelnetInterfacePort"
-        | "WebCacheEnabled"
-        | "WebCacheProxy"
-        | "WebCacheProxyPort"
-        | "Language" => ConfigGroup::Web,
         "BTMaxConnectionsTotal"
         | "BTMaxConnectionsPerFile"
         | "BTAutoaddTorrents"
@@ -2631,37 +2656,23 @@ fn config_group(key: &str) -> ConfigGroup {
         | "BTFixedSpeedBalance"
         | "BTSeedRatio"
         | "BTSeedTime" => ConfigGroup::BitTorrent,
-        "UserName"
-        | "UseEmuleProtocol"
-        | "AutoReconnect"
-        | "MaxConnections"
-        | "MaxSourcesPerFile"
-        | "MaxDownloadRate"
-        | "MaxUploadRate"
-        | "QueueLength"
-        | "MaxServerFails"
-        | "ServerMetUri"
-        | "DownloadServerMet"
-        | "UpdateServerListFromServer"
-        | "TCPPort"
-        | "UDPPort"
-        | "ICHEnabled"
-        | "StartNextStoppedFile"
-        | "AutoExtendSearch"
-        | "ReceiveMessageFromFriendOnly"
-        | "ClientObfuscationEnabled"
+        "WebInterfaceEnabled"
+        | "WebInterfacePort"
+        | "WebInterfaceUseNew"
+        | "RemoteControlEnabled"
+        | "RemoteControlPort"
+        | "TelnetInterfaceEnabled"
+        | "TelnetInterfacePort"
+        | "Language" => ConfigGroup::Web,
+        "WebCacheEnabled" | "WebCacheProxy" | "WebCacheProxyPort" => ConfigGroup::WebCache,
+        "SharedFolders" | "TempFolders" | "AllowViewShared" => ConfigGroup::Files,
+        "ClientObfuscationEnabled"
         | "ClientObfuscationRequested"
         | "ServerObfuscationEnabled"
         | "OSigEnabled"
-        | "SocketsMode"
-        | "UseSyncSockets"
-        | "CompressionMethod"
-        | "AllowViewShared"
-        | "IPFilterEnabled"
-        | "UPNPEnabled"
-        | "TempFolders"
-        | "SharedFolders"
-        | "MessageFilter" => ConfigGroup::Ed2k,
+        | "ReceiveMessageFromFriendOnly"
+        | "MessageFilter" => ConfigGroup::Privacy,
+        "KadID" | "KadIP" | "ID" | "UserName" => ConfigGroup::Advanced,
         _ => ConfigGroup::Other,
     }
 }
@@ -3949,7 +3960,7 @@ mod tests {
         let response = http_request(address, "GET", "/config", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("role=\"tablist\""));
-        assert!(response.contains("<h2>eDonkey / Network</h2>"));
+        assert!(response.contains("<h2>eDonkey / Transfer</h2>"));
         assert!(response.contains("<h2>Web / Remote / Interfaces</h2>"));
         assert!(response.contains("<code>MaxConnections</code>"));
         assert!(response.contains("data-config-key=\"MaxConnections\""));
@@ -4012,11 +4023,18 @@ mod tests {
             config: vec![
                 ("MaxConnections".into(), "140".into()),
                 ("CompressionMethod".into(), "Zip".into()),
+                ("TCPPort".into(), "4662".into()),
+                (
+                    "ServerMetUri".into(),
+                    "https://example.test/server.met".into(),
+                ),
                 ("AllowViewShared".into(), "Nobody".into()),
                 ("TempFolders".into(), "/tmp/Lphant/Temp".into()),
                 ("AutoReconnectKad".into(), "False".into()),
                 ("KadID".into(), String::new()),
                 ("WebInterfacePort".into(), "0".into()),
+                ("WebCacheEnabled".into(), "False".into()),
+                ("ClientObfuscationEnabled".into(), "True".into()),
                 ("BTUpSpeedBalance".into(), "0.5".into()),
                 ("Language".into(), "en-US".into()),
                 ("ID".into(), "0".into()),
@@ -4025,11 +4043,15 @@ mod tests {
             config_types: vec![
                 ("MaxConnections".into(), "int".into()),
                 ("CompressionMethod".into(), "enum".into()),
+                ("TCPPort".into(), "ushort".into()),
+                ("ServerMetUri".into(), "string".into()),
                 ("AllowViewShared".into(), "enum".into()),
                 ("TempFolders".into(), "string[]".into()),
                 ("AutoReconnectKad".into(), "bool".into()),
                 ("KadID".into(), "string".into()),
                 ("WebInterfacePort".into(), "ushort".into()),
+                ("WebCacheEnabled".into(), "bool".into()),
+                ("ClientObfuscationEnabled".into(), "bool".into()),
                 ("BTUpSpeedBalance".into(), "float".into()),
                 ("Language".into(), "string".into()),
                 ("ID".into(), "uint".into()),
@@ -4040,11 +4062,15 @@ mod tests {
 
         let html = render_config(&state);
         for heading in [
-            "<h2>eDonkey / Network</h2>",
+            "<h2>eDonkey / Transfer</h2>",
+            "<h2>Network / Servers</h2>",
             "<h2>Kad</h2>",
-            "<h2>Web / Remote / Interfaces</h2>",
             "<h2>BitTorrent</h2>",
-            "<h2>Advanced</h2>",
+            "<h2>Web / Remote / Interfaces</h2>",
+            "<h2>Web Cache / Proxy</h2>",
+            "<h2>Files / Sharing</h2>",
+            "<h2>Privacy / Obfuscation</h2>",
+            "<h2>Advanced / Runtime</h2>",
             "<h2>Other</h2>",
         ] {
             assert!(html.contains(heading), "missing {heading}");
@@ -4052,7 +4078,18 @@ mod tests {
         // Groups are presented as tabs/panels; only the Save of the custom
         // setting form remains (no per-row Save button).
         assert!(html.contains("role=\"tablist\""));
-        for tab in ["ed2k", "kad", "web", "bittorrent", "advanced", "other"] {
+        for tab in [
+            "ed2k",
+            "network",
+            "kad",
+            "bittorrent",
+            "web",
+            "webcache",
+            "files",
+            "privacy",
+            "advanced",
+            "other",
+        ] {
             assert!(
                 html.contains(&format!("role=\"tab\" id=\"tab-{tab}\"")),
                 "{tab}"
@@ -4064,13 +4101,28 @@ mod tests {
         }
         assert_eq!(html.matches(">Save</button>").count(), 0);
         assert!(!html.contains("Add custom setting"));
+        assert!(!html.contains("ServerMetUri"));
+        assert!(html.contains("<code>TCPPort</code>"));
         assert!(html.contains("data-config-control"));
         assert!(html.contains("Saving…"));
-        // BitTorrent tab sits right after Kad, before Web/Remote.
-        let kad = html.find("id=\"tab-kad\"").unwrap();
-        let bt = html.find("id=\"tab-bittorrent\"").unwrap();
-        let web = html.find("id=\"tab-web\"").unwrap();
-        assert!(kad < bt && bt < web, "unexpected tab order");
+        // Tabs follow the declared group order.
+        let mut previous = 0;
+        for tab in [
+            "ed2k",
+            "network",
+            "kad",
+            "bittorrent",
+            "web",
+            "webcache",
+            "files",
+            "privacy",
+            "advanced",
+            "other",
+        ] {
+            let position = html.find(&format!("id=\"tab-{tab}\"")).unwrap();
+            assert!(position >= previous, "unexpected tab order at {tab}");
+            previous = position;
+        }
         // eDonkey group: number, two enum selects and comma-separated list.
         assert!(
             html.contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"140\"")
@@ -4117,6 +4169,16 @@ mod tests {
                 property.key
             );
         }
+        assert_eq!(config_group("MaxConnections"), ConfigGroup::Ed2k);
+        assert_eq!(config_group("TCPPort"), ConfigGroup::Network);
+        assert_eq!(config_group("ServerMetUri"), ConfigGroup::Network);
+        assert_eq!(config_group("AutoReconnectKad"), ConfigGroup::Kad);
+        assert_eq!(config_group("BTSeedRatio"), ConfigGroup::BitTorrent);
+        assert_eq!(config_group("Language"), ConfigGroup::Web);
+        assert_eq!(config_group("WebCacheProxy"), ConfigGroup::WebCache);
+        assert_eq!(config_group("TempFolders"), ConfigGroup::Files);
+        assert_eq!(config_group("MessageFilter"), ConfigGroup::Privacy);
+        assert_eq!(config_group("UserName"), ConfigGroup::Advanced);
         assert!(config_is_readonly("KadID"));
         assert!(config_is_readonly("KadIP"));
         assert!(config_is_readonly("ID"));
@@ -5323,7 +5385,7 @@ mod tests {
         assert!(downloads.contains("class=\"danger\">Cancel</button>"));
 
         let config = http_request(address, "GET", "/config", None, "");
-        assert!(config.contains("<h2>eDonkey / Network</h2>"));
+        assert!(config.contains("<h2>eDonkey / Transfer</h2>"));
         assert!(config.contains("data-config-control"));
 
         let bittorrent = http_request(address, "GET", "/bittorrent", None, "");
