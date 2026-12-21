@@ -58,7 +58,8 @@ bump de versión, tag ni publicación.
   login and validated; live connection/Kad values fall back to config);
   removed the server table and download/upload/Kad/BitTorrent summaries from
   Status while keeping the server table in the Server tab and the full
-  `/api/status`.
+  `/api/status`. The inactive-service `Target` hint row was removed from
+  Status and Servers connection tables.
 - Files tab: new top-level `/files` section (aliases `/shared`,
   `/FilesPage.asp`, `/SharedPage.asp`) listing shared eDonkey files with
   size, hash, upload priority (auto-saved per row), path, total size and

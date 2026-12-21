@@ -2309,11 +2309,6 @@ fn render_connection_details(state: &WebState, include_status: bool) -> String {
             escape(error)
         ));
     }
-    if !connection.active {
-        details.push_str(
-            "<tr><th>Target</th><td class=\"muted\">eDonkey service is not active; start lphant-engine with <code>--ed2k-server IP:PORT</code> to connect.</td></tr>",
-        );
-    }
     details
 }
 
@@ -4054,7 +4049,8 @@ mod tests {
 
         let offline = render_server(&WebState::default());
         assert!(offline.contains("Not Connected"));
-        assert!(offline.contains("eDonkey service is not active"));
+        assert!(!offline.contains("<th>Target</th>"));
+        assert!(!offline.contains("eDonkey service is not active"));
         assert!(offline.contains("disabled"));
         assert!(!offline.contains(">Disconnect</button>"));
         assert!(offline.contains("No servers loaded yet."));
