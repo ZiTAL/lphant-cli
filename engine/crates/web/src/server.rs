@@ -2570,39 +2570,33 @@ fn render_bt_add_form() -> &'static str {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConfigGroup {
     Ed2k,
-    Network,
     BitTorrent,
-    Web,
-    WebCache,
+    Network,
     Files,
-    Privacy,
     Advanced,
+    Runtime,
     Other,
 }
 
 impl ConfigGroup {
-    const ORDER: [Self; 9] = [
+    const ORDER: [Self; 7] = [
         Self::Ed2k,
-        Self::Network,
         Self::BitTorrent,
-        Self::Web,
-        Self::WebCache,
+        Self::Network,
         Self::Files,
-        Self::Privacy,
         Self::Advanced,
+        Self::Runtime,
         Self::Other,
     ];
 
     fn title(self) -> &'static str {
         match self {
             Self::Ed2k => "eDonkey / Kad",
-            Self::Network => "Network / Servers",
             Self::BitTorrent => "BitTorrent",
-            Self::Web => "Web / Remote / Interfaces",
-            Self::WebCache => "Web Cache / Proxy",
+            Self::Network => "Network / Servers",
             Self::Files => "Files / Sharing",
-            Self::Privacy => "Privacy / Obfuscation",
-            Self::Advanced => "Advanced / Runtime",
+            Self::Advanced => "Advanced",
+            Self::Runtime => "Runtime",
             Self::Other => "Other",
         }
     }
@@ -2610,13 +2604,11 @@ impl ConfigGroup {
     fn key(self) -> &'static str {
         match self {
             Self::Ed2k => "ed2k",
-            Self::Network => "network",
             Self::BitTorrent => "bittorrent",
-            Self::Web => "web",
-            Self::WebCache => "webcache",
+            Self::Network => "network",
             Self::Files => "files",
-            Self::Privacy => "privacy",
             Self::Advanced => "advanced",
+            Self::Runtime => "runtime",
             Self::Other => "other",
         }
     }
@@ -2637,6 +2629,15 @@ fn config_group(key: &str) -> ConfigGroup {
         | "AutoReconnectKad"
         | "KadID"
         | "KadIP" => ConfigGroup::Ed2k,
+        "BTMaxConnectionsTotal"
+        | "BTMaxConnectionsPerFile"
+        | "BTAutoaddTorrents"
+        | "BTAutostartTorrents"
+        | "BTCopyToIncoming"
+        | "BTUpSpeedBalance"
+        | "BTFixedSpeedBalance"
+        | "BTSeedRatio"
+        | "BTSeedTime" => ConfigGroup::BitTorrent,
         "TCPPort"
         | "UDPPort"
         | "UPNPEnabled"
@@ -2648,15 +2649,7 @@ fn config_group(key: &str) -> ConfigGroup {
         | "UpdateServerListFromServer"
         | "DownloadServerMet"
         | "ServerMetUri" => ConfigGroup::Network,
-        "BTMaxConnectionsTotal"
-        | "BTMaxConnectionsPerFile"
-        | "BTAutoaddTorrents"
-        | "BTAutostartTorrents"
-        | "BTCopyToIncoming"
-        | "BTUpSpeedBalance"
-        | "BTFixedSpeedBalance"
-        | "BTSeedRatio"
-        | "BTSeedTime" => ConfigGroup::BitTorrent,
+        "SharedFolders" | "TempFolders" | "AllowViewShared" => ConfigGroup::Files,
         "WebInterfaceEnabled"
         | "WebInterfacePort"
         | "WebInterfaceUseNew"
@@ -2664,16 +2657,17 @@ fn config_group(key: &str) -> ConfigGroup {
         | "RemoteControlPort"
         | "TelnetInterfaceEnabled"
         | "TelnetInterfacePort"
-        | "Language" => ConfigGroup::Web,
-        "WebCacheEnabled" | "WebCacheProxy" | "WebCacheProxyPort" => ConfigGroup::WebCache,
-        "SharedFolders" | "TempFolders" | "AllowViewShared" => ConfigGroup::Files,
-        "ClientObfuscationEnabled"
+        | "Language"
+        | "WebCacheEnabled"
+        | "WebCacheProxy"
+        | "WebCacheProxyPort"
+        | "ClientObfuscationEnabled"
         | "ClientObfuscationRequested"
         | "ServerObfuscationEnabled"
         | "OSigEnabled"
         | "ReceiveMessageFromFriendOnly"
-        | "MessageFilter" => ConfigGroup::Privacy,
-        "ID" | "UserName" => ConfigGroup::Advanced,
+        | "MessageFilter" => ConfigGroup::Advanced,
+        "ID" | "UserName" => ConfigGroup::Runtime,
         _ => ConfigGroup::Other,
     }
 }
@@ -3984,7 +3978,7 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("role=\"tablist\""));
         assert!(response.contains("<h2>eDonkey / Kad</h2>"));
-        assert!(response.contains("<h2>Web / Remote / Interfaces</h2>"));
+        assert!(response.contains("<h2>Advanced</h2>"));
         assert!(response.contains("<code>MaxConnections</code>"));
         assert!(response.contains("data-config-key=\"MaxConnections\""));
         assert!(response
@@ -4092,30 +4086,34 @@ mod tests {
         let html = render_config(&state);
         for heading in [
             "<h2>eDonkey / Kad</h2>",
-            "<h2>Network / Servers</h2>",
             "<h2>BitTorrent</h2>",
-            "<h2>Web / Remote / Interfaces</h2>",
-            "<h2>Web Cache / Proxy</h2>",
+            "<h2>Network / Servers</h2>",
             "<h2>Files / Sharing</h2>",
-            "<h2>Privacy / Obfuscation</h2>",
-            "<h2>Advanced / Runtime</h2>",
+            "<h2>Advanced</h2>",
+            "<h2>Runtime</h2>",
             "<h2>Other</h2>",
         ] {
             assert!(html.contains(heading), "missing {heading}");
         }
-        assert!(!html.contains("<h2>Kad</h2>"));
+        for removed in [
+            "<h2>Kad</h2>",
+            "<h2>Web / Remote / Interfaces</h2>",
+            "<h2>Web Cache / Proxy</h2>",
+            "<h2>Privacy / Obfuscation</h2>",
+            "<h2>Advanced / Runtime</h2>",
+        ] {
+            assert!(!html.contains(removed), "unexpected heading {removed}");
+        }
         // Groups are presented as tabs/panels; only the Save of the custom
         // setting form remains (no per-row Save button).
         assert!(html.contains("role=\"tablist\""));
         for tab in [
             "ed2k",
-            "network",
             "bittorrent",
-            "web",
-            "webcache",
+            "network",
             "files",
-            "privacy",
             "advanced",
+            "runtime",
             "other",
         ] {
             assert!(
@@ -4127,7 +4125,12 @@ mod tests {
                 "{tab}"
             );
         }
-        assert!(!html.contains("id=\"tab-kad\""));
+        for removed in ["kad", "web", "webcache", "privacy"] {
+            assert!(
+                !html.contains(&format!("id=\"tab-{removed}\"")),
+                "unexpected tab {removed}"
+            );
+        }
         assert_eq!(html.matches(">Save</button>").count(), 0);
         assert!(!html.contains("Add custom setting"));
         assert!(!html.contains("ServerMetUri"));
@@ -4152,13 +4155,11 @@ mod tests {
         let mut previous = 0;
         for tab in [
             "ed2k",
-            "network",
             "bittorrent",
-            "web",
-            "webcache",
+            "network",
             "files",
-            "privacy",
             "advanced",
+            "runtime",
             "other",
         ] {
             let position = html.find(&format!("id=\"tab-{tab}\"")).unwrap();
@@ -4218,11 +4219,12 @@ mod tests {
         assert_eq!(config_group("TCPPort"), ConfigGroup::Network);
         assert_eq!(config_group("ServerMetUri"), ConfigGroup::Network);
         assert_eq!(config_group("BTSeedRatio"), ConfigGroup::BitTorrent);
-        assert_eq!(config_group("Language"), ConfigGroup::Web);
-        assert_eq!(config_group("WebCacheProxy"), ConfigGroup::WebCache);
+        assert_eq!(config_group("Language"), ConfigGroup::Advanced);
+        assert_eq!(config_group("WebCacheProxy"), ConfigGroup::Advanced);
+        assert_eq!(config_group("MessageFilter"), ConfigGroup::Advanced);
         assert_eq!(config_group("TempFolders"), ConfigGroup::Files);
-        assert_eq!(config_group("MessageFilter"), ConfigGroup::Privacy);
-        assert_eq!(config_group("UserName"), ConfigGroup::Advanced);
+        assert_eq!(config_group("ID"), ConfigGroup::Runtime);
+        assert_eq!(config_group("UserName"), ConfigGroup::Runtime);
         assert_eq!(config_unit("MaxDownloadRate"), Some("KB/s"));
         assert_eq!(config_unit("MaxUploadRate"), Some("KB/s"));
         assert_eq!(config_unit("BTSeedRatio"), Some("%"));
