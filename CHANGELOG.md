@@ -98,7 +98,7 @@ bump de versión, tag ni publicación.
   `Search`.
 - Web UI navigation: inline SVG icons for Home, Search, Files, Servers,
   Config, Status and Logout, inheriting active/hover color via `currentColor`
-  and marked decorative (`aria-hidden`).
+  and marked decorative (`aria-hidden`); Logout uses the danger color theme.
 - Web UI polish (Cimientos de UI/UX): Status puts the server connection state
   as the focal heading with the version as a compact badge; Connected badges
   use semantic success color; form submissions and Server actions show

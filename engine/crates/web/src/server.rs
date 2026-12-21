@@ -1565,7 +1565,8 @@ code{padding:2px 6px;border-radius:4px;background:var(--accent-soft);font-family
 .normal{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 12px;border-radius:var(--radius-sm);color:var(--muted);font-size:14px;font-weight:600}
 .nav-icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .normal:hover,.normal.active{background:var(--accent-soft);color:var(--accent);text-decoration:none}
-.toolbar a[href='/logout']{margin-left:auto}
+.toolbar a[href='/logout']{margin-left:auto;color:var(--danger)}
+.toolbar a[href='/logout']:hover{background:var(--danger-soft);border-color:var(--danger-line);color:var(--danger)}
 .shell{max-width:1120px;margin:0 auto;padding:32px 24px 48px}
 .lead{color:var(--muted)}
 .muted{color:var(--muted);font-size:14px}
@@ -5705,6 +5706,10 @@ mod tests {
         assert!(page.contains("<path d=\"M3 10.5 12 3l9 7.5\"/>"));
         assert!(page.contains("<circle cx=\"11\" cy=\"11\" r=\"7\"/>"));
         assert!(page.contains("<path d=\"M3 12h4l2.5-7 5 14 2.5-7h4\"/>"));
+        assert!(page.contains(".toolbar a[href='/logout']{margin-left:auto;color:var(--danger)}"));
+        assert!(page.contains(
+            ".toolbar a[href='/logout']:hover{background:var(--danger-soft);border-color:var(--danger-line);color:var(--danger)}"
+        ));
         for (href, label, class) in [
             ("/", "Home", "normal active"),
             ("/search", "Search", "normal"),
