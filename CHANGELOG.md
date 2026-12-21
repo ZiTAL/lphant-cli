@@ -75,13 +75,16 @@ bump de versión, tag ni publicación.
   bubble for all keys (`Saving…`/`Saved`/errors), with read-only keys marked
   by a badge instead of per-row status text; Search submit button is labeled
   `Search`.
+- Web UI navigation: inline SVG icons for Home, Search, Files, Servers,
+  Config, Status and Logout, inheriting active/hover color via `currentColor`
+  and marked decorative (`aria-hidden`).
 - Web UI polish (Cimientos de UI/UX): Status puts the server connection state
   as the focal heading with the version as a compact badge; Connected badges
   use semantic success color; form submissions and Server actions show
   Working…/Done/Error feedback with disabled buttons; Search includes an
   inline explanation of the combined eDonkey + Kad lookup.
-- Tests: 323 in total (bittorrent 35, cli 67+3, core 26, ed2k 116, kad 34,
-  web 42).
+- Tests: 324 in total (bittorrent 35, cli 67+3, core 26, ed2k 116, kad 34,
+  web 43).
 
 ## 0.5.8 — 2026-12-20
 

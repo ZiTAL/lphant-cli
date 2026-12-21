@@ -1516,7 +1516,8 @@ code{padding:2px 6px;border-radius:4px;background:var(--accent-soft);font-family
 .brand-logo{display:block;height:36px;width:auto}
 .login-logo{display:block;width:104px;height:auto;margin:0 0 16px}
 .toolbar .brand:hover{text-decoration:none}
-.normal{display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;border-radius:var(--radius-sm);color:var(--muted);font-size:14px;font-weight:600}
+.normal{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 12px;border-radius:var(--radius-sm);color:var(--muted);font-size:14px;font-weight:600}
+.nav-icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .normal:hover,.normal.active{background:var(--accent-soft);color:var(--accent);text-decoration:none}
 .toolbar a[href='/logout']{margin-left:auto}
 .shell{max-width:1120px;margin:0 auto;padding:32px 24px 48px}
@@ -1630,25 +1631,55 @@ const FORM_BUSY_SCRIPT: &str = r#"<script>
 /// Common amuleweb chrome: toolbar nav to every page under its `.asp` name.
 /// `refresh` mirrors the auto-reload `<meta>` of the 1.09 `status.asp`
 /// (20 s) and `uploads.asp` (30 s) templates.
+fn nav_icon(name: &str) -> &'static str {
+    match name {
+        "home" => {
+            r#"<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg>"#
+        }
+        "search" => {
+            r#"<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#
+        }
+        "files" => {
+            r#"<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>"#
+        }
+        "servers" => {
+            r#"<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>"#
+        }
+        "config" => {
+            r#"<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h8M16 6h4M4 12h2M10 12h10M4 18h10M18 18h2"/><circle cx="14" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg>"#
+        }
+        "status" => {
+            r#"<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg>"#
+        }
+        "logout" => {
+            r#"<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5"/><path d="m15 8 4 4-4 4"/><path d="M19 12H9"/></svg>"#
+        }
+        _ => "",
+    }
+}
+
 fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: &str) -> String {
     let links = [
-        ("/", "Home"),
-        ("/search", "Search"),
-        ("/files", "Files"),
-        ("/servers", "Servers"),
-        ("/config", "Config"),
-        ("/status", "Status"),
-        ("/logout", "Logout"),
+        ("/", "Home", "home"),
+        ("/search", "Search", "search"),
+        ("/files", "Files", "files"),
+        ("/servers", "Servers", "servers"),
+        ("/config", "Config", "config"),
+        ("/status", "Status", "status"),
+        ("/logout", "Logout", "logout"),
     ];
     let nav = links
         .iter()
-        .map(|(href, label)| {
+        .map(|(href, label, icon)| {
             let class = if *label == active {
                 "normal active"
             } else {
                 "normal"
             };
-            format!("<a href=\"{href}\" class=\"{class}\">{label}</a>")
+            format!(
+                "<a href=\"{href}\" class=\"{class}\">{}<span>{label}</span></a>",
+                nav_icon(icon)
+            )
         })
         .collect::<Vec<_>>()
         .join("");
@@ -3342,6 +3373,19 @@ mod tests {
         lphant_ed2k::servermet::serialize_server_met(&[entry])
     }
 
+    fn assert_nav(html: &str, href: &str, class: &str, label: &str) {
+        let prefix = format!("<a href=\"{href}\" class=\"{class}\">");
+        let start = html
+            .find(&prefix)
+            .unwrap_or_else(|| panic!("missing nav link {href} ({label})"));
+        let rest = &html[start..];
+        let end = rest.find("</a>").expect("closed nav link");
+        let link = &rest[..end];
+        assert!(link.contains("class=\"nav-icon\""), "{link}");
+        assert!(link.contains("aria-hidden=\"true\""), "{link}");
+        assert!(link.contains(&format!("<span>{label}</span>")), "{link}");
+    }
+
     /// Extracts the `name=value` pair from the first `Set-Cookie` header.
     fn session_cookie(response: &str) -> String {
         response
@@ -3655,7 +3699,7 @@ mod tests {
         let response = http_request(address, "GET", "/files", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<title>Files</title>"));
-        assert!(response.contains("<a href=\"/files\" class=\"normal active\">Files</a>"));
+        assert_nav(&response, "/files", "normal active", "Files");
         assert!(
             response.contains("<span class=\"stat-label\">Shared files</span><strong>1</strong>")
         );
@@ -3837,7 +3881,7 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<title>Servers</title>"));
         assert!(response.contains("<h1>Servers</h1>"));
-        assert!(response.contains("<a href=\"/servers\" class=\"normal active\">Servers</a>"));
+        assert_nav(&response, "/servers", "normal active", "Servers");
         let files_nav = response.find("href=\"/files\"").unwrap();
         let servers_nav = response.find("href=\"/servers\"").unwrap();
         assert!(files_nav < servers_nav, "Files tab must precede Servers");
@@ -4600,11 +4644,11 @@ mod tests {
         let response = http_request(address, "GET", "/", Some(&cookie), "");
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(response.contains("<title>Home</title>"), "{response}");
-        assert!(response.contains("<a href=\"/\" class=\"normal active\">Home</a>"));
-        assert!(response.contains("<a href=\"/search\" class=\"normal\">Search</a>"));
-        assert!(response.contains("<a href=\"/config\" class=\"normal\">Config</a>"));
-        assert!(response.contains("<a href=\"/status\" class=\"normal\">Status</a>"));
-        assert!(response.contains("<a href=\"/logout\" class=\"normal\">Logout</a>"));
+        assert_nav(&response, "/", "normal active", "Home");
+        assert_nav(&response, "/search", "normal", "Search");
+        assert_nav(&response, "/config", "normal", "Config");
+        assert_nav(&response, "/status", "normal", "Status");
+        assert_nav(&response, "/logout", "normal", "Logout");
         assert!(response.contains("<a href=\"/?network=ed2k\" class=\"filter\">eDonkey</a>"));
         assert!(response.contains("<td>file.bin</td>"), "{response}");
 
@@ -4714,7 +4758,7 @@ mod tests {
         let response = http_request(address, "GET", "/DownloadsPage.asp", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<title>Home</title>"));
-        assert!(response.contains("<a href=\"/\" class=\"normal active\">Home</a>"));
+        assert_nav(&response, "/", "normal active", "Home");
         assert!(response.contains("<input type=\"hidden\" name=\"op\" value=\"addelink\">"));
         assert!(response.contains("<td>file.bin</td>"));
         assert!(response.contains("25.0% (50 / 200)"));
@@ -5247,11 +5291,11 @@ mod tests {
         });
 
         let home = http_request(address, "GET", "/", None, "");
-        assert!(home.contains("<a href=\"/\" class=\"normal active\">Home</a>"));
-        assert!(home.contains("<a href=\"/search\" class=\"normal\">Search</a>"));
-        assert!(home.contains("<a href=\"/config\" class=\"normal\">Config</a>"));
-        assert!(home.contains("<a href=\"/status\" class=\"normal\">Status</a>"));
-        assert!(home.contains("<a href=\"/logout\" class=\"normal\">Logout</a>"));
+        assert_nav(&home, "/", "normal active", "Home");
+        assert_nav(&home, "/search", "normal", "Search");
+        assert_nav(&home, "/config", "normal", "Config");
+        assert_nav(&home, "/status", "normal", "Status");
+        assert_nav(&home, "/logout", "normal", "Logout");
         assert!(home.contains("<a href=\"/?network=ed2k\" class=\"filter\">eDonkey</a>"));
         assert!(home.contains("<a href=\"/?network=kad\" class=\"filter\">Kad</a>"));
         assert!(home.contains("<a href=\"/?network=torrent\" class=\"filter\">Torrent</a>"));
@@ -5280,7 +5324,7 @@ mod tests {
 
         let search = http_request(address, "GET", "/search", None, "");
         assert!(search.contains("<title>Search</title>"));
-        assert!(search.contains("<a href=\"/search\" class=\"normal active\">Search</a>"));
+        assert_nav(&search, "/search", "normal active", "Search");
         assert!(search.contains("<h2>Search eDonkey + Kad</h2>"));
         assert!(search.contains("<label for=\"search-query\">File name or keyword</label>"));
         assert!(search.contains("<button type=\"submit\">Search</button>"));
@@ -5518,6 +5562,31 @@ mod tests {
         assert!(page.contains("class=\"brand-logo\""), "{page}");
         assert!(page.contains("src=\"/assets/lphant-logo.svg\""), "{page}");
         assert!(page.contains("aria-label=\"lphant home\""), "{page}");
+    }
+
+    #[test]
+    fn navigation_has_an_icon_for_each_section() {
+        let page = page_shell("Home", "Home", None, "<p>content</p>");
+        assert_eq!(page.matches("class=\"nav-icon\"").count(), 7);
+        assert_eq!(
+            page.matches("aria-hidden=\"true\" focusable=\"false\"")
+                .count(),
+            7
+        );
+        assert!(page.contains("<path d=\"M3 10.5 12 3l9 7.5\"/>"));
+        assert!(page.contains("<circle cx=\"11\" cy=\"11\" r=\"7\"/>"));
+        assert!(page.contains("<path d=\"M3 12h4l2.5-7 5 14 2.5-7h4\"/>"));
+        for (href, label, class) in [
+            ("/", "Home", "normal active"),
+            ("/search", "Search", "normal"),
+            ("/files", "Files", "normal"),
+            ("/servers", "Servers", "normal"),
+            ("/config", "Config", "normal"),
+            ("/status", "Status", "normal"),
+            ("/logout", "Logout", "normal"),
+        ] {
+            assert_nav(&page, href, class, label);
+        }
     }
 
     #[test]
