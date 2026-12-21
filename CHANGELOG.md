@@ -72,8 +72,8 @@ bump de versión, tag ni publicación.
   use semantic success color; form submissions and Server actions show
   Working…/Done/Error feedback with disabled buttons; Search includes an
   inline explanation of the combined eDonkey + Kad lookup.
-- Tests: 314 in total (bittorrent 34, cli 66+3, core 21, ed2k 115, kad 34,
-  web 41).
+- Tests: 315 in total (bittorrent 34, cli 66+3, core 21, ed2k 115, kad 34,
+  web 42).
 
 ## 0.5.8 — 2026-12-20
 
