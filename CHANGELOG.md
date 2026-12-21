@@ -8,15 +8,17 @@ bump de versión, tag ni publicación.
 ### Added / Changed
 - Config: `Config::lphant_defaults()` provides the 55 standard Lphant 3.51
   keys/types/values; `Session` uses them when no `--config` file is loaded.
-  The web Config page groups keys (`eDonkey / Transfer`, `Network / Servers`,
-  `Kad`, `BitTorrent`, `Web / Remote / Interfaces`, `Web Cache / Proxy`,
-  `Files / Sharing`, `Privacy / Obfuscation`, `Advanced / Runtime`, `Other`)
-  with typed controls per
+  The web Config page groups keys (`eDonkey / Kad`, `Network / Servers`,
+  `BitTorrent`, `Web / Remote / Interfaces`, `Web Cache / Proxy`,
+  `Files / Sharing`, `Privacy / Obfuscation`, `Advanced / Runtime`, `Other`;
+  Kad lives inside the eDonkey tab) with typed controls per
   key: selectors for booleans/enums/languages, bounded number inputs for
-  integers/floats/ports, comma-separated text for `string[]`, and read-only
-  fields for runtime keys (`KadID`, `KadIP`, `ID`). Groups are organized as
-  tabs and every editable row auto-saves on change (immediate for selects,
-  debounced for text/number fields); the custom-key form was removed.
+  integers/floats/ports, comma-separated text for `string[]`, read-only
+  fields for runtime keys (`KadID`, `KadIP`, `ID`), and visible unit suffixes
+  (`KB/s`, `connections`, `%`, `hours`, `ratio (0–1)`, etc.). Groups are
+  organized as tabs and every editable row auto-saves on change (immediate
+  for selects, debounced for text/number fields); the custom-key form was
+  removed.
 - Servers tab: new top-level `/server` section (aliases `/servers`,
   `/ServerPage.asp`, `/ServersPage.asp`), shown as **Servers** after **Files**
   in the navigation, with eDonkey connection status

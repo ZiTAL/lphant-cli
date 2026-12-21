@@ -114,12 +114,13 @@ además de los campos previos):
   lista y persisten si se configuró `--server-met PATH`.
 - `/files`: ficheros eDonkey compartidos con tamaño, hash, prioridad de subida
   auto-guardada, ruta, peers y carpetas compartidas configuradas.
-- `/config`: claves agrupadas en pestañas (`eDonkey / Transfer`,
-  `Network / Servers`, `Kad`, `BitTorrent`, `Web / Remote / Interfaces`,
+- `/config`: claves agrupadas en pestañas (`eDonkey / Kad`,
+  `Network / Servers`, `BitTorrent`, `Web / Remote / Interfaces`,
   `Web Cache / Proxy`, `Files / Sharing`, `Privacy / Obfuscation`,
-  `Advanced / Runtime`, `Other`) con
-  controles tipados (selectores, números acotados, listas separadas por comas),
-  campos read-only para claves de runtime y auto-save al cambiar.
+  `Advanced / Runtime`, `Other`) con controles tipados (selectores, números
+  acotados con unidad visible como `KB/s`, `%`, `hours`, `ratio (0–1)` o
+  `connections`, listas separadas por comas), campos read-only para claves de
+  runtime y auto-save al cambiar.
 - `/search`: una consulta lanza búsqueda eDonkey y Kad a la vez y muestra una
   tabla combinada con badge de red, orden `size`/`availability` y errores
   independientes; conserva las acciones de descarga.

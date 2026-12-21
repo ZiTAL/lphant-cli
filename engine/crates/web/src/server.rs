@@ -1549,6 +1549,9 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .config-item .config-info{display:flex;flex-direction:column;gap:4px;min-width:0}
 .config-item .config-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .config-item .config-meta code{overflow-wrap:anywhere}
+.input-with-unit{display:flex;align-items:center;gap:8px;min-width:0}
+.input-with-unit input{flex:1 1 auto;min-width:0}
+.input-with-unit .unit{color:var(--muted);font-size:14px;font-weight:600;white-space:nowrap}
 .config-status{color:var(--muted);font-size:14px;font-weight:600;text-align:right;white-space:nowrap}
 .config-status.saved{color:var(--accent)}
 .config-status.error-text{color:var(--danger);white-space:normal}
@@ -2568,7 +2571,6 @@ fn render_bt_add_form() -> &'static str {
 enum ConfigGroup {
     Ed2k,
     Network,
-    Kad,
     BitTorrent,
     Web,
     WebCache,
@@ -2579,10 +2581,9 @@ enum ConfigGroup {
 }
 
 impl ConfigGroup {
-    const ORDER: [Self; 10] = [
+    const ORDER: [Self; 9] = [
         Self::Ed2k,
         Self::Network,
-        Self::Kad,
         Self::BitTorrent,
         Self::Web,
         Self::WebCache,
@@ -2594,9 +2595,8 @@ impl ConfigGroup {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Ed2k => "eDonkey / Transfer",
+            Self::Ed2k => "eDonkey / Kad",
             Self::Network => "Network / Servers",
-            Self::Kad => "Kad",
             Self::BitTorrent => "BitTorrent",
             Self::Web => "Web / Remote / Interfaces",
             Self::WebCache => "Web Cache / Proxy",
@@ -2611,7 +2611,6 @@ impl ConfigGroup {
         match self {
             Self::Ed2k => "ed2k",
             Self::Network => "network",
-            Self::Kad => "kad",
             Self::BitTorrent => "bittorrent",
             Self::Web => "web",
             Self::WebCache => "webcache",
@@ -2634,7 +2633,10 @@ fn config_group(key: &str) -> ConfigGroup {
         | "MaxDownloadRate"
         | "MaxUploadRate"
         | "StartNextStoppedFile"
-        | "AutoExtendSearch" => ConfigGroup::Ed2k,
+        | "AutoExtendSearch"
+        | "AutoReconnectKad"
+        | "KadID"
+        | "KadIP" => ConfigGroup::Ed2k,
         "TCPPort"
         | "UDPPort"
         | "UPNPEnabled"
@@ -2646,7 +2648,6 @@ fn config_group(key: &str) -> ConfigGroup {
         | "UpdateServerListFromServer"
         | "DownloadServerMet"
         | "ServerMetUri" => ConfigGroup::Network,
-        "AutoReconnectKad" => ConfigGroup::Kad,
         "BTMaxConnectionsTotal"
         | "BTMaxConnectionsPerFile"
         | "BTAutoaddTorrents"
@@ -2672,7 +2673,7 @@ fn config_group(key: &str) -> ConfigGroup {
         | "OSigEnabled"
         | "ReceiveMessageFromFriendOnly"
         | "MessageFilter" => ConfigGroup::Privacy,
-        "KadID" | "KadIP" | "ID" | "UserName" => ConfigGroup::Advanced,
+        "ID" | "UserName" => ConfigGroup::Advanced,
         _ => ConfigGroup::Other,
     }
 }
@@ -2777,6 +2778,21 @@ fn config_numeric_bounds(
     }
 }
 
+fn config_unit(key: &str) -> Option<&'static str> {
+    match key {
+        "MaxDownloadRate" | "MaxUploadRate" => Some("KB/s"),
+        "MaxConnections" | "BTMaxConnectionsTotal" => Some("connections"),
+        "BTMaxConnectionsPerFile" => Some("connections/file"),
+        "MaxSourcesPerFile" => Some("sources"),
+        "QueueLength" => Some("files"),
+        "MaxServerFails" => Some("fails"),
+        "BTSeedRatio" => Some("%"),
+        "BTSeedTime" => Some("hours"),
+        "BTUpSpeedBalance" => Some("ratio (0–1)"),
+        _ => None,
+    }
+}
+
 fn config_control(id: &str, key: &str, ty: &str, value: &str, readonly: bool) -> String {
     if readonly {
         return format!(
@@ -2806,10 +2822,17 @@ fn config_control(id: &str, key: &str, ty: &str, value: &str, readonly: bool) ->
                 if let Some(maximum) = maximum {
                     attributes.push_str(&format!(" max=\"{maximum}\""));
                 }
-                format!(
+                let input = format!(
                     "<input id=\"{id}\" name=\"value\" {attributes} data-config-control value=\"{}\">",
                     escape(value)
-                )
+                );
+                match config_unit(key) {
+                    Some(unit) => format!(
+                        "<div class=\"input-with-unit\">{input}<span class=\"unit\">{}</span></div>",
+                        escape(unit)
+                    ),
+                    None => input,
+                }
             }
             "string[]" => format!(
                 "<input id=\"{id}\" name=\"value\" type=\"text\" value=\"{}\" data-config-control placeholder=\"comma-separated list\">",
@@ -3960,7 +3983,7 @@ mod tests {
         let response = http_request(address, "GET", "/config", None, "");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("role=\"tablist\""));
-        assert!(response.contains("<h2>eDonkey / Transfer</h2>"));
+        assert!(response.contains("<h2>eDonkey / Kad</h2>"));
         assert!(response.contains("<h2>Web / Remote / Interfaces</h2>"));
         assert!(response.contains("<code>MaxConnections</code>"));
         assert!(response.contains("data-config-key=\"MaxConnections\""));
@@ -4022,6 +4045,7 @@ mod tests {
         let state = WebState {
             config: vec![
                 ("MaxConnections".into(), "140".into()),
+                ("MaxDownloadRate".into(), "55".into()),
                 ("CompressionMethod".into(), "Zip".into()),
                 ("TCPPort".into(), "4662".into()),
                 (
@@ -4036,12 +4060,15 @@ mod tests {
                 ("WebCacheEnabled".into(), "False".into()),
                 ("ClientObfuscationEnabled".into(), "True".into()),
                 ("BTUpSpeedBalance".into(), "0.5".into()),
+                ("BTSeedRatio".into(), "130".into()),
+                ("BTSeedTime".into(), "24".into()),
                 ("Language".into(), "en-US".into()),
                 ("ID".into(), "0".into()),
                 ("CustomThing".into(), "x".into()),
             ],
             config_types: vec![
                 ("MaxConnections".into(), "int".into()),
+                ("MaxDownloadRate".into(), "float".into()),
                 ("CompressionMethod".into(), "enum".into()),
                 ("TCPPort".into(), "ushort".into()),
                 ("ServerMetUri".into(), "string".into()),
@@ -4053,6 +4080,8 @@ mod tests {
                 ("WebCacheEnabled".into(), "bool".into()),
                 ("ClientObfuscationEnabled".into(), "bool".into()),
                 ("BTUpSpeedBalance".into(), "float".into()),
+                ("BTSeedRatio".into(), "int".into()),
+                ("BTSeedTime".into(), "int".into()),
                 ("Language".into(), "string".into()),
                 ("ID".into(), "uint".into()),
                 ("CustomThing".into(), "string".into()),
@@ -4062,9 +4091,8 @@ mod tests {
 
         let html = render_config(&state);
         for heading in [
-            "<h2>eDonkey / Transfer</h2>",
+            "<h2>eDonkey / Kad</h2>",
             "<h2>Network / Servers</h2>",
-            "<h2>Kad</h2>",
             "<h2>BitTorrent</h2>",
             "<h2>Web / Remote / Interfaces</h2>",
             "<h2>Web Cache / Proxy</h2>",
@@ -4075,13 +4103,13 @@ mod tests {
         ] {
             assert!(html.contains(heading), "missing {heading}");
         }
+        assert!(!html.contains("<h2>Kad</h2>"));
         // Groups are presented as tabs/panels; only the Save of the custom
         // setting form remains (no per-row Save button).
         assert!(html.contains("role=\"tablist\""));
         for tab in [
             "ed2k",
             "network",
-            "kad",
             "bittorrent",
             "web",
             "webcache",
@@ -4099,10 +4127,25 @@ mod tests {
                 "{tab}"
             );
         }
+        assert!(!html.contains("id=\"tab-kad\""));
         assert_eq!(html.matches(">Save</button>").count(), 0);
         assert!(!html.contains("Add custom setting"));
         assert!(!html.contains("ServerMetUri"));
         assert!(html.contains("<code>TCPPort</code>"));
+        // Numeric controls carry readable unit suffixes.
+        assert!(html.contains("<div class=\"input-with-unit\">"), "{html}");
+        assert!(html.contains("<span class=\"unit\">KB/s</span>"), "{html}");
+        assert!(
+            html.contains("<span class=\"unit\">connections</span>"),
+            "{html}"
+        );
+        assert!(html.contains("<span class=\"unit\">%</span>"), "{html}");
+        assert!(html.contains("<span class=\"unit\">hours</span>"), "{html}");
+        assert!(
+            html.contains("<span class=\"unit\">ratio (0–1)</span>"),
+            "{html}"
+        );
+        assert!(html.contains("min-height:44px"));
         assert!(html.contains("data-config-control"));
         assert!(html.contains("Saving…"));
         // Tabs follow the declared group order.
@@ -4110,7 +4153,6 @@ mod tests {
         for tab in [
             "ed2k",
             "network",
-            "kad",
             "bittorrent",
             "web",
             "webcache",
@@ -4170,15 +4212,23 @@ mod tests {
             );
         }
         assert_eq!(config_group("MaxConnections"), ConfigGroup::Ed2k);
+        assert_eq!(config_group("AutoReconnectKad"), ConfigGroup::Ed2k);
+        assert_eq!(config_group("KadID"), ConfigGroup::Ed2k);
+        assert_eq!(config_group("KadIP"), ConfigGroup::Ed2k);
         assert_eq!(config_group("TCPPort"), ConfigGroup::Network);
         assert_eq!(config_group("ServerMetUri"), ConfigGroup::Network);
-        assert_eq!(config_group("AutoReconnectKad"), ConfigGroup::Kad);
         assert_eq!(config_group("BTSeedRatio"), ConfigGroup::BitTorrent);
         assert_eq!(config_group("Language"), ConfigGroup::Web);
         assert_eq!(config_group("WebCacheProxy"), ConfigGroup::WebCache);
         assert_eq!(config_group("TempFolders"), ConfigGroup::Files);
         assert_eq!(config_group("MessageFilter"), ConfigGroup::Privacy);
         assert_eq!(config_group("UserName"), ConfigGroup::Advanced);
+        assert_eq!(config_unit("MaxDownloadRate"), Some("KB/s"));
+        assert_eq!(config_unit("MaxUploadRate"), Some("KB/s"));
+        assert_eq!(config_unit("BTSeedRatio"), Some("%"));
+        assert_eq!(config_unit("BTSeedTime"), Some("hours"));
+        assert_eq!(config_unit("BTUpSpeedBalance"), Some("ratio (0–1)"));
+        assert_eq!(config_unit("TCPPort"), None);
         assert!(config_is_readonly("KadID"));
         assert!(config_is_readonly("KadIP"));
         assert!(config_is_readonly("ID"));
@@ -5385,7 +5435,7 @@ mod tests {
         assert!(downloads.contains("class=\"danger\">Cancel</button>"));
 
         let config = http_request(address, "GET", "/config", None, "");
-        assert!(config.contains("<h2>eDonkey / Transfer</h2>"));
+        assert!(config.contains("<h2>eDonkey / Kad</h2>"));
         assert!(config.contains("data-config-control"));
 
         let bittorrent = http_request(address, "GET", "/bittorrent", None, "");
