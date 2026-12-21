@@ -15,8 +15,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use lphant_cli_engine::{
-    default_daemon_dir, parse, serve, spawn_daemon_with_services, stop_daemon, Command,
-    DaemonPaths, ServiceConfig, Session,
+    default_config_path, default_daemon_dir, ensure_config_file, parse, serve,
+    spawn_daemon_with_services, stop_daemon, Command, DaemonPaths, ServiceConfig, Session,
 };
 
 fn main() {
@@ -92,6 +92,16 @@ fn main() {
         return;
     }
 
+    // Always run with a config file: explicit `--config`, otherwise the
+    // persistent XDG path. Create it with defaults when missing.
+    let config = Some(config.unwrap_or_else(default_config_path));
+    if let Some(path) = config.as_deref() {
+        if let Err(error) = ensure_config_file(path) {
+            eprintln!("config: {error}");
+            std::process::exit(1);
+        }
+    }
+
     if daemon_serve {
         lphant_cli_engine::signal::install();
         let session = Session::load_with_services(
@@ -100,6 +110,10 @@ fn main() {
             download_dir.as_deref(),
             &services,
         );
+        if let Some(error) = &session.config_error {
+            eprintln!("config: {error}");
+            std::process::exit(1);
+        }
         announce_web(&session);
         if let Err(error) = serve(session, &paths) {
             eprintln!("daemon: {error}");
@@ -163,6 +177,10 @@ fn run_foreground(
     services: &ServiceConfig,
 ) {
     let mut session = Session::load_with_services(config, server_met, download_dir, services);
+    if let Some(error) = &session.config_error {
+        eprintln!("config: {error}");
+        std::process::exit(1);
+    }
     announce_web(&session);
     let mut stdout = io::stdout();
 
@@ -268,7 +286,7 @@ fn parse_port(args: &mut impl Iterator<Item = String>, flag: &str) -> u16 {
 fn print_usage() {
     println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--download-dir PATH] [--kad-port PORT] [--bt-port PORT] [--bt-dir PATH] [--web-port PORT] [--web-password PASS] [--ed2k-server IP:PORT] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
     println!();
-    println!("  --config PATH      config.xml to load (optional)");
+    println!("  --config PATH      config.xml to load or create (default: $XDG_CONFIG_HOME/lphant/config.xml or ~/.config/lphant/config.xml)");
     println!("  --server-met PATH  server.met to load (optional)");
     println!("  --download-dir PATH  restore/persist the download queue (.part + .part.met) here (optional)");
     println!("  --kad-port PORT    start the Kad UDP node on PORT (0 = random)");

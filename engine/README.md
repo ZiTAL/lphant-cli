@@ -120,7 +120,10 @@ además de los campos previos):
   claves ordenadas alfabéticamente por etiqueta dentro de cada pestaña y
   controles tipados (selectores, números
   acotados con unidad visible como `KB/s`, `%`, `hours`, `ratio (0–1)` o
-  `connections`, listas separadas por comas) y auto-save al cambiar. Las
+  `connections`, listas separadas por comas) y auto-save al cambiar. El CLI
+  usa siempre un `config.xml`: `--config PATH` o por defecto
+  `$XDG_CONFIG_HOME/lphant/config.xml` (`~/.config/lphant/config.xml`); si no
+  existe se crea con las 55 claves por defecto. Las
   claves de runtime (`ID`, `UserName`, `KadID`, `KadIP`) se muestran en la
   tarjeta **Runtime** de `/status` como `eDonkey ID`, `eDonkey Username`
   (editable con `POST /status/username`), `Kad ID` y `Kad IP`. `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` =

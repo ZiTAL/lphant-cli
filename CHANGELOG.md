@@ -8,6 +8,12 @@ bump de versión, tag ni publicación.
 ### Added / Changed
 - Config: `Config::lphant_defaults()` provides the 55 standard Lphant 3.51
   keys/types/values; `Session` uses them when no `--config` file is loaded.
+  The CLI always runs with a `config.xml`: explicit `--config PATH`, otherwise
+  `$XDG_CONFIG_HOME/lphant/config.xml` (fallback
+  `$HOME/.config/lphant/config.xml`). A missing file is created with the 55
+  defaults (parent directories included) and loaded/written on every
+  `setconfig`/`setpass`; malformed existing files fail with a clear error and
+  are never overwritten.
   The web Config page groups keys (`eDonkey / Kad`, `BitTorrent`,
   `Network`, `Files / Sharing`, `Advanced`, `Other`;
   Kad lives inside the eDonkey tab and Web/Cache/Privacy plus
@@ -85,7 +91,7 @@ bump de versión, tag ni publicación.
   use semantic success color; form submissions and Server actions show
   Working…/Done/Error feedback with disabled buttons; Search includes an
   inline explanation of the combined eDonkey + Kad lookup.
-- Tests: 325 in total (bittorrent 35, cli 67+3, core 26, ed2k 116, kad 34,
+- Tests: 329 in total (bittorrent 35, cli 71+3, core 26, ed2k 116, kad 34,
   web 44).
 
 ## 0.5.8 — 2026-12-20

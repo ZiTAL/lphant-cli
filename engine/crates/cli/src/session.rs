@@ -94,6 +94,8 @@ pub struct Session {
     download_origins: HashMap<[u8; 16], Network>,
     /// Path of the loaded `config.xml`, so `setconfig`/`setpass` can persist.
     config_path: Option<PathBuf>,
+    /// Error loading/creating the config file, if any.
+    pub config_error: Option<String>,
     /// Path of the loaded `server.met`, so learned servers can persist.
     server_met_path: Option<PathBuf>,
     /// Per-server priority (index aligns with `servers`).
@@ -190,6 +192,54 @@ impl RateControl {
     }
 }
 
+fn default_config_path_for(xdg_config_home: Option<&Path>, home: Option<&Path>) -> PathBuf {
+    if let Some(xdg) = xdg_config_home.filter(|path| !path.as_os_str().is_empty()) {
+        return xdg.join("lphant").join("config.xml");
+    }
+    if let Some(home) = home.filter(|path| !path.as_os_str().is_empty()) {
+        return home.join(".config").join("lphant").join("config.xml");
+    }
+    PathBuf::from("config.xml")
+}
+
+/// Default configuration path: `$XDG_CONFIG_HOME/lphant/config.xml`,
+/// falling back to `$HOME/.config/lphant/config.xml`.
+pub fn default_config_path() -> PathBuf {
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    default_config_path_for(xdg.as_deref(), home.as_deref())
+}
+
+fn write_config_file(path: &Path, config: &Config) -> Result<(), String> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    config
+        .write_file(path)
+        .map_err(|error| format!("write {}: {error}", path.display()))
+}
+
+/// Loads `config.xml` from `path`; creates it with Lphant defaults when it
+/// does not exist. Existing malformed files are reported and left untouched.
+pub fn load_or_create_config(path: &Path) -> Result<Config, String> {
+    if path.exists() {
+        return Config::parse_file(path)
+            .map_err(|error| format!("load {}: {error}", path.display()));
+    }
+    let config = Config::lphant_defaults();
+    write_config_file(path, &config)?;
+    Ok(config)
+}
+
+/// Ensures `path` exists and parses, creating it with defaults when missing.
+pub fn ensure_config_file(path: &Path) -> Result<(), String> {
+    load_or_create_config(path).map(|_| ())
+}
+
 impl Session {
     pub fn new(config: Config, servers: Vec<ServerMetEntry>) -> Self {
         let rate = RateControl::new(&config);
@@ -208,6 +258,7 @@ impl Session {
             kad_search_error: None,
             download_origins: HashMap::new(),
             config_path: None,
+            config_error: None,
             server_met_path: None,
             server_priorities: Vec::new(),
             bt_attachments: HashMap::new(),
@@ -256,9 +307,14 @@ impl Session {
         download_dir: Option<&Path>,
         services: &ServiceConfig,
     ) -> Self {
-        let config = config_path
-            .and_then(|path| Config::parse_file(path).ok())
-            .unwrap_or_else(Config::lphant_defaults);
+        let resolved_config_path = config_path.map(Path::to_path_buf);
+        let (config, config_error) = match resolved_config_path.as_deref() {
+            Some(path) => match load_or_create_config(path) {
+                Ok(config) => (config, None),
+                Err(error) => (Config::lphant_defaults(), Some(error)),
+            },
+            None => (Config::lphant_defaults(), None),
+        };
 
         let servers = server_met_path
             .and_then(|path| std::fs::read(path).ok())
@@ -266,7 +322,8 @@ impl Session {
             .unwrap_or_default();
 
         let mut session = Self::new(config, servers);
-        session.config_path = config_path.map(Path::to_path_buf);
+        session.config_path = resolved_config_path;
+        session.config_error = config_error;
         session.server_met_path = server_met_path.map(Path::to_path_buf);
         session.server_priorities = vec![1; session.servers.len()];
         if let Some(dir) = download_dir {
@@ -4467,6 +4524,84 @@ mod tests {
             .config
             .iter()
             .any(|(key, value)| key == "Language" && value == "en-US"));
+    }
+
+    #[test]
+    fn default_config_path_is_lowercase_xdg_location() {
+        assert_eq!(
+            default_config_path_for(Some(Path::new("/tmp/xdg")), Some(Path::new("/tmp/home"))),
+            PathBuf::from("/tmp/xdg/lphant/config.xml")
+        );
+        assert_eq!(
+            default_config_path_for(None, Some(Path::new("/tmp/home"))),
+            PathBuf::from("/tmp/home/.config/lphant/config.xml")
+        );
+        assert_eq!(
+            default_config_path_for(None, None),
+            PathBuf::from("config.xml")
+        );
+    }
+
+    #[test]
+    fn config_file_is_created_with_defaults_when_missing() {
+        let dir = unique_path("config-create");
+        let path = dir.join("nested").join("config.xml");
+        assert!(!path.exists());
+
+        let mut session = Session::load(Some(&path), None);
+        assert_eq!(session.config_error, None);
+        assert!(path.exists());
+        let created = Config::parse_file(&path).unwrap();
+        assert_eq!(created.properties.len(), 55);
+        assert_eq!(created.get_ushort("TCPPort"), Some(4662));
+
+        let output = session.set_config_value("MaxConnections", "222");
+        assert!(output.contains("MaxConnections = 222"), "{output}");
+        assert_eq!(
+            Config::parse_file(&path).unwrap().get_int("MaxConnections"),
+            Some(222)
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn existing_config_file_is_loaded_without_overwrite() {
+        let dir = unique_path("config-existing");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.xml");
+        let mut config = Config::new("0.02");
+        config.set("MaxConnections", "int", Value::Int(111));
+        config.write_file(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+
+        assert!(ensure_config_file(&path).is_ok());
+        let session = Session::load(Some(&path), None);
+        assert_eq!(session.config_error, None);
+        assert_eq!(session.config.get_int("MaxConnections"), Some(111));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn corrupt_config_file_is_reported_and_preserved() {
+        let dir = unique_path("config-corrupt");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.xml");
+        let broken = b"<lphantKernel><properties><broken";
+        std::fs::write(&path, broken).unwrap();
+
+        let error = ensure_config_file(&path).unwrap_err();
+        assert!(error.contains("load"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), broken);
+
+        let session = Session::load(Some(&path), None);
+        assert!(session
+            .config_error
+            .as_deref()
+            .is_some_and(|message| message.contains("load")));
+        assert_eq!(session.config.properties.len(), 55);
+        assert_eq!(std::fs::read(&path).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
