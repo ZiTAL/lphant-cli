@@ -410,5 +410,11 @@ sincronizado con `origin/main`.
   fuentes, fallback de `GetSourcesObfu` a `GetSources` plano a los 500 ms, y
   diagnóstico visible en `/api/status` (`known_sources`, `retry_pending`,
   `error`) y Home. Ubuntu 26.04 reañadido con tamaño correcto
-  `6,518,974,464` bytes: descargando con 2/2 peers y 4 fuentes conocidas. Las
-  5 descargas antiguas restantes muestran `no sources yet`.
+  `6,518,974,464` bytes: descargando con 2/2 peers y 4 fuentes conocidas
+  (10.25% al cierre de la sesión).
+- Reintento desde búsqueda sin duplicar cola: `download <index>` reutiliza la
+  entrada existente por hash y usa la IP/puerto del resultado como fuente
+  directa; `Command::Download` filtra fuentes inválidas antes de `GetSources`.
+  Investigación de las 5 antiguas: 1984 tiene 1 peer (`82.65.188.208:81`) que
+  da timeout; SAP tiene 1 resultado sin fuente válida; Lords, lphant v1.11 y
+  v2.00 no tienen resultados; permanecen en cola con reintento.

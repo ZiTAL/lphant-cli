@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22, tras fix de fuentes/cola): **363 tests**; todas las tareas autónomas
+Estado actual (2026-12-22, tras fix de fuentes/cola): **365 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
 con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
 eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
@@ -402,10 +402,21 @@ disponible o hace falta una acción manual, detenerse con
   volvió a añadir desde búsqueda con tamaño 64-bit correcto
   (`6,518,974,464` bytes) y descarga con peers/sources reales (38 MB+
   descargados, ~1.3 MB/s observado) usando el servidor `ed2k-rust`.
+- Investigación de las 5 descargas sin fuentes (2026-12-22): `download <index>`
+  ahora reutiliza una entrada existente de la cola por hash y lanza el worker
+  con la fuente directa del resultado de búsqueda (sin duplicar); los resultados
+  de búsqueda directos como Ubuntu traen IP/puerto del peer. Si el peer falla
+  se registra error y se programa reintento. Además `Command::Download` filtra
+  fuentes iniciales inválidas antes de decidir si consulta `GetSources`.
+  Resultados reales: 1984 devuelve 1 resultado pero su peer
+  `82.65.188.208:81` da connect timeout; SAP devuelve 1 resultado pero no
+  produce fuentes válidas (`no sources yet`); Lords of Dogtown, lphant v1.11 y
+  lphant v2.00 no devuelven resultados por nombre exacto. Quedan en cola con
+  reintento periódico (Kad TTL 60 s).
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Al cierre: Ubuntu 26.04 descargando (`0/0`→`2/2` peers, 4 known sources);
-  las 5 descargas antiguas (1984, Lords, SAP, lphant v1.11 y v2.00) quedan a
-  0% con error visible `no sources yet`; `kad` con ~74 nodos y eDonkey
+  Ubuntu 26.04 sigue descargando (10.25% al cierre, 668 MB, 2/2 peers, 4 known
+  sources, picos >20 MB/s); las 5 descargas antiguas quedan a 0% con
+  `no sources yet` o timeout del único peer; `kad` con ~74 nodos y eDonkey
   conectado (HighID) a `85.17.116.222:6082`.
 - Roadmap: no hay cola automática; T42 completada con la publicación de
   `v0.5.9`; pendientes gated T41f (revisión visual en navegador) y T41g

@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- Search downloads reuse an existing queue entry with the same hash instead of
+  creating a duplicate; when the direct search source yields no peers they
+  record `no sources yet` and schedule the normal retry. Invalid initial
+  sources (e.g. `0.0.0.0:0`) are filtered before the service decides whether a
+  server `GetSources` lookup is needed.
 - eDonkey source discovery: successful Kad lookups now expire after a 60 s TTL
   (`KAD_SOURCE_LOOKUP_TTL`) so retries query Kad again instead of treating the
   first empty lookup as final. Server source requests keep `GetSourcesObfu`

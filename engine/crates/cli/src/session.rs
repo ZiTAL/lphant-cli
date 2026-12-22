@@ -1312,13 +1312,56 @@ impl Session {
         let mut download =
             Download::from_search(&item).ok_or_else(|| "search result has no size".to_string())?;
 
-        if self.ed2k.is_some() {
-            let initial = vec![Source {
-                ip: item.ip,
-                port: item.port,
-                crypt_options: 0,
-                user_hash: None,
-            }];
+        let search_source = Source {
+            ip: item.ip,
+            port: item.port,
+            crypt_options: 0,
+            user_hash: None,
+        };
+        let existing_index = self.downloads.find_by_hash(&download.file_hash);
+        if let Some(existing_index) = existing_index {
+            let existing = self
+                .downloads
+                .get(existing_index)
+                .cloned()
+                .ok_or_else(|| "invalid queued download index".to_string())?;
+            if existing.is_complete() {
+                return Ok(format!("{} is already complete\n", existing.name));
+            }
+            if existing.is_stopped() {
+                return Err(format!("{} is stopped; resume it first", existing.name));
+            }
+            if self.ed2k.is_some() {
+                if let Some(slot) = self.downloads.get_mut(existing_index) {
+                    if slot.chunk_hashes.is_empty() && !download.chunk_hashes.is_empty() {
+                        slot.chunk_hashes = download.chunk_hashes.clone();
+                    }
+                }
+                let mut queued = existing;
+                if queued.chunk_hashes.is_empty() && !download.chunk_hashes.is_empty() {
+                    queued.chunk_hashes = download.chunk_hashes.clone();
+                }
+                self.pending_transfers.remove(&queued.file_hash);
+                self.transfer_errors.remove(&queued.file_hash);
+                self.download_origins
+                    .insert(queued.file_hash, Network::Ed2k);
+                let attempts = transfer_attempts(&queued);
+                let sources = self.start_transfer(&queued, vec![search_source], attempts)?;
+                if sources == 0 {
+                    self.transfer_errors
+                        .insert(queued.file_hash, "no sources yet".to_string());
+                    self.pending_transfers
+                        .insert(queued.file_hash, Instant::now() + Duration::from_secs(30));
+                }
+                return Ok(format!(
+                    "queued {} ({} bytes) with {sources} source(s)\n",
+                    queued.name, queued.size
+                ));
+            }
+        }
+
+        if self.ed2k.is_some() && existing_index.is_none() {
+            let initial = vec![search_source];
             let name = download.name.clone();
             let size = download.size;
             self.downloads.add(download.clone());
@@ -1332,12 +1375,7 @@ impl Session {
             ));
         }
 
-        let mut sources = vec![Source {
-            ip: item.ip,
-            port: item.port,
-            crypt_options: 0,
-            user_hash: None,
-        }];
+        let mut sources = vec![search_source];
         for result in &self.search_results {
             if result.hash == download.file_hash {
                 let source = Source {
@@ -1434,7 +1472,17 @@ impl Session {
             .ok_or_else(|| format!("invalid part path {}", path.display()))?;
         write_part_met(&work_dir, stem, &download)?;
         let file_hash = download.file_hash;
-        self.downloads.add(download);
+        if let Some(existing_index) = existing_index {
+            if let Some(slot) = self.downloads.get_mut(existing_index) {
+                slot.gaps = download.gaps;
+                slot.chunk_hashes = download.chunk_hashes;
+                if complete {
+                    slot.state = lphant_ed2k::download::STATE_COMPLETE;
+                }
+            }
+        } else {
+            self.downloads.add(download);
+        }
         self.download_origins.insert(file_hash, Network::Ed2k);
         if complete {
             self.finalize_completed_hash(&file_hash);
@@ -5264,6 +5312,41 @@ mod tests {
         );
         assert!(!dir.join("002.part").exists());
         assert!(!dir.join("002.part.met").exists());
+
+        peer.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn direct_download_reuses_queued_hash_without_duplicating() {
+        let data: Vec<u8> = (0..10_000).map(|i| (i * 23 + 7) as u8).collect();
+        let hash = md4(&data);
+        let (peer_addr, peer) = spawn_mock_peer(data.clone(), hash);
+        let item = SearchResultItem {
+            hash,
+            ip: u32::from_le_bytes([127, 0, 0, 1]),
+            port: peer_addr.port(),
+            tags: vec![
+                Tag::new(TagId::Id(1), TagValue::String("new.bin".into())),
+                Tag::new(TagId::Id(2), TagValue::Uint32(data.len() as u32)),
+            ],
+        };
+        let dir = unique_path("direct-reuse");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.download_dir = Some(dir.clone());
+        let mut existing = Download::new(hash, data.len() as u64, Vec::new());
+        existing.name = "reused.bin".into();
+        session.downloads.add(existing);
+        session.set_search_results(vec![item]);
+
+        let message = session.download(0).unwrap();
+        assert!(message.contains("complete: true"), "{message}");
+        assert_eq!(session.downloads.len(), 1);
+        let queued = session.downloads.get(0).unwrap();
+        assert_eq!(queued.name, "reused.bin");
+        assert!(queued.is_complete());
+        assert_eq!(std::fs::read(dir.join("reused.bin")).unwrap(), data);
 
         peer.join().unwrap();
         let _ = std::fs::remove_dir_all(dir);

@@ -1153,6 +1153,7 @@ fn session_loop(
                     let file_hash = download.file_hash;
                     let mut peers = initial_sources;
                     peers.extend(lock(sources).get(&file_hash).cloned().unwrap_or_default());
+                    dedupe_sources(&mut peers);
                     if peers.is_empty() || lookup_server {
                         match run_sources(
                             connection,
@@ -2435,6 +2436,67 @@ mod tests {
                 user_hash: None,
             }]
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn invalid_initial_source_is_filtered_before_server_lookup() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let requested = Arc::new(AtomicBool::new(false));
+        let server_requested = Arc::clone(&requested);
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x1234_5678u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            let packet = Packet::read(&mut stream).unwrap();
+            assert!(
+                packet.command == ServerCommand::GetSourcesObfu as u8
+                    || packet.command == ServerCommand::GetSources as u8
+            );
+            let hash = [0xEF; 16];
+            assert_eq!(packet.payload, hash);
+            server_requested.store(true, Ordering::Relaxed);
+            let mut reply = hash.to_vec();
+            reply.push(1);
+            reply.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 5]).to_le_bytes());
+            reply.extend_from_slice(&5005u16.to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, reply)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_millis(500));
+        });
+        let service = Ed2kService::start(Ed2kConfig::new(addr)).unwrap();
+        assert!(wait_for(|| service.status().client_id.is_some()));
+        let hash = [0xEF; 16];
+        let path = std::env::temp_dir().join(format!(
+            "lphant-invalid-source-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let download = Download::new(hash, 1_000, Vec::new());
+        let invalid = Source {
+            ip: 0,
+            port: 0,
+            crypt_options: 0,
+            user_hash: None,
+        };
+        let count = service
+            .download(download, path.clone(), vec![invalid], 1)
+            .expect("download");
+        assert_eq!(count, 1);
+        assert!(requested.load(Ordering::Relaxed));
+        service.cancel_transfer(&hash);
+        let _ = std::fs::remove_file(&path);
         server.join().unwrap();
     }
 
