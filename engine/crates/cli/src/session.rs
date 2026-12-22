@@ -3884,6 +3884,13 @@ mod tests {
         .to_packet()
         .write(stream)
         .unwrap();
+        let source_request = Packet::read(stream).unwrap();
+        assert_eq!(source_request.protocol, ProtocolType::EMule);
+        assert_eq!(
+            source_request.command,
+            ClientCommandExt::SourcesRequest as u8
+        );
+        assert_eq!(source_request.payload, hash);
         assert_eq!(
             Packet::read(stream).unwrap().command,
             ClientCommand::SetRequestFileID as u8
