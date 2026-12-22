@@ -7,8 +7,10 @@ reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
 validación real G4/G5 y suite completa en verde. En `main` hay trabajo
 web/CLI posterior a `0.5.8` bajo `Unreleased` (sin bump de versión ni tag):
 pestañas Servers/Files, Config agrupada con controles tipados y auto-save,
-búsqueda unificada eDonkey+Kad, logo/favicon, pulido Cimientos UI/UX y
-comandos `connect`, `disconnect`, `servers refresh` y `sharedpriority`.
+búsqueda unificada eDonkey+Kad, temporales `.part`/`.part.met` en
+`TempFolders[0]` con finalización al nombre real y migración legacy, logo/favicon,
+pulido Cimientos UI/UX y comandos `connect`, `disconnect`, `servers refresh` y
+`sharedpriority`.
 
 ## Estado
 
@@ -96,10 +98,16 @@ expone `request_callback` para el callback del servidor (`CallBackRequest`
 0x1C / `CallBackRequested` 0x35).
 Con `--ed2k-server`, `addlink` arranca la descarga en segundo plano: el CLI
 sigue respondiendo y `files`/`status` reflejan el progreso. `stop` cancela el
-worker, `resume` lo relanza y `cancel` lo elimina. El servicio abre además
-`TCPPort` para subidas y comparte automáticamente las descargas completadas
-(`shared`/`uploads` muestran su estado). En modo `--daemon`, la web incluye
-botones de stop/resume/cancel y BitTorrent que reenvían por `/control`.
+worker, `resume` lo relanza y `cancel` lo elimina y limpia su par temporal. Los
+`.part`/`.part.met` incompletos se guardan en `TempFolders[0]` (o
+`<download-dir>/.tmp` si no está configurada); al completar se renombran al
+nombre real saneado (con sufijo ` (n)` ante colisión) en `--download-dir` o
+`SharedFolders[0]` y se borran los `.part.met`, migrando al arrancar pares
+legacy de `--download-dir` y compartiendo los ficheros de `SharedFolders`. El
+servicio abre además `TCPPort` para subidas y comparte automáticamente las
+descargas completadas (`shared`/`uploads` muestran su estado). En modo
+`--daemon`, la web incluye botones de stop/resume/cancel y BitTorrent que
+reenvían por `/control`.
 
 La web actual sirve una shell con navegación **Home**, **Search**, **Files**,
 **Servers**, **Config**, **Status** y **Logout**, manteniendo los alias `.asp`

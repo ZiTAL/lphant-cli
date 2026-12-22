@@ -4,7 +4,7 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T44, G1–G5 y T41a–T41e completadas** (351 tests;
+Estado actual: **T20–T44, G1–G5 y T41a–T41e completadas** (356 tests;
 versión `0.5.8` con parsers eDonkey/Kad/BitTorrent/web endurecidos contra
 entradas malformadas, límites de memoria/tiempo, CI con `clippy -D warnings`,
 fallback Kad corregido, cierre de pulido web/CLI y validación T41a–T41e en
@@ -220,7 +220,7 @@ tras T44 el bucle debe detenerse en T41f con `SUPERVISION_NEEDED`.
 ## J. Post-0.5.8 — mejoras acumuladas en `main` (sin release)
 
 Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased`
-(sin bump de versión, tag ni publicación; 351 tests y clippy limpio):
+(sin bump de versión, tag ni publicación; 356 tests y clippy limpio):
 
 - **UI web**: iconos SVG en la navegación (Home/Search/Files/Servers/Config/
   Status/Logout) y Logout en color danger; Home con filtros `All` /
@@ -245,7 +245,11 @@ Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased`
 - **Descargas eDonkey/Kad**: búsqueda global UDP + Kad, fuentes ofuscadas,
   CryptLayer/RC4, `FileSizeHi` 64 bits, coordinador multi-peer (hasta 3
   fuentes/fichero) con chunks verificados y reintentos, reanudación de chunks
-  parciales y eventos de progreso/velocidad.
+  parciales y eventos de progreso/velocidad. Temporales `.part`/`.part.met` en
+  `TempFolders[0]` (fallback `<download-dir>/.tmp`), finalización a nombre real
+  saneado/sin colisiones en `--download-dir` o `SharedFolders[0]` con limpieza
+  de `.part.met`, migración de pares legacy, recuperación de completados en
+  temp, registro de `SharedFolders` al arranque y limpieza al cancelar.
 - **Web viva**: búsqueda paginada (25/50/100), alta inline, botones de control
   con iconos/confirmación/toast, Uploads activas, Files con bytes subidos,
   Servers con `Load from File` primario, título `eDonkey / Kad` y

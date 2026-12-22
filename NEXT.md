@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-21): **351 tests**; todas las tareas autónomas
+Estado actual (2026-12-21): **356 tests**; todas las tareas autónomas
 (T20–T44) están completas. El trabajo posterior a `0.5.8` está resumido en
 `CHANGELOG.md` → `Unreleased`, en `ROADMAP.md` y en la sección J de
 `ROADMAP-REMAINING.md` (UI, Config de 41 claves con obsoletas eliminadas,
@@ -349,7 +349,7 @@ disponible o hace falta una acción manual, detenerse con
 ## Contexto de continuación (sesión 2026-12-21)
 
 - Funcionalidad y tests están en `main` sin bump/tag; `./tests/all.sh` en verde
-  con 351 tests. El commit/push de esta sesión queda para el siguiente agente.
+  con 356 tests. El commit/push de esta sesión queda para el siguiente agente.
 - Despliegue actual en `pi@opi5`: `/usr/local/bin/lphant-engine` compilado en
   ARM64 desde `/home/pi/lphant/src` (copia del workspace), `lphant.service`
   activo; `amule.service` detenido/deshabilitado. Config en

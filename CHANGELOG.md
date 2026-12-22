@@ -117,6 +117,15 @@ bump de versión, tag ni publicación.
   multi-peer con hasta 3 fuentes activas por fichero y scheduler de chunks
   compartido con verificación, rollback/reintento y refresco de fuentes;
   reanudación de chunks parciales y eventos de progreso/velocidad.
+- Almacenamiento de descargas eDonkey: los `.part` + `.part.met`
+  incompletos viven en `TempFolders[0]` (fallback `<download-dir>/.tmp`, luego
+  temporal del sistema); al completar se renombran al nombre real saneado
+  (evitando colisiones con sufijos ` (n)`) en `--download-dir` o
+  `SharedFolders[0]` y se eliminan los `.part.met`/temporales. Al arrancar se
+  restauran incompletos desde temp, se migran pares legacy de `--download-dir`
+  (completados al nombre final y borrado de metadatos), se finalizan restos
+  completos en temp y se registran como compartidos los ficheros de
+  `SharedFolders`; `cancel` limpia el par temporal.
 - Web UI: búsqueda con paginación 25/50/100 y tamaños legibles; alta inline de
   enlaces/torrents sin recargar; Home sin filtros con formularios eDonkey/Kad
   y Torrent, botones de acción con iconos, estados deshabilitados y modal de
@@ -127,7 +136,7 @@ bump de versión, tag ni publicación.
   (`descargando/conectados`), auto-refresh de progreso/velocidad/peers cada
   5 s sin recargar (pausado con pestaña oculta), anchos fijos de columna y
   filas pares con fondo alterno.
-- Tests: 351 in total (bittorrent 35, cli 74+3, core 26, ed2k 124, kad 34,
+- Tests: 356 in total (bittorrent 35, cli 79+3, core 26, ed2k 124, kad 34,
   web 55).
 
 ## 0.5.8 — 2026-12-20

@@ -64,9 +64,16 @@ fn process_alive(pid: u32) -> bool {
 fn sigterm_persists_foreground_queue_and_exits_cleanly() {
     let dir = unique_temp_dir("foreground");
     std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.xml");
+    lphant_core::config::Config::new("0.02")
+        .write_file(&config_path)
+        .unwrap();
+    let temp_dir = dir.join(".tmp");
     let bin = env!("CARGO_BIN_EXE_lphant-engine");
 
     let mut child = Command::new(bin)
+        .arg("--config")
+        .arg(&config_path)
         .arg("--download-dir")
         .arg(&dir)
         .stdin(Stdio::piped())
@@ -82,7 +89,7 @@ fn sigterm_persists_foreground_queue_and_exits_cleanly() {
     .unwrap();
     stdin.flush().unwrap();
 
-    let met = dir.join("001.part.met");
+    let met = temp_dir.join("001.part.met");
     assert!(
         wait_for("queued part.met", Duration::from_secs(5), || met.exists()),
         "queue was not persisted after addlink"
@@ -95,7 +102,10 @@ fn sigterm_persists_foreground_queue_and_exits_cleanly() {
     assert!(status.success(), "expected clean exit, got {status:?}");
     drop(stdin);
     assert!(met.exists(), "part.met missing after shutdown");
-    assert!(dir.join("001.part").exists(), "part missing after shutdown");
+    assert!(
+        temp_dir.join("001.part").exists(),
+        "part missing after shutdown"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::fs;
 use std::io;
 use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -83,8 +84,9 @@ pub struct Session {
     pub downloads: DownloadQueue,
     pub uploads: UploadQueue,
     pub credits: CreditLedger,
-    /// Directory holding the persisted download queue (`NNN.part` +
-    /// `NNN.part.met` pairs); `None` disables queue persistence.
+    /// Destination directory for completed eDonkey downloads; legacy
+    /// `NNN.part`/`NNN.part.met` pairs found here are also migrated on load.
+    /// `None` uses `SharedFolders[0]` (or a temp fallback).
     pub download_dir: Option<PathBuf>,
     connection: Option<ServerConnection>,
     connected_server: Option<String>,
@@ -119,10 +121,12 @@ pub struct Session {
     /// Hashes of downloads scheduled to (re)start, with their next attempt.
     pending_transfers: HashMap<[u8; 16], Instant>,
     /// Async Kad source lookups, their in-flight/done tracking and results.
-    kad_source_queries: Vec<([u8; 16], Receiver<([u8; 16], Vec<Source>)>)>,
+    kad_source_queries: Vec<KadSourceQuery>,
     kad_lookup_inflight: HashSet<[u8; 16]>,
     kad_lookup_done: HashSet<[u8; 16]>,
     kad_source_cache: HashMap<[u8; 16], Vec<Source>>,
+    /// Final paths of completed downloads (after `.part` -> real name).
+    completed_paths: HashMap<[u8; 16], PathBuf>,
     /// Download speed samples per file hash (for `status`/`files`/web).
     download_speeds: HashMap<[u8; 16], SpeedSample>,
     /// Upload-byte counter sample for `status`.
@@ -137,6 +141,8 @@ struct SpeedSample {
     at: Instant,
     per_sec: u64,
 }
+
+type KadSourceQuery = ([u8; 16], Receiver<([u8; 16], Vec<Source>)>);
 
 /// Combined bandwidth budget shared by eDonkey and BitTorrent.
 struct RateControl {
@@ -334,6 +340,7 @@ impl Session {
             kad_lookup_inflight: HashSet::new(),
             kad_lookup_done: HashSet::new(),
             kad_source_cache: HashMap::new(),
+            completed_paths: HashMap::new(),
             download_speeds: HashMap::new(),
             last_uploaded: Cell::new(0),
             last_upload_at: Cell::new(Instant::now()),
@@ -345,9 +352,9 @@ impl Session {
         Self::load_with_download_dir(config_path, server_met_path, None)
     }
 
-    /// Like [`Self::load`], but also restores the download queue persisted
-    /// in `download_dir` (if any) so [`Self::persist_downloads`] can save
-    /// it back there on shutdown.
+    /// Like [`Self::load`], but also sets the completed-download destination
+    /// and migrates any legacy queue stored there; incomplete parts are
+    /// restored from `TempFolders[0]` (or `<download-dir>/.tmp` fallback).
     pub fn load_with_download_dir(
         config_path: Option<&Path>,
         server_met_path: Option<&Path>,
@@ -390,17 +397,8 @@ impl Session {
         session.server_priorities = vec![1; session.servers.len()];
         if let Some(dir) = download_dir {
             session.download_dir = Some(dir.to_path_buf());
-            if let Ok(queue) = DownloadQueue::load_from_dir(dir) {
-                session.downloads = queue;
-                let now = Instant::now();
-                session.pending_transfers = session
-                    .downloads
-                    .iter()
-                    .filter(|download| !download.is_complete() && !download.is_stopped())
-                    .map(|download| (download.file_hash, now))
-                    .collect();
-            }
         }
+        session.load_persisted_downloads();
         session.start_services(services);
         session
     }
@@ -459,11 +457,8 @@ impl Session {
                 .map(|dir| dir.join("uploaded.stats"));
             match Ed2kService::start(config) {
                 Ok(service) => {
-                    register_completed_files(
-                        &service,
-                        &self.downloads,
-                        self.download_dir.as_deref(),
-                    );
+                    share_shared_folders(&service, &self.config);
+                    register_completed_downloads(&service, &self.downloads, &self.completed_paths);
                     self.ed2k = Some(service);
                 }
                 Err(error) => self.ed2k_error = Some(format!("start ed2k service: {error}")),
@@ -778,15 +773,182 @@ impl Session {
             })
     }
 
-    /// Saves the download queue (`.met` + `.part`) into `download_dir`,
-    /// if one was configured. A no-op otherwise.
+    fn first_config_path(&self, key: &str) -> Option<PathBuf> {
+        self.config.get_string_array(key).and_then(|paths| {
+            paths
+                .iter()
+                .find(|path| !path.trim().is_empty())
+                .map(PathBuf::from)
+        })
+    }
+
+    /// Directory for incomplete `.part`/`.part.met` pairs.
+    fn temp_download_dir(&self) -> PathBuf {
+        self.first_config_path("TempFolders")
+            .or_else(|| self.download_dir.as_ref().map(|dir| dir.join(".tmp")))
+            .unwrap_or_else(|| std::env::temp_dir().join("lphant-temp"))
+    }
+
+    /// Directory where completed downloads are moved/renamed.
+    fn completed_download_dir(&self) -> PathBuf {
+        self.download_dir
+            .clone()
+            .or_else(|| self.first_config_path("SharedFolders"))
+            .unwrap_or_else(|| std::env::temp_dir().join("lphant-downloads"))
+    }
+
+    fn has_download_workspace(&self) -> bool {
+        self.download_dir.is_some()
+            || self.first_config_path("SharedFolders").is_some()
+            || self.first_config_path("TempFolders").is_some()
+    }
+
+    /// Saves incomplete downloads (`.part` + `.part.met`) into the
+    /// temporary downloads folder. Completed files are already finalized
+    /// under their real names and are not persisted here.
     pub fn persist_downloads(&self) -> Result<(), String> {
-        match &self.download_dir {
-            None => Ok(()),
-            Some(dir) => self
-                .downloads
-                .save_to_dir(dir, now_secs())
-                .map_err(|error| error.to_string()),
+        if !self.has_download_workspace() {
+            return Ok(());
+        }
+        let dir = self.temp_download_dir();
+        fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+        self.downloads
+            .save_pending_to_dir(&dir, now_secs())
+            .map_err(|error| error.to_string())
+    }
+
+    /// Restores incomplete downloads from the temp folder and migrates legacy
+    /// `NNN.part`/`NNN.part.met` pairs from `download_dir` (completed files
+    /// are renamed to their final name and their `.part.met` removed).
+    fn load_persisted_downloads(&mut self) {
+        if !self.has_download_workspace() {
+            return;
+        }
+        let work_dir = self.temp_download_dir();
+        let legacy_dir = self.download_dir.clone();
+        let mut combined = DownloadQueue::new();
+
+        if let Ok(queue) = DownloadQueue::load_from_dir(&work_dir) {
+            for download in queue.iter().cloned() {
+                if download.is_complete() {
+                    if let Ok(part_path) = queue.store_path_for(&work_dir, &download) {
+                        if let Ok(final_path) = self.finalize_part_file(&download, &part_path) {
+                            self.completed_paths.insert(download.file_hash, final_path);
+                        }
+                    }
+                }
+                combined.add(download);
+            }
+        }
+
+        if let Some(legacy_dir) = legacy_dir.filter(|dir| *dir != work_dir) {
+            if let Ok(legacy) = DownloadQueue::load_from_dir(&legacy_dir) {
+                for download in legacy.iter().cloned() {
+                    if combined.find_by_hash(&download.file_hash).is_some() {
+                        continue;
+                    }
+                    let Ok(source_part) = legacy.store_path_for(&legacy_dir, &download) else {
+                        continue;
+                    };
+                    if !source_part.exists() {
+                        continue;
+                    }
+                    if download.is_complete() {
+                        if let Ok(final_path) = self.finalize_part_file(&download, &source_part) {
+                            self.completed_paths.insert(download.file_hash, final_path);
+                        }
+                        combined.add(download);
+                    } else if self
+                        .migrate_incomplete_to_temp(&download, &source_part, &work_dir)
+                        .is_ok()
+                    {
+                        combined.add(download);
+                    }
+                }
+            }
+        }
+
+        self.downloads = combined;
+        let now = Instant::now();
+        self.pending_transfers = self
+            .downloads
+            .iter()
+            .filter(|download| !download.is_complete() && !download.is_stopped())
+            .map(|download| (download.file_hash, now))
+            .collect();
+    }
+
+    fn migrate_incomplete_to_temp(
+        &self,
+        download: &Download,
+        source_part: &Path,
+        work_dir: &Path,
+    ) -> Result<(), String> {
+        let target_part = DownloadQueue::new()
+            .store_path_for(work_dir, download)
+            .map_err(|error| error.to_string())?;
+        if target_part == source_part {
+            return Ok(());
+        }
+        if target_part.exists() {
+            return Err(format!(
+                "target part already exists: {}",
+                target_part.display()
+            ));
+        }
+        let target_stem = target_part
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| format!("invalid part path {}", target_part.display()))?;
+        write_part_met(work_dir, target_stem, download)?;
+        let target_met = work_dir.join(format!("{target_stem}.part.met"));
+        if let Err(error) = move_download_file(source_part, &target_part) {
+            let _ = fs::remove_file(&target_met);
+            return Err(error);
+        }
+        for path in part_sidecar_paths(source_part) {
+            let _ = fs::remove_file(path);
+        }
+        Ok(())
+    }
+
+    fn finalize_part_file(&self, download: &Download, part_path: &Path) -> Result<PathBuf, String> {
+        let dest_dir = self.completed_download_dir();
+        fs::create_dir_all(&dest_dir)
+            .map_err(|error| format!("create {}: {error}", dest_dir.display()))?;
+        let final_path = unique_download_path(&dest_dir, &download.name, &download.file_hash);
+        if part_path.exists() {
+            move_download_file(part_path, &final_path)?;
+        }
+        for path in part_sidecar_paths(part_path) {
+            let _ = fs::remove_file(path);
+        }
+        Ok(final_path)
+    }
+
+    fn finalize_completed_hash(&mut self, file_hash: &[u8; 16]) {
+        if self.completed_paths.contains_key(file_hash) {
+            return;
+        }
+        let Some(index) = self.downloads.find_by_hash(file_hash) else {
+            return;
+        };
+        let Some(download) = self.downloads.get(index).cloned() else {
+            return;
+        };
+        let work_dir = self.temp_download_dir();
+        let Ok(part_path) = self.downloads.store_path_for(&work_dir, &download) else {
+            return;
+        };
+        if !part_path.exists() {
+            return;
+        }
+        let Ok(final_path) = self.finalize_part_file(&download, &part_path) else {
+            return;
+        };
+        self.completed_paths.insert(*file_hash, final_path.clone());
+        if let Some(service) = &self.ed2k {
+            let _ = service.share_download(&download, final_path);
         }
     }
 
@@ -1072,7 +1234,7 @@ impl Session {
                 .search(query, Duration::from_secs(5))
                 .map_err(|error| error.to_string())
         } else if let Some(connection) = self.connection.as_mut() {
-            let result = (|| -> Result<Vec<SearchResultItem>, String> {
+            (|| -> Result<Vec<SearchResultItem>, String> {
                 connection
                     .search(query)
                     .map_err(|error| error.to_string())?;
@@ -1101,8 +1263,7 @@ impl Session {
                     }
                 }
                 Ok(results)
-            })();
-            result
+            })()
         } else {
             Err("not connected".to_string())
         };
@@ -1178,13 +1339,13 @@ impl Session {
             }
         }
 
-        let path = match &self.download_dir {
-            Some(dir) => self
-                .downloads
-                .store_path_for(dir, &download)
-                .map_err(|error| error.to_string())?,
-            None => std::env::temp_dir().join(format!("lphant-{}.part", hex(&download.file_hash))),
-        };
+        let work_dir = self.temp_download_dir();
+        fs::create_dir_all(&work_dir)
+            .map_err(|error| format!("create {}: {error}", work_dir.display()))?;
+        let path = self
+            .downloads
+            .store_path_for(&work_dir, &download)
+            .map_err(|error| error.to_string())?;
         let mut store = PartFileStore::open(&path).map_err(|error| error.to_string())?;
 
         let mut fetched = None;
@@ -1248,30 +1409,23 @@ impl Session {
             Some(result) => result,
             None => return Err(last_error.unwrap_or_else(|| "no sources".to_string())),
         };
+        drop(store);
         self.credits.record_download(fetched as u64);
         let complete = download.is_complete();
         // The direct path allocated a bare `.part` before the download was
-        // added to the queue. Write its `.part.met` beside it first so
-        // `persist_downloads` reuses that stem instead of allocating a
-        // second, empty `.part`.
-        if let Some(dir) = &self.download_dir {
-            let stem = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .ok_or_else(|| format!("invalid part path {}", path.display()))?;
-            let tmp_path = dir.join(format!("{stem}.part.met.tmp"));
-            let met_path = dir.join(format!("{stem}.part.met"));
-            let mut file = std::fs::File::create(&tmp_path).map_err(|error| error.to_string())?;
-            download
-                .to_part_file(now_secs(), Vec::new())
-                .write(&mut file)
-                .map_err(|error| error.to_string())?;
-            file.flush().map_err(|error| error.to_string())?;
-            std::fs::rename(&tmp_path, &met_path).map_err(|error| error.to_string())?;
-        }
+        // added to the queue. Write its `.part.met` beside it so both an
+        // incomplete queue save and completion finalization reuse that stem.
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| format!("invalid part path {}", path.display()))?;
+        write_part_met(&work_dir, stem, &download)?;
         let file_hash = download.file_hash;
         self.downloads.add(download);
         self.download_origins.insert(file_hash, Network::Ed2k);
+        if complete {
+            self.finalize_completed_hash(&file_hash);
+        }
         self.persist_downloads()?;
 
         Ok(format!(
@@ -1752,16 +1906,25 @@ impl Session {
     }
 
     pub fn cancel_download(&mut self, index: usize) -> String {
-        let Some(download) = self.downloads.get(index) else {
+        let Some(download) = self.downloads.get(index).cloned() else {
             return "cancel: invalid file index\n".to_string();
         };
         let file_hash = download.file_hash;
         if let Some(service) = &self.ed2k {
             service.cancel_transfer(&file_hash);
         }
-        let Some(download) = self.downloads.remove(index) else {
+        if !download.is_complete() && self.has_download_workspace() {
+            let work_dir = self.temp_download_dir();
+            if let Ok(part_path) = self.downloads.store_path_for(&work_dir, &download) {
+                let _ = fs::remove_file(&part_path);
+                for path in part_sidecar_paths(&part_path) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+        if self.downloads.remove(index).is_none() {
             return "cancel: invalid file index\n".to_string();
-        };
+        }
         self.download_origins.remove(&file_hash);
         self.pending_transfers.remove(&file_hash);
         self.kad_lookup_done.remove(&file_hash);
@@ -2023,15 +2186,20 @@ impl Session {
             .iter()
             .filter(|download| download.is_complete())
             .map(|download| {
-                let path = match &self.download_dir {
-                    Some(dir) => self
-                        .downloads
-                        .store_path_for(dir, download)
-                        .map(|path| path.display().to_string())
-                        .unwrap_or_default(),
-                    None => String::new(),
-                };
                 let file_hash = download.file_hash;
+                let path = self
+                    .completed_paths
+                    .get(&file_hash)
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .or_else(|| {
+                        self.download_dir.as_ref().and_then(|dir| {
+                            self.downloads
+                                .store_path_for(dir, download)
+                                .ok()
+                                .map(|path| path.display().to_string())
+                        })
+                    })
+                    .unwrap_or_default();
                 SharedRow {
                     name: download.name.clone(),
                     size: download.size,
@@ -2307,15 +2475,11 @@ impl Session {
     }
 
     fn part_path_for(&self, download: &Download) -> Result<PathBuf, String> {
-        match &self.download_dir {
-            Some(dir) => self
-                .downloads
-                .store_path_for(dir, download)
-                .map_err(|error| error.to_string()),
-            None => {
-                Ok(std::env::temp_dir().join(format!("lphant-{}.part", hex(&download.file_hash))))
-            }
-        }
+        let dir = self.temp_download_dir();
+        fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+        self.downloads
+            .store_path_for(&dir, download)
+            .map_err(|error| error.to_string())
     }
 
     fn start_transfer(
@@ -2346,27 +2510,6 @@ impl Session {
         service
             .download_with_server_sources(download.clone(), path, initial_sources, attempts)
             .map_err(|error| error.to_string())
-    }
-
-    fn share_completed_hash(&self, file_hash: &[u8; 16]) {
-        let Some(service) = &self.ed2k else {
-            return;
-        };
-        let Some(dir) = &self.download_dir else {
-            return;
-        };
-        let Some(index) = self.downloads.find_by_hash(file_hash) else {
-            return;
-        };
-        let Some(download) = self.downloads.get(index) else {
-            return;
-        };
-        let Ok(path) = self.downloads.store_path_for(dir, download) else {
-            return;
-        };
-        if path.exists() {
-            let _ = service.share_download(download, path);
-        }
     }
 
     fn drain_transfer_events(&mut self) {
@@ -2416,7 +2559,7 @@ impl Session {
                     if complete {
                         self.transfer_errors.remove(&file_hash);
                         self.pending_transfers.remove(&file_hash);
-                        self.share_completed_hash(&file_hash);
+                        self.finalize_completed_hash(&file_hash);
                     }
                 }
                 TransferEvent::Failed { file_hash, error } => {
@@ -2972,21 +3115,176 @@ fn transfer_attempts(download: &Download) -> usize {
     }
 }
 
-fn register_completed_files(
+fn register_completed_downloads(
     service: &Ed2kService,
     downloads: &lphant_ed2k::download::DownloadQueue,
-    dir: Option<&Path>,
+    completed_paths: &HashMap<[u8; 16], PathBuf>,
 ) {
-    let Some(dir) = dir else {
-        return;
-    };
     for download in downloads.iter().filter(|download| download.is_complete()) {
-        let Ok(path) = downloads.store_path_for(dir, download) else {
+        let Some(path) = completed_paths.get(&download.file_hash) else {
             continue;
         };
         if path.exists() {
-            let _ = service.share_download(download, path);
+            let _ = service.share_download(download, path.clone());
         }
+    }
+}
+
+fn share_shared_folders(service: &Ed2kService, config: &Config) {
+    let Some(folders) = config.get_string_array("SharedFolders") else {
+        return;
+    };
+    for folder in folders {
+        let folder = folder.trim();
+        if folder.is_empty() {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(folder) else {
+            continue;
+        };
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+            .collect();
+        files.sort();
+        for path in files {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.')
+                || name.ends_with(".part")
+                || name.ends_with(".part.met")
+                || name.ends_with(".part.met.tmp")
+                || name.ends_with(".part.met.backup")
+            {
+                continue;
+            }
+            let Ok(metadata) = fs::metadata(&path) else {
+                continue;
+            };
+            if metadata.len() == 0 {
+                continue;
+            }
+            let Ok(hash) = lphant_core::ed2k::hash_file(&path) else {
+                continue;
+            };
+            let _ = service.share_file(hash, name.to_string(), metadata.len(), path);
+        }
+    }
+}
+
+fn write_part_met(dir: &Path, stem: &str, download: &Download) -> Result<(), String> {
+    let tmp_path = dir.join(format!("{stem}.part.met.tmp"));
+    let met_path = dir.join(format!("{stem}.part.met"));
+    let mut file = fs::File::create(&tmp_path)
+        .map_err(|error| format!("create {}: {error}", tmp_path.display()))?;
+    download
+        .to_part_file(now_secs(), Vec::new())
+        .write(&mut file)
+        .map_err(|error| format!("write {}: {error}", tmp_path.display()))?;
+    file.flush()
+        .map_err(|error| format!("write {}: {error}", tmp_path.display()))?;
+    drop(file);
+    fs::rename(&tmp_path, &met_path).map_err(|error| {
+        let _ = fs::remove_file(&tmp_path);
+        format!(
+            "rename {} -> {}: {error}",
+            tmp_path.display(),
+            met_path.display()
+        )
+    })
+}
+
+fn part_sidecar_paths(part_path: &Path) -> Vec<PathBuf> {
+    let Some(parent) = part_path.parent() else {
+        return Vec::new();
+    };
+    let Some(stem) = part_path.file_stem().and_then(|stem| stem.to_str()) else {
+        return Vec::new();
+    };
+    [".part.met", ".part.met.backup", ".part.met.tmp"]
+        .into_iter()
+        .map(|suffix| parent.join(format!("{stem}{suffix}")))
+        .collect()
+}
+
+fn move_download_file(source: &Path, target: &Path) -> Result<(), String> {
+    if source == target {
+        return Ok(());
+    }
+    if target.exists() {
+        return Err(format!("destination already exists: {}", target.display()));
+    }
+    match fs::rename(source, target) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            fs::copy(source, target).map_err(|error| {
+                format!("move {} -> {}: {error}", source.display(), target.display())
+            })?;
+            if let Err(error) = fs::remove_file(source) {
+                let _ = fs::remove_file(target);
+                return Err(format!("remove {}: {error}", source.display()));
+            }
+            Ok(())
+        }
+    }
+}
+
+fn sanitize_download_name(name: &str, file_hash: &[u8; 16]) -> String {
+    let sanitized: String = name
+        .chars()
+        .map(|character| {
+            if character == '/' || character == '\\' || character == '\0' || character.is_control()
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let trimmed = sanitized.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return format!("lphant-{}", hex(file_hash));
+    }
+    if trimmed.len() <= 200 {
+        return trimmed.to_string();
+    }
+    let suffix = format!("-{}", &hex(file_hash)[..8]);
+    let mut end = 0;
+    for (index, character) in trimmed.char_indices() {
+        let next = index + character.len_utf8();
+        if next + suffix.len() > 200 {
+            break;
+        }
+        end = next;
+    }
+    format!("{}{}", &trimmed[..end], suffix)
+}
+
+fn unique_download_path(dir: &Path, name: &str, file_hash: &[u8; 16]) -> PathBuf {
+    let file_name = sanitize_download_name(name, file_hash);
+    let candidate = dir.join(&file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = Path::new(&file_name);
+    let (stem, extension) = match (
+        path.file_stem().and_then(|stem| stem.to_str()),
+        path.extension().and_then(|extension| extension.to_str()),
+    ) {
+        (Some(stem), Some(extension)) if !stem.is_empty() => {
+            (stem.to_string(), format!(".{extension}"))
+        }
+        _ => (file_name.clone(), String::new()),
+    };
+    let mut index = 1u32;
+    loop {
+        let alternate = dir.join(format!("{stem} ({index}){extension}"));
+        if !alternate.exists() {
+            return alternate;
+        }
+        index += 1;
     }
 }
 
@@ -3664,8 +3962,14 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
 
-        let mut store = lphant_core::partfile::PartFileStore::open(dir.join("001.part")).unwrap();
-        assert_eq!(store.read_at(0, data.len()).unwrap(), data);
+        let final_path = dir.join("demo.bin");
+        assert_eq!(std::fs::read(&final_path).unwrap(), data);
+        assert!(!dir.join(".tmp").join("001.part").exists());
+        assert!(!dir.join(".tmp").join("001.part.met").exists());
+        assert_eq!(
+            session.ed2k.as_ref().unwrap().shared_files()[0].path,
+            final_path
+        );
         assert!(session.transfer_errors.is_empty());
         assert!(session
             .render_files(FilesFilter::default())
@@ -3680,17 +3984,29 @@ mod tests {
     #[test]
     fn completed_downloads_are_registered_as_shared() {
         let dir = unique_path("shared");
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp_dir = dir.join(".tmp");
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let mut queue = DownloadQueue::new();
+        let mut download = Download::new([0x77; 16], 100, vec![[0x77; 16]]);
+        download.name = "shared.bin".to_string();
+        download.receive(0, 100);
+        queue.add(download);
+        queue.save_to_dir(&temp_dir, now_secs()).unwrap();
+        assert!(temp_dir.join("001.part").exists());
 
         let mut session = Session::new(Config::new("0.02"), Vec::new());
         session.config.set("TCPPort", "ushort", Value::UShort(0));
         session.download_dir = Some(dir.clone());
+        session.load_persisted_downloads();
 
-        let mut download = Download::new([0x77; 16], 100, vec![[0x77; 16]]);
-        download.name = "shared.bin".to_string();
-        download.receive(0, 100);
-        session.downloads.add(download);
-        session.persist_downloads().unwrap();
+        assert_eq!(
+            session.completed_paths.get(&[0x77; 16]),
+            Some(&dir.join("shared.bin"))
+        );
+        assert!(dir.join("shared.bin").exists());
+        assert!(!temp_dir.join("001.part").exists());
+        assert!(!temp_dir.join("001.part.met").exists());
 
         session.start_services(&ServiceConfig {
             ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
@@ -3699,6 +4015,7 @@ mod tests {
         let service = session.ed2k.as_ref().expect("ed2k service");
         assert!(service.listen_addr().is_some());
         assert_eq!(service.shared_files().len(), 1);
+        assert_eq!(service.shared_files()[0].path, dir.join("shared.bin"));
 
         let shared = session.render_shared();
         assert!(shared.contains("shared.bin"), "{shared}");
@@ -3708,6 +4025,225 @@ mod tests {
 
         drop(session);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migrates_legacy_parts_and_restores_temp_downloads() {
+        let dir = unique_path("migrate");
+        let legacy = dir.join("legacy");
+        let temp = dir.join("temp");
+        std::fs::create_dir_all(&legacy).unwrap();
+
+        let done_data = b"completed legacy download".to_vec();
+        let done_hash = md4(&done_data);
+        let mut complete = Download::new(done_hash, done_data.len() as u64, vec![done_hash]);
+        complete.name = "done.bin".into();
+        complete.receive(0, done_data.len() as u64);
+
+        let pending_hash = [0xE2; 16];
+        let mut pending = Download::new(pending_hash, 100, vec![[0xE3; 16]]);
+        pending.name = "pending.bin".into();
+        pending.receive(0, 25);
+
+        let mut queue = DownloadQueue::new();
+        queue.add(complete);
+        queue.add(pending);
+        queue.save_to_dir(&legacy, now_secs()).unwrap();
+        std::fs::write(legacy.join("001.part"), &done_data).unwrap();
+
+        let config_path = dir.join("config.xml");
+        let mut config = Config::new("0.02");
+        config.set("TCPPort", "ushort", Value::UShort(0));
+        config.set(
+            "TempFolders",
+            "string[]",
+            Value::StringArray(vec![temp.display().to_string()]),
+        );
+        config.write_file(&config_path).unwrap();
+
+        let session = Session::load_with_services(
+            Some(&config_path),
+            None,
+            Some(&legacy),
+            &ServiceConfig::default(),
+        );
+        assert_eq!(session.downloads.len(), 2);
+        assert_eq!(std::fs::read(legacy.join("done.bin")).unwrap(), done_data);
+        assert!(!legacy.join("001.part").exists());
+        assert!(!legacy.join("001.part.met").exists());
+        assert!(!legacy.join("002.part").exists());
+        assert!(!legacy.join("002.part.met").exists());
+        assert_eq!(
+            session.completed_paths.get(&done_hash),
+            Some(&legacy.join("done.bin"))
+        );
+
+        assert!(temp.join("001.part").exists());
+        assert!(temp.join("001.part.met").exists());
+        let restored_pending = session
+            .downloads
+            .iter()
+            .find(|download| download.file_hash == pending_hash)
+            .unwrap();
+        assert_eq!(restored_pending.gaps.ranges(), &[(25, 100)]);
+        assert!(session.pending_transfers.contains_key(&pending_hash));
+        assert!(!session.pending_transfers.contains_key(&done_hash));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn complete_part_in_temp_is_finalized_into_shared_folder_on_restart() {
+        let dir = unique_path("temp-complete");
+        let temp = dir.join("temp");
+        let shared = dir.join("shared");
+        std::fs::create_dir_all(&temp).unwrap();
+
+        let data = b"complete temp download".to_vec();
+        let hash = md4(&data);
+        let mut download = Download::new(hash, data.len() as u64, vec![hash]);
+        download.name = "from-temp.bin".into();
+        download.receive(0, data.len() as u64);
+        let mut queue = DownloadQueue::new();
+        queue.add(download);
+        queue.save_to_dir(&temp, now_secs()).unwrap();
+        std::fs::write(temp.join("001.part"), &data).unwrap();
+
+        let config_path = dir.join("config.xml");
+        let mut config = Config::new("0.02");
+        config.set("TCPPort", "ushort", Value::UShort(0));
+        config.set(
+            "TempFolders",
+            "string[]",
+            Value::StringArray(vec![temp.display().to_string()]),
+        );
+        config.set(
+            "SharedFolders",
+            "string[]",
+            Value::StringArray(vec![shared.display().to_string()]),
+        );
+        config.write_file(&config_path).unwrap();
+
+        let session =
+            Session::load_with_services(Some(&config_path), None, None, &ServiceConfig::default());
+        assert_eq!(std::fs::read(shared.join("from-temp.bin")).unwrap(), data);
+        assert!(!temp.join("001.part").exists());
+        assert!(!temp.join("001.part.met").exists());
+        assert_eq!(
+            session.completed_paths.get(&hash),
+            Some(&shared.join("from-temp.bin"))
+        );
+        assert_eq!(session.downloads.len(), 1);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn shared_folders_are_registered_as_shared_on_startup() {
+        let dir = unique_path("shared-folders");
+        let shared = dir.join("shared");
+        let temp = dir.join("temp");
+        std::fs::create_dir_all(&shared).unwrap();
+
+        let data = b"a shared folder file".to_vec();
+        std::fs::write(shared.join("folder.bin"), &data).unwrap();
+        std::fs::write(shared.join("empty.bin"), b"").unwrap();
+        std::fs::write(shared.join(".hidden.bin"), b"hidden").unwrap();
+        std::fs::write(shared.join("ignored.part"), b"part").unwrap();
+        std::fs::write(shared.join("ignored.part.met"), b"met").unwrap();
+
+        let config_path = dir.join("config.xml");
+        let mut config = Config::new("0.02");
+        config.set("TCPPort", "ushort", Value::UShort(0));
+        config.set(
+            "TempFolders",
+            "string[]",
+            Value::StringArray(vec![temp.display().to_string()]),
+        );
+        config.set(
+            "SharedFolders",
+            "string[]",
+            Value::StringArray(vec![shared.display().to_string()]),
+        );
+        config.write_file(&config_path).unwrap();
+
+        let session = Session::load_with_services(
+            Some(&config_path),
+            None,
+            None,
+            &ServiceConfig {
+                ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+                ..ServiceConfig::default()
+            },
+        );
+        let files = session.ed2k.as_ref().unwrap().shared_files();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "folder.bin");
+        assert_eq!(files[0].file_hash, md4(&data));
+        assert_eq!(files[0].size, data.len() as u64);
+        assert_eq!(files[0].path, shared.join("folder.bin"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn finalize_avoids_collisions_and_removes_temp_metadata() {
+        let dir = unique_path("finalize-collision");
+        let temp = dir.join(".tmp");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("collide.bin"), b"existing").unwrap();
+
+        let data: Vec<u8> = (0..5_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let hash = md4(&data);
+        let mut download = Download::new(hash, data.len() as u64, vec![hash]);
+        download.name = "collide.bin".into();
+
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.download_dir = Some(dir.clone());
+        session.downloads.add(download);
+        session.persist_downloads().unwrap();
+        assert!(temp.join("001.part").exists());
+        assert!(temp.join("001.part.met").exists());
+        std::fs::write(temp.join("001.part"), &data).unwrap();
+        session
+            .downloads
+            .get_mut(0)
+            .unwrap()
+            .receive(0, data.len() as u64);
+
+        session.finalize_completed_hash(&hash);
+        assert_eq!(std::fs::read(dir.join("collide.bin")).unwrap(), b"existing");
+        assert_eq!(std::fs::read(dir.join("collide (1).bin")).unwrap(), data);
+        assert!(!temp.join("001.part").exists());
+        assert!(!temp.join("001.part.met").exists());
+        assert_eq!(
+            session.completed_paths.get(&hash),
+            Some(&dir.join("collide (1).bin"))
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sanitize_download_name_blocks_path_traversal() {
+        let hash = [0x11; 16];
+        assert_eq!(
+            sanitize_download_name("../evil/name.bin", &hash),
+            ".._evil_name.bin"
+        );
+        assert_eq!(
+            sanitize_download_name("..", &hash),
+            format!("lphant-{}", hex(&hash))
+        );
+        assert_eq!(
+            sanitize_download_name("  ", &hash),
+            format!("lphant-{}", hex(&hash))
+        );
+        assert_eq!(sanitize_download_name("a\\b\0c.txt", &hash), "a_b_c.txt");
+        let long = "x".repeat(300);
+        let sanitized = sanitize_download_name(&long, &hash);
+        assert!(sanitized.len() <= 200);
+        assert!(sanitized.ends_with(&format!("-{}", &hex(&hash)[..8])));
     }
 
     #[test]
@@ -4669,8 +5205,13 @@ mod tests {
         assert_eq!(session.downloads.len(), 1);
         assert!(session.downloads.get(0).unwrap().is_complete());
         assert_eq!(session.downloads.get(0).unwrap().name, "file.bin");
-        assert_eq!(std::fs::read(dir.join("001.part")).unwrap(), data);
-        assert!(dir.join("001.part.met").exists());
+        assert_eq!(std::fs::read(dir.join("file.bin")).unwrap(), data);
+        assert!(!dir.join(".tmp/001.part").exists());
+        assert!(!dir.join(".tmp/001.part.met").exists());
+        assert_eq!(
+            session.completed_paths.get(&hash),
+            Some(&dir.join("file.bin"))
+        );
         assert!(!dir.join("002.part").exists());
         assert!(!dir.join("002.part.met").exists());
 
@@ -4714,8 +5255,9 @@ mod tests {
         assert!(message.contains("complete: true"), "{message}");
         assert!(message.contains(&peer_addr.to_string()), "{message}");
         assert_eq!(session.downloads.len(), 1);
-        assert_eq!(std::fs::read(dir.join("001.part")).unwrap(), data);
-        assert!(dir.join("001.part.met").exists());
+        assert_eq!(std::fs::read(dir.join("fallback.bin")).unwrap(), data);
+        assert!(!dir.join(".tmp/001.part").exists());
+        assert!(!dir.join(".tmp/001.part.met").exists());
         assert!(!dir.join("002.part").exists());
 
         drop(session);
@@ -4756,7 +5298,9 @@ mod tests {
         let message = session.download(0).unwrap();
         assert!(message.contains("complete: true"), "{message}");
         assert!(message.contains(&peer_addr.to_string()), "{message}");
-        assert_eq!(std::fs::read(dir.join("001.part")).unwrap(), data);
+        assert_eq!(std::fs::read(dir.join("queued.bin")).unwrap(), data);
+        assert!(!dir.join(".tmp/001.part").exists());
+        assert!(!dir.join(".tmp/001.part.met").exists());
 
         drop(session);
         queued.join().unwrap();
@@ -4889,7 +5433,9 @@ mod tests {
         assert_eq!(session.config.properties.len(), 41);
         assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
         assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
-        assert!(session.kad.is_none());
+        // `AutoReconnectKad` defaults to True, so loading starts Kad on
+        // UDP 4672 (or records the bind error if the port is busy).
+        assert!(session.kad.is_some() || session.kad_error.is_some());
         assert!(session.ed2k.is_none());
         assert!(session.bittorrent.is_none());
 
@@ -5116,6 +5662,7 @@ mod tests {
     #[test]
     fn addlink_stores_stop_resume_cancel_and_rejects_duplicates() {
         let dir = unique_path("queue");
+        let temp_dir = dir.join(".tmp");
         let mut session = Session::new(Config::new("0.02"), Vec::new());
         session.download_dir = Some(dir.clone());
 
@@ -5124,7 +5671,7 @@ mod tests {
         assert!(output.contains("Added movie.avi"), "{output}");
         assert_eq!(session.downloads.len(), 1);
         assert_eq!(session.downloads.get(0).unwrap().name, "movie.avi");
-        assert!(dir.join("001.part.met").exists());
+        assert!(temp_dir.join("001.part.met").exists());
 
         let output = session.add_link(&link);
         assert!(output.contains("already in the queue"), "{output}");
@@ -5149,6 +5696,8 @@ mod tests {
         let output = session.handle(Command::Cancel { index: 0 });
         assert!(output.contains("cancelled movie.avi"), "{output}");
         assert!(session.downloads.is_empty());
+        assert!(!temp_dir.join("001.part").exists());
+        assert!(!temp_dir.join("001.part.met").exists());
 
         assert!(session
             .add_link("ed2k://|file|bad|1|zz|/")
@@ -5399,12 +5948,15 @@ mod tests {
         session.downloads.add(download);
         session.persist_downloads().unwrap();
 
-        assert!(dir.join("001.part").exists());
-        assert!(dir.join("001.part.met").exists());
+        assert!(dir.join(".tmp/001.part").exists());
+        assert!(dir.join(".tmp/001.part.met").exists());
 
-        // A fresh session loading the same directory restores the queue
-        // with gaps and hashes intact and schedules incomplete work.
-        let mut restored = Session::load_with_download_dir(None, None, Some(&dir));
+        // A fresh session loading the same directory falls back to
+        // `<download-dir>/.tmp` when `TempFolders` is not configured.
+        let config_path = dir.join("config.xml");
+        Config::new("0.02").write_file(&config_path).unwrap();
+        let mut restored = Session::load_with_download_dir(Some(&config_path), None, Some(&dir));
+        assert_eq!(restored.config_error, None);
         assert_eq!(restored.download_dir.as_deref(), Some(dir.as_path()));
         assert_eq!(restored.downloads.len(), 1);
         let restored_download = restored.downloads.get(0).unwrap();
@@ -5443,6 +5995,9 @@ mod tests {
         saved.downloads.add(download);
         saved.persist_downloads().unwrap();
         drop(saved);
+        let mut config = Config::new("0.02");
+        config.set("TCPPort", "ushort", Value::UShort(0));
+        config.write_file(dir.join("config.xml")).unwrap();
 
         let requested = Arc::new(AtomicBool::new(false));
         let server_requested = Arc::clone(&requested);
@@ -5477,7 +6032,7 @@ mod tests {
         });
 
         let mut session = Session::load_with_services(
-            None,
+            Some(&dir.join("config.xml")),
             None,
             Some(&dir),
             &ServiceConfig {

@@ -288,7 +288,7 @@ fn print_usage() {
     println!();
     println!("  --config PATH      config.xml to load or create (default: $XDG_CONFIG_HOME/lphant/config.xml or ~/.config/lphant/config.xml)");
     println!("  --server-met PATH  server.met to load (optional)");
-    println!("  --download-dir PATH  restore/persist the download queue (.part + .part.met) here (optional)");
+    println!("  --download-dir PATH  destination for completed eDonkey files; migrates legacy .part pairs here (optional)");
     println!("  --kad-port PORT    start the Kad UDP node on PORT (0 = random)");
     println!(
         "  --bt-port PORT     override BitTorrent listen port (default: config BTListenPort = 51413; 0 = outgoing only)"

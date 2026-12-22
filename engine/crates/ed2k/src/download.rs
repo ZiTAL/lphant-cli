@@ -370,6 +370,21 @@ impl DownloadQueue {
         Ok(())
     }
 
+    /// Like [`Self::save_to_dir`], but only persists incomplete downloads.
+    /// Completed files have been renamed to their final name and their
+    /// `.part.met` metadata removed, so they must not be recreated.
+    pub fn save_pending_to_dir(&self, dir: &Path, date: u32) -> io::Result<()> {
+        let pending = Self {
+            downloads: self
+                .downloads
+                .iter()
+                .filter(|download| !download.is_complete())
+                .cloned()
+                .collect(),
+        };
+        pending.save_to_dir(dir, date)
+    }
+
     /// Loads the queue saved in `dir` (see [`Self::save_to_dir`]).
     ///
     /// Mirrors the kernel startup scan (`LoadIncompletedFiles`): every

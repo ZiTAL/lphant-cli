@@ -340,7 +340,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 
 Sesión de operación sobre `pi@opi5` (ARM64 Debian/Armbian, `lphant.service`
 activo; aMule detenido/deshabilitado) y mejoras en `main` sin bump de versión
-ni tag (`Unreleased`, 351 tests):
+ni tag (`Unreleased`, 356 tests):
 
 - **eDonkey/Kad**: búsqueda global UDP (`FoundSources`/`GetSourcesObfu`), Kad,
   fuentes ofuscadas, CryptLayer/RC4, `FileSizeHi` 64 bits, coordinador de hasta

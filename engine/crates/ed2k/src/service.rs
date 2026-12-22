@@ -1889,7 +1889,7 @@ fn transfer_worker(
         let queue = Arc::new(Mutex::new(
             current_sources.iter().copied().collect::<VecDeque<_>>(),
         ));
-        let workers = current_sources.len().min(MAX_PEERS_PER_FILE).max(1);
+        let workers = current_sources.len().clamp(1, MAX_PEERS_PER_FILE);
         let mut handles = Vec::new();
         for _ in 0..workers {
             let ctx = PeerWorkerContext {
