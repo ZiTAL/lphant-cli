@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Fixed
+- BitTorrent tiny rate limits: `librqbit` uses governor `Quota::per_second(bps)`
+  and fails uploads with `InsufficientCapacity` when the configured limit is
+  smaller than a 16 KiB block (default `MaxUploadRate=10` KB/s dropped incoming
+  peers, making T41g seeding fail). Rate limits passed to `librqbit` are now
+  clamped to at least one block (`16384` B/s); normal limits above that keep
+  their exact values. Unit tests cover clamping and preservation.
 - Large-file `.part.met` persistence: files over 4 GiB are written with the
   eMule large-file magic `0xE2` and 64-bit (`TAGTYPE_UINT64`) Size, Transfered
   and GapStart/GapEnd tags; the reader accepts both 0xE2 and 0xE0/32-bit

@@ -550,3 +550,35 @@ temporal en `/tmp/opencode/t41f-live`.
 
 Esta revisión automática/asistida no sustituye la firma visual del usuario
 para cerrar T41f.
+
+## T41g — Seeding BitTorrent entrante público (2026-12-22, post-v0.5.9)
+
+Validación en `pi@opi5` con `lphant-engine 0.5.9` (ARM64), puerto BitTorrent
+`51413` y reenvío del router apuntando a `192.168.2.25:51413`. IP pública
+`91.116.161.248`.
+
+- **Semilla temporal**: `/tmp/opencode/t41g/lphant-t41g-public.bin` de
+  `231169` bytes, `15` piezas de `16384` bytes, infohash
+  `b04250a3f2ac628970d5102db4b7cc7373e71605`, SHA-256
+  `b193e5040bc5969a6d7d9fc756e25afde5fab81c1f1b3f8ba9ae49f867c60d15`.
+  `bt add` mostró `live 100.0% 231169/231169`; tracker temporal local en
+  puerto `6969` y `bt remove /delete` limpiaron el estado al terminar.
+- **Alcance WAN**: `check-host.net` petición `6246efbck543` contra
+  `91.116.161.248:51413`: Canadá `2.20 s`, Suiza `1.08 s` (conectados; India
+  `null`). El puerto `51500` antiguo ya no responde (`Connection timed out`).
+- **Prueba real de datos**: peer BitTorrent Python (BEP 3) contra
+  `91.116.161.248:51413` desde `vf2` (`192.168.2.30`, NAT loopback del router):
+  handshake correcto, `bitfield fffe`, `unchoked`, 15/15 piezas recibidas y
+  verificadas SHA-1:
+  `REMOTE_DOWNLOAD_OK size=231169 pieces=15
+  sha256=b193e5040bc5969a6d7d9fc756e25afde5fab81c1f1b3f8ba9ae49f867c60d15`.
+  También se verificó transferencia directa por LAN y el contador
+  `uploaded_bytes` de `lphant-engine` subió a `462338` (dos transferencias
+  completas de 231169 bytes).
+- **Bug detectado y corregido**: con `MaxUploadRate=10` KB/s,
+  `librqbit`/governor rechazaba cada petición de bloque de 16 KiB
+  (`InsufficientCapacity`) y cerraba la conexión. Los límites de tasa pasados
+  a `librqbit` se limitan ahora a un mínimo de `16384` B/s; verificado con
+  transferencia completa de 15/15 piezas vía IP pública.
+- Temporales de `vf2` y del tracker local eliminados; no se versionan
+  binarios ni torrents de prueba.

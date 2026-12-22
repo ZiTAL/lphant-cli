@@ -23,8 +23,9 @@
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
 - Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.9>
-- Pendientes gated tras `v0.5.9`: T41f (comprobación visual en navegador real)
-  y T41g (seeding BitTorrent entrante público con port-forward).
+- Pendientes gated tras `v0.5.9`: T41f (comprobación visual/firma en navegador
+  real). T41g quedó completada el 2026-12-22 (seeding entrante público en
+  `51413`).
 
 ## Estado de partida (v0.1, verificado)
 
@@ -453,6 +454,12 @@ sincronizado con `origin/main`.
 - Menú responsive con hamburguesa `<=720px`: toolbar en una línea, panel
   vertical desplegable, accesible con `aria-expanded`/Escape/click fuera;
   tests en `server.rs` y desplegado en `opi5`.
+- T41g completado (2026-12-22): `check-host.net` confirmó
+  `91.116.161.248:51413` desde nodos externos; peer BitTorrent Python desde
+  `vf2` por IP pública descargó 15/15 piezas (231169 B, SHA-256 verificado) e
+  `uploaded_bytes` subió a 462338. Corregido bug de `librqbit` que fallaba con
+  límites de subida <16 KiB (mínimo `16384 B/s` para límites BT); evidencia en
+  `analysis/t41-release-validation.md`.
 - T41f revisión visual live en `opi5` (Chromium/Playwright, escritorio/móvil):
   hamburguesa y panel vertical validados, sin overflow/errores consola/red,
   Home/Servers/Config/Search/Files/Status correctos; evidencia en

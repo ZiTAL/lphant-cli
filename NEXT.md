@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22, tras soporte >4 GiB I64): **375 tests**; todas las tareas autónomas
+Estado actual (2026-12-22, tras T41g y fix límites BT): **376 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
 con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
 eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
@@ -482,12 +482,18 @@ disponible o hace falta una acción manual, detenerse con
   errores de consola/red; Home con Peers `2/2` y errores `no sources yet`,
   Servers export azul dentro de eDonkey servers, Config agrupada. Capturas en
   `/tmp/opencode/t41f-live`; informe en `analysis/t41-release-validation.md`.
+- T41g seeding BitTorrent entrante público (2026-12-22): `check-host.net`
+  confirmó `91.116.161.248:51413` conectado desde Canadá/Suiza; peer Python
+  desde `vf2` por IP pública (NAT loopback) descargó 15/15 piezas (231169 B,
+  SHA-256 `b193e504...`) e infohash `b04250a3...`; `uploaded_bytes` subió a
+  462338. Detectado que `librqbit` falla con límites <16 KiB (`MaxUploadRate`
+  por defecto 10 KB/s): límites BT ahora con mínimo `16384 B/s`; test y
+  evidencia en `analysis/t41-release-validation.md`. Temporales limpiados.
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Ubuntu 26.04 sigue descargando (~66.6%, 4.34 GB, peers variables 1-2, 4
-  known sources); las 5 descargas antiguas quedan a 0% con `no sources yet` o
-  timeout del único peer (SourceExchange necesita al menos un peer conectado
-  para un fichero); `kad` con ~80 nodos y eDonkey conectado (HighID) a
-  `85.17.116.222:6082`.
+  Ubuntu 26.04 sigue descargando (~84.5%, 5.51 GB, 2/2 peers, sin errores);
+  las 5 descargas antiguas quedan a 0% con `no sources yet` o timeout del único
+  peer (SourceExchange necesita al menos un peer conectado para un fichero);
+  `kad` con ~80 nodos y eDonkey conectado (HighID) a `85.17.116.222:6082`.
 - Roadmap: no hay cola automática; T42 completada con la publicación de
   `v0.5.9`; pendientes gated T41f (revisión visual en navegador) y T41g
   (seeding BitTorrent entrante público con port-forward).

@@ -17,8 +17,8 @@ el 2026-12-18 y se regresó sobre `0.5.6` (arreglo publicado en `0.5.7`; ver
 producto. T40 se completó como release local `v0.5.8` (commit `4092534`, sin
 tag `v0.5.8` ni publicación); los cambios acumulados después se publicaron
 como `v0.5.9` (sección J). No queda cola automática: el bucle se detiene en
-T41f. Quedan pendientes de supervisión T41f (navegador real) y T41g (seeding
-entrante público).
+T41f. Queda pendiente de supervisión T41f (navegador real); T41g (seeding
+entrante público) se completó el 2026-12-22.
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -200,8 +200,9 @@ informe.
 Tareas gated (detienen el bucle con `SUPERVISION_NEEDED`): T41f comprobación
 visual en navegador real, T41g seeding BitTorrent entrante público
 (port-forward) y T42 publicación de la siguiente release en GitHub. T42 se
-completó el 2026-12-22 con la publicación de `v0.5.9`; T41f y T41g siguen
-pendientes de supervisión humana.
+completó el 2026-12-22 con la publicación de `v0.5.9`; T41g se completó el
+2026-12-22 (ver `analysis/t41-release-validation.md`); T41f sigue pendiente de
+firma visual humana.
 
 ## I. Cierre de cambios post-0.5.8 sin release (T43–T44)
 
@@ -259,8 +260,8 @@ publicado como `v0.5.9` el 2026-12-22 (356 tests en el release; 357 tras
   `BTMaxConnectionsPerFile=20`, `BTMaxConnectionsTotal=100`,
   `BTSeedRatio=200`; `AutoReconnect`, `TCPPort`, `UDPPort`, `MaxServerFails` y
   `UpdateServerListFromServer` en **eDonkey / Kad**.
-- **Pendientes gated**: T41f (revisión visual en navegador real) y T41g
-  (seeding BitTorrent entrante público con port-forward). T42 quedó completada
+- **Pendientes gated**: T41f (revisión visual/firma en navegador real). T41g
+  quedó completada el 2026-12-22 (seeding entrante público en `51413`) y T42
   con la publicación de `v0.5.9` en GitHub.
 
 ## K. Post-0.5.8 — auditoría web automatizada (T41f-auto)

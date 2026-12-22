@@ -13,6 +13,7 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::peer::DEFAULT_BLOCK_SIZE;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::limits::LimitsConfig;
 use librqbit::{
@@ -21,8 +22,14 @@ use librqbit::{
 };
 use tokio::runtime::Runtime;
 
+/// librqbit applies limits with governor `Quota::per_second(bps)` and waits
+/// for an entire request (`until_n_ready`). A quota smaller than one 16 KiB
+/// block returns `InsufficientCapacity` and drops the peer, so clamp tiny
+/// limits to one block to keep seeding/leeching functional.
+const MIN_RATE_BPS: u64 = DEFAULT_BLOCK_SIZE as u64;
+
 fn nonzero_limit(bps: Option<u64>) -> Option<NonZeroU32> {
-    bps.map(|value| NonZeroU32::new(value.clamp(1, u32::MAX as u64) as u32).unwrap())
+    bps.map(|value| NonZeroU32::new(value.clamp(MIN_RATE_BPS, u32::MAX as u64) as u32).unwrap())
 }
 
 /// Configuration for [`BtSession`].
@@ -401,6 +408,23 @@ mod tests {
     }
 
     #[test]
+    fn low_rate_limits_are_clamped_to_one_block() {
+        assert_eq!(
+            nonzero_limit(Some(1)).map(|value| value.get()),
+            Some(MIN_RATE_BPS as u32)
+        );
+        assert_eq!(
+            nonzero_limit(Some(10 * 1024)).map(|value| value.get()),
+            Some(MIN_RATE_BPS as u32)
+        );
+        assert_eq!(
+            nonzero_limit(Some(1024 * 1024)).map(|value| value.get()),
+            Some(1024 * 1024)
+        );
+        assert_eq!(nonzero_limit(None), None);
+    }
+
+    #[test]
     fn add_list_pause_resume_and_remove_a_torrent() {
         let (session, dir) = offline_session("add");
         let bytes = single_file_torrent("payload.bin", b"hello lphant");
@@ -487,9 +511,14 @@ mod tests {
         let (session, dir) = offline_session("limits");
         assert_eq!(session.rate_limits(), (None, None));
         session.set_rate_limits(Some(12345), Some(678));
-        assert_eq!(session.rate_limits(), (Some(12345), Some(678)));
+        assert_eq!(
+            session.rate_limits(),
+            (Some(MIN_RATE_BPS), Some(MIN_RATE_BPS))
+        );
+        session.set_rate_limits(Some(20_000), Some(30_000));
+        assert_eq!(session.rate_limits(), (Some(20_000), Some(30_000)));
         session.set_rate_limits(None, Some(999));
-        assert_eq!(session.rate_limits(), (None, Some(999)));
+        assert_eq!(session.rate_limits(), (None, Some(MIN_RATE_BPS)));
         assert_eq!(session.traffic_totals(), (0, 0));
         assert_eq!(session.transfer_activity(), (false, false));
         let _ = std::fs::remove_dir_all(dir);
