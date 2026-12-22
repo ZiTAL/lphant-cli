@@ -1238,14 +1238,27 @@ fn validate_control_command(raw: &str) -> Option<String> {
     }
 }
 
+/// Maximum time the web front-end waits for a daemon control command reply.
+/// Covers a session tick doing one source lookup plus the command's own
+/// lookup while several downloads are retrying.
+const CONTROL_SOCKET_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Sends one command line to the daemon at `socket` and reads its reply
 /// until the daemon closes the connection.
 fn forward_control_command(socket: &Path, command: &str) -> io::Result<String> {
+    forward_control_command_with_timeout(socket, command, CONTROL_SOCKET_TIMEOUT)
+}
+
+fn forward_control_command_with_timeout(
+    socket: &Path,
+    command: &str,
+    timeout: Duration,
+) -> io::Result<String> {
     #[cfg(unix)]
     {
         use std::os::unix::net::UnixStream;
         let mut stream = UnixStream::connect(socket)?;
-        stream.set_read_timeout(Some(Duration::from_secs(12)))?;
+        stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         stream.write_all(command.as_bytes())?;
         stream.write_all(b"\n")?;
@@ -1256,7 +1269,7 @@ fn forward_control_command(socket: &Path, command: &str) -> io::Result<String> {
     }
     #[cfg(not(unix))]
     {
-        let _ = (socket, command);
+        let _ = (socket, command, timeout);
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "control socket requires unix",
@@ -4487,6 +4500,41 @@ mod tests {
         assert!(html.contains("<th class=\"num\">Peers</th>"));
         let json = render_json(&state);
         assert!(json.contains("\"peers_downloading\":0,\"peers_connected\":2,\"peers\":2"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn control_socket_timeout_allows_slow_replies() {
+        use std::os::unix::net::UnixListener;
+        assert_eq!(CONTROL_SOCKET_TIMEOUT, Duration::from_secs(30));
+        let dir = std::env::temp_dir().join(format!(
+            "lphant-web-control-timeout-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket_path = dir.join("control.sock");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            let _ =
+                std::io::BufRead::read_line(&mut std::io::BufReader::new(&mut stream), &mut line);
+            std::thread::sleep(Duration::from_millis(150));
+            let _ = stream.write_all(b"queued\n");
+        });
+        let reply = forward_control_command_with_timeout(
+            &socket_path,
+            "download 0",
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(reply, "queued\n");
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

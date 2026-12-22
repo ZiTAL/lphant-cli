@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Fixed
+- Web `/search-download` 502 under source-lookup load: `Session::tick` now
+  starts at most one pending transfer retry per tick (remaining due hashes stay
+  queued for subsequent ticks), so the daemon control socket keeps serving
+  web commands; `CONTROL_SOCKET_TIMEOUT` is now 30 s instead of 12 s with a
+  testable helper. Verified on `opi5` with a slow SAP search-download returning
+  `302 /search` in ~4.3 s instead of `502`.
 - Slow eDonkey peers no longer stall downloads at the first read timeout:
   `peer_read_timeout` (and the direct-download timeout) defaults to 30 s
   instead of 10 s, and transient errors mid-chunk (`TimedOut`/`WouldBlock`,

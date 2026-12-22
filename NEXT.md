@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22, tras robustez de timeouts): **370 tests**; todas las tareas autónomas
+Estado actual (2026-12-22, tras fix 502/control): **372 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
 con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
 eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
@@ -430,8 +430,14 @@ disponible o hace falta una acción manual, detenerse con
   recibidos en el progreso compartido; los errores de hash/protocolo siguen
   haciendo rollback del chunk completo. Test nuevo de peer que envía un bloque
   y se cuelga. Desplegado y Ubuntu retomó desde 4,295,761,920 bytes (65.9%).
+- Fix 502 búsqueda/descarga (2026-12-22): `retry_pending_transfers` lanza como
+  máximo un `start_transfer_with_sources` por tick (el resto queda en
+  `pending_transfers`), y `CONTROL_SOCKET_TIMEOUT` sube de 12 s a 30 s con
+  helper testeable. Validado en `opi5`: búsqueda SAP + `POST /search-download`
+  devuelve `302 /search` en ~4.3 s (antes 502); Ubuntu conserva 6 descargas en
+  cola (65.9%, 4.29 GB, 4 known sources).
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Ubuntu 26.04 sigue descargando (~66% al cierre, 4.29 GB, 1/1 peer, 4 known
+  Ubuntu 26.04 sigue descargando (~66% al cierre, peers variables 1-2, 4 known
   sources); las 5 descargas antiguas quedan a 0% con `no sources yet` o
   timeout del único peer (SourceExchange necesita al menos un peer conectado
   para un fichero); `kad` con ~74 nodos y eDonkey conectado (HighID) a

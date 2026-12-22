@@ -429,3 +429,6 @@ sincronizado con `origin/main`.
   (rollback completo solo para hash/protocolo). Test de regresión; Ubuntu
   retomó desde 4.29 GB (~66%) tras desplegar. Las 5 antiguas siguen sin peer
   inicial alcanzable.
+- Fix 502 en `/search-download`: reintentos de `Session::tick` limitados a uno
+  por tick y timeout del socket de control web de 30 s; validado en `opi5`
+  con `302 /search` en ~4.3 s para SAP (antes 502).

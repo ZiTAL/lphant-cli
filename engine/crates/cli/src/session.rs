@@ -2382,13 +2382,21 @@ impl Session {
             return;
         }
         let now = Instant::now();
-        let due: Vec<[u8; 16]> = self
+        let mut due: Vec<[u8; 16]> = self
             .pending_transfers
             .iter()
             .filter(|(_, next_attempt)| **next_attempt <= now)
             .map(|(file_hash, _)| *file_hash)
             .collect();
+        due.sort_unstable();
+        let mut transfer_started = false;
         for file_hash in due {
+            // Starting a transfer may wait on a server GetSources lookup;
+            // process at most one per tick so control-socket commands stay
+            // responsive while several files are waiting for sources.
+            if transfer_started {
+                break;
+            }
             if self.kad.is_some() && self.kad_lookup_due(&file_hash, now) {
                 if !self.kad_lookup_inflight.contains(&file_hash) {
                     self.start_kad_source_lookup(file_hash);
@@ -2414,6 +2422,7 @@ impl Session {
                 .get(&file_hash)
                 .cloned()
                 .unwrap_or_default();
+            transfer_started = true;
             match self.start_transfer_with_sources(&download, initial, attempts) {
                 Ok(0) => {
                     self.transfer_errors
@@ -6163,6 +6172,80 @@ mod tests {
         assert!(ephemeral.persist_downloads().is_ok());
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn retry_starts_at_most_one_pending_transfer_per_tick() {
+        let dir = unique_path("retry-one-per-tick");
+        std::fs::create_dir_all(&dir).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = listener.local_addr().unwrap();
+        let requested = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let server_requested = Arc::clone(&requested);
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _login = Packet::read(&mut stream).unwrap();
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            while let Ok(packet) = Packet::read(&mut stream) {
+                if packet.command != ServerCommand::GetSourcesObfu as u8 {
+                    continue;
+                }
+                let mut hash = [0u8; 16];
+                hash.copy_from_slice(&packet.payload);
+                server_requested.lock().unwrap().push(hash);
+                let mut reply = hash.to_vec();
+                reply.push(1);
+                reply.extend_from_slice(&u32::from_le_bytes([127, 0, 0, 1]).to_le_bytes());
+                reply.extend_from_slice(&9u16.to_le_bytes());
+                Packet::new(ServerCommand::FoundSources as u8, reply)
+                    .write(&mut stream)
+                    .unwrap();
+            }
+        });
+        let mut config = Config::new("0.02");
+        config.set("TCPPort", "ushort", Value::UShort(0));
+        let mut session = Session::new(config, Vec::new());
+        session.download_dir = Some(dir.clone());
+        session.start_services(&ServiceConfig {
+            ed2k_server: Some(server_addr),
+            ..ServiceConfig::default()
+        });
+        for _ in 0..250 {
+            if session
+                .ed2k
+                .as_ref()
+                .is_some_and(|service| service.status().connected)
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let hash_a = [0xAA; 16];
+        let hash_b = [0xBB; 16];
+        session
+            .downloads
+            .add(Download::new(hash_a, 100, Vec::new()));
+        session
+            .downloads
+            .add(Download::new(hash_b, 100, Vec::new()));
+        let due = Instant::now() - Duration::from_secs(1);
+        session.pending_transfers.insert(hash_a, due);
+        session.pending_transfers.insert(hash_b, due);
+
+        session.retry_pending_transfers();
+        assert_eq!(session.pending_transfers.len(), 1);
+        assert_eq!(requested.lock().unwrap().len(), 1);
+        session.retry_pending_transfers();
+        assert!(session.pending_transfers.is_empty());
+        assert_eq!(requested.lock().unwrap().len(), 2);
+
+        drop(session);
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
