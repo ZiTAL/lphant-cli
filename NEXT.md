@@ -475,6 +475,13 @@ disponible o hace falta una acción manual, detenerse con
   `aria-expanded`), panel vertical full-width debajo del toolbar, cierre por
   click/Escape/resize; escritorio sigue horizontal. Tests en `server.rs`;
   desplegado en `opi5`.
+- T41f live review (2026-12-22, pendiente solo de firma visual del usuario):
+  Chromium/Playwright contra `http://192.168.2.25:4711` en `1366×768` y
+  `390×844`; hamburguesa verificada (toolbar 61px en una fila, panel vertical
+  full-width debajo, Escape/aria-expanded), sin overflow horizontal, sin
+  errores de consola/red; Home con Peers `2/2` y errores `no sources yet`,
+  Servers export azul dentro de eDonkey servers, Config agrupada. Capturas en
+  `/tmp/opencode/t41f-live`; informe en `analysis/t41-release-validation.md`.
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
   Ubuntu 26.04 sigue descargando (~66.6%, 4.34 GB, peers variables 1-2, 4
   known sources); las 5 descargas antiguas quedan a 0% con `no sources yet` o

@@ -453,3 +453,8 @@ sincronizado con `origin/main`.
 - Menú responsive con hamburguesa `<=720px`: toolbar en una línea, panel
   vertical desplegable, accesible con `aria-expanded`/Escape/click fuera;
   tests en `server.rs` y desplegado en `opi5`.
+- T41f revisión visual live en `opi5` (Chromium/Playwright, escritorio/móvil):
+  hamburguesa y panel vertical validados, sin overflow/errores consola/red,
+  Home/Servers/Config/Search/Files/Status correctos; evidencia en
+  `analysis/t41-release-validation.md`; T41f sigue pendiente de firma visual
+  del usuario.

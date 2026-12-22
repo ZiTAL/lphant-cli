@@ -514,3 +514,39 @@ explícita del usuario las siguientes tareas, que el bucle no debe ejecutar:
 `v0.5.9` y el paquete `lphant-engine-20261222.tar.gz`, por aprobación explícita
 del usuario. T41f y T41g deben detenerse con `SUPERVISION_NEEDED: T41f` y
 `SUPERVISION_NEEDED: T41g` respectivamente.
+
+## T41f — Revisión visual live sobre `opi5` (2026-12-22, post-v0.5.9)
+
+Revisión con Chromium/Playwright contra la web real `http://192.168.2.25:4711`
+en escritorio (`1366×768`) y móvil (`390×844`), con Ubuntu 26.04 descargando
+(~72 %) y las 5 descargas antiguas en `no sources yet`. Capturas e informe
+temporal en `/tmp/opencode/t41f-live`.
+
+- **Menú responsive/hamburguesa**:
+  - Escritorio: `nav-toggle` oculto (`display:none`), `nav` horizontal
+    (`flex-direction:row`).
+  - Móvil: toolbar en una fila (`61 px`, logo y botón alineados), `nav`
+    oculto por defecto.
+  - Al pulsar hamburguesa: `aria-expanded=true`, `aria-label="Close
+    navigation"`, panel `flex-direction:column` de `390 px` de ancho, debajo
+    del toolbar (`top = 60`, `toolbar bottom = 61`), los 7 enlaces en columna
+    con el mismo eje `x=16` y ancho `358 px` (Home→Logout).
+  - Cierre con `Escape` verificado (`aria-expanded=false`, `display:none`).
+- **Home**: cabeceras `Name | Network | Size | Progress | Speed | Peers |
+  Controls`; columna Peers separada (`2/2`, tooltip `2 downloading / 2
+  connected`); errores `no sources yet` bajo la barra; sin overflow
+  horizontal; auto-refresh consultó `/api/status` en el intervalo de 5 s.
+- **Servers**: `Export server.met` dentro de la tarjeta `eDonkey servers`, con
+  fondo primario `rgb(31, 78, 121)` y texto blanco.
+- **Config**: pestañas `eDonkey / Kad`, `BitTorrent`, `Network`, `Files /
+  Sharing`, `Advanced`; `AutoReconnect`/`TCPPort` en eDonkey/Kad y
+  `MaxDownloadRate` en Network (sin `TCPPort` en Network).
+- **Search/Files/Status/Uploads**: render correcto en ambos tamaños, sin
+  errores de consola JavaScript ni peticiones fallidas; `scrollWidth ==
+  clientWidth` en todas las páginas (sin overflow horizontal del documento).
+- Observación visual menor: en móvil la tabla de Downloads mantiene su scroll
+  horizontal interno (patrón responsive existente); no se detectaron defectos
+  bloqueantes que requieran cambio de código.
+
+Esta revisión automática/asistida no sustituye la firma visual del usuario
+para cerrar T41f.
