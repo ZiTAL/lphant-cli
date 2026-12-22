@@ -392,3 +392,18 @@ activo; aMule detenido/deshabilitado) y mejoras en `main` publicadas en
 
 Tras el pull la suite queda en **357 tests** (`./tests/all.sh` verde) y `main`
 sincronizado con `origin/main`.
+
+### Validación y reparación en `opi5` (2026-12-22 tarde)
+
+- Recompilado/instalado `v0.5.9` + fix de cola eDonkey; `lphant.service`
+  activo/habilitado y web operativa.
+- `Config` verificada: 41 claves, `AutoReconnect=True`, `AutoReconnectKad=True`,
+  `MaxDownloadRate=5120`, sin `StartNextStoppedFile`/`BTSeedTime`.
+- Backup en `/home/pi/lphant/backup-20261222-174740`; limpieza de `tmp`:
+  eliminados huérfanos `001/002` (Ubuntu sin `.met`) y duplicados
+  `004/007/008/010/012` de 1984; conservados 5 pares únicos (`003/005/006/009/011`).
+- `Lords of Dogtown` reparado a `7,929,322,707` bytes; bug del motor corregido:
+  deduplicación de `.part.met` por hash al cargar y fin de gap `u32::MAX` como
+  EOF en ficheros >4 GiB. Dos reinicios sin crear nuevos `NNN.part`.
+- GTA y Ultimate Impact completos en su nombre final y compartidos; las 5
+  descargas pendientes quedan a 0% sin fuentes activas.

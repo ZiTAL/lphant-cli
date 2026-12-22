@@ -370,17 +370,31 @@ disponible o hace falta una acción manual, detenerse con
     clave `UseKadProtocol`).
 - Release `v0.5.9` publicada en GitHub (tag `v0.5.9`); `./tests/all.sh` en
   verde con 357 tests (último commit `bb9cca5`).
-- Despliegue actual en `pi@opi5`: `/usr/local/bin/lphant-engine` compilado en
-  ARM64 desde `/home/pi/lphant/src` (copia del workspace), `lphant.service`
-  activo; `amule.service` detenido/deshabilitado. Config en
+- Despliegue actual en `pi@opi5`: `/usr/local/bin/lphant-engine` recompilado
+  en ARM64 desde `/home/pi/lphant/src` (workspace sincronizado con `main` +
+  fix de deduplicación de `.part.met`), `lphant.service` activo y habilitado;
+  `amule.service` detenido/deshabilitado. Config en
   `/home/pi/.config/lphant/config.xml` (`MaxDownloadRate=5120`, 41 claves,
   `BTMaxConnectionsPerFile=20`, `BTMaxConnectionsTotal=100`, `BTSeedRatio=200`,
-  `MaxSourcesPerFile=20`, `AutoReconnectKad=True`, `MaxConnections=100`, sin
-  `StartNextStoppedFile`/`BTSeedTime`) y `server.met` con 24 servidores.
+  `MaxSourcesPerFile=20`, `AutoReconnect=True`, `AutoReconnectKad=True`,
+  `MaxConnections=100`, sin `StartNextStoppedFile`/`BTSeedTime`) y `server.met`
+  con 24 servidores.
+- Validación/limpieza 2026-12-22 tarde: backup previo en
+  `/home/pi/lphant/backup-20261222-174740` (config, tmp y downloads). En
+  `/home/pi/lphant/tmp` se eliminaron huérfanos `001/002.part` sin `.met`
+  (Ubuntu heredado) y copias duplicadas `004/007/008/010/012` (mismo hash de
+  `1984`, todos sparse a 0 bytes); se conservaron `003` (1984), `005` (Lords),
+  `006` (SAP), `009` y `011` (lphant rar). `Lords of Dogtown` reparado a su
+  tamaño real `7,929,322,707` bytes (antes `4,294,967,295`); el fix del motor
+  deduplica `.part.met` por hash y trata `u32::MAX` como EOF en gaps >4 GiB.
+  Verificado tras dos reinicios: 5 descargas únicas, 5 pares en `tmp`, sin
+  nuevos `NNN.part`.
+- Completados en `/home/pi/lphant/downloads`: GTA (`143,010,883` bytes) y
+  Ultimate Impact (`65,817,139` bytes), sin `.part`/`.part.met` y registrados
+  en `shared`.
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Descargas activas al cierre: GTA avanzando con peer ofuscado (~50 KB/s); otros
-  ficheros con fuentes inactivas/retry (revisar fuentes y posible tamaño Ubuntu
-  heredado de 2.22 GB; `Lords of Dogtown` con `.part` truncado a 4 GB).
+  Las 5 descargas pendientes (1984, Lords, SAP, lphant v1.11 y v2.00) están a
+  0% y sin fuentes activas al cierre; `kad` con ~74 nodos y eDonkey conectado.
 - Roadmap: no hay cola automática; T42 completada con la publicación de
   `v0.5.9`; pendientes gated T41f (revisión visual en navegador) y T41g
   (seeding BitTorrent entrante público con port-forward).

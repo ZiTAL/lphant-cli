@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+- eDonkey queue loading deduplicates `.part`/`.part.met` pairs sharing the
+  same file hash (keeping the entry with most progress or a hashset) so a
+  restart no longer allocates new `NNN.part` copies for already-queued
+  downloads. `.part.met` gap ends truncated to `u32::MAX` are interpreted as
+  end-of-file for >4 GiB downloads, preserving their full missing range.
+- Tests: `lphant-ed2k` adds regression coverage for duplicate part pairs and
+  >4 GiB gap round-trips.
+
 ### Added / Changed
 - Config defaults: `AutoReconnect=True` (eDonkey), `AutoReconnectKad=True`,
   `ICHEnabled=True` and `AutoExtendSearch=True` when creating a new

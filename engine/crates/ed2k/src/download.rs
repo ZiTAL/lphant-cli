@@ -246,7 +246,14 @@ impl Download {
                 }
                 '\n' => {
                     if let Some(start) = starts.get(&index) {
-                        gaps.add(*start as u64, *value as u64);
+                        let mut end = *value as u64;
+                        if end == u32::MAX as u64 && size > end {
+                            // `.met` gap tags are 32-bit; `u32::MAX` is the
+                            // truncated spelling of an end at end-of-file for
+                            // >4 GiB downloads.
+                            end = size;
+                        }
+                        gaps.add(*start as u64, end);
                     }
                 }
                 _ => {}
@@ -433,6 +440,16 @@ impl DownloadQueue {
                     download.gaps.add(metadata.len(), download.size);
                 }
             }
+            if let Some(existing) = queue.find_by_hash(&download.file_hash) {
+                let current = &mut queue.downloads[existing];
+                let better_progress = download.progress_bytes() > current.progress_bytes();
+                let fills_hashset =
+                    current.chunk_hashes.is_empty() && !download.chunk_hashes.is_empty();
+                if better_progress || fills_hashset {
+                    *current = download;
+                }
+                continue;
+            }
             queue.add(download);
         }
 
@@ -587,6 +604,20 @@ mod tests {
     }
 
     #[test]
+    fn large_file_gaps_round_trip_through_part_met() {
+        let size = u32::MAX as u64 + 1_000_000;
+        let download = Download::new([0x55; 16], size, Vec::new());
+        let part = download.to_part_file(1_700_000_000, Vec::new());
+        let mut bytes = Vec::new();
+        part.write(&mut bytes).unwrap();
+        let parsed = PartFile::read(&mut std::io::Cursor::new(&bytes)).expect("parse part.met");
+        let restored = Download::from_part_file(&parsed);
+        assert_eq!(restored.size, size);
+        assert_eq!(restored.gaps.ranges(), &[(0, size)]);
+        assert_eq!(restored.progress_bytes(), 0);
+    }
+
+    #[test]
     fn priority_and_state_round_trip_through_part_met() {
         let mut download = Download::new([0x33; 16], 500, vec![[0x44; 16]]);
         download.down_priority = PRIORITY_HIGH;
@@ -735,6 +766,27 @@ mod tests {
         let loaded = DownloadQueue::load_from_dir(&dir).unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded.get(0), queue.get(0));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn load_deduplicates_part_pairs_with_the_same_hash() {
+        let dir = unique_temp_dir("duplicates");
+        let queue = sample_queue();
+        queue.save_to_dir(&dir, 1_700_000_000).unwrap();
+        // Simulate a second `.part`/`.part.met` pair for the same first hash.
+        std::fs::copy(dir.join("001.part"), dir.join("003.part")).unwrap();
+        std::fs::copy(dir.join("001.part.met"), dir.join("003.part.met")).unwrap();
+
+        let loaded = DownloadQueue::load_from_dir(&dir).unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.get(0).unwrap().file_hash, [0x11; 16]);
+
+        // Saving the deduplicated queue must not allocate a brand-new pair.
+        loaded.save_to_dir(&dir, 1_700_000_100).unwrap();
+        assert!(!dir.join("004.part").exists());
+        assert!(!dir.join("004.part.met").exists());
 
         std::fs::remove_dir_all(&dir).ok();
     }
