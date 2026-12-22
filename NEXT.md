@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22): **356 tests**; todas las tareas autónomas
+Estado actual (2026-12-22): **357 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
 con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
 eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`

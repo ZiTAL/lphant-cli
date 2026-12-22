@@ -5035,6 +5035,8 @@ mod tests {
 
         let dir = unique_path("server-list");
         std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.xml");
+        Config::new("0.02").write_file(&config_path).unwrap();
         let path = dir.join("server.met");
         let existing = ServerMetEntry {
             ip: mock_ip,
@@ -5046,7 +5048,7 @@ mod tests {
         };
         std::fs::write(&path, serialize_server_met(std::slice::from_ref(&existing))).unwrap();
 
-        let mut session = Session::load(None, Some(&path));
+        let mut session = Session::load(Some(&config_path), Some(&path));
         assert_eq!(session.servers, vec![existing]);
         session.connect_to(0).unwrap();
 
@@ -5094,6 +5096,8 @@ mod tests {
     fn load_servers_replaces_list_and_persists() {
         let dir = unique_path("load-servers");
         std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.xml");
+        Config::new("0.02").write_file(&config_path).unwrap();
         let persisted_path = dir.join("server.met");
         std::fs::write(&persisted_path, serialize_server_met(&[])).unwrap();
         let input_path = dir.join("new-server.met");
@@ -5114,7 +5118,7 @@ mod tests {
         ];
         std::fs::write(&input_path, serialize_server_met(&entries)).unwrap();
 
-        let mut session = Session::load(None, Some(&persisted_path));
+        let mut session = Session::load(Some(&config_path), Some(&persisted_path));
         session.server_priorities = vec![2, 0];
         let output = session.handle(Command::LoadServers {
             target: input_path.display().to_string(),
@@ -5449,7 +5453,16 @@ mod tests {
             "{config_text}"
         );
         assert!(
+            config_text.contains("AutoReconnect = True"),
+            "{config_text}"
+        );
+        assert!(
             config_text.contains("AutoReconnectKad = True"),
+            "{config_text}"
+        );
+        assert!(config_text.contains("ICHEnabled = True"), "{config_text}");
+        assert!(
+            config_text.contains("AutoExtendSearch = True"),
             "{config_text}"
         );
         assert!(
@@ -5543,6 +5556,45 @@ mod tests {
         assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
         for key in OBSOLETE_CONFIG_KEYS {
             assert!(session.config.get(key).is_none());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn existing_config_keeps_explicit_false_defaults() {
+        let dir = unique_path("config-preserve-false");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.xml");
+        let mut config = Config::new("0.02");
+        for key in [
+            "AutoReconnect",
+            "AutoReconnectKad",
+            "ICHEnabled",
+            "AutoExtendSearch",
+        ] {
+            config.set(key, "bool", Value::Bool(false));
+        }
+        config.write_file(&path).unwrap();
+
+        assert!(ensure_config_file(&path).is_ok());
+        let migrated = Config::parse_file(&path).unwrap();
+        for key in [
+            "AutoReconnect",
+            "AutoReconnectKad",
+            "ICHEnabled",
+            "AutoExtendSearch",
+        ] {
+            assert_eq!(migrated.get_bool(key), Some(false), "{key}");
+        }
+        let session = Session::load(Some(&path), None);
+        assert_eq!(session.config_error, None);
+        for key in [
+            "AutoReconnect",
+            "AutoReconnectKad",
+            "ICHEnabled",
+            "AutoExtendSearch",
+        ] {
+            assert_eq!(session.config.get_bool(key), Some(false), "{key}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }

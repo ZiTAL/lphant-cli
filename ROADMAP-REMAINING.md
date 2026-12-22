@@ -4,7 +4,7 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T44, G1–G5, T41a–T41e y T42 completadas** (356 tests;
+Estado actual: **T20–T44, G1–G5, T41a–T41e y T42 completadas** (357 tests;
 versión `0.5.9` publicada en GitHub el 2026-12-22, con parsers
 eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas, límites
 de memoria/tiempo, CI con `clippy -D warnings`, fallback Kad corregido,

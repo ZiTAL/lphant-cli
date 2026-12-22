@@ -112,7 +112,7 @@ impl Config {
             ),
             ("MaxConnections", "int", Int(100)),
             ("BTAutostartTorrents", "bool", Bool(true)),
-            ("AutoReconnect", "bool", Bool(false)),
+            ("AutoReconnect", "bool", Bool(true)),
             ("Language", "string", Text("en-US".into())),
             ("BTCopyToIncoming", "bool", Bool(false)),
             ("AllowViewShared", "enum", Text("Nobody".into())),
@@ -505,7 +505,10 @@ mod tests {
         assert_eq!(config.get_int("BTMaxConnectionsPerFile"), Some(20));
         assert_eq!(config.get_int("BTMaxConnectionsTotal"), Some(100));
         assert_eq!(config.get_int("BTSeedRatio"), Some(200));
+        assert_eq!(config.get_bool("AutoReconnect"), Some(true));
         assert_eq!(config.get_bool("AutoReconnectKad"), Some(true));
+        assert_eq!(config.get_bool("ICHEnabled"), Some(true));
+        assert_eq!(config.get_bool("AutoExtendSearch"), Some(true));
         assert!(config.get("StartNextStoppedFile").is_none());
         assert_eq!(config.get_float("MaxDownloadRate"), Some(55.0));
         assert_eq!(config.get_string("Language"), Some("en-US"));

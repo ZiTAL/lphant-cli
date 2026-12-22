@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added / Changed
+- Config defaults: `AutoReconnect=True` (eDonkey), `AutoReconnectKad=True`,
+  `ICHEnabled=True` and `AutoExtendSearch=True` when creating a new
+  `config.xml` or using fallback defaults. Existing config files keep their
+  explicit values unchanged (no forced migration). No `UseKadProtocol` key is
+  added: Lphant 1.01/1.09/3.51 do not define it; Kad is controlled by
+  `AutoReconnectKad`, `KadID`, `UDPPort` and `--kad-port`.
+- Tests: 357 in total (cli 80+3); `cargo fmt --all --check`, `cargo test
+  --workspace` y `cargo clippy --workspace --all-targets -- -D warnings` en
+  verde.
+
 ## 0.5.9 — 2026-12-22
 
 Release con los cambios acumulados posteriores a `0.5.8` (publicada en

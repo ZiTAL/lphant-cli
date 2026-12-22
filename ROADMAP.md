@@ -1,6 +1,6 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-22): release `v0.5.9` publicada en GitHub (356 tests);
+> Estado actual (2026-12-22): release `v0.5.9` publicada en GitHub (357 tests);
 > port R3 completado. Host Mono/C# retirado en 0.5.0
 > y producto único el workspace Rust `engine/` con eDonkey, Kad, BitTorrent,
 > CLI, web, empaquetado y CI; G4 y la validación en red real completas
