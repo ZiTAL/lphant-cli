@@ -166,6 +166,9 @@ pub enum ClientCommandExt {
     FileDescription = 0x61,
     SourcesRequest = 0x81,
     SourcesResult = 0x82,
+    CompressedPartI64 = 0xA1,
+    SendingPartI64 = 0xA2,
+    RequestPartsI64 = 0xA3,
 }
 
 impl ClientCommandExt {
@@ -178,6 +181,9 @@ impl ClientCommandExt {
             0x61 => Self::FileDescription,
             0x81 => Self::SourcesRequest,
             0x82 => Self::SourcesResult,
+            0xA1 => Self::CompressedPartI64,
+            0xA2 => Self::SendingPartI64,
+            0xA3 => Self::RequestPartsI64,
             _ => return None,
         })
     }

@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Fixed
+- Files larger than 4 GiB: block requests crossing the 4 GiB boundary now use
+  eMule `OP_REQUESTPARTS_I64` (`0xA3`, `0xC5` protocol marker, 3x `u64`
+  starts/ends) instead of truncating offsets to `u32`; downloader accepts
+  `OP_SENDINGPART_I64` (`0xA2`) and `OP_COMPRESSEDPART_I64` (`0xA1`), and the
+  uploader serves `OP_REQUESTPARTS_I64` with `SendingPartI64` when needed.
+  `OP_OUTOFPARTREQS` now fails fast instead of waiting for the read timeout.
+  This unblocked Ubuntu 26.04 past 66% (4.29 GB boundary): progress advanced to
+  4.345 GB after deployment. Wire/unit tests cover both 32-bit and 64-bit
+  block request selection and packets.
 - Stalled eDonkey peers: `Ed2kService` tracks per-source failures with an
   exponential cooldown (15/30/60/120/240 s), deprioritizes/filters cooling
   sources when healthy peers are available, resets health on a completed

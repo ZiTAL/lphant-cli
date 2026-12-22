@@ -300,6 +300,59 @@ impl BlockRequest {
     }
 }
 
+/// 64-bit `OP_REQUESTPARTS_I64` (eMule extended command `0xA3`):
+/// `hash:16`, three `start:u64 LE`, three `end:u64 LE` (64 bytes total).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockRequestI64 {
+    pub file_hash: [u8; 16],
+    pub blocks: Vec<(u64, u64)>,
+}
+
+impl BlockRequestI64 {
+    pub fn to_packet(&self) -> Packet {
+        let mut payload = self.file_hash.to_vec();
+        for index in 0..3 {
+            let (start, _) = self.blocks.get(index).copied().unwrap_or((0, 0));
+            payload.extend_from_slice(&start.to_le_bytes());
+        }
+        for index in 0..3 {
+            let (_, end) = self.blocks.get(index).copied().unwrap_or((0, 0));
+            payload.extend_from_slice(&end.to_le_bytes());
+        }
+        Packet::with_protocol(
+            ClientCommandExt::RequestPartsI64 as u8,
+            ProtocolType::EMule,
+            payload,
+        )
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() != 64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "RequestPartsI64 payload must be 64 bytes, got {}",
+                    payload.len()
+                ),
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(&payload[..16]);
+        let mut blocks = Vec::new();
+        for index in 0..3 {
+            let start_offset = 16 + index * 8;
+            let end_offset = 40 + index * 8;
+            let start =
+                u64::from_le_bytes(payload[start_offset..start_offset + 8].try_into().unwrap());
+            let end = u64::from_le_bytes(payload[end_offset..end_offset + 8].try_into().unwrap());
+            if end > start {
+                blocks.push((start, end));
+            }
+        }
+        Ok(Self { file_hash, blocks })
+    }
+}
+
 /// `CompressedPart` (eMule extended command 0x40): one fragment of a
 /// zlib-compressed block. `start` is the original uncompressed block offset
 /// and `compressed_size` is the total compressed size of the whole block;
@@ -351,6 +404,55 @@ impl CompressedPart {
     }
 }
 
+/// 64-bit compressed part (`0xA1`, eMule extended protocol):
+/// `hash:16`, `start:u64`, `compressed_size:u32`, data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompressedPartI64 {
+    pub file_hash: [u8; 16],
+    pub start: u64,
+    pub compressed_size: u32,
+    pub data: Vec<u8>,
+}
+
+impl CompressedPartI64 {
+    pub fn to_packet(&self) -> Packet {
+        let mut payload = self.file_hash.to_vec();
+        payload.extend_from_slice(&self.start.to_le_bytes());
+        payload.extend_from_slice(&self.compressed_size.to_le_bytes());
+        payload.extend_from_slice(&self.data);
+        Packet::with_protocol(
+            ClientCommandExt::CompressedPartI64 as u8,
+            ProtocolType::EMule,
+            payload,
+        )
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() < 28 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "CompressedPartI64 shorter than 28 bytes",
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(&payload[..16]);
+        let start = u64::from_le_bytes(payload[16..24].try_into().unwrap());
+        let compressed_size = u32::from_le_bytes(payload[24..28].try_into().unwrap());
+        if compressed_size == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "CompressedPartI64 has zero compressed size",
+            ));
+        }
+        Ok(Self {
+            file_hash,
+            start,
+            compressed_size,
+            data: payload[28..].to_vec(),
+        })
+    }
+}
+
 /// `SendingPart` (client command 0x46): hash + start + end + data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendingPart {
@@ -395,6 +497,61 @@ impl SendingPart {
             start,
             end,
             data,
+        })
+    }
+}
+
+/// 64-bit `SendingPart` (`0xA2`, eMule extended protocol):
+/// `hash:16`, `start:u64`, `end:u64`, data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendingPartI64 {
+    pub file_hash: [u8; 16],
+    pub start: u64,
+    pub end: u64,
+    pub data: Vec<u8>,
+}
+
+impl SendingPartI64 {
+    pub fn to_packet(&self) -> Packet {
+        let mut payload = self.file_hash.to_vec();
+        payload.extend_from_slice(&self.start.to_le_bytes());
+        payload.extend_from_slice(&self.end.to_le_bytes());
+        payload.extend_from_slice(&self.data);
+        Packet::with_protocol(
+            ClientCommandExt::SendingPartI64 as u8,
+            ProtocolType::EMule,
+            payload,
+        )
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() < 32 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SendingPartI64 shorter than 32 bytes",
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(&payload[..16]);
+        let start = u64::from_le_bytes(payload[16..24].try_into().unwrap());
+        let end = u64::from_le_bytes(payload[24..32].try_into().unwrap());
+        let expected = end.checked_sub(start).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SendingPartI64 end precedes start",
+            )
+        })?;
+        if payload.len() - 32 != expected as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SendingPartI64 data length does not match range",
+            ));
+        }
+        Ok(Self {
+            file_hash,
+            start,
+            end,
+            data: payload[32..].to_vec(),
         })
     }
 }
@@ -1268,6 +1425,52 @@ mod tests {
         let mut truncated = result.to_packet(2).payload;
         truncated.pop();
         assert!(SourcesResult::parse(&truncated, 2).is_err());
+    }
+
+    #[test]
+    fn large_file_part_packets_round_trip() {
+        let hash = [0xCD; 16];
+        let start = u32::MAX as u64 + 123;
+        let end = start + 4;
+        let request = BlockRequestI64 {
+            file_hash: hash,
+            blocks: vec![(start, end)],
+        };
+        let packet = request.to_packet();
+        assert_eq!(packet.protocol, ProtocolType::EMule);
+        assert_eq!(packet.command, 0xA3);
+        let parsed = BlockRequestI64::parse(&packet.payload).unwrap();
+        assert_eq!(parsed, request);
+        assert!(BlockRequestI64::parse(&packet.payload[..63]).is_err());
+
+        let sending = SendingPartI64 {
+            file_hash: hash,
+            start,
+            end,
+            data: vec![1, 2, 3, 4],
+        };
+        let packet = sending.to_packet();
+        assert_eq!(packet.protocol, ProtocolType::EMule);
+        assert_eq!(packet.command, 0xA2);
+        assert_eq!(SendingPartI64::parse(&packet.payload).unwrap(), sending);
+
+        let compressed = CompressedPartI64 {
+            file_hash: hash,
+            start,
+            compressed_size: 4,
+            data: vec![0x78, 0x9C, 0x01, 0x02],
+        };
+        let packet = compressed.to_packet();
+        assert_eq!(packet.protocol, ProtocolType::EMule);
+        assert_eq!(packet.command, 0xA1);
+        assert_eq!(
+            CompressedPartI64::parse(&packet.payload).unwrap(),
+            compressed
+        );
+
+        let mut malformed = packet.payload.clone();
+        malformed.truncate(27);
+        assert!(CompressedPartI64::parse(&malformed).is_err());
     }
 
     #[test]

@@ -23,8 +23,8 @@ use lphant_core::rate_limit::TokenBucket;
 
 use crate::client::{
     parse_found_sources, parse_found_sources_obfuscated, AcceptUploadRequest, BlockRequest,
-    ClientHello, FileStatus, HelloInfo, SetRequestFileId, Source, SourcesRequest, SourcesResult,
-    StartUploadRequest, MAX_SOURCE_EXCHANGE_SOURCES,
+    BlockRequestI64, ClientHello, FileStatus, HelloInfo, SetRequestFileId, Source, SourcesRequest,
+    SourcesResult, StartUploadRequest, MAX_SOURCE_EXCHANGE_SOURCES,
 };
 use crate::connection::{Connection, ServerConnection};
 use crate::download::{Download, PRIORITY_NORMAL};
@@ -856,6 +856,68 @@ fn handle_upload_peer(
             }
             continue;
         }
+        let parts_request = if packet.command == ClientCommand::RequestParts as u8 {
+            BlockRequest::parse(&packet.payload).ok().map(|request| {
+                (
+                    request.file_hash,
+                    request
+                        .blocks
+                        .into_iter()
+                        .map(|(start, end)| (start as u64, end as u64))
+                        .collect::<Vec<_>>(),
+                )
+            })
+        } else if packet.protocol == ProtocolType::EMule
+            && packet.command == ClientCommandExt::RequestPartsI64 as u8
+        {
+            BlockRequestI64::parse(&packet.payload)
+                .ok()
+                .map(|request| (request.file_hash, request.blocks))
+        } else {
+            None
+        };
+        if let Some((request_hash, blocks)) = parts_request {
+            let file_hash = requested.unwrap_or(request_hash);
+            let Some(shared_file) = lock(shared).get(&file_hash).cloned() else {
+                break;
+            };
+            let Ok(mut file) = File::open(&shared_file.path) else {
+                break;
+            };
+            let result = {
+                let mut uploads = lock(uploads);
+                uploads.enqueue_with_priority(
+                    UploadPeer::new(user_hash, user_name.clone(), shared_file.size)
+                        .with_file_hash(shared_file.file_hash),
+                    shared_file.priority,
+                );
+                uploads.grant_next();
+                let mut credits = lock(credits);
+                upload_file_to_peer(
+                    &mut connection,
+                    &mut uploads,
+                    &mut credits,
+                    &user_hash,
+                    file_hash,
+                    &mut file,
+                    shared_file.size,
+                    &blocks,
+                )
+            };
+            match result {
+                Ok(sent) if sent > 0 => {
+                    let mut counters = lock(file_uploaded);
+                    let entry = counters.entry(file_hash).or_insert(0);
+                    *entry = entry.saturating_add(sent);
+                    if let Some(path) = &config.upload_stats_path {
+                        let _ = save_upload_stats(path, &counters);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+            continue;
+        }
         match ClientCommand::from_u8(packet.command) {
             Some(ClientCommand::SetRequestFileID) => {
                 let Ok(set) = SetRequestFileId::parse(&packet.payload) else {
@@ -922,50 +984,6 @@ fn handle_upload_peer(
                 requested = Some(start.file_hash);
                 if connection.send(&AcceptUploadRequest.to_packet()).is_err() {
                     break;
-                }
-            }
-            Some(ClientCommand::RequestParts) => {
-                let Ok(request) = BlockRequest::parse(&packet.payload) else {
-                    break;
-                };
-                let file_hash = requested.unwrap_or(request.file_hash);
-                let Some(shared_file) = lock(shared).get(&file_hash).cloned() else {
-                    break;
-                };
-                let Ok(mut file) = File::open(&shared_file.path) else {
-                    break;
-                };
-                let result = {
-                    let mut uploads = lock(uploads);
-                    uploads.enqueue_with_priority(
-                        UploadPeer::new(user_hash, user_name.clone(), shared_file.size)
-                            .with_file_hash(shared_file.file_hash),
-                        shared_file.priority,
-                    );
-                    uploads.grant_next();
-                    let mut credits = lock(credits);
-                    upload_file_to_peer(
-                        &mut connection,
-                        &mut uploads,
-                        &mut credits,
-                        &user_hash,
-                        file_hash,
-                        &mut file,
-                        shared_file.size,
-                        &request.blocks,
-                    )
-                };
-                match result {
-                    Ok(sent) if sent > 0 => {
-                        let mut counters = lock(file_uploaded);
-                        let entry = counters.entry(file_hash).or_insert(0);
-                        *entry = entry.saturating_add(sent);
-                        if let Some(path) = &config.upload_stats_path {
-                            let _ = save_upload_stats(path, &counters);
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(_) => break,
                 }
             }
             Some(ClientCommand::CancelTransfer) => break,

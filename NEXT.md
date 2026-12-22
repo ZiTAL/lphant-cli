@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22, tras cooldown de fuentes): **373 tests**; todas las tareas autónomas
+Estado actual (2026-12-22, tras soporte >4 GiB I64): **375 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
 con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
 eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
@@ -454,9 +454,18 @@ disponible o hace falta una acción manual, detenerse con
   Ubuntu avanzó a 4,301,291,520 bytes (~66%) con 4 known sources. No procede
   cambiar `systemd` ni añadir fallback todavía; el límite son las fuentes
   remotas.
+- Causa real del atasco al 66% de Ubuntu (2026-12-22): no eran (solo) peers
+  mudos; al cruzar 4 GiB (`4,294,967,296`) las peticiones `RequestParts`
+  truncaban `offset/end` a `u32`, eMule las descartaba y los workers esperaban
+  hasta timeout. Implementado `BlockRequestI64`/`OP_REQUESTPARTS_I64` (0xA3,
+  protocolo eMule 0xC5), recepción de `SendingPartI64` (0xA2) y
+  `CompressedPartI64` (0xA1), subida con `RequestPartsI64`/`SendingPartI64` y
+  fallo rápido ante `OutOfPartRequest`. Tests de selección 32/64-bit y wire.
+  Desplegado en `opi5`: Ubuntu superó el límite y avanzó de 4.29 GB a 4.345 GB
+  (~66.65%) con 4 known sources.
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Ubuntu 26.04 sigue descargando (~66% al cierre, 4.30 GB, peers variables
-  0-2, 4 known sources); las 5 descargas antiguas quedan a 0% con
+  Ubuntu 26.04 sigue descargando (~66.65% al cierre, 4.345 GB, peers
+  variables 1-2, 4 known sources); las 5 descargas antiguas quedan a 0% con
   `no sources yet` o timeout del único peer (SourceExchange necesita al menos
   un peer conectado para un fichero); `kad` con ~80 nodos y eDonkey conectado
   (HighID) a `85.17.116.222:6082`.

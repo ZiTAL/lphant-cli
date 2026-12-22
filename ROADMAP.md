@@ -440,3 +440,9 @@ sincronizado con `origin/main`.
   (Ubuntu 4; las 5 antiguas 0); `eMule Sunrise` cae en LowID/retry y
   Sharing-Devils/MO-Server devuelven 0. Se mantiene `ed2k-rust`; Ubuntu
   avanzó a 4.30 GB (~66%).
+- Fix >4 GiB (causa real del atasco al 66% de Ubuntu): `RequestParts` 32-bit
+  cruzando 4 GiB se truncaba y eMule lo descartaba. Implementados
+  `RequestPartsI64` (0xA3, 0xC5), `SendingPartI64` (0xA2),
+  `CompressedPartI64` (0xA1), subida I64 y fallo rápido ante
+  `OutOfPartRequest`; tests wire/selección. Desplegado en `opi5`: Ubuntu pasó
+  de 4.29 GB a 4.345 GB (~66.65%) tras el fix.

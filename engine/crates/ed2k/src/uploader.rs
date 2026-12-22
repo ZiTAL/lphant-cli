@@ -11,7 +11,8 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 
 use crate::client::{
-    AcceptUploadRequest, BlockRequest, CancelTransfer, SendingPart, StartUploadRequest,
+    AcceptUploadRequest, BlockRequest, CancelTransfer, SendingPart, SendingPartI64,
+    StartUploadRequest,
 };
 use crate::connection::Connection;
 use crate::protocol::{ClientCommand, BLOCK_SIZE};
@@ -50,7 +51,7 @@ pub fn upload_file_to_peer(
     file_hash: [u8; 16],
     file: &mut File,
     file_size: u64,
-    blocks: &[(u32, u32)],
+    blocks: &[(u64, u64)],
 ) -> io::Result<u64> {
     if !queue.is_active(user_hash) {
         return Err(io::Error::new(
@@ -59,7 +60,7 @@ pub fn upload_file_to_peer(
         ));
     }
     for &(start, end) in blocks {
-        if end < start || end as u64 > file_size {
+        if end < start || end > file_size {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("requested block [{start}, {end}) outside {file_size} bytes"),
@@ -69,20 +70,30 @@ pub fn upload_file_to_peer(
 
     let mut sent = 0u64;
     for &(start, end) in blocks {
-        let mut cursor = start as u64;
-        while cursor < end as u64 {
-            let next = (cursor + BLOCK_SIZE).min(end as u64);
+        let mut cursor = start;
+        while cursor < end {
+            let next = (cursor + BLOCK_SIZE).min(end);
             let len = (next - cursor) as usize;
             let mut data = vec![0u8; len];
             file.seek(SeekFrom::Start(cursor))?;
             file.read_exact(&mut data)?;
-            let part = SendingPart {
-                file_hash,
-                start: cursor as u32,
-                end: next as u32,
-                data,
-            };
-            connection.send(&part.to_packet())?;
+            if next > u32::MAX as u64 {
+                let part = SendingPartI64 {
+                    file_hash,
+                    start: cursor,
+                    end: next,
+                    data,
+                };
+                connection.send(&part.to_packet())?;
+            } else {
+                let part = SendingPart {
+                    file_hash,
+                    start: cursor as u32,
+                    end: next as u32,
+                    data,
+                };
+                connection.send(&part.to_packet())?;
+            }
             let bytes = next - cursor;
             queue.record_granted(user_hash, bytes);
             ledger.record_upload(bytes);
