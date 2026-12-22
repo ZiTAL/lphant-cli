@@ -1,7 +1,11 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-22): release `v0.5.9` publicada en GitHub (357 tests);
-> port R3 completado. Host Mono/C# retirado en 0.5.0
+> Estado actual (2026-12-22): release `v0.5.9` publicada en GitHub y **376
+> tests** en `main` con cambios post-`v0.5.9` sin release (SourceExchange,
+> soporte >4 GiB I64 + `.part.met` LFS `0xE2`, cooldown/timeouts eDonkey,
+> fix 502 `/search-download`, hamburguesa responsive y clamp de límites BT);
+> T41g completado y Ubuntu 26.04 descargado/verificado; único pendiente gated:
+> **T41f (firma visual del usuario)**. Port R3 completado. Host Mono/C# retirado en 0.5.0
 > y producto único el workspace Rust `engine/` con eDonkey, Kad, BitTorrent,
 > CLI, web, empaquetado y CI; G4 y la validación en red real completas
 > (regresadas el 2026-12-18), auditoría de robustez de red y fallback Kad
@@ -341,7 +345,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
 
 Sesión de operación sobre `pi@opi5` (ARM64 Debian/Armbian, `lphant.service`
 activo; aMule detenido/deshabilitado) y mejoras en `main` publicadas en
-`v0.5.9` (356 tests):
+`v0.5.9` (356 tests en release; 376 en `main` actual):
 
 - **eDonkey/Kad**: búsqueda global UDP (`FoundSources`/`GetSourcesObfu`), Kad,
   fuentes ofuscadas, CryptLayer/RC4, `FileSizeHi` 64 bits, coordinador de hasta
@@ -391,7 +395,8 @@ activo; aMule detenido/deshabilitado) y mejoras en `main` publicadas en
   forzar migración de valores explícitos existentes; sin clave
   `UseKadProtocol`.
 
-Tras el pull la suite queda en **357 tests** (`./tests/all.sh` verde) y `main`
+Tras el pull la suite quedó en 357 tests; tras los fixes post-`v0.5.9` la
+suite actual es de **376 tests** (`./tests/all.sh` verde) y `main` sigue
 sincronizado con `origin/main`.
 
 ### Validación y reparación en `opi5` (2026-12-22 tarde)
@@ -469,4 +474,33 @@ sincronizado con `origin/main`.
   hamburguesa y panel vertical validados, sin overflow/errores consola/red,
   Home/Servers/Config/Search/Files/Status correctos; evidencia en
   `analysis/t41-release-validation.md`; T41f sigue pendiente de firma visual
-  del usuario.
+  del usuario (capturas temporales `/tmp/opencode/t41f-live`).
+
+## Handoff post-v0.5.9 — estado para el siguiente agente (2026-12-22)
+
+- **Tests**: 376 en `main` (`./tests/all.sh` OK; clippy con
+  `--config 'build.rustc="/usr/bin/rustc"'` OK por el shim local de Cargo).
+- **Commits post-`v0.5.9`** (último `c398fdc`): `4c4e225` dedupe `.part.met`;
+  `b3fbb6d` TTL Kad/fallback `GetSources`; `b597924` reutilizar cola desde
+  búsqueda/filtrar fuentes inválidas; `4cc3433`+`8130a4d` SourceExchange;
+  `746ea0a` timeout 30 s/progreso parcial; `42631cf` fix 502/retry seriado;
+  `a252c02` cooldown de fuentes; `fae4787` clippy; `53822c3`
+  `RequestPartsI64`; `428d92e` `.part.met` LFS `0xE2`; `843e565` menú
+  hamburguesa; `103db0c` T41f live; `e95d8c8` clamp límites BT + evidencia
+  T41g; `c398fdc` Ubuntu verificado.
+- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 con todos los
+  fixes; config 41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`,
+  `AutoReconnect=True`, `AutoReconnectKad=True`, `MaxSourcesPerFile=20`,
+  `MaxConnections=100`, BT 20/100/200); backup
+  `/home/pi/lphant/backup-20261222-174740`.
+- **Completados**: `ubuntu-26.04-desktop-amd64.iso` (`6,518,974,464` B,
+  SHA-256 `487f87fa...9dd2` coincide con `SHA256SUMS` oficial), GTA y
+  Ultimate Impact; `shared` limpio con esos tres.
+- **Pendientes**: 5 descargas antiguas al 0% (`no sources yet`; sin peer
+  inicial alcanzable: 1984/SAP peers muertos, Lords/lphant sin resultados);
+  T41f pendiente solo de firma visual; opcional desregistrar de eDonkey al
+  borrar con `bt remove /delete` un fichero de `SharedFolders`; valorar
+  release `v0.5.10` con aprobación del usuario.
+- **Red**: IP pública `91.116.161.248`; eDonkey `ed2k-rust`
+  (`85.17.116.222:6082`, único servidor con fuentes); Kad ~80 nodos;
+  BitTorrent `51413` con port-forward `51413 → 192.168.2.25` y T41g validado.

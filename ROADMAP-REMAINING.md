@@ -4,7 +4,7 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T44, G1–G5, T41a–T41e y T42 completadas** (357 tests;
+Estado actual: **T20–T44, G1–G5, T41a–T41e, T41g y T42 completadas** (376 tests;
 versión `0.5.9` publicada en GitHub el 2026-12-22, con parsers
 eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas, límites
 de memoria/tiempo, CI con `clippy -D warnings`, fallback Kad corregido,
@@ -16,9 +16,10 @@ el 2026-12-18 y se regresó sobre `0.5.6` (arreglo publicado en `0.5.7`; ver
 `analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
 producto. T40 se completó como release local `v0.5.8` (commit `4092534`, sin
 tag `v0.5.8` ni publicación); los cambios acumulados después se publicaron
-como `v0.5.9` (sección J). No queda cola automática: el bucle se detiene en
-T41f. Queda pendiente de supervisión T41f (navegador real); T41g (seeding
-entrante público) se completó el 2026-12-22.
+como `v0.5.9` (sección J), con fixes posteriores en `main` sin release (sección
+M). No queda cola automática: el bucle se detiene en T41f. Queda pendiente de
+supervisión/firma T41f (navegador real); T41g (seeding entrante público) se
+completó el 2026-12-22 y Ubuntu 26.04 se descargó y verificó.
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -219,7 +220,7 @@ tras T44 el bucle debe detenerse en T41f con `SUPERVISION_NEEDED`.
 
 Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased` y
 publicado como `v0.5.9` el 2026-12-22 (356 tests en el release; 357 tras
-`bb9cca5`, y clippy limpio):
+`bb9cca5`, 376 en `main` con fixes post-release, y clippy limpio):
 
 - **UI web**: iconos SVG en la navegación (Home/Search/Files/Servers/Config/
   Status/Logout) y Logout en color danger; Home con filtros `All` /
@@ -272,7 +273,8 @@ nav, Home, Search, Files, Servers, Config y Status; capturar escritorio y móvil
 revisar con los skills locales `.opencode/skills/cimientos-de-ui` y
 `cimientos-de-ux`; corregir hallazgos concretos con tests y documentar
 evidencia en `analysis/t41-release-validation.md`. No marca T41f/T41g/T42 ni
-publica; el bucle se detiene después en T41f con `SUPERVISION_NEEDED`.
+publica; el bucle se detiene después en T41f con `SUPERVISION_NEEDED`
+(T41g y T42 se completaron posteriormente).
 
 ## L. Pull post-release v0.5.9 (2026-12-22, `d33b108..bb9cca5`)
 
@@ -290,7 +292,34 @@ Commits incorporados con `git pull` y documentados para el siguiente agente:
   `--kad-port`; sin `UseKadProtocol`.
 
 Estado resultante: `main` sincronizado con `origin/main`, release `v0.5.9`
-publicada, T42 completada, 357 tests y pendientes gated T41f/T41g.
+publicada, T42 completada, 357 tests entonces y pendiente T41f (T41g se
+completó después).
+
+## M. Post-v0.5.9 — fixes sin release y estado de `opi5` (2026-12-22)
+
+Cambios posteriores a `v0.5.9` en `main` (376 tests; detalle en `CHANGELOG.md`
+→ `Unreleased` y `NEXT.md` → Handoff):
+
+- **eDonkey/cola**: deduplicación de `.part.met` por hash al cargar; TTL 60 s
+  para repetir Kad y fallback `GetSourcesObfu`→`GetSources` plano; reutilizar
+  entrada de cola al descargar desde búsqueda y filtrar fuentes inválidas;
+  cooldown exponencial de fuentes (15–240 s); timeout 30 s y conservación de
+  bloques parciales en errores transitorios; `RequestPartsI64` (0xA3) y
+  `SendingPartI64`/`CompressedPartI64` para >4 GiB; `.part.met` LFS `0xE2` con
+  gaps `UINT64`; SourceExchange eMule (0x81/0x82) en descarga y subida;
+  `/search-download` sin 502 (retry seriado + socket 30 s).
+- **UI/BitTorrent**: menú hamburguesa responsive `<=720px` con panel vertical;
+  clamp mínimo de `16384 B/s` en límites `librqbit` para evitar
+  `InsufficientCapacity`; T41g validado en `51413`; T41f revisión live
+  Chromium/Playwright completada (pendiente firma visual del usuario); CI
+  clippy limpio (`fae4787`).
+- **`opi5`**: Ubuntu 26.04 finalizado y verificado (6,518,974,464 B, SHA-256
+  oficial), GTA y Ultimate Impact completados; quedan 5 descargas antiguas al
+  0% sin peer inicial alcanzable. Backup en
+  `/home/pi/lphant/backup-20261222-174740`.
+- **Próximos pasos**: obtener firma visual T41f; decidir sobre las 5 descargas
+  sin fuentes; comprobar CI en GitHub; opcional fix de `shared` fantasma al
+  borrar torrents en `SharedFolders`; valorar `v0.5.10` con aprobación.
 
 ## Criterio de terminación del bucle
 

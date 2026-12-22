@@ -3,17 +3,64 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22, tras T41g y fix límites BT): **376 tests**; todas las tareas autónomas
-(T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
-con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
-eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
-51413, Runtime en Status, descargas eDonkey/Kad con CryptLayer/multi-peer y
-finalización de `.part`, web viva y `Export server.met`). T42 quedó completada
-con esa publicación; las únicas tareas sin marcar son las gated T41f y T41g;
-el bucle debe detenerse en T41f con `SUPERVISION_NEEDED`.
+Estado actual (2026-12-22, tras T41g, Ubuntu verificado y fix límites BT):
+**376 tests**; todas las tareas autónomas (T20–T44) están completas y la
+release **`v0.5.9`** está publicada en GitHub. T42 y T41g quedaron completadas;
+la única tarea sin marcar es **T41f** (firma visual del usuario), donde el bucle
+debe detenerse con `SUPERVISION_NEEDED`. Hay cambios post-`v0.5.9` sin release
+(ver `CHANGELOG.md` → `Unreleased` y el handoff de abajo).
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
+
+## Handoff para el siguiente agente (2026-12-22)
+
+### Estado de `pi@opi5`
+- `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
+- Binario ARM64 `/usr/local/bin/lphant-engine` compilado desde
+  `/home/pi/lphant/src` (sincronizado con `main`, `0.5.9` + fixes post-release).
+- Config `/home/pi/.config/lphant/config.xml`: 41 claves, `MaxDownloadRate=5120`,
+  `MaxUploadRate=10` (restaurado), `MaxSourcesPerFile=20`,
+  `MaxConnections=100`, `AutoReconnect=True`, `AutoReconnectKad=True`,
+  `BTMaxConnectionsPerFile=20`, `BTMaxConnectionsTotal=100`, `BTSeedRatio=200`,
+  sin `StartNextStoppedFile`/`BTSeedTime`. `server.met` con 24 servidores.
+- Web `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
+- `shared`: `GTA 6 Grand Theft Auto VI-The Album 2026.zip` (`143,010,883` B),
+  `Ultimate Impact Reborn 03 (Panini) [Tildoras, CRG].cbr` (`65,817,139` B) y
+  `ubuntu-26.04-desktop-amd64.iso` (`6,518,974,464` B, SHA-256
+  `487f87faaf547ea30e0aba4d5b53346292571256b25333a978db1692bcee9dd2`,
+  idéntico a `releases.ubuntu.com/26.04/SHA256SUMS`).
+- Cola pendiente (5, 0% con `no sources yet`): 1984, Lords of Dogtown, SAP,
+  lphant v1.11 y lphant v2.00; pares en `/home/pi/lphant/tmp`
+  `003/005/006/009/011.part` + `.met` (Ubuntu ya finalizado y limpio).
+- Backup de la sesión: `/home/pi/lphant/backup-20261222-174740`.
+- Red: IP pública `91.116.161.248`; eDonkey connected a
+  `85.17.116.222:6082` (`ed2k-rust`, único servidor con fuentes; los demás
+  probados devuelven 0); Kad ~80 nodos; BitTorrent escucha `0.0.0.0:51413`
+  con port-forward del router `51413 → 192.168.2.25:51413`; T41g validado
+  (`check-host.net` + transferencia 15/15 por IP pública).
+- T41f: revisión live Chromium/Playwright hecha (`analysis/t41-release-validation.md`,
+  capturas temporales `/tmp/opencode/t41f-live`), pendiente solo de firma
+  visual del usuario.
+
+### Próximos pasos sugeridos
+1. Enseñar/validar con el usuario las capturas de T41f y cerrar la firma.
+2. Decidir si insistir en las 5 descargas sin fuentes (no hay peer inicial
+   alcanzable en `ed2k-rust`; 1984/SAP tienen resultados pero peers muertos;
+   Lords/lphant sin resultados). No borrar sin confirmación.
+3. Comprobar CI de GitHub en verde tras el último push (`fae4787` y anteriores).
+4. Opcional: desregistrar de eDonkey al borrar con `bt remove /delete` un
+   fichero situado en `SharedFolders` (evita entradas fantasma en `shared`).
+5. Valorar release `v0.5.10` con los cambios `Unreleased` (requiere
+   aprobación explícita del usuario para bump/tag/push/publicación).
+
+### Notas de entorno
+- El shim local de Cargo (`~/.cargo/config.toml`, `build.rustc=...shim.sh`)
+  rompe `cargo clippy`; ejecutar:
+  `cargo clippy --config 'build.rustc="/usr/bin/rustc"' --workspace --all-targets -- -D warnings`.
+- `./tests/all.sh` ejecuta fmt, tests y release build; no incluye clippy.
+- `rust/` en la raíz es un directorio local sin trackear (artefactos antiguos),
+  no incluirlo en commits.
 
 ## T20 — Refresco de fuentes al reintentar
 
@@ -249,8 +296,8 @@ disponible o hace falta una acción manual, detenerse con
 
 - [x] Revisar que `analysis/t41-release-validation.md` cubra T41a–T41d con
   fecha, versión `0.5.8`, comandos y resultados; documentar explícitamente
-  que T41f/T41g/T42 quedan gated por supervisión y no marcar T41 como
-  plenamente cerrado.
+  que T41f queda pendiente de supervisión (T41g y T42 se completaron después) y
+  no marcar T41 como plenamente cerrado.
 - Aceptación: informe coherente con el estado real; `./tests/all.sh` verde.
 
 ## Post-0.5.8 — cierre de cambios web sin release (T43–T44)
@@ -325,14 +372,22 @@ disponible o hace falta una acción manual, detenerse con
 - [ ] Abrir la web de `0.5.8` en un navegador real y revisar manualmente
   login/logout, navegación, filtros, búsqueda/ordenación, formularios
   `addlink`/config, botones de control y aspecto responsive.
+- Revisión live Chromium/Playwright realizada el 2026-12-22 sobre `opi5`
+  (escritorio/móvil, hamburguesa, Home/Servers/Config/Search/Files/Status;
+  evidencia en `analysis/t41-release-validation.md` y
+  `/tmp/opencode/t41f-live`); falta la firma visual del usuario.
 - Aceptación: requiere criterio visual del usuario; el bucle no debe
   ejecutarla y debe detenerse con `SUPERVISION_NEEDED: T41f: ...`.
 
 ### T41g — Seeding BitTorrent entrante público
 
-- [ ] Probar la descarga desde un peer externo por el puerto público
+- [x] Probar la descarga desde un peer externo por el puerto público
   (p.ej. `51500`) con port-forward TCP/UDP en el router y documentar la
   evidencia (captura/peer/hash).
+- Completada el 2026-12-22 en puerto `51413` (`91.116.161.248`: nodos
+  externos `check-host.net` conectados; peer Python desde `vf2` por IP pública
+  descargó 15/15 piezas de 231169 B con SHA-256 verificado; `uploaded_bytes`
+  subió a 462338). Evidencia en `analysis/t41-release-validation.md`.
 - Aceptación: requiere abrir reenvío de puertos y red pública; el bucle debe
   detenerse con `SUPERVISION_NEEDED: T41g: ...`.
 
@@ -369,7 +424,8 @@ disponible o hace falta una acción manual, detenerse con
     controla con `AutoReconnectKad`/`KadID`/`UDPPort`/`--kad-port` (no existe
     clave `UseKadProtocol`).
 - Release `v0.5.9` publicada en GitHub (tag `v0.5.9`); `./tests/all.sh` en
-  verde con 357 tests (último commit `bb9cca5`).
+  verde con 357 tests en ese punto (último commit `bb9cca5`; `main` actual
+  tiene 376 tests con los fixes post-release).
 - Despliegue actual en `pi@opi5`: `/usr/local/bin/lphant-engine` recompilado
   en ARM64 desde `/home/pi/lphant/src` (workspace sincronizado con `main` +
   fix de deduplicación de `.part.met`), `lphant.service` activo y habilitado;
@@ -489,6 +545,13 @@ disponible o hace falta una acción manual, detenerse con
   462338. Detectado que `librqbit` falla con límites <16 KiB (`MaxUploadRate`
   por defecto 10 KB/s): límites BT ahora con mínimo `16384 B/s`; test y
   evidencia en `analysis/t41-release-validation.md`. Temporales limpiados.
+- Commits post-`v0.5.9` en `main` (último `c398fdc`): `4c4e225` dedupe
+  `.part.met`, `b3fbb6d` retry Kad/fallback `GetSources`, `b597924` reutilizar
+  cola desde búsqueda/filtrar fuentes inválidas, `4cc3433`+`8130a4d`
+  SourceExchange, `746ea0a` timeouts/parcial, `42631cf` fix 502/retry seriado,
+  `a252c02` cooldown de fuentes, `fae4787` clippy, `53822c3` `RequestPartsI64`,
+  `428d92e` `.part.met` LFS `0xE2`, `843e565` hamburguesa, `103db0c` T41f live,
+  `e95d8c8` clamp límites BT + T41g, `c398fdc` Ubuntu verificado.
 - UBUNTU COMPLETADO (2026-12-22): `ubuntu-26.04-desktop-amd64.iso`
   finalizado al 100% en `/home/pi/lphant/downloads`, tamaño exacto
   `6,518,974,464` bytes y SHA-256
@@ -500,6 +563,5 @@ disponible o hace falta una acción manual, detenerse con
   Las 5 descargas antiguas quedan a 0% con `no sources yet` o timeout del único
   peer (SourceExchange necesita al menos un peer conectado para un fichero);
   `kad` con ~80 nodos y eDonkey conectado (HighID) a `85.17.116.222:6082`.
-- Roadmap: no hay cola automática; T42 completada con la publicación de
-  `v0.5.9`; pendientes gated T41f (revisión visual en navegador) y T41g
-  (seeding BitTorrent entrante público con port-forward).
+- Roadmap: no hay cola automática; T42 y T41g completadas; pendiente gated
+  solo T41f (firma visual del usuario en navegador real).

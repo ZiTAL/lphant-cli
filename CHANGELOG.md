@@ -86,9 +86,13 @@
   explicit values unchanged (no forced migration). No `UseKadProtocol` key is
   added: Lphant 1.01/1.09/3.51 do not define it; Kad is controlled by
   `AutoReconnectKad`, `KadID`, `UDPPort` and `--kad-port`.
-- Tests: 357 in total (cli 80+3); `cargo fmt --all --check`, `cargo test
-  --workspace` y `cargo clippy --workspace --all-targets -- -D warnings` en
-  verde.
+- Tests: 376 in total; `cargo fmt --all --check`, `cargo test --workspace` y
+  `cargo clippy --workspace --all-targets -- -D warnings` en verde. Incluye
+  los fixes post-`v0.5.9` de SourceExchange, `RequestPartsI64`/`.part.met`
+  LFS `0xE2` (>4 GiB), cooldown de fuentes, timeouts, `/search-download` 502,
+  menú hamburguesa responsive y límites BT mínimos de 16 KiB. Validación real:
+  Ubuntu 26.04 completado con SHA-256 oficial y T41g de seeding entrante
+  público en `51413` completado.
 
 ## 0.5.9 — 2026-12-22
 

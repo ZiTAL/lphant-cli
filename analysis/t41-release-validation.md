@@ -492,28 +492,27 @@ Home, Search, Files, Servers, Config y Status, además de Logout.
   de username en móvil limita el texto visible por su ancho.
 
 Sin defectos bloqueantes. Esta revisión no sustituye la firma visual del
-usuario para marcar T41f como cerrada; T41g sigue pendiente de port-forward y
-red pública.
+usuario para marcar T41f como cerrada. T41g se completó después el 2026-12-22
+(ver sección T41g más abajo).
 
-Esta tarea **no marca T41f ni T41g**; el informe se mantiene pendiente de la
-firma visual del usuario en T41f y de supervisión para T41g. T42 se completó
-después con la publicación de `v0.5.9` el 2026-12-22.
+T41g y T42 quedaron completadas el 2026-12-22; el informe se mantiene
+pendiente solo de la firma visual del usuario en T41f.
 
 ## Tareas gated y estado de T41
 
-T41 **no se marca como plenamente cerrado**. Quedan pendientes de supervisión
-explícita del usuario las siguientes tareas, que el bucle no debe ejecutar:
+T41 se mantiene pendiente solo de la firma visual del usuario:
 
 - **T41f — Comprobación visual en navegador real**: requiere criterio visual
   del usuario sobre login/logout, navegación, filtros, búsqueda/ordenación,
-  formularios, controles y responsive.
-- **T41g — Seeding BitTorrent entrante público**: requiere abrir reenvío de
-  puertos TCP/UDP y red pública real.
+  formularios, controles y responsive. Revisión live automatizada ya
+  registrada arriba; pendiente de firma.
+- **T41g — Seeding BitTorrent entrante público**: completada el 2026-12-22 con
+  port-forward `51413 → 192.168.2.25:51413` (ver sección T41g).
+- **T42 — Publicación en GitHub**: completada el 2026-12-22 con la release
+  `v0.5.9` y el paquete `lphant-engine-20261222.tar.gz`, por aprobación
+  explícita del usuario.
 
-**T42 — Publicación en GitHub**: completada el 2026-12-22 con la release
-`v0.5.9` y el paquete `lphant-engine-20261222.tar.gz`, por aprobación explícita
-del usuario. T41f y T41g deben detenerse con `SUPERVISION_NEEDED: T41f` y
-`SUPERVISION_NEEDED: T41g` respectivamente.
+Solo T41f debe detenerse con `SUPERVISION_NEEDED: T41f`.
 
 ## T41f — Revisión visual live sobre `opi5` (2026-12-22, post-v0.5.9)
 
