@@ -436,3 +436,7 @@ sincronizado con `origin/main`.
   exponencial 15–240 s, priorización de fuentes sanas, reset al completar
   chunk y log en journal; test de cooldown y timeout parcial. Desplegado en
   `opi5`; Ubuntu en ~66% con peers intermitentes.
+- Comparativa de servidores eDonkey: solo `ed2k-rust` devolvió fuentes
+  (Ubuntu 4; las 5 antiguas 0); `eMule Sunrise` cae en LowID/retry y
+  Sharing-Devils/MO-Server devuelven 0. Se mantiene `ed2k-rust`; Ubuntu
+  avanzó a 4.30 GB (~66%).

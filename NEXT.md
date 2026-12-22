@@ -445,12 +445,21 @@ disponible o hace falta una acción manual, detenerse con
   Test de cooldown y ampliación del test de timeout parcial. Desplegado en
   `opi5`; Ubuntu sigue en ~65.9% con fuentes lentas/intermitentes y se
   observan cooldowns en journal.
+- Comparativa de servidores (2026-12-22): probados en caliente
+  `ed2k-rust` (85.17.116.222:6082), `eMule Sunrise`
+  (176.123.5.89:4725), `Sharing-Devils No.4/No.2/No.3` y `MO-Server` con
+  `sources` para los 6 ficheros. Solo `ed2k-rust` devuelve fuentes
+  (Ubuntu 4 fuentes, las 5 antiguas 0); eMule Sunrise entra en LowID/retry y
+  el resto devuelve 0/No sources. Se restauró `ed2k-rust` (`connect 0`);
+  Ubuntu avanzó a 4,301,291,520 bytes (~66%) con 4 known sources. No procede
+  cambiar `systemd` ni añadir fallback todavía; el límite son las fuentes
+  remotas.
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Ubuntu 26.04 sigue descargando (~66% al cierre, peers variables 1-2, 4 known
-  sources); las 5 descargas antiguas quedan a 0% con `no sources yet` o
-  timeout del único peer (SourceExchange necesita al menos un peer conectado
-  para un fichero); `kad` con ~80 nodos y eDonkey conectado (HighID) a
-  `85.17.116.222:6082`.
+  Ubuntu 26.04 sigue descargando (~66% al cierre, 4.30 GB, peers variables
+  0-2, 4 known sources); las 5 descargas antiguas quedan a 0% con
+  `no sources yet` o timeout del único peer (SourceExchange necesita al menos
+  un peer conectado para un fichero); `kad` con ~80 nodos y eDonkey conectado
+  (HighID) a `85.17.116.222:6082`.
 - Roadmap: no hay cola automática; T42 completada con la publicación de
   `v0.5.9`; pendientes gated T41f (revisión visual en navegador) y T41g
   (seeding BitTorrent entrante público con port-forward).
