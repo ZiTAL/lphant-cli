@@ -1347,9 +1347,15 @@ fn run_sources(
     config: &Ed2kConfig,
 ) -> io::Result<Vec<Source>> {
     connection.get_sources_obfuscated(file_hash)?;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(4);
+    let mut plain_sent = false;
     let mut sources = Vec::new();
     while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
+        if !plain_sent && start.elapsed() >= Duration::from_millis(500) {
+            connection.get_sources(file_hash)?;
+            plain_sent = true;
+        }
         match connection.recv() {
             Ok(packet) => match ServerCommand::from_u8(packet.command) {
                 Some(ServerCommand::FoundSources) | Some(ServerCommand::FoundSourcesObfu) => {
@@ -2384,6 +2390,51 @@ mod tests {
         );
 
         drop(service);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn source_request_falls_back_to_plain_get_sources() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hash = [0xCD; 16];
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x1234_5678u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            let obfuscated = Packet::read(&mut stream).unwrap();
+            assert_eq!(obfuscated.command, ServerCommand::GetSourcesObfu as u8);
+            let plain = Packet::read(&mut stream).unwrap();
+            assert_eq!(plain.command, ServerCommand::GetSources as u8);
+            assert_eq!(plain.payload, hash);
+            let mut payload = hash.to_vec();
+            payload.push(1);
+            payload.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 2]).to_le_bytes());
+            payload.extend_from_slice(&5002u16.to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            thread::sleep(Duration::from_millis(100));
+        });
+        let service = Ed2kService::start(Ed2kConfig::new(addr)).unwrap();
+        assert!(wait_for(|| service.status().connected));
+        let sources = service
+            .request_sources(hash, Duration::from_secs(3))
+            .expect("sources");
+        assert_eq!(
+            sources,
+            vec![Source {
+                ip: u32::from_le_bytes([10, 0, 0, 2]),
+                port: 5002,
+                crypt_options: 0,
+                user_hash: None,
+            }]
+        );
         server.join().unwrap();
     }
 

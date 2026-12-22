@@ -405,5 +405,10 @@ sincronizado con `origin/main`.
 - `Lords of Dogtown` reparado a `7,929,322,707` bytes; bug del motor corregido:
   deduplicación de `.part.met` por hash al cargar y fin de gap `u32::MAX` como
   EOF en ficheros >4 GiB. Dos reinicios sin crear nuevos `NNN.part`.
-- GTA y Ultimate Impact completos en su nombre final y compartidos; las 5
-  descargas pendientes quedan a 0% sin fuentes activas.
+- GTA y Ultimate Impact completos en su nombre final y compartidos.
+- Diagnóstico 0/0 y corrección: TTL de 60 s para repetir búsquedas Kad de
+  fuentes, fallback de `GetSourcesObfu` a `GetSources` plano a los 500 ms, y
+  diagnóstico visible en `/api/status` (`known_sources`, `retry_pending`,
+  `error`) y Home. Ubuntu 26.04 reañadido con tamaño correcto
+  `6,518,974,464` bytes: descargando con 2/2 peers y 4 fuentes conocidas. Las
+  5 descargas antiguas restantes muestran `no sources yet`.

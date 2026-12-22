@@ -5,6 +5,10 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// Delay before retrying a source request with the plain (non-obfuscated)
+/// `GetSources` command when a server ignores `GetSourcesObfu`.
+const PLAIN_SOURCES_FALLBACK_DELAY: Duration = Duration::from_millis(500);
+
 use lphant_core::rate_limit::TokenBucket;
 
 use crate::client::{parse_found_sources, parse_found_sources_obfuscated, Source};
@@ -241,15 +245,22 @@ impl Connection {
     ) -> io::Result<Vec<Source>> {
         self.get_sources_obfuscated(file_hash)?;
         let previous_timeout = self.stream.read_timeout().ok().flatten();
-        let _ = self.set_read_timeout(Some(timeout));
-        let deadline = Instant::now() + timeout;
+        let start = Instant::now();
+        let deadline = start + timeout;
+        let mut plain_sent = false;
         let mut sources = Vec::new();
         let result = loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
+            let now = Instant::now();
+            if now >= deadline {
                 break Ok(sources);
             }
-            let _ = self.set_read_timeout(Some(remaining));
+            if !plain_sent && now.duration_since(start) >= PLAIN_SOURCES_FALLBACK_DELAY {
+                self.get_sources(file_hash)?;
+                plain_sent = true;
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            let slice = remaining.min(Duration::from_millis(200));
+            let _ = self.set_read_timeout(Some(slice));
             match self.recv() {
                 Ok(packet)
                     if packet.command == ServerCommand::FoundSources as u8
@@ -279,10 +290,7 @@ impl Connection {
                     if matches!(
                         error.kind(),
                         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                    ) =>
-                {
-                    break Ok(sources);
-                }
+                    ) => {}
                 Err(error) => break Err(error),
             }
         };
@@ -679,6 +687,47 @@ mod tests {
             vec![Source {
                 ip: u32::from_le_bytes([127, 0, 0, 9]),
                 port: 5000,
+                crypt_options: 0,
+                user_hash: None,
+            }]
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn request_sources_falls_back_to_plain_get_sources() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hash = [0xAB; 16];
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let obfuscated = Packet::read(&mut stream).unwrap();
+            assert_eq!(obfuscated.command, ServerCommand::GetSourcesObfu as u8);
+            let plain = Packet::read(&mut stream).unwrap();
+            assert_eq!(plain.command, ServerCommand::GetSources as u8);
+            assert_eq!(plain.payload, hash);
+            let mut payload = hash.to_vec();
+            payload.push(1);
+            payload.extend_from_slice(&u32::from_le_bytes([127, 0, 0, 10]).to_le_bytes());
+            payload.extend_from_slice(&5001u16.to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+        });
+
+        let mut connection = Connection::connect(addr).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let sources = connection
+            .request_sources(&hash, Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(
+            sources,
+            vec![Source {
+                ip: u32::from_le_bytes([127, 0, 0, 10]),
+                port: 5001,
                 crypt_options: 0,
                 user_hash: None,
             }]

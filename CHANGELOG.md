@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Fixed
+- eDonkey source discovery: successful Kad lookups now expire after a 60 s TTL
+  (`KAD_SOURCE_LOOKUP_TTL`) so retries query Kad again instead of treating the
+  first empty lookup as final. Server source requests keep `GetSourcesObfu`
+  first and fall back to plain `GetSources` after 500 ms when a server ignores
+  the obfuscated command (both the service worker and direct connection paths).
+  `/api/status` downloads expose `known_sources`, `retry_pending` and `error`;
+  the Home progress cell renders the last transfer error and refreshes it in
+  the 5 s polling loop.
 - eDonkey queue loading deduplicates `.part`/`.part.met` pairs sharing the
   same file hash (keeping the entry with most progress or a hashset) so a
   restart no longer allocates new `NNN.part` copies for already-queued

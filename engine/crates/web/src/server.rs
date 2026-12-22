@@ -100,6 +100,12 @@ pub struct DownloadRow {
     pub stopped: bool,
     pub peers_downloading: u32,
     pub peers_connected: u32,
+    /// Last transfer failure or diagnostic from the session.
+    pub error: Option<String>,
+    /// Sources cached from the eDonkey server for this file.
+    pub known_sources: u32,
+    /// Whether a retry is currently scheduled.
+    pub retry_pending: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1701,6 +1707,7 @@ button.icon-button.accent:hover{border-color:var(--accent-strong);background:var
 .progress-meta{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .progress-percent{color:var(--ink);font-weight:600}
 .progress-bytes{color:var(--muted)}
+.download-error{margin-top:4px;color:var(--danger);font-size:12px;line-height:1.3;overflow-wrap:anywhere}
 .peer-count{font-variant-numeric:tabular-nums;color:var(--muted);font-weight:600;white-space:nowrap}
 .modal-backdrop{position:fixed;inset:0;z-index:1100;display:grid;place-items:center;padding:24px;background:rgba(16,24,40,.45)}
 .modal-backdrop[hidden]{display:none}
@@ -2203,7 +2210,7 @@ fn network_badge(network: Network) -> String {
     format!("<span class=\"badge\">{}</span>", escape(network.label()))
 }
 
-fn render_progress(progress: u64, size: u64, row_attrs: &str) -> String {
+fn render_progress(progress: u64, size: u64, row_attrs: &str, error: Option<&str>) -> String {
     let ratio = if size == 0 {
         100.0
     } else {
@@ -2212,8 +2219,15 @@ fn render_progress(progress: u64, size: u64, row_attrs: &str) -> String {
     let label = percent(progress, size);
     let progress_label = format_size(progress);
     let size_label = format_size(size);
+    let error_html = match error.filter(|text| !text.is_empty()) {
+        Some(text) => format!(
+            "<div class=\"download-error\" title=\"{0}\">{0}</div>",
+            escape(text)
+        ),
+        None => String::new(),
+    };
     format!(
-        "<div class=\"progress-cell\"{row_attrs}><div class=\"progress-track\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"{ratio:.1}\" aria-valuetext=\"{label} ({progress_label} / {size_label})\"><span class=\"progress-fill\" style=\"width:{ratio:.1}%\"></span></div><div class=\"progress-meta\"><span class=\"progress-percent\">{label}</span><span class=\"progress-bytes\" title=\"{progress} / {size} bytes\">{progress_label} / {size_label}</span></div></div>"
+        "<div class=\"progress-cell\"{row_attrs}><div class=\"progress-track\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"{ratio:.1}\" aria-valuetext=\"{label} ({progress_label} / {size_label})\"><span class=\"progress-fill\" style=\"width:{ratio:.1}%\"></span></div><div class=\"progress-meta\"><span class=\"progress-percent\">{label}</span><span class=\"progress-bytes\" title=\"{progress} / {size} bytes\">{progress_label} / {size_label}</span></div>{error_html}</div>"
     )
 }
 
@@ -2240,7 +2254,7 @@ fn render_home(state: &WebState) -> String {
             network_badge(download.network),
             download.size,
             format_size(download.size),
-            render_progress(download.progress, download.size, &row_attrs),
+            render_progress(download.progress, download.size, &row_attrs, download.error.as_deref()),
             download.speed,
             speed_label(download.speed),
             download.peers_downloading,
@@ -2270,7 +2284,7 @@ fn render_home(state: &WebState) -> String {
             network_badge(Network::Torrent),
             torrent.total_bytes,
             format_size(torrent.total_bytes),
-            render_progress(torrent.progress_bytes, torrent.total_bytes, &row_attrs),
+            render_progress(torrent.progress_bytes, torrent.total_bytes, &row_attrs, None),
             torrent.download_bytes_per_sec,
             speed_label(torrent.download_bytes_per_sec)
         ));
@@ -2500,6 +2514,13 @@ const HOME_SCRIPT: &str = r#"<script>
           var connected = Number(download.peers_connected) || 0;
           peer.textContent = downloading + '/' + connected;
           peer.title = downloading + ' downloading / ' + connected + ' connected';
+        }
+        var error = row.querySelector('.download-error');
+        if (error) {
+          var errorText = download.error || '';
+          error.textContent = errorText;
+          error.title = errorText;
+          error.hidden = !errorText;
         }
         var complete = Number(download.size) > 0 && Number(download.progress) >= Number(download.size);
         var resume = row.querySelector('button[aria-label="Resume"]');
@@ -3825,7 +3846,7 @@ fn render_json(state: &WebState) -> String {
         .iter()
         .map(|download| {
             format!(
-                "{{\"name\":\"{}\",\"size\":{},\"progress\":{},\"speed\":{},\"network\":\"{}\",\"stopped\":{},\"peers_downloading\":{},\"peers_connected\":{},\"peers\":{}}}",
+                "{{\"name\":\"{}\",\"size\":{},\"progress\":{},\"speed\":{},\"network\":\"{}\",\"stopped\":{},\"peers_downloading\":{},\"peers_connected\":{},\"peers\":{},\"known_sources\":{},\"retry_pending\":{},\"error\":{}}}",
                 escape_json(&download.name),
                 download.size,
                 download.progress,
@@ -3834,7 +3855,13 @@ fn render_json(state: &WebState) -> String {
                 download.stopped,
                 download.peers_downloading,
                 download.peers_connected,
-                download.peers_connected
+                download.peers_connected,
+                download.known_sources,
+                download.retry_pending,
+                match &download.error {
+                    Some(error) => format!("\"{}\"", escape_json(error)),
+                    None => "null".to_string(),
+                }
             )
         })
         .collect();
@@ -4150,6 +4177,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -4187,6 +4217,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
             state.uploads.push(UploadRow {
                 peer_name: "peer-1".into(),
@@ -4224,7 +4257,7 @@ mod tests {
         // Existing fields keep their names and values.
         assert!(response.contains("\"version\":\""));
         assert!(response.contains(
-            "\"downloads\":[{\"name\":\"download.bin\",\"size\":100,\"progress\":50,\"speed\":7,\"network\":\"kad\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0}]"
+            "\"downloads\":[{\"name\":\"download.bin\",\"size\":100,\"progress\":50,\"speed\":7,\"network\":\"kad\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0,\"known_sources\":0,\"retry_pending\":false,\"error\":null}]"
         ));
         assert!(response.contains("\"servers\":[]"));
         assert!(response.contains(
@@ -4305,6 +4338,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
             state.downloads.push(DownloadRow {
                 name: "a<b>.iso".into(),
@@ -4315,6 +4351,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
         }
 
@@ -4363,6 +4402,9 @@ mod tests {
                     stopped: true,
                     peers_downloading: 0,
                     peers_connected: 0,
+                    error: None,
+                    known_sources: 0,
+                    retry_pending: false,
                 },
                 DownloadRow {
                     name: "active.bin".into(),
@@ -4373,6 +4415,9 @@ mod tests {
                     stopped: false,
                     peers_downloading: 0,
                     peers_connected: 0,
+                    error: None,
+                    known_sources: 0,
+                    retry_pending: false,
                 },
                 DownloadRow {
                     name: "complete.bin".into(),
@@ -4383,6 +4428,9 @@ mod tests {
                     stopped: false,
                     peers_downloading: 0,
                     peers_connected: 0,
+                    error: None,
+                    known_sources: 0,
+                    retry_pending: false,
                 },
             ],
             ..WebState::default()
@@ -4409,8 +4457,8 @@ mod tests {
         assert!(complete.contains("aria-label=\"Stop\" title=\"Stop — completed\" disabled>"));
         assert!(complete.contains("aria-label=\"Cancel\" title=\"Cancel download\">"));
         let json = render_json(&state);
-        assert!(json.contains("\"name\":\"stopped.bin\",\"size\":100,\"progress\":25,\"speed\":0,\"network\":\"ed2k\",\"stopped\":true,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0"));
-        assert!(json.contains("\"name\":\"active.bin\",\"size\":100,\"progress\":25,\"speed\":10,\"network\":\"kad\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0"));
+        assert!(json.contains("\"name\":\"stopped.bin\",\"size\":100,\"progress\":25,\"speed\":0,\"network\":\"ed2k\",\"stopped\":true,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0,\"known_sources\":0,\"retry_pending\":false,\"error\":null"));
+        assert!(json.contains("\"name\":\"active.bin\",\"size\":100,\"progress\":25,\"speed\":10,\"network\":\"kad\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0,\"known_sources\":0,\"retry_pending\":false,\"error\":null"));
     }
 
     #[test]
@@ -4425,6 +4473,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 2,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             }],
             ..WebState::default()
         };
@@ -4436,6 +4487,34 @@ mod tests {
         assert!(html.contains("<th class=\"num\">Peers</th>"));
         let json = render_json(&state);
         assert!(json.contains("\"peers_downloading\":0,\"peers_connected\":2,\"peers\":2"));
+    }
+
+    #[test]
+    fn download_error_and_source_diagnostics_are_visible() {
+        let state = WebState {
+            downloads: vec![DownloadRow {
+                name: "stalled.bin".into(),
+                size: 100,
+                progress: 0,
+                speed: 0,
+                network: Network::Ed2k,
+                stopped: false,
+                peers_downloading: 0,
+                peers_connected: 0,
+                error: Some("no <sources> yet".into()),
+                known_sources: 3,
+                retry_pending: true,
+            }],
+            ..WebState::default()
+        };
+        let html = render_home(&state);
+        assert!(html.contains("class=\"download-error\""));
+        assert!(html.contains("no &lt;sources&gt; yet"));
+        assert!(html.contains("download.error"));
+        assert!(html.contains(".download-error{margin-top:4px;color:var(--danger)"));
+        let json = render_json(&state);
+        assert!(json
+            .contains("\"known_sources\":3,\"retry_pending\":true,\"error\":\"no <sources> yet\""));
     }
 
     #[test]
@@ -5631,6 +5710,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -5785,6 +5867,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
             state.servers.push(ServerRow {
                 name: "Razorback 2.0".into(),
@@ -6025,6 +6110,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
             state.bittorrent.push(BtRow {
                 id: 0,
@@ -6132,6 +6220,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
             state.bittorrent.push(BtRow {
                 id: 3,
@@ -6319,6 +6410,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
             state.downloads.push(DownloadRow {
                 name: "kad.bin".into(),
@@ -6329,6 +6423,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
             state.uploads.push(UploadRow {
                 peer_name: "peer-ed2k".into(),
@@ -6647,6 +6744,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             }],
             ..WebState::default()
         };
@@ -6955,6 +7055,9 @@ mod tests {
                 stopped: false,
                 peers_downloading: 0,
                 peers_connected: 0,
+                error: None,
+                known_sources: 0,
+                retry_pending: false,
             });
             state.config = vec![("MaxConnections".into(), "140".into())];
             state.config_types = vec![("MaxConnections".into(), "int".into())];

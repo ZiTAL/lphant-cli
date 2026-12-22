@@ -123,7 +123,9 @@ pub struct Session {
     /// Async Kad source lookups, their in-flight/done tracking and results.
     kad_source_queries: Vec<KadSourceQuery>,
     kad_lookup_inflight: HashSet<[u8; 16]>,
-    kad_lookup_done: HashSet<[u8; 16]>,
+    /// Completion time of the last Kad source lookup per file hash; lookups
+    /// are repeated after `KAD_SOURCE_LOOKUP_TTL`.
+    kad_lookup_done: HashMap<[u8; 16], Instant>,
     kad_source_cache: HashMap<[u8; 16], Vec<Source>>,
     /// Final paths of completed downloads (after `.part` -> real name).
     completed_paths: HashMap<[u8; 16], PathBuf>,
@@ -242,6 +244,10 @@ fn write_config_file(path: &Path, config: &Config) -> Result<(), String> {
 /// does not exist. Existing malformed files are reported and left untouched.
 /// Obsolete legacy keys removed from the schema; existing `config.xml` files
 /// are migrated by dropping them when loaded.
+/// How long a completed Kad source lookup suppresses another lookup for the
+/// same file hash before retries query Kad again.
+const KAD_SOURCE_LOOKUP_TTL: Duration = Duration::from_secs(60);
+
 pub const OBSOLETE_CONFIG_KEYS: [&str; 15] = [
     "StartNextStoppedFile",
     "BTSeedTime",
@@ -338,7 +344,7 @@ impl Session {
             pending_transfers: HashMap::new(),
             kad_source_queries: Vec::new(),
             kad_lookup_inflight: HashSet::new(),
-            kad_lookup_done: HashSet::new(),
+            kad_lookup_done: HashMap::new(),
             kad_source_cache: HashMap::new(),
             completed_paths: HashMap::new(),
             download_speeds: HashMap::new(),
@@ -588,6 +594,13 @@ impl Session {
                         .ed2k
                         .as_ref()
                         .map_or(0, |service| service.peer_counts(&download.file_hash).1),
+                    error: self.transfer_errors.get(&download.file_hash).cloned(),
+                    known_sources: self
+                        .ed2k
+                        .as_ref()
+                        .map_or(0, |service| service.sources(&download.file_hash).len())
+                        as u32,
+                    retry_pending: self.pending_transfers.contains_key(&download.file_hash),
                 })
                 .collect(),
             ..Default::default()
@@ -2241,7 +2254,7 @@ impl Session {
             match receiver.try_recv() {
                 Ok((hash, sources)) => {
                     self.kad_lookup_inflight.remove(&hash);
-                    self.kad_lookup_done.insert(hash);
+                    self.kad_lookup_done.insert(hash, Instant::now());
                     if !sources.is_empty() {
                         self.kad_source_cache.insert(hash, sources);
                     }
@@ -2261,11 +2274,18 @@ impl Session {
                 Err(TryRecvError::Empty) => remaining.push((file_hash, receiver)),
                 Err(TryRecvError::Disconnected) => {
                     self.kad_lookup_inflight.remove(&file_hash);
-                    self.kad_lookup_done.insert(file_hash);
+                    self.kad_lookup_done.insert(file_hash, Instant::now());
                 }
             }
         }
         self.kad_source_queries = remaining;
+    }
+
+    fn kad_lookup_due(&self, file_hash: &[u8; 16], now: Instant) -> bool {
+        match self.kad_lookup_done.get(file_hash) {
+            Some(done) => now.saturating_duration_since(*done) >= KAD_SOURCE_LOOKUP_TTL,
+            None => true,
+        }
     }
 
     fn start_kad_source_lookup(&mut self, file_hash: [u8; 16]) -> bool {
@@ -2321,7 +2341,7 @@ impl Session {
             .map(|(file_hash, _)| *file_hash)
             .collect();
         for file_hash in due {
-            if self.kad.is_some() && !self.kad_lookup_done.contains(&file_hash) {
+            if self.kad.is_some() && self.kad_lookup_due(&file_hash, now) {
                 if !self.kad_lookup_inflight.contains(&file_hash) {
                     self.start_kad_source_lookup(file_hash);
                 }
@@ -3465,6 +3485,19 @@ mod tests {
     }
 
     #[test]
+    fn kad_source_lookup_is_repeated_after_ttl() {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        let hash = [0xAB; 16];
+        let now = Instant::now();
+        assert!(session.kad_lookup_due(&hash, now));
+        session.kad_lookup_done.insert(hash, now);
+        assert!(
+            !session.kad_lookup_due(&hash, now + KAD_SOURCE_LOOKUP_TTL - Duration::from_secs(1))
+        );
+        assert!(session.kad_lookup_due(&hash, now + KAD_SOURCE_LOOKUP_TTL));
+    }
+
+    #[test]
     fn web_snapshot_maps_the_session_state() {
         let mut session = Session::new(Config::new("0.02"), Vec::new());
         session
@@ -3481,6 +3514,19 @@ mod tests {
         assert_eq!(snapshot.downloads.len(), 1);
         assert_eq!(snapshot.downloads[0].size, 100);
         assert_eq!(snapshot.downloads[0].network, Network::Ed2k);
+        assert_eq!(snapshot.downloads[0].error, None);
+        assert_eq!(snapshot.downloads[0].known_sources, 0);
+        assert!(!snapshot.downloads[0].retry_pending);
+        session
+            .transfer_errors
+            .insert([0xAB; 16], "no sources yet".to_string());
+        session.pending_transfers.insert([0xAB; 16], Instant::now());
+        let snapshot = session.web_snapshot();
+        assert_eq!(
+            snapshot.downloads[0].error.as_deref(),
+            Some("no sources yet")
+        );
+        assert!(snapshot.downloads[0].retry_pending);
         assert_eq!(snapshot.uploads[0].status, "waiting");
         assert_eq!(snapshot.uploads[0].network, Network::Ed2k);
         assert!(snapshot
@@ -3584,7 +3630,7 @@ mod tests {
         );
         assert!(
             response.contains(
-                "\"progress\":0,\"speed\":0,\"network\":\"ed2k\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0}"
+                "\"progress\":0,\"speed\":0,\"network\":\"ed2k\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0,\"known_sources\":0,\"retry_pending\":false,\"error\":null}"
             ),
             "{response}"
         );

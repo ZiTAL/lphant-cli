@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22, `bb9cca5`): **357 tests**; todas las tareas autónomas
+Estado actual (2026-12-22, tras fix de fuentes/cola): **363 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
 con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
 eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
@@ -392,9 +392,21 @@ disponible o hace falta una acción manual, detenerse con
 - Completados en `/home/pi/lphant/downloads`: GTA (`143,010,883` bytes) y
   Ultimate Impact (`65,817,139` bytes), sin `.part`/`.part.met` y registrados
   en `shared`.
+- Fuentes eDonkey/Kad (2026-12-22): corregido el ciclo de descubrimiento:
+  `kad_lookup_done` ahora caduca a los 60 s (`KAD_SOURCE_LOOKUP_TTL`) para
+  repetir búsquedas Kad en reintentos; `run_sources` y
+  `Connection::request_sources` prueban `GetSourcesObfu` y a los 500 ms caen
+  a `GetSources` plano si el servidor ignora el obfuscado. `/api/status`
+  expone `known_sources`, `retry_pending` y `error`, y Home muestra el último
+  error bajo la barra de progreso (actualizado por polling). Ubuntu 26.04 se
+  volvió a añadir desde búsqueda con tamaño 64-bit correcto
+  (`6,518,974,464` bytes) y descarga con peers/sources reales (38 MB+
+  descargados, ~1.3 MB/s observado) usando el servidor `ed2k-rust`.
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Las 5 descargas pendientes (1984, Lords, SAP, lphant v1.11 y v2.00) están a
-  0% y sin fuentes activas al cierre; `kad` con ~74 nodos y eDonkey conectado.
+  Al cierre: Ubuntu 26.04 descargando (`0/0`→`2/2` peers, 4 known sources);
+  las 5 descargas antiguas (1984, Lords, SAP, lphant v1.11 y v2.00) quedan a
+  0% con error visible `no sources yet`; `kad` con ~74 nodos y eDonkey
+  conectado (HighID) a `85.17.116.222:6082`.
 - Roadmap: no hay cola automática; T42 completada con la publicación de
   `v0.5.9`; pendientes gated T41f (revisión visual en navegador) y T41g
   (seeding BitTorrent entrante público con port-forward).
