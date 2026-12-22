@@ -1629,8 +1629,11 @@ h1{margin:0 0 24px;font-size:28px;font-weight:700;line-height:1.2}
 h2{margin:0 0 16px;font-size:20px;font-weight:600;line-height:1.3}
 p{margin:0 0 16px}
 code{padding:2px 6px;border-radius:4px;background:var(--accent-soft);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
-.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:12px 24px;background:var(--surface);border-bottom:1px solid var(--line)}
-.toolbar nav{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.toolbar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;padding:12px 24px;background:var(--surface);border-bottom:1px solid var(--line)}
+.toolbar nav{display:flex;flex-wrap:nowrap;align-items:center;gap:4px}
+.nav-toggle{display:none;align-items:center;justify-content:center;width:44px;min-width:44px;margin-left:auto;padding:0;border-color:var(--line);background:var(--surface);color:var(--ink)}
+.nav-toggle:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.nav-toggle-icon{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .toolbar .brand{display:inline-flex;align-items:center;min-height:44px;margin-right:16px;padding:0 8px;color:var(--ink);font-size:20px;font-weight:700}
 .brand-logo{display:block;height:36px;width:auto}
 .login-logo{display:block;width:104px;height:auto;margin:0 0 16px}
@@ -1787,11 +1790,37 @@ tr:last-child td{border-bottom:0}
 .login-card .field{flex:none}
 .login-card button{width:100%}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-@media(max-width:640px){.toolbar{padding:8px 16px}.toolbar .brand{width:100%;margin:0}.toolbar a[href='/logout']{margin-left:0}.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:1fr}.empty-table{display:block;min-width:0;width:100%}.empty-table thead{display:none}.empty-table tbody,.empty-table tr{display:block}.empty-table td.empty{display:block;width:100%;text-align:left;overflow-wrap:anywhere}}
+@media(max-width:720px){.toolbar{padding:8px 16px;flex-wrap:nowrap}.toolbar .brand{margin-right:0;padding-left:0}.nav-toggle{display:inline-flex}.toolbar nav{display:none;position:absolute;left:0;right:0;top:100%;z-index:900;flex-direction:column;align-items:stretch;gap:4px;padding:8px 16px 12px;background:var(--surface);border-bottom:1px solid var(--line);box-shadow:0 8px 16px rgba(16,24,40,.08)}.toolbar.nav-open nav{display:flex}.toolbar nav .normal{width:100%;justify-content:flex-start;min-height:44px;padding:8px 12px}.toolbar a[href='/logout']{margin-left:0}}
+@media(max-width:640px){.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:1fr}.empty-table{display:block;min-width:0;width:100%}.empty-table thead{display:none}.empty-table tbody,.empty-table tr{display:block}.empty-table td.empty{display:block;width:100%;text-align:left;overflow-wrap:anywhere}}
 </style>"#;
 
 const FORM_BUSY_SCRIPT: &str = r#"<script>
 (function () {
+  var toolbar = document.querySelector('.toolbar');
+  var navToggle = toolbar ? toolbar.querySelector('.nav-toggle') : null;
+  function setNavOpen(open) {
+    if (!toolbar || !navToggle) return;
+    toolbar.classList.toggle('nav-open', open);
+    navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    navToggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+  }
+  if (toolbar && navToggle) {
+    navToggle.addEventListener('click', function (event) {
+      event.stopPropagation();
+      setNavOpen(!toolbar.classList.contains('nav-open'));
+    });
+    document.addEventListener('click', function (event) {
+      if (toolbar.classList.contains('nav-open') && !toolbar.contains(event.target)) {
+        setNavOpen(false);
+      }
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') setNavOpen(false);
+    });
+    window.addEventListener('resize', function () {
+      if (window.innerWidth > 720) setNavOpen(false);
+    });
+  }
   var toast = document.getElementById('app-toast');
   var hideTimer = null;
   var flashKey = 'lphant-toast';
@@ -2016,7 +2045,8 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
          <title>{}</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/lphant-logo.svg\">{refresh_meta}{PAGE_STYLE}</head>\
          <body><header class=\"toolbar\"><a class=\"brand\" href=\"/\" aria-label=\"lphant home\">\
          <img class=\"brand-logo\" src=\"/assets/lphant-logo.svg\" alt=\"lphant\"></a>\
-         <nav aria-label=\"Primary\">{nav}</nav></header>\
+         <button type=\"button\" class=\"nav-toggle\" aria-controls=\"primary-nav\" aria-expanded=\"false\" aria-label=\"Open navigation\"><svg class=\"nav-toggle-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M4 7h16M4 12h16M4 17h16\"/></svg></button>\
+         <nav id=\"primary-nav\" aria-label=\"Primary\">{nav}</nav></header>\
          <main class=\"shell\">{content}</main><div id=\"app-toast\" class=\"toast\" role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></div><div id=\"confirm-modal\" class=\"modal-backdrop\" hidden><div class=\"modal\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"confirm-title\"><h2 id=\"confirm-title\">Confirm action</h2><div class=\"modal-actions\"><button type=\"button\" id=\"confirm-keep\" class=\"secondary\">Keep</button><button type=\"button\" id=\"confirm-ok\" class=\"danger\">Confirm</button></div></div></div>{FORM_BUSY_SCRIPT}</body></html>",
         escape(title)
     )
@@ -6973,8 +7003,9 @@ mod tests {
         assert_eq!(
             page.matches("aria-hidden=\"true\" focusable=\"false\"")
                 .count(),
-            7
+            8
         );
+        assert!(page.contains("<path d=\"M4 7h16M4 12h16M4 17h16\"/>"));
         assert!(page.contains("<path d=\"M3 10.5 12 3l9 7.5\"/>"));
         assert!(page.contains("<circle cx=\"11\" cy=\"11\" r=\"7\"/>"));
         assert!(page.contains("<path d=\"M3 12h4l2.5-7 5 14 2.5-7h4\"/>"));
@@ -7120,6 +7151,15 @@ mod tests {
         assert!(downloads
             .contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"));
         assert!(downloads.contains("@media(max-width:640px)"));
+        assert!(downloads.contains("@media(max-width:720px)"));
+        assert!(downloads.contains("class=\"nav-toggle\" aria-controls=\"primary-nav\" aria-expanded=\"false\" aria-label=\"Open navigation\""));
+        assert!(downloads.contains("<nav id=\"primary-nav\" aria-label=\"Primary\">"));
+        assert!(downloads
+            .contains(".toolbar nav{display:none;position:absolute;left:0;right:0;top:100%"));
+        assert!(downloads.contains(".toolbar.nav-open nav{display:flex}"));
+        assert!(downloads.contains(".toolbar nav .normal{width:100%;justify-content:flex-start"));
+        assert!(downloads.contains("navToggle.setAttribute('aria-expanded'"));
+        assert!(downloads.contains("setNavOpen(!toolbar.classList.contains('nav-open'))"));
         assert!(downloads.contains("min-height:44px"));
         assert!(downloads
             .contains(".controls{display:flex;flex-wrap:nowrap;gap:8px;width:max-content}"));

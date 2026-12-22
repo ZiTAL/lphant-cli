@@ -446,3 +446,10 @@ sincronizado con `origin/main`.
   `CompressedPartI64` (0xA1), subida I64 y fallo rápido ante
   `OutOfPartRequest`; tests wire/selección. Desplegado en `opi5`: Ubuntu pasó
   de 4.29 GB a 4.345 GB (~66.65%) tras el fix.
+- Persistencia LFS `.part.met`: magic `0xE2` con tags `UINT64` para Size,
+  Transfered y gaps; antes los gaps >4 GiB se truncaban a `u32::MAX` y el
+  reinicio devolvía Ubuntu a 4,294,967,295 bytes. Test de round-trip; tras
+  reiniciar en `opi5` se conservaron 4,341,637,120 bytes.
+- Menú responsive con hamburguesa `<=720px`: toolbar en una línea, panel
+  vertical desplegable, accesible con `aria-expanded`/Escape/click fuera;
+  tests en `server.rs` y desplegado en `opi5`.

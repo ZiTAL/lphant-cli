@@ -463,12 +463,24 @@ disponible o hace falta una acción manual, detenerse con
   fallo rápido ante `OutOfPartRequest`. Tests de selección 32/64-bit y wire.
   Desplegado en `opi5`: Ubuntu superó el límite y avanzó de 4.29 GB a 4.345 GB
   (~66.65%) con 4 known sources.
+- Persistencia `part.met` >4 GiB (2026-12-22): tras el fix I64 se detectó que
+  los gaps guardados en `.part.met` se truncaban a `u32::MAX` y al reiniciar
+  Ubuntu volvía a `4,294,967,295` bytes. Implementado formato eMule LFS
+  (`0xE2`, magic `PARTFILE_VERSION_LARGEFILE`) con tags `TAGTYPE_UINT64` para
+  Size/Transfered/GapStart/GapEnd (reader acepta 0xE2 y 0xE0/32-bit). Test de
+  round-trip con huecos >4 GiB; verificado en `opi5`: tras reiniciar se
+  conservaron `4,341,637,120` bytes (`001.part.met` magic `e2`).
+- Menú responsive (2026-12-22): en `<=720px` toolbar en una fila con botón
+  hamburguesa (`nav-toggle`, `aria-controls="primary-nav"`,
+  `aria-expanded`), panel vertical full-width debajo del toolbar, cierre por
+  click/Escape/resize; escritorio sigue horizontal. Tests en `server.rs`;
+  desplegado en `opi5`.
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Ubuntu 26.04 sigue descargando (~66.65% al cierre, 4.345 GB, peers
-  variables 1-2, 4 known sources); las 5 descargas antiguas quedan a 0% con
-  `no sources yet` o timeout del único peer (SourceExchange necesita al menos
-  un peer conectado para un fichero); `kad` con ~80 nodos y eDonkey conectado
-  (HighID) a `85.17.116.222:6082`.
+  Ubuntu 26.04 sigue descargando (~66.6%, 4.34 GB, peers variables 1-2, 4
+  known sources); las 5 descargas antiguas quedan a 0% con `no sources yet` o
+  timeout del único peer (SourceExchange necesita al menos un peer conectado
+  para un fichero); `kad` con ~80 nodos y eDonkey conectado (HighID) a
+  `85.17.116.222:6082`.
 - Roadmap: no hay cola automática; T42 completada con la publicación de
   `v0.5.9`; pendientes gated T41f (revisión visual en navegador) y T41g
   (seeding BitTorrent entrante público con port-forward).

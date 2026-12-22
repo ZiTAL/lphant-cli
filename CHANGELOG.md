@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Fixed
+- Large-file `.part.met` persistence: files over 4 GiB are written with the
+  eMule large-file magic `0xE2` and 64-bit (`TAGTYPE_UINT64`) Size, Transfered
+  and GapStart/GapEnd tags; the reader accepts both 0xE2 and 0xE0/32-bit
+  formats. Previously gap boundaries above 4 GiB were clamped to `u32::MAX`,
+  collapsing progress on restart (Ubuntu jumped from 4.345 GB back to
+  `4,294,967,295` bytes). Verified: after restart the new `0xE2` `.part.met`
+  preserved `4,341,637,120` bytes.
 - Files larger than 4 GiB: block requests crossing the 4 GiB boundary now use
   eMule `OP_REQUESTPARTS_I64` (`0xA3`, `0xC5` protocol marker, 3x `u64`
   starts/ends) instead of truncating offsets to `u32`; downloader accepts
@@ -51,6 +58,11 @@
   >4 GiB gap round-trips.
 
 ### Added
+- Responsive navigation: on screens `<=720px` the toolbar shows a hamburger
+  button (`aria-controls="primary-nav"`, `aria-expanded`) instead of wrapping
+  the menu in two lines; opening it shows the navigation links vertically
+  top-to-bottom across the full toolbar width, closing on link click, outside
+  click, `Escape` or desktop resize. Desktop navigation stays horizontal.
 - eMule **SourceExchange** (`0xC5` extended commands `0x81`/`0x82`):
   `SourcesRequest`/`SourcesResult` codecs with v1 (12-byte) and v2 (28-byte,
   including `user_hash`) records, bounded to 200 sources and validated against
