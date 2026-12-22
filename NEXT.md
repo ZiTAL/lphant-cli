@@ -3,15 +3,14 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-21): **356 tests**; todas las tareas autónomas
-(T20–T44) están completas. El trabajo posterior a `0.5.8` está resumido en
-`CHANGELOG.md` → `Unreleased`, en `ROADMAP.md` y en la sección J de
-`ROADMAP-REMAINING.md` (UI, Config de 41 claves con obsoletas eliminadas,
-`config.xml` persistente, límites compartidos, `BTListenPort` 51413, Runtime
-en Status, descargas eDonkey/Kad con CryptLayer/multi-peer, web viva y
-`Export server.met`). No queda cola automática: las únicas tareas sin marcar son las
-gated T41f, T41g y T42; el bucle debe detenerse en T41f con
-`SUPERVISION_NEEDED`.
+Estado actual (2026-12-22): **356 tests**; todas las tareas autónomas
+(T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
+con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
+eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
+51413, Runtime en Status, descargas eDonkey/Kad con CryptLayer/multi-peer y
+finalización de `.part`, web viva y `Export server.met`). T42 quedó completada
+con esa publicación; las únicas tareas sin marcar son las gated T41f y T41g;
+el bucle debe detenerse en T41f con `SUPERVISION_NEEDED`.
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
@@ -337,19 +336,20 @@ disponible o hace falta una acción manual, detenerse con
 - Aceptación: requiere abrir reenvío de puertos y red pública; el bucle debe
   detenerse con `SUPERVISION_NEEDED: T41g: ...`.
 
-### T42 — Publicación de v0.5.8 / siguiente release en GitHub
+### T42 — Publicación de v0.5.9 en GitHub
 
-- [ ] Publicar la release (decidir antes si publicar `v0.5.9` con los cambios
-  `Unreleased` o `v0.5.8`): push de `main` y tag, crear release en GitHub y
-  opcionalmente ejecutar `engine/scripts/package.sh` y adjuntar el paquete.
+- [x] Publicar la release (v0.5.9 con los cambios acumulados): push de `main`
+  y tag, crear release en GitHub y adjuntar el paquete opcional.
 - Aceptación: requiere aprobación explícita del usuario antes de cualquier
   push, tag remoto o publicación; el bucle debe detenerse con
   `SUPERVISION_NEEDED: T42: ...`.
+- Completada el 2026-12-22 con `v0.5.9` publicada en GitHub y paquete
+  `lphant-engine-20261222.tar.gz` adjunto.
 
-## Contexto de continuación (sesión 2026-12-21)
+## Contexto de continuación (sesión 2026-12-22)
 
-- Funcionalidad y tests están en `main` sin bump/tag; `./tests/all.sh` en verde
-  con 356 tests. El commit/push de esta sesión queda para el siguiente agente.
+- Release `v0.5.9` publicada en GitHub; `./tests/all.sh` en verde con 356 tests.
+  `main` sincronizado con `origin/main`.
 - Despliegue actual en `pi@opi5`: `/usr/local/bin/lphant-engine` compilado en
   ARM64 desde `/home/pi/lphant/src` (copia del workspace), `lphant.service`
   activo; `amule.service` detenido/deshabilitado. Config en
@@ -362,5 +362,4 @@ disponible o hace falta una acción manual, detenerse con
   ficheros con fuentes inactivas/retry (revisar fuentes y posible tamaño Ubuntu
   heredado de 2.22 GB; `Lords of Dogtown` con `.part` truncado a 4 GB).
 - Roadmap: no hay cola automática; pendientes gated T41f (revisión visual en
-  navegador), T41g (seeding BitTorrent entrante público con port-forward) y T42
-  (publicación en GitHub; decidir versión/tag p. ej. `0.5.9`).
+  navegador) y T41g (seeding BitTorrent entrante público con port-forward).

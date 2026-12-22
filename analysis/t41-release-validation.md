@@ -467,8 +467,9 @@ mantiene por compatibilidad con el refresco existente (los tests esperan
 `content="2;URL=..."`). La tabla de descargas en móvil conserva scroll
 horizontal interno para sus columnas de datos (patrón responsive existente).
 
-Esta tarea **no marca T41f, T41g ni T42**; el informe se mantiene pendiente de
-la firma visual del usuario en T41f y de supervisión para T41g/T42.
+Esta tarea **no marca T41f ni T41g**; el informe se mantiene pendiente de la
+firma visual del usuario en T41f y de supervisión para T41g. T42 se completó
+después con la publicación de `v0.5.9` el 2026-12-22.
 
 ## Tareas gated y estado de T41
 
@@ -480,8 +481,8 @@ explícita del usuario las siguientes tareas, que el bucle no debe ejecutar:
   formularios, controles y responsive.
 - **T41g — Seeding BitTorrent entrante público**: requiere abrir reenvío de
   puertos TCP/UDP y red pública real.
-- **T42 — Publicación de v0.5.8 en GitHub**: requiere aprobación explícita para
-  push de `main`/tag, release en GitHub y empaquetado opcional.
 
-Cada una debe detenerse con `SUPERVISION_NEEDED: T41f`, `SUPERVISION_NEEDED:
-T41g` o `SUPERVISION_NEEDED: T42` respectivamente.
+**T42 — Publicación en GitHub**: completada el 2026-12-22 con la release
+`v0.5.9` y el paquete `lphant-engine-20261222.tar.gz`, por aprobación explícita
+del usuario. T41f y T41g deben detenerse con `SUPERVISION_NEEDED: T41f` y
+`SUPERVISION_NEEDED: T41g` respectivamente.

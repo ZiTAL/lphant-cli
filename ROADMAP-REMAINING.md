@@ -4,26 +4,21 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T44, G1–G5 y T41a–T41e completadas** (356 tests;
-versión `0.5.8` con parsers eDonkey/Kad/BitTorrent/web endurecidos contra
-entradas malformadas, límites de memoria/tiempo, CI con `clippy -D warnings`,
-fallback Kad corregido, cierre de pulido web/CLI y validación T41a–T41e en
-`analysis/t41-release-validation.md`). G4 se validó manualmente en red real
+Estado actual: **T20–T44, G1–G5, T41a–T41e y T42 completadas** (356 tests;
+versión `0.5.9` publicada en GitHub el 2026-12-22, con parsers
+eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas, límites
+de memoria/tiempo, CI con `clippy -D warnings`, fallback Kad corregido,
+cierre de pulido web/CLI, validación T41a–T41e en
+`analysis/t41-release-validation.md`, pestañas Servers/Files, Config de 41
+claves persistente, descargas eDonkey/Kad con CryptLayer/multi-peer y
+finalización de `.part`). G4 se validó manualmente en red real
 el 2026-12-18 y se regresó sobre `0.5.6` (arreglo publicado en `0.5.7`; ver
 `analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
 producto. T40 se completó como release local `v0.5.8` (commit `4092534`, sin
-tag `v0.5.8` ni publicación). En `main` hay cambios posteriores a `0.5.8`
-bajo `Unreleased` (ver sección J): pestañas Servers/Files con carga de
-`server.met` por URL/fichero, Config agrupada/tipada con auto-save, unidades y
-41 claves tras retirar 15 obsoletas, límites de banda compartidos y reales
-eDonkey/BitTorrent, `config.xml` persistente con creación/migración
-automática, `BTListenPort` (51413), Runtime en Status con username editable,
-búsqueda unificada eDonkey+Kad, filtro Home eDonkey/Kad, logo/favicon, iconos
-de navegación, Logout en color danger, pulido Cimientos y comandos CLI
-`connect`/`disconnect`/`servers refresh`/`sharedpriority`. No queda cola
-automática: el bucle se detiene en T41f. Quedan pendientes de supervisión
-T41f (navegador real), T41g (seeding entrante público) y T42 (publicación en
-GitHub; decidir versión/tag antes).
+tag `v0.5.8` ni publicación); los cambios acumulados después se publicaron
+como `v0.5.9` (sección J). No queda cola automática: el bucle se detiene en
+T41f. Quedan pendientes de supervisión T41f (navegador real) y T41g (seeding
+entrante público).
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -204,7 +199,9 @@ informe.
 
 Tareas gated (detienen el bucle con `SUPERVISION_NEEDED`): T41f comprobación
 visual en navegador real, T41g seeding BitTorrent entrante público
-(port-forward) y T42 publicación de `v0.5.8` en GitHub.
+(port-forward) y T42 publicación de la siguiente release en GitHub. T42 se
+completó el 2026-12-22 con la publicación de `v0.5.9`; T41f y T41g siguen
+pendientes de supervisión humana.
 
 ## I. Cierre de cambios post-0.5.8 sin release (T43–T44)
 
@@ -217,10 +214,10 @@ Server, Files, búsqueda unificada, logo y feedback. No incluyen bump de
 versión, tag, push ni publicación; la release local sigue siendo `v0.5.8` y
 tras T44 el bucle debe detenerse en T41f con `SUPERVISION_NEEDED`.
 
-## J. Post-0.5.8 — mejoras acumuladas en `main` (sin release)
+## J. Post-0.5.8 — mejoras acumuladas en `main` (incluidas en `v0.5.9`)
 
-Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased`
-(sin bump de versión, tag ni publicación; 356 tests y clippy limpio):
+Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased` y
+publicado como `v0.5.9` el 2026-12-22 (356 tests y clippy limpio):
 
 - **UI web**: iconos SVG en la navegación (Home/Search/Files/Servers/Config/
   Status/Logout) y Logout en color danger; Home con filtros `All` /
@@ -261,9 +258,9 @@ Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased`
   `BTMaxConnectionsPerFile=20`, `BTMaxConnectionsTotal=100`,
   `BTSeedRatio=200`; `AutoReconnect`, `TCPPort`, `UDPPort`, `MaxServerFails` y
   `UpdateServerListFromServer` en **eDonkey / Kad**.
-- **Pendientes gated**: T41f (revisión visual en navegador real), T41g
-  (seeding BitTorrent entrante público con port-forward) y T42 (publicación en
-  GitHub; decidir versión/tag, p. ej. bump a `0.5.9`).
+- **Pendientes gated**: T41f (revisión visual en navegador real) y T41g
+  (seeding BitTorrent entrante público con port-forward). T42 quedó completada
+  con la publicación de `v0.5.9` en GitHub.
 
 ## K. Post-0.5.8 — auditoría web automatizada (T41f-auto)
 

@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.9 — 2026-12-22
 
-Cambios posteriores a la release local `0.5.8` ya presentes en `main`, sin
-bump de versión, tag ni publicación.
+Release con los cambios acumulados posteriores a `0.5.8` (publicada en
+GitHub el 2026-12-22).
 
 ### Added / Changed
 - Config: `Config::lphant_defaults()` provides 41 keys: the standard
@@ -138,6 +138,9 @@ bump de versión, tag ni publicación.
   filas pares con fondo alterno.
 - Tests: 356 in total (bittorrent 35, cli 79+3, core 26, ed2k 124, kad 34,
   web 55).
+- Release: `v0.5.9` publicada en GitHub con paquete
+  `lphant-engine-20261222.tar.gz`; T41f (validación visual manual) y T41g
+  (seeding entrante público) siguen pendientes de supervisión humana.
 
 ## 0.5.8 — 2026-12-20
 

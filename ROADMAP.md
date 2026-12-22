@@ -1,30 +1,30 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-21): release local `v0.5.8` (commit local, sin tag
-> `v0.5.8` ni publicación); port R3 completado. Host Mono/C# retirado en 0.5.0
+> Estado actual (2026-12-22): release `v0.5.9` publicada en GitHub (356 tests);
+> port R3 completado. Host Mono/C# retirado en 0.5.0
 > y producto único el workspace Rust `engine/` con eDonkey, Kad, BitTorrent,
 > CLI, web, empaquetado y CI; G4 y la validación en red real completas
 > (regresadas el 2026-12-18), auditoría de robustez de red y fallback Kad
-> corregido. En `main` hay trabajo posterior a `0.5.8` bajo `Unreleased` (330
-> tests): pestañas Servers/Files con carga de `server.met` por URL o fichero,
-> Config agrupada/tipada con auto-save, unidades y 41 claves tras eliminar 15
-> obsoletas, límites de banda compartidos y reales entre eDonkey/Kad y
-> BitTorrent, `config.xml` persistente en `~/.config/lphant/config.xml` con
-> creación/migración automática, `BTListenPort` (51413), Runtime
-> (`ID`/`UserName`/`KadID`/`KadIP`) en Status con username editable, búsqueda
-> unificada eDonkey+Kad, filtro Home eDonkey/Kad combinado, logo/favicon,
-> iconos de navegación, Logout en color danger, pulido Cimientos UI/UX y
-> comandos `connect`/`disconnect`/`servers refresh`/`sharedpriority`, descargas
+> corregido. `v0.5.9` incluye las pestañas Servers/Files con carga de
+> `server.met` por URL o fichero, Config agrupada/tipada con auto-save,
+> unidades y 41 claves tras eliminar 15 obsoletas, límites de banda compartidos
+> y reales entre eDonkey/Kad y BitTorrent, `config.xml` persistente en
+> `~/.config/lphant/config.xml` con creación/migración automática,
+> `BTListenPort` (51413), Runtime (`ID`/`UserName`/`KadID`/`KadIP`) en Status
+> con username editable, búsqueda unificada eDonkey+Kad, filtro Home
+> eDonkey/Kad combinado, logo/favicon, iconos de navegación, Logout en color
+> danger, pulido Cimientos UI/UX y comandos
+> `connect`/`disconnect`/`servers refresh`/`sharedpriority`, descargas
 > eDonkey/Kad con CryptLayer, fuentes ofuscadas, tamaño de 64 bits y multi-peer
-> (3 fuentes), web viva con auto-refresh 5 s/columna Peers/tabla fija/filas
-> cebra y exportación de `server.met`, sin bump de versión ni tag. Ver `ROADMAP-REMAINING.md` para el historial de tareas y
-> `CHANGELOG.md`.
+> (3 fuentes), temporales `.part`/`.part.met` en `TempFolders[0]` con
+> finalización al nombre real, web viva con auto-refresh 5 s/columna
+> Peers/tabla fija/filas cebra y exportación de `server.met`. Ver
+> `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: `v0.5.8` (local; publicación en GitHub pendiente de aprobación)
-- Pendientes gated tras `0.5.8`: T41f (comprobación visual en navegador real),
-  T41g (seeding BitTorrent entrante público con port-forward) y T42
-  (publicación en GitHub; decidir versión/tag antes de publicar).
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.9>
+- Pendientes gated tras `v0.5.9`: T41f (comprobación visual en navegador real)
+  y T41g (seeding BitTorrent entrante público con port-forward).
 
 ## Estado de partida (v0.1, verificado)
 
@@ -197,7 +197,7 @@ Referencias:
 - `vendor/lphant-3.51/app/eLePhant.dll`: oráculo verificado
   (SHA-256 `20fb2ff1…d10a8b`).
 
-Estado: **completado** (release local `v0.5.8`; sin Mono). Ver
+Estado: **completado** (release `v0.5.9`; sin Mono). Ver
 `analysis/hito1.md`, `analysis/hito2.md`, `analysis/hito3.md` y
 `engine/README.md`.
 
@@ -334,13 +334,13 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   tests dependientes retirados en 0.5.0; `lphant-engine` es el único producto.
 - [x] CI de `engine/` con `cargo fmt`, `clippy --workspace --all-targets
   -- -D warnings`, tests y build de release; versión y documentación al día
-  (`0.5.8`, release local).
+  (`0.5.9`, release publicada en GitHub).
 
-## Post-0.5.8 — descargas eDonkey/Kad, UI viva y Config (2026-12-21)
+## Post-0.5.8 — descargas eDonkey/Kad, UI viva y Config (incluidas en v0.5.9)
 
 Sesión de operación sobre `pi@opi5` (ARM64 Debian/Armbian, `lphant.service`
-activo; aMule detenido/deshabilitado) y mejoras en `main` sin bump de versión
-ni tag (`Unreleased`, 356 tests):
+activo; aMule detenido/deshabilitado) y mejoras en `main` publicadas en
+`v0.5.9` (356 tests):
 
 - **eDonkey/Kad**: búsqueda global UDP (`FoundSources`/`GetSourcesObfu`), Kad,
   fuentes ofuscadas, CryptLayer/RC4, `FileSizeHi` 64 bits, coordinador de hasta

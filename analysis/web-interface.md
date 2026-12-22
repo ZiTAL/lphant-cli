@@ -1,11 +1,11 @@
 # Web interface (amuleweb style)
 
-> **Estado actual del port Rust (`main`, `Unreleased` posterior a `0.5.8`):**
+> **Estado actual del port Rust (`main`, release `0.5.9`):**
 > el front-end web de `lphant-engine` conserva la inspiración amuleweb y los
 > alias `.asp`, pero sirve una shell propia con navegación **Home**, **Search**,
 > **Files**, **Servers**, **Config**, **Status** y **Logout**. La versión
-> publicada localmente sigue siendo `v0.5.8` (sin bump ni tag por estos
-> cambios). Capacidades presentes:
+> publicada es `v0.5.9` (release en GitHub del 2026-12-22). Capacidades
+> presentes:
 >
 > - **Login/sesión:** password con hash, token de sesión aleatorio por login
 >   (cookie `HttpOnly; SameSite=Strict`), rechazo de cookies falsificadas,
@@ -43,10 +43,10 @@
 >   `sharedpriority <hash-hex> <priority>`.
 >
 > Validación automatizada en `engine/crates/web` y CLI/config; T41f
-> (comprobación visual en navegador real), T41g (seeding BitTorrent entrante
-> público) y T42 (publicación de `v0.5.8` en GitHub) quedan gated por
-> supervisión humana. El resto de este documento describe el kernel histórico
-> 3.51.
+> (comprobación visual en navegador real) y T41g (seeding BitTorrent entrante
+> público) quedan gated por supervisión humana. T42 se completó con la
+> publicación de `v0.5.9` en GitHub. El resto de este documento describe el
+> kernel histórico 3.51.
 
 ## Kernel original 3.51 (referencia histórica)
 

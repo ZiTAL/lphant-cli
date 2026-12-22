@@ -12,11 +12,12 @@ retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
 en `0.5.5`, se auditó la robustez de red en `0.5.6`, se corrigió el fallback
-de búsqueda Kad en `0.5.7` tras la regresión real y se cerró el pulido web/CLI
-en `0.5.8` (release local).
+de búsqueda Kad en `0.5.7`, se cerró el pulido web/CLI en `0.5.8` y se publicó
+en `0.5.9` la release con la nueva web, Config persistente, descargas
+eDonkey/Kad con CryptLayer/multi-peer y finalización de `.part`.
 
-En `main` hay además cambios posteriores a `0.5.8` bajo `Unreleased` (sin
-bump de versión ni tag): pestañas **Servers** (`/server`, con carga de
+En `0.5.9` (release publicada en GitHub el 2026-12-22) destacan: pestañas
+**Servers** (`/server`, con carga de
 `server.met` por URL o fichero y exportación `server.met`) y **Files** (`/files`), **Config** agrupada en
 pestañas con controles tipados/unidades/auto-save y 41 claves tras eliminar 15
 obsoletas, límites de banda compartidos y reales entre eDonkey/Kad y
@@ -105,13 +106,12 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
-- **Release local `v0.5.8`:** validada en `0.5.8` con evidencias T41a–T41e en
-  `analysis/t41-release-validation.md`. Los cambios web/CLI posteriores están
-  en `main` bajo `CHANGELOG.md` → `Unreleased` (sin versión/tag nuevos).
-- **Pendientes gated:** T41f (comprobación visual en navegador real), T41g
-  (seeding BitTorrent entrante público con port-forward) y T42 (publicación en
-  GitHub; decidir versión/tag antes de publicar) requieren supervisión
-  explícita del usuario.
+- **Release `v0.5.9`:** publicada en GitHub el 2026-12-22 con los cambios
+  acumulados posteriores a `0.5.8` y evidencias de validación previas
+  T41a–T41e en `analysis/t41-release-validation.md`.
+- **Pendientes gated:** T41f (comprobación visual en navegador real) y T41g
+  (seeding BitTorrent entrante público con port-forward) requieren supervisión
+  humana explícita.
 
 Ver `ROADMAP.md`, `ROADMAP-REMAINING.md` y `analysis/hito3.md`.
 
