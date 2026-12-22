@@ -418,3 +418,9 @@ sincronizado con `origin/main`.
   Investigación de las 5 antiguas: 1984 tiene 1 peer (`82.65.188.208:81`) que
   da timeout; SAP tiene 1 resultado sin fuente válida; Lords, lphant v1.11 y
   v2.00 no tienen resultados; permanecen en cola con reintento.
+- eMule SourceExchange (0xC5 0x81/0x82): codecs v1/v2 con `user_hash`, tope
+  200 y validación; petición tras `HelloAnswer` según versión del tag `0xFA`,
+  procesado intercalado en handshake/bloques, fuentes nuevas encoladas y
+  cacheadas, y respuesta desde `handle_upload_peer` excluyendo al solicitante.
+  Validado con tests y desplegado en `opi5`; Ubuntu sigue descargando (~21.7%
+  al cierre) y las 5 antiguas siguen sin peer inicial alcanzable.

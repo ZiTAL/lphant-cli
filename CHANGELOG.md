@@ -24,6 +24,17 @@
 - Tests: `lphant-ed2k` adds regression coverage for duplicate part pairs and
   >4 GiB gap round-trips.
 
+### Added
+- eMule **SourceExchange** (`0xC5` extended commands `0x81`/`0x82`):
+  `SourcesRequest`/`SourcesResult` codecs with v1 (12-byte) and v2 (28-byte,
+  including `user_hash`) records, bounded to 200 sources and validated against
+  truncated/oversized payloads. Download workers request sources right after
+  `HelloAnswer` when the peer advertises SourceExchange (hello tag `0xFA`),
+  process `SourcesResult` interleaved with handshake/chunk packets, add
+  discovered peers to the shared worker queue and persist them in the service
+  source cache for retries. Incoming upload peers that send `SourcesRequest`
+  receive known sources for that hash excluding the requester.
+
 ### Added / Changed
 - Config defaults: `AutoReconnect=True` (eDonkey), `AutoReconnectKad=True`,
   `ICHEnabled=True` and `AutoExtendSearch=True` when creating a new

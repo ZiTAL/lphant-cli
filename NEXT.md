@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22, tras fix de fuentes/cola): **365 tests**; todas las tareas autónomas
+Estado actual (2026-12-22, tras SourceExchange): **369 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
 con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
 eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
@@ -413,11 +413,21 @@ disponible o hace falta una acción manual, detenerse con
   produce fuentes válidas (`no sources yet`); Lords of Dogtown, lphant v1.11 y
   lphant v2.00 no devuelven resultados por nombre exacto. Quedan en cola con
   reintento periódico (Kad TTL 60 s).
+- eMule SourceExchange (2026-12-22): añadidos `SourcesRequest` (0x81) y
+  `SourcesResult` (0x82) en protocolo eMule (v1 12 bytes/fuente, v2 28 bytes
+  con `user_hash`, tope 200); el worker pide fuentes tras `HelloAnswer` si el
+  peer anuncia SourceExchange en tag `0xFA`, procesa `SourcesResult`
+  intercalado en handshake/bloques, encola peers nuevos y los guarda en la
+  caché del servicio; `handle_upload_peer` responde a `SourcesRequest` con las
+  fuentes conocidas excluyendo al solicitante. Tests de wire, handshake,
+  respuesta de subida y descarga completa usando una fuente descubierta vía
+  SourceExchange.
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Ubuntu 26.04 sigue descargando (10.25% al cierre, 668 MB, 2/2 peers, 4 known
-  sources, picos >20 MB/s); las 5 descargas antiguas quedan a 0% con
-  `no sources yet` o timeout del único peer; `kad` con ~74 nodos y eDonkey
-  conectado (HighID) a `85.17.116.222:6082`.
+  Ubuntu 26.04 sigue descargando (21.7% al cierre, ~1.4 GB, 2/2 peers, 4 known
+  sources); las 5 descargas antiguas quedan a 0% con `no sources yet` o
+  timeout del único peer (SourceExchange necesita al menos un peer conectado
+  para un fichero); `kad` con ~74 nodos y eDonkey conectado (HighID) a
+  `85.17.116.222:6082`.
 - Roadmap: no hay cola automática; T42 completada con la publicación de
   `v0.5.9`; pendientes gated T41f (revisión visual en navegador) y T41g
   (seeding BitTorrent entrante público con port-forward).

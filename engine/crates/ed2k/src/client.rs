@@ -140,6 +140,15 @@ impl HelloInfo {
             _ => None,
         }
     }
+
+    /// eMule SourceExchange version advertised in hello tag `0xFA`
+    /// (`Emule_MiscOptions1`, nibble 3). Zero when absent/unsupported.
+    pub fn source_exchange_version(&self) -> u32 {
+        match self.tag_value(0xFA) {
+            Some(TagValue::Uint32(value)) => ((value >> 12) & 0xF) as u32,
+            _ => 0,
+        }
+    }
 }
 
 /// `SetRequestFileID` (client command 0x4F): ask the peer to select a shared
@@ -700,6 +709,129 @@ impl Source {
     }
 }
 
+/// Maximum number of sources returned in one SourceExchange response.
+pub const MAX_SOURCE_EXCHANGE_SOURCES: usize = 200;
+
+/// eMule `SourcesRequest` (extended command `0x81`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourcesRequest {
+    pub file_hash: [u8; 16],
+}
+
+impl SourcesRequest {
+    pub fn to_packet(&self) -> Packet {
+        Packet::with_protocol(
+            ClientCommandExt::SourcesRequest as u8,
+            ProtocolType::EMule,
+            self.file_hash.to_vec(),
+        )
+    }
+
+    pub fn parse(payload: &[u8]) -> io::Result<Self> {
+        if payload.len() != 16 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "SourcesRequest payload must be 16 bytes, got {}",
+                    payload.len()
+                ),
+            ));
+        }
+        let mut file_hash = [0u8; 16];
+        file_hash.copy_from_slice(payload);
+        Ok(Self { file_hash })
+    }
+}
+
+/// eMule `SourcesResult` (extended command `0x82`).
+///
+/// Version 1 records are 12 bytes (`ip`, `port`, server `ip`/`port`);
+/// version 2 appends the peer's 16-byte `user_hash` (zero means none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourcesResult {
+    pub file_hash: [u8; 16],
+    pub sources: Vec<Source>,
+}
+
+impl SourcesResult {
+    pub fn to_packet(&self, version: u32) -> Packet {
+        let version = version.max(1);
+        let record_len = if version > 1 { 28 } else { 12 };
+        let count = self.sources.len().min(MAX_SOURCE_EXCHANGE_SOURCES);
+        let mut payload = Vec::with_capacity(18 + count * record_len);
+        payload.extend_from_slice(&self.file_hash);
+        payload.extend_from_slice(&(count as u16).to_le_bytes());
+        for source in self.sources.iter().take(count) {
+            payload.extend_from_slice(&source.ip.to_le_bytes());
+            payload.extend_from_slice(&source.port.to_le_bytes());
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            payload.extend_from_slice(&0u16.to_le_bytes());
+            if version > 1 {
+                payload.extend_from_slice(&source.user_hash.unwrap_or([0u8; 16]));
+            }
+        }
+        Packet::with_protocol(
+            ClientCommandExt::SourcesResult as u8,
+            ProtocolType::EMule,
+            payload,
+        )
+    }
+
+    pub fn parse(payload: &[u8], version: u32) -> io::Result<Self> {
+        let mut cursor = Cursor::new(payload);
+        let mut file_hash = [0u8; 16];
+        cursor
+            .read_exact(&mut file_hash)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "SourcesResult too short"))?;
+        let count = read_u16(&mut cursor)? as usize;
+        if count > MAX_SOURCE_EXCHANGE_SOURCES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("SourcesResult count {count} exceeds maximum"),
+            ));
+        }
+        let remaining = payload.len().saturating_sub(18);
+        let record_len = if count == 0 {
+            12
+        } else if remaining == count * 28 {
+            28
+        } else if remaining == count * 12 {
+            12
+        } else if version > 1 {
+            28
+        } else {
+            12
+        };
+        if remaining != count * record_len {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SourcesResult length does not match source count",
+            ));
+        }
+        let mut sources = Vec::with_capacity(count);
+        for _ in 0..count {
+            let ip = read_u32(&mut cursor)?;
+            let port = read_u16(&mut cursor)?;
+            let _server_ip = read_u32(&mut cursor)?;
+            let _server_port = read_u16(&mut cursor)?;
+            let user_hash = if record_len == 28 {
+                let mut hash = [0u8; 16];
+                cursor.read_exact(&mut hash)?;
+                (hash != [0u8; 16]).then_some(hash)
+            } else {
+                None
+            };
+            sources.push(Source {
+                ip,
+                port,
+                crypt_options: 0,
+                user_hash,
+            });
+        }
+        Ok(Self { file_hash, sources })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileSources {
     pub file_hash: [u8; 16],
@@ -849,6 +981,7 @@ mod tests {
 
         assert_eq!(info.user_hash, hello.user_hash);
         assert_eq!(info.user_id, hello.user_id);
+        assert_eq!(info.source_exchange_version(), 2);
         assert_eq!(info.tcp_port, hello.tcp_port);
         assert_eq!(info.udp_port(), Some(hello.udp_port));
         assert_eq!(info.name(), Some("tester (Lphant.com)"));
@@ -1085,6 +1218,59 @@ mod tests {
     }
 
     #[test]
+    fn source_exchange_request_and_result_round_trip() {
+        let hash = [0xAB; 16];
+        let request = SourcesRequest { file_hash: hash };
+        let packet = request.to_packet();
+        assert_eq!(packet.protocol, ProtocolType::EMule);
+        assert_eq!(packet.command, 0x81);
+        assert_eq!(packet.payload, hash);
+        let mut bytes = Vec::new();
+        packet.write(&mut bytes).unwrap();
+        let parsed = Packet::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(SourcesRequest::parse(&parsed.payload).unwrap(), request);
+        assert!(SourcesRequest::parse(&[0xAB; 15]).is_err());
+
+        let sources = vec![
+            Source {
+                ip: u32::from_le_bytes([10, 0, 0, 1]),
+                port: 5000,
+                crypt_options: 0,
+                user_hash: Some([0x11; 16]),
+            },
+            Source::plain(u32::from_le_bytes([10, 0, 0, 2]), 5001),
+        ];
+        let result = SourcesResult {
+            file_hash: hash,
+            sources: sources.clone(),
+        };
+        for version in [1, 2] {
+            let packet = result.to_packet(version);
+            assert_eq!(packet.protocol, ProtocolType::EMule);
+            assert_eq!(packet.command, 0x82);
+            let parsed = SourcesResult::parse(&packet.payload, version).unwrap();
+            assert_eq!(parsed.file_hash, hash);
+            assert_eq!(parsed.sources.len(), 2);
+            assert_eq!(parsed.sources[0].ip, sources[0].ip);
+            assert_eq!(parsed.sources[0].port, 5000);
+            if version > 1 {
+                assert_eq!(parsed.sources[0].user_hash, Some([0x11; 16]));
+            } else {
+                assert_eq!(parsed.sources[0].user_hash, None);
+            }
+            assert_eq!(parsed.sources[1].user_hash, None);
+        }
+
+        // Invalid counts and truncated records are rejected.
+        let mut malformed = hash.to_vec();
+        malformed.extend_from_slice(&(MAX_SOURCE_EXCHANGE_SOURCES as u16 + 1).to_le_bytes());
+        assert!(SourcesResult::parse(&malformed, 2).is_err());
+        let mut truncated = result.to_packet(2).payload;
+        truncated.pop();
+        assert!(SourcesResult::parse(&truncated, 2).is_err());
+    }
+
+    #[test]
     fn sending_part_rejects_reversed_range() {
         let mut payload = vec![0xAA; 16];
         payload.extend_from_slice(&100u32.to_le_bytes());
@@ -1123,6 +1309,9 @@ mod tests {
                 let _ = HashSetResponse::parse(&bytes);
                 let _ = StartUploadRequest::parse(&bytes);
                 let _ = ReaskAck::parse_udp(&bytes);
+                let _ = SourcesRequest::parse(&bytes);
+                let _ = SourcesResult::parse(&bytes, 1);
+                let _ = SourcesResult::parse(&bytes, 2);
             }
         }
     }

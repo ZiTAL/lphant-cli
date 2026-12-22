@@ -8,10 +8,12 @@ use lphant_core::partfile::PartFileStore;
 
 use crate::client::{
     AcceptUploadRequest, BlockRequest, ClientHello, CompressedPart, FileStatus, HashSetRequest,
-    HashSetResponse, SendingPart, SetRequestFileId, StartUploadRequest,
+    HashSetResponse, HelloInfo, SendingPart, SetRequestFileId, Source, SourcesRequest,
+    SourcesResult, StartUploadRequest,
 };
 use crate::connection::Connection;
 use crate::download::Download;
+use crate::packet::Packet;
 use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, BLOCK_SIZE};
 
 /// Requests the file from a peer and writes the received blocks into `store`.
@@ -74,11 +76,40 @@ pub fn prepare_peer_download(
     hello: ClientHello,
     should_stop: &dyn Fn() -> bool,
 ) -> io::Result<()> {
+    let mut ignore_sources = |_: Vec<Source>| {};
+    prepare_peer_download_with_sources(
+        connection,
+        download,
+        hello,
+        should_stop,
+        &mut ignore_sources,
+    )
+    .map(|_| ())
+}
+
+/// Like [`prepare_peer_download`], also negotiating eMule SourceExchange
+/// and forwarding any `SourcesResult` received during the handshake.
+pub fn prepare_peer_download_with_sources(
+    connection: &mut Connection,
+    download: &mut Download,
+    hello: ClientHello,
+    should_stop: &dyn Fn() -> bool,
+    on_sources: &mut dyn FnMut(Vec<Source>),
+) -> io::Result<u32> {
     if should_stop() {
         return Err(cancelled());
     }
     connection.send(&hello.to_packet())?;
-    wait_for_hello_answer(connection)?;
+    let hello_answer = wait_for_hello_answer(connection)?;
+    let exchange_version = hello_answer.source_exchange_version();
+    if exchange_version >= 1 {
+        connection.send(
+            &SourcesRequest {
+                file_hash: download.file_hash,
+            }
+            .to_packet(),
+        )?;
+    }
 
     connection.send(
         &SetRequestFileId {
@@ -86,13 +117,13 @@ pub fn prepare_peer_download(
         }
         .to_packet(),
     )?;
-    wait_for_file_status(connection, download)?;
+    wait_for_file_status(connection, download, exchange_version, on_sources)?;
 
     if download.chunk_count() == 1 && download.chunk_hashes.is_empty() {
         download.chunk_hashes = vec![download.file_hash];
     }
     if download.chunk_count() > 1 && download.chunk_hashes.len() != download.chunk_count() {
-        request_hashset(connection, download)?;
+        request_hashset(connection, download, exchange_version, on_sources)?;
     }
 
     // Join the peer's upload queue. Real peers answer AcceptUploadRequest
@@ -103,8 +134,8 @@ pub fn prepare_peer_download(
         }
         .to_packet(),
     )?;
-    wait_for_upload_slot(connection, download)?;
-    Ok(())
+    wait_for_upload_slot(connection, download, exchange_version, on_sources)?;
+    Ok(exchange_version)
 }
 
 /// Downloads one specific chunk from an already-prepared peer connection.
@@ -116,7 +147,42 @@ pub fn download_chunk_from_peer(
     on_progress: &mut dyn FnMut(&Download),
     should_stop: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    download_chunk(connection, download, store, index, on_progress, should_stop)
+    let mut ignore_sources = |_: Vec<Source>| {};
+    download_chunk(
+        connection,
+        download,
+        store,
+        index,
+        on_progress,
+        should_stop,
+        0,
+        &mut ignore_sources,
+    )
+}
+
+/// Like [`download_chunk_from_peer`], parsing interleaved eMule
+/// `SourcesResult` packets using the negotiated `exchange_version`.
+#[allow(clippy::too_many_arguments)]
+pub fn download_chunk_from_peer_with_sources(
+    connection: &mut Connection,
+    download: &mut Download,
+    store: &mut PartFileStore,
+    index: usize,
+    on_progress: &mut dyn FnMut(&Download),
+    should_stop: &dyn Fn() -> bool,
+    exchange_version: u32,
+    on_sources: &mut dyn FnMut(Vec<Source>),
+) -> io::Result<()> {
+    download_chunk(
+        connection,
+        download,
+        store,
+        index,
+        on_progress,
+        should_stop,
+        exchange_version,
+        on_sources,
+    )
 }
 
 /// Like [`download_from_peer_cancellable`], using the supplied client
@@ -129,7 +195,14 @@ pub fn download_from_peer_cancellable_with_hello(
     mut on_chunk: impl FnMut(&Download),
     should_stop: impl Fn() -> bool,
 ) -> io::Result<usize> {
-    prepare_peer_download(connection, download, hello, &should_stop)?;
+    let mut ignore_sources = |_: Vec<Source>| {};
+    let exchange_version = prepare_peer_download_with_sources(
+        connection,
+        download,
+        hello,
+        &should_stop,
+        &mut ignore_sources,
+    )?;
 
     let mut fetched = 0;
     for index in 0..download.chunk_count() {
@@ -146,6 +219,8 @@ pub fn download_from_peer_cancellable_with_hello(
             index,
             &mut on_chunk,
             &should_stop,
+            exchange_version,
+            &mut ignore_sources,
         )?;
         fetched += 1;
         on_chunk(download);
@@ -153,11 +228,29 @@ pub fn download_from_peer_cancellable_with_hello(
     Ok(fetched)
 }
 
-fn wait_for_hello_answer(connection: &mut Connection) -> io::Result<()> {
+fn handle_source_exchange_packet(
+    packet: &Packet,
+    file_hash: &[u8; 16],
+    exchange_version: u32,
+    on_sources: &mut dyn FnMut(Vec<Source>),
+) -> io::Result<bool> {
+    if packet.protocol != ProtocolType::EMule
+        || packet.command != ClientCommandExt::SourcesResult as u8
+    {
+        return Ok(false);
+    }
+    let result = SourcesResult::parse(&packet.payload, exchange_version)?;
+    if result.file_hash == *file_hash && !result.sources.is_empty() {
+        on_sources(result.sources);
+    }
+    Ok(true)
+}
+
+fn wait_for_hello_answer(connection: &mut Connection) -> io::Result<HelloInfo> {
     loop {
         let packet = connection.recv()?;
         if packet.command == ClientCommand::HelloAnswer as u8 {
-            return Ok(());
+            return HelloInfo::parse(&packet.payload, true);
         }
         if matches!(
             ClientCommand::from_u8(packet.command),
@@ -174,9 +267,19 @@ fn wait_for_hello_answer(connection: &mut Connection) -> io::Result<()> {
 fn wait_for_file_status(
     connection: &mut Connection,
     download: &Download,
+    exchange_version: u32,
+    on_sources: &mut dyn FnMut(Vec<Source>),
 ) -> io::Result<FileStatus> {
     loop {
         let packet = connection.recv()?;
+        if handle_source_exchange_packet(
+            &packet,
+            &download.file_hash,
+            exchange_version,
+            on_sources,
+        )? {
+            continue;
+        }
         match ClientCommand::from_u8(packet.command) {
             Some(ClientCommand::FileState) => {
                 let status = FileStatus::parse(&packet.payload, true)?;
@@ -199,9 +302,22 @@ fn wait_for_file_status(
     }
 }
 
-fn wait_for_upload_slot(connection: &mut Connection, download: &Download) -> io::Result<()> {
+fn wait_for_upload_slot(
+    connection: &mut Connection,
+    download: &Download,
+    exchange_version: u32,
+    on_sources: &mut dyn FnMut(Vec<Source>),
+) -> io::Result<()> {
     loop {
         let packet = connection.recv()?;
+        if handle_source_exchange_packet(
+            &packet,
+            &download.file_hash,
+            exchange_version,
+            on_sources,
+        )? {
+            continue;
+        }
         if packet.protocol == ProtocolType::EMule
             && packet.command == ClientCommandExt::QueueRanking as u8
         {
@@ -243,7 +359,12 @@ fn wait_for_upload_slot(connection: &mut Connection, download: &Download) -> io:
 }
 
 /// Requests and verifies the hashset for a multi-chunk download.
-pub fn request_hashset(connection: &mut Connection, download: &mut Download) -> io::Result<()> {
+pub fn request_hashset(
+    connection: &mut Connection,
+    download: &mut Download,
+    exchange_version: u32,
+    on_sources: &mut dyn FnMut(Vec<Source>),
+) -> io::Result<()> {
     connection.send(
         &HashSetRequest {
             file_hash: download.file_hash,
@@ -253,6 +374,14 @@ pub fn request_hashset(connection: &mut Connection, download: &mut Download) -> 
 
     loop {
         let packet = connection.recv()?;
+        if handle_source_exchange_packet(
+            &packet,
+            &download.file_hash,
+            exchange_version,
+            on_sources,
+        )? {
+            continue;
+        }
         match ClientCommand::from_u8(packet.command) {
             Some(ClientCommand::FileRequestAnswerNoFile) => return Err(no_file_error()),
             Some(ClientCommand::CancelTransfer) => {
@@ -297,6 +426,7 @@ struct CompressedBlock {
     data: Vec<u8>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn download_chunk(
     connection: &mut Connection,
     download: &mut Download,
@@ -304,6 +434,8 @@ fn download_chunk(
     index: usize,
     on_progress: &mut dyn FnMut(&Download),
     should_stop: &dyn Fn() -> bool,
+    exchange_version: u32,
+    on_sources: &mut dyn FnMut(Vec<Source>),
 ) -> io::Result<()> {
     let (start, end) = download.chunk_range(index);
     let mut offset = start;
@@ -329,6 +461,15 @@ fn download_chunk(
         let mut compressed: Option<CompressedBlock> = None;
         while received_until < block_end {
             let packet = connection.recv()?;
+
+            if handle_source_exchange_packet(
+                &packet,
+                &download.file_hash,
+                exchange_version,
+                on_sources,
+            )? {
+                continue;
+            }
 
             if packet.protocol == ProtocolType::EMule
                 && packet.command == ClientCommandExt::CompressedPart as u8
@@ -474,6 +615,107 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    fn read_source_request(stream: &mut std::net::TcpStream, hash: [u8; 16]) {
+        let request = Packet::read(stream).unwrap();
+        assert_eq!(request.protocol, ProtocolType::EMule);
+        assert_eq!(request.command, ClientCommandExt::SourcesRequest as u8);
+        assert_eq!(request.payload, hash);
+    }
+
+    #[test]
+    fn source_exchange_receives_sources_during_handshake() {
+        let hash = [0xAB; 16];
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::Hello as u8
+            );
+            ClientHello {
+                user_hash: [0x11; 16],
+                user_id: 0,
+                tcp_port: 4662,
+                user_name: "peer".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: true,
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+            read_source_request(&mut stream, hash);
+            SourcesResult {
+                file_hash: hash,
+                sources: vec![Source {
+                    ip: u32::from_le_bytes([10, 0, 0, 9]),
+                    port: 6000,
+                    crypt_options: 0,
+                    user_hash: Some([0x99; 16]),
+                }],
+            }
+            .to_packet(2)
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::SetRequestFileID as u8
+            );
+            FileStatus {
+                file_hash: Some(hash),
+                chunks: vec![true],
+            }
+            .to_packet(ClientCommand::FileState as u8)
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::StartUploadRequest as u8
+            );
+            AcceptUploadRequest.to_packet().write(&mut stream).unwrap();
+            thread::sleep(Duration::from_millis(50));
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let hello = ClientHello {
+            user_hash: [0x22; 16],
+            user_id: 0,
+            tcp_port: 4662,
+            user_name: "client".to_string(),
+            udp_port: 0,
+            server_ip: 0,
+            server_port: 0,
+            response: false,
+        };
+        let mut download = Download::new(hash, 10, vec![hash]);
+        let mut received = Vec::new();
+        let mut on_sources = |sources: Vec<Source>| received.extend(sources);
+        let version = prepare_peer_download_with_sources(
+            &mut connection,
+            &mut download,
+            hello,
+            &|| false,
+            &mut on_sources,
+        )
+        .unwrap();
+        assert_eq!(version, 2);
+        assert_eq!(
+            received,
+            vec![Source {
+                ip: u32::from_le_bytes([10, 0, 0, 9]),
+                port: 6000,
+                crypt_options: 0,
+                user_hash: Some([0x99; 16]),
+            }]
+        );
+        peer.join().unwrap();
+    }
+
     #[test]
     fn downloads_one_chunk_from_mock_peer() {
         let data: Vec<u8> = (0..20_000).map(|i| (i * 31 + 7) as u8).collect();
@@ -501,6 +743,7 @@ mod tests {
             .to_packet()
             .write(&mut stream)
             .unwrap();
+            read_source_request(&mut stream, chunk_hash);
             let request = Packet::read(&mut stream).unwrap();
             assert_eq!(request.command, ClientCommand::SetRequestFileID as u8);
             FileStatus {
@@ -603,6 +846,7 @@ mod tests {
             .to_packet()
             .write(&mut stream)
             .unwrap();
+            read_source_request(&mut stream, file_hash);
             let request = Packet::read(&mut stream).unwrap();
             assert_eq!(request.command, ClientCommand::SetRequestFileID as u8);
             FileStatus {
@@ -722,6 +966,7 @@ mod tests {
             .to_packet()
             .write(&mut stream)
             .unwrap();
+            read_source_request(&mut stream, chunk_hash);
             assert_eq!(
                 Packet::read(&mut stream).unwrap().command,
                 ClientCommand::SetRequestFileID as u8
@@ -804,6 +1049,7 @@ mod tests {
             .to_packet()
             .write(&mut stream)
             .unwrap();
+            read_source_request(&mut stream, chunk_hash);
             assert_eq!(
                 Packet::read(&mut stream).unwrap().command,
                 ClientCommand::SetRequestFileID as u8

@@ -23,14 +23,17 @@ use lphant_core::rate_limit::TokenBucket;
 
 use crate::client::{
     parse_found_sources, parse_found_sources_obfuscated, AcceptUploadRequest, BlockRequest,
-    ClientHello, FileStatus, HelloInfo, SetRequestFileId, Source, StartUploadRequest,
+    ClientHello, FileStatus, HelloInfo, SetRequestFileId, Source, SourcesRequest, SourcesResult,
+    StartUploadRequest, MAX_SOURCE_EXCHANGE_SOURCES,
 };
 use crate::connection::{Connection, ServerConnection};
 use crate::download::{Download, PRIORITY_NORMAL};
-use crate::downloader::{download_chunk_from_peer, prepare_peer_download};
+use crate::downloader::{
+    download_chunk_from_peer_with_sources, prepare_peer_download_with_sources,
+};
 use crate::obfuscation::random_client_material;
 use crate::packet::Packet;
-use crate::protocol::{ClientCommand, ServerCommand};
+use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, ServerCommand};
 use crate::server::{
     is_high_id, parse_server_list, CallbackResponse, IdChange, LoginRequest, LowIdRetryHelper,
     SearchResultItem, ServerIdent, ServerListEntry,
@@ -248,6 +251,7 @@ impl Ed2kService {
                 let listener_stop = Arc::clone(&stop);
                 let listener_config = config.clone();
                 let listener_shared = Arc::clone(&shared);
+                let listener_sources = Arc::clone(&sources);
                 let listener_uploads = Arc::clone(&uploads);
                 let listener_credits = Arc::clone(&credits);
                 let listener_file_uploaded = Arc::clone(&file_uploaded);
@@ -260,6 +264,7 @@ impl Ed2kService {
                                 listener_stop,
                                 listener_config,
                                 listener_shared,
+                                listener_sources,
                                 listener_uploads,
                                 listener_credits,
                                 listener_file_uploaded,
@@ -655,6 +660,7 @@ fn upload_listener(
     stop: Arc<AtomicBool>,
     config: Ed2kConfig,
     shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
+    sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     uploads: Arc<Mutex<UploadQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
     file_uploaded: Arc<Mutex<HashMap<[u8; 16], u64>>>,
@@ -664,6 +670,7 @@ fn upload_listener(
             Ok((stream, _)) => {
                 let config = config.clone();
                 let shared = Arc::clone(&shared);
+                let sources = Arc::clone(&sources);
                 let uploads = Arc::clone(&uploads);
                 let credits = Arc::clone(&credits);
                 let file_uploaded = Arc::clone(&file_uploaded);
@@ -674,6 +681,7 @@ fn upload_listener(
                             stream,
                             &config,
                             &shared,
+                            &sources,
                             &uploads,
                             &credits,
                             &file_uploaded,
@@ -740,6 +748,7 @@ fn handle_upload_peer(
     stream: std::net::TcpStream,
     config: &Ed2kConfig,
     shared: &Mutex<HashMap<[u8; 16], SharedFile>>,
+    sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
     uploads: &Mutex<UploadQueue>,
     credits: &Mutex<CreditLedger>,
     file_uploaded: &Mutex<HashMap<[u8; 16], u64>>,
@@ -776,6 +785,9 @@ fn handle_upload_peer(
     }
 
     let user_hash = hello.user_hash;
+    let requester_exchange_version = hello.source_exchange_version();
+    let requester_id = hello.user_id;
+    let requester_port = hello.tcp_port;
     let user_name = hello
         .tags
         .iter()
@@ -787,6 +799,36 @@ fn handle_upload_peer(
     let mut requested: Option<[u8; 16]> = None;
 
     while let Ok(packet) = connection.recv() {
+        if packet.protocol == ProtocolType::EMule
+            && packet.command == ClientCommandExt::SourcesRequest as u8
+        {
+            if requester_exchange_version >= 1 {
+                if let Ok(request) = SourcesRequest::parse(&packet.payload) {
+                    let mut list = lock(sources)
+                        .get(&request.file_hash)
+                        .cloned()
+                        .unwrap_or_default();
+                    list.retain(|source| {
+                        valid_peer_source(source)
+                            && !(source.ip == requester_id && source.port == requester_port)
+                    });
+                    list.truncate(MAX_SOURCE_EXCHANGE_SOURCES);
+                    if !list.is_empty() {
+                        let response = SourcesResult {
+                            file_hash: request.file_hash,
+                            sources: list,
+                        };
+                        if connection
+                            .send(&response.to_packet(requester_exchange_version))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         match ClientCommand::from_u8(packet.command) {
             Some(ClientCommand::SetRequestFileID) => {
                 let Ok(set) = SetRequestFileId::parse(&packet.payload) else {
@@ -1071,7 +1113,7 @@ fn wait_before_retry(
 fn session_loop(
     connection: &mut ServerConnection,
     status: &Mutex<Ed2kStatus>,
-    sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
+    sources: &Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     active_sources: &Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     events: &Arc<Mutex<Vec<TransferEvent>>>,
     transfers: &Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
@@ -1196,6 +1238,7 @@ fn session_loop(
                         let worker_events = Arc::clone(events);
                         let worker_active_sources = Arc::clone(active_sources);
                         let worker_transfers = Arc::clone(transfers);
+                        let worker_known_sources = Arc::clone(sources);
                         let worker_commands = worker_commands.clone();
                         let read_timeout = config.peer_read_timeout;
                         let connect_timeout = config.peer_connect_timeout;
@@ -1237,6 +1280,7 @@ fn session_loop(
                                     worker_events,
                                     worker_active_sources,
                                     worker_transfers,
+                                    worker_known_sources,
                                     worker_commands,
                                     read_timeout,
                                     connect_timeout,
@@ -1610,6 +1654,7 @@ struct PeerWorkerContext {
     events: Arc<Mutex<Vec<TransferEvent>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     sources: Arc<Mutex<VecDeque<Source>>>,
+    known_sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     cancel: Arc<AtomicBool>,
     hello: ClientHello,
     read_timeout: Duration,
@@ -1682,16 +1727,60 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
 
         add_active_source(&ctx.active_sources, file_hash, source, &ctx.cancel);
         let mut local_download = lock(&ctx.progress).download.clone();
-        if let Err(error) = prepare_peer_download(
+        let queue_sources = Arc::clone(&ctx.sources);
+        let known_sources = Arc::clone(&ctx.known_sources);
+        let current_source = source;
+        let mut on_sources = move |incoming: Vec<Source>| {
+            let mut fresh = Vec::new();
+            {
+                let mut known = lock(&known_sources);
+                let entry = known.entry(file_hash).or_default();
+                for candidate in incoming {
+                    if !valid_peer_source(&candidate)
+                        || (candidate.ip == current_source.ip
+                            && candidate.port == current_source.port)
+                    {
+                        continue;
+                    }
+                    if !entry
+                        .iter()
+                        .any(|known| known.ip == candidate.ip && known.port == candidate.port)
+                    {
+                        entry.push(candidate);
+                        if entry.len() > MAX_SOURCE_EXCHANGE_SOURCES {
+                            entry.remove(0);
+                        }
+                    }
+                    fresh.push(candidate);
+                }
+            }
+            let mut queue = lock(&queue_sources);
+            for candidate in fresh {
+                if candidate.ip == current_source.ip && candidate.port == current_source.port {
+                    continue;
+                }
+                if !queue
+                    .iter()
+                    .any(|queued| queued.ip == candidate.ip && queued.port == candidate.port)
+                {
+                    queue.push_back(candidate);
+                }
+            }
+        };
+        let exchange_version = match prepare_peer_download_with_sources(
             &mut connection,
             &mut local_download,
             ctx.hello.clone(),
             &|| ctx.cancel.load(Ordering::Relaxed),
+            &mut on_sources,
         ) {
-            remove_active_source(&ctx.active_sources, file_hash, source, &ctx.cancel);
-            *lock(&ctx.last_error) = format!("{address}: {error}");
-            continue;
-        }
+            Ok(version) => version,
+            Err(error) => {
+                remove_active_source(&ctx.active_sources, file_hash, source, &ctx.cancel);
+                *lock(&ctx.last_error) = format!("{address}: {error}");
+                continue;
+            }
+        };
         {
             let mut progress = lock(&ctx.progress);
             let need_hashes = progress.download.chunk_count() > 0
@@ -1764,13 +1853,15 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                         },
                     );
                 };
-                download_chunk_from_peer(
+                download_chunk_from_peer_with_sources(
                     &mut connection,
                     &mut local_download,
                     &mut store,
                     index,
                     &mut on_progress,
                     &|| ctx.cancel.load(Ordering::Relaxed),
+                    exchange_version,
+                    &mut on_sources,
                 )
             };
             match result {
@@ -1853,6 +1944,7 @@ fn transfer_worker(
     events: Arc<Mutex<Vec<TransferEvent>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
+    known_sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     commands: Sender<Command>,
     read_timeout: Duration,
     connect_timeout: Duration,
@@ -1906,6 +1998,7 @@ fn transfer_worker(
                 events: Arc::clone(&events),
                 active_sources: Arc::clone(&active_sources),
                 sources: Arc::clone(&queue),
+                known_sources: Arc::clone(&known_sources),
                 cancel: Arc::clone(&cancel),
                 hello: hello.clone(),
                 read_timeout,
@@ -2159,7 +2252,7 @@ mod tests {
     use super::*;
     use crate::client::{BlockRequest, ClientHello, FileStatus, HashSetResponse, SendingPart};
     use crate::packet::Packet;
-    use crate::protocol::{ClientCommand, ServerCommand};
+    use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, ServerCommand};
     use crate::server::SearchRequest;
     use crate::tags::{Tag, TagId, TagValue};
     use std::net::TcpListener;
@@ -2182,6 +2275,13 @@ mod tests {
         .to_packet()
         .write(stream)
         .unwrap();
+        let source_request = Packet::read(stream).unwrap();
+        assert_eq!(source_request.protocol, ProtocolType::EMule);
+        assert_eq!(
+            source_request.command,
+            ClientCommandExt::SourcesRequest as u8
+        );
+        assert_eq!(source_request.payload, hash);
         assert_eq!(
             Packet::read(stream).unwrap().command,
             ClientCommand::SetRequestFileID as u8
@@ -2395,6 +2495,189 @@ mod tests {
     }
 
     #[test]
+    fn transfer_uses_sources_discovered_via_source_exchange() {
+        let data: Vec<u8> = (0..20_000).map(|i| (i * 37 + 11) as u8).collect();
+        let hash = lphant_core::md4::md4(&data);
+
+        let b_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let b_addr = b_listener.local_addr().unwrap();
+        let b_ip = match b_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let b_data = data.clone();
+        let peer_b = thread::spawn(move || {
+            let (mut stream, _) = b_listener.accept().unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::Hello as u8
+            );
+            ClientHello {
+                user_hash: [0x44; 16],
+                user_id: 0,
+                tcp_port: 4662,
+                user_name: "peer-b".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: true,
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.protocol, ProtocolType::EMule);
+            assert_eq!(request.command, ClientCommandExt::SourcesRequest as u8);
+            assert_eq!(request.payload, hash);
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::SetRequestFileID as u8
+            );
+            FileStatus {
+                file_hash: Some(hash),
+                chunks: vec![true],
+            }
+            .to_packet(ClientCommand::FileState as u8)
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::StartUploadRequest as u8
+            );
+            AcceptUploadRequest.to_packet().write(&mut stream).unwrap();
+            loop {
+                let request = match Packet::read(&mut stream) {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if request.command != ClientCommand::RequestParts as u8 {
+                    continue;
+                }
+                let request = BlockRequest::parse(&request.payload).unwrap();
+                for (start, end) in request.blocks {
+                    let mut cursor = start;
+                    while cursor < end {
+                        let next = (cursor + 10_000).min(end);
+                        SendingPart {
+                            file_hash: hash,
+                            start: cursor,
+                            end: next,
+                            data: b_data[cursor as usize..next as usize].to_vec(),
+                        }
+                        .to_packet()
+                        .write(&mut stream)
+                        .unwrap();
+                        cursor = next;
+                    }
+                }
+            }
+        });
+
+        let a_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let a_addr = a_listener.local_addr().unwrap();
+        let a_ip = match a_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let peer_a = thread::spawn(move || {
+            let (mut stream, _) = a_listener.accept().unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::Hello as u8
+            );
+            ClientHello {
+                user_hash: [0x33; 16],
+                user_id: 0,
+                tcp_port: 4662,
+                user_name: "peer-a".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: true,
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.protocol, ProtocolType::EMule);
+            assert_eq!(request.command, ClientCommandExt::SourcesRequest as u8);
+            assert_eq!(request.payload, hash);
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::SetRequestFileID as u8
+            );
+            SourcesResult {
+                file_hash: hash,
+                sources: vec![Source::plain(b_ip, b_addr.port())],
+            }
+            .to_packet(2)
+            .write(&mut stream)
+            .unwrap();
+            Packet::new(ClientCommand::FileRequestAnswerNoFile as u8, hash.to_vec())
+                .write(&mut stream)
+                .unwrap();
+        });
+
+        let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = server_listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            while Packet::read(&mut stream).is_ok() {}
+        });
+
+        let service = Ed2kService::start(Ed2kConfig::new(server_addr)).unwrap();
+        assert!(wait_for(|| service.status().connected));
+        let path = std::env::temp_dir().join(format!(
+            "lphant-source-exchange-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let download = Download::new(hash, data.len() as u64, Vec::new());
+        let count = service
+            .download(
+                download,
+                path.clone(),
+                vec![Source::plain(a_ip, a_addr.port())],
+                1,
+            )
+            .expect("download");
+        assert_eq!(count, 1);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut completed = false;
+        while Instant::now() < deadline && !completed {
+            for event in service.take_events() {
+                if let TransferEvent::Completed { download, .. } = event {
+                    assert!(download.is_complete());
+                    completed = true;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(completed, "source exchange did not complete the transfer");
+        assert!(wait_for(|| service
+            .sources(&hash)
+            .iter()
+            .any(|source| source.port == b_addr.port())));
+        let mut store = PartFileStore::open(&path).unwrap();
+        assert_eq!(store.read_at(0, data.len()).unwrap(), data);
+        drop(service);
+        let _ = std::fs::remove_file(&path);
+        peer_a.join().unwrap();
+        peer_b.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
     fn source_request_falls_back_to_plain_get_sources() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -2437,6 +2720,70 @@ mod tests {
             }]
         );
         server.join().unwrap();
+    }
+
+    #[test]
+    fn upload_peer_answers_source_exchange_without_requester() {
+        let hash = [0x77; 16];
+        let requester_ip = u32::from_le_bytes([10, 0, 0, 50]);
+        let requester_port = 6000u16;
+        let known = Source {
+            ip: u32::from_le_bytes([10, 0, 0, 51]),
+            port: 6001,
+            crypt_options: 0,
+            user_hash: Some([0x55; 16]),
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let config = Ed2kConfig::new(addr);
+        let shared = Arc::new(Mutex::new(HashMap::new()));
+        let sources = Arc::new(Mutex::new(HashMap::from([(
+            hash,
+            vec![Source::plain(requester_ip, requester_port), known],
+        )])));
+        let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
+        let credits = Arc::new(Mutex::new(CreditLedger::default()));
+        let file_uploaded = Arc::new(Mutex::new(HashMap::new()));
+        let worker = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            handle_upload_peer(
+                stream,
+                &config,
+                &shared,
+                &sources,
+                &uploads,
+                &credits,
+                &file_uploaded,
+            );
+        });
+        let mut client = Connection::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let hello = ClientHello {
+            user_hash: [0x66; 16],
+            user_id: requester_ip,
+            tcp_port: requester_port,
+            user_name: "requester".to_string(),
+            udp_port: 0,
+            server_ip: 0,
+            server_port: 0,
+            response: false,
+        };
+        client.send(&hello.to_packet()).unwrap();
+        let answer = client.recv().unwrap();
+        assert_eq!(answer.command, ClientCommand::HelloAnswer as u8);
+        client
+            .send(&SourcesRequest { file_hash: hash }.to_packet())
+            .unwrap();
+        let reply = client.recv().unwrap();
+        assert_eq!(reply.protocol, ProtocolType::EMule);
+        assert_eq!(reply.command, ClientCommandExt::SourcesResult as u8);
+        let result = SourcesResult::parse(&reply.payload, 2).unwrap();
+        assert_eq!(result.file_hash, hash);
+        assert_eq!(result.sources, vec![known]);
+        drop(client);
+        worker.join().unwrap();
     }
 
     #[test]
