@@ -467,6 +467,34 @@ mantiene por compatibilidad con el refresco existente (los tests esperan
 `content="2;URL=..."`). La tabla de descargas en móvil conserva scroll
 horizontal interno para sus columnas de datos (patrón responsive existente).
 
+## T41f — Revisión visual en Chromium real sobre `v0.5.9`
+
+Fecha: 2026-12-22. Binario release `lphant-engine 0.5.9`, daemon aislado en
+`http://127.0.0.1:8091` con config/descargas/carpetas temporales en
+`/tmp/opencode/t41-0.5.9` (el daemon temporal se detuvo al terminar).
+Chromium real 156 vía Playwright 1.62; capturas e informe en
+`/tmp/opencode/t41-0.5.9/shots` y `/tmp/opencode/t41-0.5.9/report.json`.
+
+Revisadas escritorio (`1366×768`) y móvil (`390×844`): login correcto y error,
+Home, Search, Files, Servers, Config y Status, además de Logout.
+
+- Sin errores JavaScript, sin peticiones fallidas y sin overflow horizontal en
+  ninguna vista (`scrollWidth == clientWidth`, también en móvil).
+- Home: estados vacíos legibles, formularios eDonkey/Torrent y tablas responsivas.
+- `addlink` inválido: borde rojo, `aria-invalid="true"`, valor preservado y
+  toast de error claro; único 400 esperado en consola.
+- Config: pestañas y unidades correctas; auto-save `MaxConnections` 140→141
+  con toast `Saved`, persistido en `/api/status` y restaurado a 140.
+- Servers/Files/Status: conexión `Not Connected`, carga de `server.met`,
+  contadores vacíos y `Runtime` legibles en ambos tamaños.
+- Observaciones menores sin cambio: en primer plano Search refresca ~2 s; con
+  Status desconectado la tabla de conexión queda vacía (borde sutil); el input
+  de username en móvil limita el texto visible por su ancho.
+
+Sin defectos bloqueantes. Esta revisión no sustituye la firma visual del
+usuario para marcar T41f como cerrada; T41g sigue pendiente de port-forward y
+red pública.
+
 Esta tarea **no marca T41f ni T41g**; el informe se mantiene pendiente de la
 firma visual del usuario en T41f y de supervisión para T41g. T42 se completó
 después con la publicación de `v0.5.9` el 2026-12-22.
