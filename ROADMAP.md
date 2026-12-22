@@ -460,6 +460,11 @@ sincronizado con `origin/main`.
   `uploaded_bytes` subió a 462338. Corregido bug de `librqbit` que fallaba con
   límites de subida <16 KiB (mínimo `16384 B/s` para límites BT); evidencia en
   `analysis/t41-release-validation.md`.
+- Ubuntu 26.04 completado y verificado (2026-12-22): `ubuntu-26.04-desktop-amd64.iso`
+  de `6,518,974,464` bytes, SHA-256
+  `487f87faaf547ea30e0aba4d5b53346292571256b25333a978db1692bcee9dd2` idéntico
+  al `SHA256SUMS` oficial; compartido en `shared` y temporales de Ubuntu
+  eliminados.
 - T41f revisión visual live en `opi5` (Chromium/Playwright, escritorio/móvil):
   hamburguesa y panel vertical validados, sin overflow/errores consola/red,
   Home/Servers/Config/Search/Files/Status correctos; evidencia en

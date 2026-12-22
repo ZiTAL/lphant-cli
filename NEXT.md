@@ -489,9 +489,15 @@ disponible o hace falta una acción manual, detenerse con
   462338. Detectado que `librqbit` falla con límites <16 KiB (`MaxUploadRate`
   por defecto 10 KB/s): límites BT ahora con mínimo `16384 B/s`; test y
   evidencia en `analysis/t41-release-validation.md`. Temporales limpiados.
+- UBUNTU COMPLETADO (2026-12-22): `ubuntu-26.04-desktop-amd64.iso`
+  finalizado al 100% en `/home/pi/lphant/downloads`, tamaño exacto
+  `6,518,974,464` bytes y SHA-256
+  `487f87faaf547ea30e0aba4d5b53346292571256b25333a978db1692bcee9dd2`,
+  coincidente con `releases.ubuntu.com/26.04/SHA256SUMS`. `shared` incluye el
+  ISO junto a GTA y Ultimate Impact; eliminados `001.part`/`001.part.met` de
+  Ubuntu (quedan solo los 5 pares antiguos). Servicio activo.
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Ubuntu 26.04 sigue descargando (~84.5%, 5.51 GB, 2/2 peers, sin errores);
-  las 5 descargas antiguas quedan a 0% con `no sources yet` o timeout del único
+  Las 5 descargas antiguas quedan a 0% con `no sources yet` o timeout del único
   peer (SourceExchange necesita al menos un peer conectado para un fichero);
   `kad` con ~80 nodos y eDonkey conectado (HighID) a `85.17.116.222:6082`.
 - Roadmap: no hay cola automática; T42 completada con la publicación de
