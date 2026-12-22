@@ -275,7 +275,8 @@ impl FileTag {
 pub enum PartMet {
     EMule = 0xE0,
     EDonkeyNew = 0xE1,
-    EDonkeyOld = 0xE2,
+    EMuleLarge = 0xE2,
+    EDonkeyOld = 0x02,
 }
 
 impl PartMet {
@@ -283,7 +284,8 @@ impl PartMet {
         Some(match value {
             0xE0 => Self::EMule,
             0xE1 => Self::EDonkeyNew,
-            0xE2 => Self::EDonkeyOld,
+            0xE2 => Self::EMuleLarge,
+            0x02 => Self::EDonkeyOld,
             _ => return None,
         })
     }

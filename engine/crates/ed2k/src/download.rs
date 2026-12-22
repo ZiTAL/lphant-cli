@@ -12,6 +12,7 @@ use lphant_core::partfile::PartFileStore;
 
 use crate::part::PartFile;
 use crate::protocol::FileTag;
+use crate::protocol::PartMet;
 use crate::server::SearchResultItem;
 use crate::tags::{Tag, TagId, TagValue};
 
@@ -140,6 +141,7 @@ impl Download {
     /// Serializes to an eMule `.part.met` structure, adding the size and the
     /// `GapStart`/`GapEnd` tags (3.51 writes two-character names, no padding).
     pub fn to_part_file(&self, date: u32, mut tags: Vec<Tag>) -> PartFile {
+        let large = self.size > u32::MAX as u64;
         if !self.name.is_empty()
             && !tags
                 .iter()
@@ -156,11 +158,16 @@ impl Download {
         {
             tags.push(Tag::new(
                 TagId::Id(FileTag::Size as u8),
-                TagValue::Uint32((self.size & u32::MAX as u64) as u32),
+                if large {
+                    TagValue::Uint64(self.size)
+                } else {
+                    TagValue::Uint32(self.size as u32)
+                },
             ));
         }
         let high_size = (self.size >> 32) as u32;
-        if high_size > 0
+        if !large
+            && high_size > 0
             && !tags
                 .iter()
                 .any(|tag| tag.id == TagId::Id(FileTag::FileSizeHi as u8))
@@ -173,6 +180,7 @@ impl Download {
 
         // The 3.51 kernel writes priority/state as Uint32 (verified against a
         // real `001.part.met`), plus `Transfered` and `LastSeenComplete`.
+        // Large files use eMule's 64-bit tag type for byte counts/gaps.
         for (file_tag, value) in [
             (FileTag::Priority, self.down_priority as u32),
             (FileTag::UploadPriority, self.up_priority as u32),
@@ -181,34 +189,59 @@ impl Download {
             (FileTag::LastSeenComplete, 0),
         ] {
             if !tags.iter().any(|tag| tag.id == TagId::Id(file_tag as u8)) {
-                tags.push(Tag::new(TagId::Id(file_tag as u8), TagValue::Uint32(value)));
+                let tag_value = if large && file_tag == FileTag::Transfered {
+                    TagValue::Uint64(self.progress_bytes())
+                } else {
+                    TagValue::Uint32(value)
+                };
+                tags.push(Tag::new(TagId::Id(file_tag as u8), tag_value));
             }
         }
 
         for (index, &(start, end)) in self.gaps.ranges().iter().enumerate() {
-            tags.push(Tag::new(
-                TagId::Name(format!("\t{index}")),
-                TagValue::Uint32(start.min(u32::MAX as u64) as u32),
-            ));
-            tags.push(Tag::new(
-                TagId::Name(format!("\n{index}")),
-                TagValue::Uint32(end.min(u32::MAX as u64) as u32),
-            ));
+            if large {
+                tags.push(Tag::new(
+                    TagId::Name(format!("\t{index}")),
+                    TagValue::Uint64(start),
+                ));
+                tags.push(Tag::new(
+                    TagId::Name(format!("\n{index}")),
+                    TagValue::Uint64(end),
+                ));
+            } else {
+                tags.push(Tag::new(
+                    TagId::Name(format!("\t{index}")),
+                    TagValue::Uint32(start as u32),
+                ));
+                tags.push(Tag::new(
+                    TagId::Name(format!("\n{index}")),
+                    TagValue::Uint32(end as u32),
+                ));
+            }
         }
 
-        PartFile::new(date, self.file_hash, self.chunk_hashes.clone(), tags)
+        let mut part = PartFile::new(date, self.file_hash, self.chunk_hashes.clone(), tags);
+        if large {
+            part.format = PartMet::EMuleLarge;
+        }
+        part
     }
 
     /// Rebuilds the download from a `.part.met` structure.
     pub fn from_part_file(part: &PartFile) -> Self {
-        let low = part.file_size().unwrap_or(0) as u64;
-        let high = match part.tag_value(FileTag::FileSizeHi) {
-            Some(TagValue::Uint32(value)) => *value as u64,
+        let size = match part.tag_value(FileTag::Size) {
+            Some(TagValue::Uint64(size)) => *size,
+            Some(TagValue::Uint32(low)) => {
+                let high = match part.tag_value(FileTag::FileSizeHi) {
+                    Some(TagValue::Uint32(value)) => u64::from(*value),
+                    _ => 0,
+                };
+                u64::from(*low) | (high << 32)
+            }
             _ => 0,
         };
-        let size = low | (high << 32);
 
-        let mut starts: HashMap<String, u32> = HashMap::new();
+        let mut starts: HashMap<String, u64> = HashMap::new();
         let mut gaps = GapList::new();
         let mut down_priority = PRIORITY_NORMAL;
         let mut up_priority = PRIORITY_NORMAL;
@@ -232,8 +265,10 @@ impl Download {
             let TagId::Name(name) = &tag.id else {
                 continue;
             };
-            let TagValue::Uint32(value) = &tag.value else {
-                continue;
+            let value = match &tag.value {
+                TagValue::Uint32(value) => u64::from(*value),
+                TagValue::Uint64(value) => *value,
+                _ => continue,
             };
             let mut chars = name.chars();
             let Some(first) = chars.next() else {
@@ -242,18 +277,17 @@ impl Download {
             let index: String = chars.collect();
             match first {
                 '\t' => {
-                    starts.insert(index, *value);
+                    starts.insert(index, value);
                 }
                 '\n' => {
                     if let Some(start) = starts.get(&index) {
-                        let mut end = *value as u64;
+                        let mut end = value;
                         if end == u32::MAX as u64 && size > end {
-                            // `.met` gap tags are 32-bit; `u32::MAX` is the
-                            // truncated spelling of an end at end-of-file for
-                            // >4 GiB downloads.
+                            // Legacy 32-bit `.met` gap tags truncate an end
+                            // at end-of-file for >4 GiB downloads.
                             end = size;
                         }
-                        gaps.add(*start as u64, end);
+                        gaps.add(*start, end);
                     }
                 }
                 _ => {}
@@ -605,16 +639,40 @@ mod tests {
 
     #[test]
     fn large_file_gaps_round_trip_through_part_met() {
-        let size = u32::MAX as u64 + 1_000_000;
-        let download = Download::new([0x55; 16], size, Vec::new());
+        let size = 10_000_000_000u64;
+        let mut download = Download::new([0x55; 16], size, Vec::new());
+        download.receive(0, 6_000_000_000);
+        download.receive(8_000_000_000, 9_000_000_000);
         let part = download.to_part_file(1_700_000_000, Vec::new());
+        assert_eq!(part.format, PartMet::EMuleLarge);
         let mut bytes = Vec::new();
         part.write(&mut bytes).unwrap();
+        assert_eq!(bytes[0], 0xE2);
         let parsed = PartFile::read(&mut std::io::Cursor::new(&bytes)).expect("parse part.met");
+        assert_eq!(parsed.format, PartMet::EMuleLarge);
         let restored = Download::from_part_file(&parsed);
         assert_eq!(restored.size, size);
-        assert_eq!(restored.gaps.ranges(), &[(0, size)]);
-        assert_eq!(restored.progress_bytes(), 0);
+        assert_eq!(
+            restored.gaps.ranges(),
+            &[
+                (6_000_000_000, 8_000_000_000),
+                (9_000_000_000, 10_000_000_000)
+            ]
+        );
+        assert_eq!(restored.progress_bytes(), 7_000_000_000);
+        // The persisted large format survives another round-trip.
+        let second = Download::from_part_file(
+            &PartFile::read(&mut std::io::Cursor::new({
+                let mut again = Vec::new();
+                restored
+                    .to_part_file(1_700_000_100, Vec::new())
+                    .write(&mut again)
+                    .unwrap();
+                again
+            }))
+            .unwrap(),
+        );
+        assert_eq!(second.gaps, restored.gaps);
     }
 
     #[test]

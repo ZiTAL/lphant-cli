@@ -54,8 +54,8 @@ use crate::tags::{read_u16, read_u32, Tag, TagId, TagValue};
 pub const PART_MET_MAGIC_EMULE: u8 = 0xE0;
 /// On-disk magic of the eDonkeyNew format ([`PartMet::EDonkeyNew`]).
 pub const PART_MET_MAGIC_EDONKEY_NEW: u8 = 0xE1;
-/// Single-byte alias accepted on read for eDonkeyOld ([`PartMet::EDonkeyOld`]).
-pub const PART_MET_MAGIC_EDONKEY_OLD_ALIAS: u8 = 0xE2;
+/// On-disk magic of the eMule large-file format ([`PartMet::EMuleLarge`]).
+pub const PART_MET_MAGIC_EMULE_LARGE: u8 = 0xE2;
 /// On-disk magic of the eDonkeyOld format: really `E0 02` (see `Protocol.cs`).
 pub const PART_MET_MAGIC_EDONKEY_OLD: [u8; 2] = [0xE0, 0x02];
 
@@ -111,7 +111,7 @@ impl PartFile {
 
         let (format, header_len) = match first {
             PART_MET_MAGIC_EDONKEY_NEW => (PartMet::EDonkeyNew, 1),
-            PART_MET_MAGIC_EDONKEY_OLD_ALIAS => (PartMet::EDonkeyOld, 1),
+            PART_MET_MAGIC_EMULE_LARGE => (PartMet::EMuleLarge, 1),
             PART_MET_MAGIC_EMULE if bytes.get(1) == Some(&PART_MET_MAGIC_EDONKEY_OLD[1]) => {
                 (PartMet::EDonkeyOld, 2)
             }
@@ -130,7 +130,7 @@ impl PartFile {
         cursor.read_exact(&mut file_hash)?;
 
         match format {
-            PartMet::EMule => {
+            PartMet::EMule | PartMet::EMuleLarge => {
                 let count = read_u16(&mut cursor)? as usize;
                 if count > MAX_CHUNKS {
                     return Err(io::Error::new(
@@ -181,8 +181,13 @@ impl PartFile {
     pub fn write<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         self.validate_for_format()?;
         match self.format {
-            PartMet::EMule => {
-                writer.write_all(&[PART_MET_MAGIC_EMULE])?;
+            PartMet::EMule | PartMet::EMuleLarge => {
+                let magic = if self.format == PartMet::EMuleLarge {
+                    PART_MET_MAGIC_EMULE_LARGE
+                } else {
+                    PART_MET_MAGIC_EMULE
+                };
+                writer.write_all(&[magic])?;
                 writer.write_all(&self.date.to_le_bytes())?;
                 writer.write_all(&self.file_hash)?;
                 writer.write_all(&(self.chunk_hashes.len() as u16).to_le_bytes())?;
@@ -237,12 +242,8 @@ impl PartFile {
     /// reader deriving their lengths from the `Size` tag, instead of
     /// silently writing a `.part.met` that loses data on the next read.
     fn validate_for_format(&self) -> io::Result<()> {
-        let expected_chunks = self
-            .file_size()
-            .map(|size| chunk_count(u64::from(size)) as usize);
-        let expected_crumbs = self
-            .file_size()
-            .map(|size| crumb_count(u64::from(size)) as usize);
+        let expected_chunks = self.file_size_u64().map(|size| chunk_count(size) as usize);
+        let expected_crumbs = self.file_size_u64().map(|size| crumb_count(size) as usize);
 
         let check_count = |name: &str, expected: Option<usize>, got: usize| -> io::Result<()> {
             match expected {
@@ -261,7 +262,7 @@ impl PartFile {
         };
 
         match self.format {
-            PartMet::EMule => {
+            PartMet::EMule | PartMet::EMuleLarge => {
                 if !self.crumb_hashes.is_empty() {
                     return rejects_crumbs();
                 }
@@ -327,9 +328,19 @@ impl PartFile {
         }
     }
 
+    /// Full file size, accepting both legacy 32-bit and LFS 64-bit Size tags.
+    pub fn file_size_u64(&self) -> Option<u64> {
+        match self.tag_value(FileTag::Size)? {
+            TagValue::Uint32(size) => Some(u64::from(*size)),
+            TagValue::Uint64(size) => Some(*size),
+            _ => None,
+        }
+    }
+
     pub fn transferred(&self) -> Option<u32> {
         match self.tag_value(FileTag::Transfered)? {
             TagValue::Uint32(value) => Some(*value),
+            TagValue::Uint64(value) => Some(*value as u32),
             _ => None,
         }
     }
@@ -702,17 +713,8 @@ mod tests {
     }
 
     #[test]
-    fn edonkey_old_accepts_single_byte_alias_and_rejects_truncation() {
+    fn edonkey_old_rejects_truncated_hashset() {
         let size = (2 * PART_SIZE) as u32;
-        let mut bytes = legacy_head(&[PART_MET_MAGIC_EDONKEY_OLD_ALIAS], size);
-        bytes.push(0x01);
-        bytes.extend_from_slice(&[0x11; 16]);
-        bytes.extend_from_slice(&[0x22; 16]);
-        bytes.push(0x00);
-        let part = PartFile::read(&mut std::io::Cursor::new(&bytes)).unwrap();
-        assert_eq!(part.format, PartMet::EDonkeyOld);
-        assert_eq!(part.chunk_hashes.len(), 2);
-
         // Hashset flag promises two hashes but only one is present.
         let mut truncated = legacy_head(&PART_MET_MAGIC_EDONKEY_OLD, size);
         truncated.push(0x01);
@@ -809,7 +811,7 @@ mod tests {
             0u8,
             PART_MET_MAGIC_EMULE,
             PART_MET_MAGIC_EDONKEY_NEW,
-            PART_MET_MAGIC_EDONKEY_OLD_ALIAS,
+            PART_MET_MAGIC_EMULE_LARGE,
         ] {
             for length in 0..128u32 {
                 for _ in 0..4 {
