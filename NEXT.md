@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22): **357 tests**; todas las tareas autónomas
+Estado actual (2026-12-22, `bb9cca5`): **357 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
 con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
 eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
@@ -348,8 +348,28 @@ disponible o hace falta una acción manual, detenerse con
 
 ## Contexto de continuación (sesión 2026-12-22)
 
-- Release `v0.5.9` publicada en GitHub; `./tests/all.sh` en verde con 356 tests.
-  `main` sincronizado con `origin/main`.
+- `main` sincronizado con `origin/main` tras `git pull` (`d33b108..bb9cca5`).
+  Commits incorporados después del commit de sesión `d33b108`:
+  - `0bfc6a9` — `ed2k: finalize completed downloads and isolate temp parts`:
+    temporales `.part`/`.part.met` en `TempFolders[0]` (fallback
+    `<download-dir>/.tmp`), finalización a nombre real saneado/sin colisiones en
+    `--download-dir` o `SharedFolders[0]`, limpieza de `.part.met`, migración
+    de pares legacy, recuperación de completados en temp, registro de
+    `SharedFolders` al arranque y limpieza al cancelar.
+  - `3169d81` — `release: v0.5.9 with web, config and eDonkey download
+    improvements`: bump a `0.5.9`, release publicada en GitHub con tag
+    `v0.5.9` y paquete `lphant-engine-20261222.tar.gz`.
+  - `d27bc29` — `docs: record v0.5.9 Chromium visual audit for T41f`:
+    evidencia de la auditoría visual automatizada en
+    `analysis/t41-release-validation.md`.
+  - `bb9cca5` — `config: default AutoReconnect on and keep existing configs
+    untouched`: `AutoReconnect=True` por defecto en configs nuevas (junto con
+    `AutoReconnectKad`, `ICHEnabled`, `AutoExtendSearch`); los `config.xml`
+    existentes conservan sus valores explícitos sin migración forzada; Kad se
+    controla con `AutoReconnectKad`/`KadID`/`UDPPort`/`--kad-port` (no existe
+    clave `UseKadProtocol`).
+- Release `v0.5.9` publicada en GitHub (tag `v0.5.9`); `./tests/all.sh` en
+  verde con 357 tests (último commit `bb9cca5`).
 - Despliegue actual en `pi@opi5`: `/usr/local/bin/lphant-engine` compilado en
   ARM64 desde `/home/pi/lphant/src` (copia del workspace), `lphant.service`
   activo; `amule.service` detenido/deshabilitado. Config en
@@ -361,5 +381,6 @@ disponible o hace falta una acción manual, detenerse con
   Descargas activas al cierre: GTA avanzando con peer ofuscado (~50 KB/s); otros
   ficheros con fuentes inactivas/retry (revisar fuentes y posible tamaño Ubuntu
   heredado de 2.22 GB; `Lords of Dogtown` con `.part` truncado a 4 GB).
-- Roadmap: no hay cola automática; pendientes gated T41f (revisión visual en
-  navegador) y T41g (seeding BitTorrent entrante público con port-forward).
+- Roadmap: no hay cola automática; T42 completada con la publicación de
+  `v0.5.9`; pendientes gated T41f (revisión visual en navegador) y T41g
+  (seeding BitTorrent entrante público con port-forward).

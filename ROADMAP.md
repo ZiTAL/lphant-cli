@@ -364,3 +364,31 @@ activo; aMule detenido/deshabilitado) y mejoras en `main` publicadas en
   `MaxDownloadRate=5120`, `BTMaxConnectionsPerFile=20`,
   `BTMaxConnectionsTotal=100`, `BTSeedRatio=200`, `MaxSourcesPerFile=20`,
   `AutoReconnectKad=True`, `MaxConnections=100` y sin claves eliminadas.
+
+## Historial v0.5.9 — commits incorporados (pull 2026-12-22)
+
+`git pull` incorporó `d33b108..bb9cca5` sobre `main` (tag `v0.5.9`):
+
+- `d33b108` — `ed2k/web: reliable obfuscated multi-peer downloads and live UI;
+  update roadmap`: descargas eDonkey/Kad con CryptLayer/RC4, fuentes
+  ofuscadas, `FileSizeHi` 64 bits, multi-peer (3 fuentes), web con columna
+  Peers/auto-refresh 5 s/tabla fija/filas cebra, `Export server.met` y Config
+  con 41 claves y defaults/migración de esta sesión.
+- `0bfc6a9` — `ed2k: finalize completed downloads and isolate temp parts`:
+  temporales `.part`/`.part.met` en `TempFolders[0]` (fallback
+  `<download-dir>/.tmp`), finalización a nombre real saneado/sin colisiones,
+  limpieza de `.part.met`, migración de pares legacy, recuperación de
+  completados en temp, registro de `SharedFolders` al arranque y limpieza al
+  cancelar.
+- `3169d81` — `release: v0.5.9 with web, config and eDonkey download
+  improvements`: versión `0.5.9` y publicación de la release en GitHub.
+- `d27bc29` — `docs: record v0.5.9 Chromium visual audit for T41f`: evidencia
+  de la auditoría visual automatizada en `analysis/t41-release-validation.md`.
+- `bb9cca5` — `config: default AutoReconnect on and keep existing configs
+  untouched`: `AutoReconnect=True` por defecto en configs nuevas
+  (`AutoReconnectKad`, `ICHEnabled`, `AutoExtendSearch` también `True`), sin
+  forzar migración de valores explícitos existentes; sin clave
+  `UseKadProtocol`.
+
+Tras el pull la suite queda en **357 tests** (`./tests/all.sh` verde) y `main`
+sincronizado con `origin/main`.

@@ -217,7 +217,8 @@ tras T44 el bucle debe detenerse en T41f con `SUPERVISION_NEEDED`.
 ## J. Post-0.5.8 — mejoras acumuladas en `main` (incluidas en `v0.5.9`)
 
 Trabajo completado después de T43/T44, bajo `CHANGELOG.md` → `Unreleased` y
-publicado como `v0.5.9` el 2026-12-22 (356 tests y clippy limpio):
+publicado como `v0.5.9` el 2026-12-22 (356 tests en el release; 357 tras
+`bb9cca5`, y clippy limpio):
 
 - **UI web**: iconos SVG en la navegación (Home/Search/Files/Servers/Config/
   Status/Logout) y Logout en color danger; Home con filtros `All` /
@@ -271,6 +272,24 @@ revisar con los skills locales `.opencode/skills/cimientos-de-ui` y
 `cimientos-de-ux`; corregir hallazgos concretos con tests y documentar
 evidencia en `analysis/t41-release-validation.md`. No marca T41f/T41g/T42 ni
 publica; el bucle se detiene después en T41f con `SUPERVISION_NEEDED`.
+
+## L. Pull post-release v0.5.9 (2026-12-22, `d33b108..bb9cca5`)
+
+Commits incorporados con `git pull` y documentados para el siguiente agente:
+
+- `0bfc6a9` — finalización de descargas completadas y aislamiento de
+  temporales (`TempFolders[0]`, fallback `<download-dir>/.tmp`, nombre real
+  saneado/sin colisiones, limpieza de `.part.met`, migración legacy y registro
+  de `SharedFolders`).
+- `3169d81` — release `v0.5.9` (tag y publicación en GitHub).
+- `d27bc29` — auditoría visual Chromium registrada para T41f en
+  `analysis/t41-release-validation.md` (T41f manual sigue pendiente).
+- `bb9cca5` — `AutoReconnect=True` por defecto en configs nuevas sin migrar
+  configs existentes; Kad mediante `AutoReconnectKad`/`KadID`/`UDPPort`/
+  `--kad-port`; sin `UseKadProtocol`.
+
+Estado resultante: `main` sincronizado con `origin/main`, release `v0.5.9`
+publicada, T42 completada, 357 tests y pendientes gated T41f/T41g.
 
 ## Criterio de terminación del bucle
 
