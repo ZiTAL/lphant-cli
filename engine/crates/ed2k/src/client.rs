@@ -145,7 +145,7 @@ impl HelloInfo {
     /// (`Emule_MiscOptions1`, nibble 3). Zero when absent/unsupported.
     pub fn source_exchange_version(&self) -> u32 {
         match self.tag_value(0xFA) {
-            Some(TagValue::Uint32(value)) => ((value >> 12) & 0xF) as u32,
+            Some(TagValue::Uint32(value)) => (value >> 12) & 0xF,
             _ => 0,
         }
     }

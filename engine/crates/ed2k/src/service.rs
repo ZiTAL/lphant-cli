@@ -681,6 +681,7 @@ fn join_until(handle: JoinHandle<()>, deadline: Instant) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn upload_listener(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
@@ -975,7 +976,6 @@ fn handle_upload_peer(
     lock(uploads).complete(&user_hash);
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn run(
     config: Ed2kConfig,
