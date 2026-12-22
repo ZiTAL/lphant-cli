@@ -58,7 +58,7 @@ const UPLOADS_TABLE_HEADER: &str =
     "| User name        | File Name                       |   uploaded |     Speed |";
 
 const DIRECT_PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const DIRECT_PEER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const DIRECT_PEER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DIRECT_SOURCE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Network services started by the engine.

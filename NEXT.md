@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22, tras SourceExchange): **369 tests**; todas las tareas autónomas
+Estado actual (2026-12-22, tras robustez de timeouts): **370 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
 con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
 eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
@@ -422,8 +422,16 @@ disponible o hace falta una acción manual, detenerse con
   fuentes conocidas excluyendo al solicitante. Tests de wire, handshake,
   respuesta de subida y descarga completa usando una fuente descubierta vía
   SourceExchange.
+- Robustez de timeouts (2026-12-22): Ubuntu se paró a ~66% con
+  `Resource temporarily unavailable (os error 11)` al superar el timeout de
+  lectura de 10 s; `peer_read_timeout` y `DIRECT_PEER_READ_TIMEOUT` pasan a
+  30 s. En errores transitorios a mitad de chunk (`TimedOut`/`WouldBlock`,
+  reset/abort/EOF/broken-pipe/not-connected) se conservan los bloques ya
+  recibidos en el progreso compartido; los errores de hash/protocolo siguen
+  haciendo rollback del chunk completo. Test nuevo de peer que envía un bloque
+  y se cuelga. Desplegado y Ubuntu retomó desde 4,295,761,920 bytes (65.9%).
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
-  Ubuntu 26.04 sigue descargando (21.7% al cierre, ~1.4 GB, 2/2 peers, 4 known
+  Ubuntu 26.04 sigue descargando (~66% al cierre, 4.29 GB, 1/1 peer, 4 known
   sources); las 5 descargas antiguas quedan a 0% con `no sources yet` o
   timeout del único peer (SourceExchange necesita al menos un peer conectado
   para un fichero); `kad` con ~74 nodos y eDonkey conectado (HighID) a

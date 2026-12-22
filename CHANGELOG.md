@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Fixed
+- Slow eDonkey peers no longer stall downloads at the first read timeout:
+  `peer_read_timeout` (and the direct-download timeout) defaults to 30 s
+  instead of 10 s, and transient errors mid-chunk (`TimedOut`/`WouldBlock`,
+  reset/aborted/EOF/broken-pipe/not-connected) preserve already-received blocks
+  in the shared progress instead of rolling back the whole chunk. Hash
+  mismatch/protocol errors still roll back the full chunk.
 - Search downloads reuse an existing queue entry with the same hash instead of
   creating a duplicate; when the direct search source yields no peers they
   record `no sources yet` and schedule the normal retry. Invalid initial

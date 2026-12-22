@@ -422,5 +422,10 @@ sincronizado con `origin/main`.
   200 y validación; petición tras `HelloAnswer` según versión del tag `0xFA`,
   procesado intercalado en handshake/bloques, fuentes nuevas encoladas y
   cacheadas, y respuesta desde `handle_upload_peer` excluyendo al solicitante.
-  Validado con tests y desplegado en `opi5`; Ubuntu sigue descargando (~21.7%
-  al cierre) y las 5 antiguas siguen sin peer inicial alcanzable.
+  Validado con tests y desplegado en `opi5`.
+- Robustez de timeouts: Ubuntu se paró a ~66% por `EAGAIN` al superar
+  `peer_read_timeout=10 s`; subido a 30 s (también descarga directa) y los
+  errores transitorios a mitad de chunk conservan los bloques ya recibidos
+  (rollback completo solo para hash/protocolo). Test de regresión; Ubuntu
+  retomó desde 4.29 GB (~66%) tras desplegar. Las 5 antiguas siguen sin peer
+  inicial alcanzable.

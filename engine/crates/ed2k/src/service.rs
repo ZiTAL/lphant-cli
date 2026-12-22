@@ -80,7 +80,7 @@ impl Ed2kConfig {
             user_hash: [0u8; 16],
             reconnect_delay: Duration::from_secs(5),
             listen_port: None,
-            peer_read_timeout: Duration::from_secs(10),
+            peer_read_timeout: Duration::from_secs(30),
             peer_connect_timeout: Duration::from_secs(3),
             retry_delay: Duration::from_secs(1),
             download_limiter: None,
@@ -1909,9 +1909,32 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                         &ctx.cancel,
                         false,
                     );
+                    let preserve_partial = matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut
+                            | io::ErrorKind::WouldBlock
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::BrokenPipe
+                            | io::ErrorKind::NotConnected
+                    );
                     let mut progress = lock(&ctx.progress);
                     progress.claimed.remove(&index);
-                    progress.download.gaps.add(chunk_start, chunk_end);
+                    if preserve_partial {
+                        // Keep blocks already written before the peer timed
+                        // out/dropped; only the remaining range stays missing.
+                        merge_chunk_received(
+                            &mut progress.download,
+                            &local_download,
+                            chunk_start,
+                            chunk_end,
+                        );
+                    } else {
+                        // Hash mismatch / protocol errors must roll back the
+                        // whole chunk so corrupted bytes are never trusted.
+                        progress.download.gaps.add(chunk_start, chunk_end);
+                    }
                     let snapshot = progress.download.clone();
                     drop(progress);
                     push_event(
@@ -2252,7 +2275,9 @@ mod tests {
     use super::*;
     use crate::client::{BlockRequest, ClientHello, FileStatus, HashSetResponse, SendingPart};
     use crate::packet::Packet;
-    use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, ServerCommand};
+    use crate::protocol::{
+        ClientCommand, ClientCommandExt, ProtocolType, ServerCommand, BLOCK_SIZE,
+    };
     use crate::server::SearchRequest;
     use crate::tags::{Tag, TagId, TagValue};
     use std::net::TcpListener;
@@ -2719,6 +2744,97 @@ mod tests {
                 user_hash: None,
             }]
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn read_timeout_preserves_partial_chunk_progress() {
+        let data: Vec<u8> = (0..200_000).map(|i| (i * 41 + 13) as u8).collect();
+        let hash = lphant_core::md4::md4(&data);
+        let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_addr = peer_listener.local_addr().unwrap();
+        let peer_ip = match peer_addr {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        let first_block = data[..BLOCK_SIZE as usize].to_vec();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = peer_listener.accept().unwrap();
+            accept_download_peer(&mut stream, hash);
+            let request = Packet::read(&mut stream).unwrap();
+            assert_eq!(request.command, ClientCommand::RequestParts as u8);
+            let request = BlockRequest::parse(&request.payload).unwrap();
+            assert_eq!(request.blocks, vec![(0, BLOCK_SIZE as u32)]);
+            SendingPart {
+                file_hash: hash,
+                start: 0,
+                end: BLOCK_SIZE as u32,
+                data: first_block,
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+            thread::sleep(Duration::from_millis(500));
+        });
+        let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = server_listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            while Packet::read(&mut stream).is_ok() {}
+        });
+        let mut config = Ed2kConfig::new(server_addr);
+        config.peer_read_timeout = Duration::from_millis(100);
+        config.peer_connect_timeout = Duration::from_secs(1);
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| service.status().connected));
+        let path = std::env::temp_dir().join(format!(
+            "lphant-partial-timeout-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let download = Download::new(hash, data.len() as u64, Vec::new());
+        let count = service
+            .download(
+                download,
+                path.clone(),
+                vec![Source::plain(peer_ip, peer_addr.port())],
+                1,
+            )
+            .expect("download");
+        assert_eq!(count, 1);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut max_progress = 0;
+        let mut failed = false;
+        while Instant::now() < deadline && !failed {
+            for event in service.take_events() {
+                match event {
+                    TransferEvent::Progress { download, .. } => {
+                        max_progress = max_progress.max(download.progress_bytes());
+                    }
+                    TransferEvent::Failed { .. } => failed = true,
+                    _ => {}
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(failed, "transfer did not fail after timeout");
+        assert_eq!(
+            max_progress, BLOCK_SIZE,
+            "partial block progress was discarded on read timeout"
+        );
+        drop(service);
+        let _ = std::fs::remove_file(&path);
+        peer.join().unwrap();
         server.join().unwrap();
     }
 
