@@ -432,3 +432,7 @@ sincronizado con `origin/main`.
 - Fix 502 en `/search-download`: reintentos de `Session::tick` limitados a uno
   por tick y timeout del socket de control web de 30 s; validado en `opi5`
   con `302 /search` en ~4.3 s para SAP (antes 502).
+- Cooldown de fuentes eDonkey: `source_health` por peer con fallos y backoff
+  exponencial 15–240 s, priorización de fuentes sanas, reset al completar
+  chunk y log en journal; test de cooldown y timeout parcial. Desplegado en
+  `opi5`; Ubuntu en ~66% con peers intermitentes.

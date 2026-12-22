@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- Stalled eDonkey peers: `Ed2kService` tracks per-source failures with an
+  exponential cooldown (15/30/60/120/240 s), deprioritizes/filters cooling
+  sources when healthy peers are available, resets health on a completed
+  chunk, and logs failures/cooldowns to the journal. New sources keep partial
+  block progress on timeouts (rolled back only on hash/protocol errors).
 - Web `/search-download` 502 under source-lookup load: `Session::tick` now
   starts at most one pending transfer retry per tick (remaining due hashes stay
   queued for subsequent ticks), so the daemon control socket keeps serving

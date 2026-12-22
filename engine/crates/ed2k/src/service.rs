@@ -196,11 +196,18 @@ struct ActiveSource {
     downloading: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct SourceHealth {
+    failures: u32,
+    retry_after: Option<Instant>,
+}
+
 /// Handle to the background server thread.
 pub struct Ed2kService {
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
+    source_health: Arc<Mutex<HashMap<(u32, u16), SourceHealth>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -224,6 +231,7 @@ impl Ed2kService {
         }));
         let sources = Arc::new(Mutex::new(HashMap::new()));
         let active_sources = Arc::new(Mutex::new(HashMap::new()));
+        let source_health = Arc::new(Mutex::new(HashMap::new()));
         let events = Arc::new(Mutex::new(Vec::new()));
         let transfers = Arc::new(Mutex::new(HashMap::new()));
         let workers = Arc::new(Mutex::new(HashMap::new()));
@@ -277,6 +285,7 @@ impl Ed2kService {
         let thread_status = Arc::clone(&status);
         let thread_sources = Arc::clone(&sources);
         let thread_active_sources = Arc::clone(&active_sources);
+        let thread_source_health = Arc::clone(&source_health);
         let thread_events = Arc::clone(&events);
         let thread_transfers = Arc::clone(&transfers);
         let thread_workers = Arc::clone(&workers);
@@ -292,6 +301,7 @@ impl Ed2kService {
                     thread_status,
                     thread_sources,
                     thread_active_sources,
+                    thread_source_health,
                     thread_events,
                     thread_transfers,
                     thread_workers,
@@ -305,6 +315,7 @@ impl Ed2kService {
             status,
             sources,
             active_sources,
+            source_health,
             events,
             transfers,
             workers,
@@ -531,6 +542,21 @@ impl Ed2kService {
             .get(file_hash)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Current failure count and remaining cooldown for a peer source.
+    pub fn source_health(&self, ip: u32, port: u16) -> (u32, Option<Duration>) {
+        let health = lock(&self.source_health);
+        match health.get(&(ip, port)) {
+            Some(entry) => (
+                entry.failures,
+                entry
+                    .retry_after
+                    .map(|retry| retry.saturating_duration_since(Instant::now()))
+                    .filter(|remaining| !remaining.is_zero()),
+            ),
+            None => (0, None),
+        }
     }
 
     /// Source currently connected/downloading for `file_hash`, if any.
@@ -950,11 +976,13 @@ fn handle_upload_peer(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn run(
     config: Ed2kConfig,
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
+    source_health: Arc<Mutex<HashMap<(u32, u16), SourceHealth>>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -1031,6 +1059,7 @@ fn run(
             &status,
             &sources,
             &active_sources,
+            &source_health,
             &events,
             &transfers,
             &workers,
@@ -1115,6 +1144,7 @@ fn session_loop(
     status: &Mutex<Ed2kStatus>,
     sources: &Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     active_sources: &Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
+    source_health: &Arc<Mutex<HashMap<(u32, u16), SourceHealth>>>,
     events: &Arc<Mutex<Vec<TransferEvent>>>,
     transfers: &Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: &Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -1226,6 +1256,7 @@ fn session_loop(
                         }
                     }
                     dedupe_sources(&mut peers);
+                    prioritize_peer_sources(&mut peers, source_health, Instant::now());
                     let count = peers.len();
                     if count > 0 {
                         let cancel = Arc::new(AtomicBool::new(false));
@@ -1237,6 +1268,7 @@ fn session_loop(
                         }
                         let worker_events = Arc::clone(events);
                         let worker_active_sources = Arc::clone(active_sources);
+                        let worker_source_health = Arc::clone(source_health);
                         let worker_transfers = Arc::clone(transfers);
                         let worker_known_sources = Arc::clone(sources);
                         let worker_commands = worker_commands.clone();
@@ -1279,6 +1311,7 @@ fn session_loop(
                                     cancel,
                                     worker_events,
                                     worker_active_sources,
+                                    worker_source_health,
                                     worker_transfers,
                                     worker_known_sources,
                                     worker_commands,
@@ -1653,6 +1686,7 @@ struct PeerWorkerContext {
     progress: Arc<Mutex<TransferProgress>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
+    source_health: Arc<Mutex<HashMap<(u32, u16), SourceHealth>>>,
     sources: Arc<Mutex<VecDeque<Source>>>,
     known_sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     cancel: Arc<AtomicBool>,
@@ -1684,6 +1718,68 @@ fn merge_chunk_received(shared: &mut Download, local: &Download, chunk_start: u6
     }
 }
 
+fn source_key(source: &Source) -> (u32, u16) {
+    (source.ip, source.port)
+}
+
+fn source_is_cooled(
+    health: &HashMap<(u32, u16), SourceHealth>,
+    source: &Source,
+    now: Instant,
+) -> bool {
+    health
+        .get(&source_key(source))
+        .and_then(|entry| entry.retry_after)
+        .is_some_and(|retry_after| retry_after > now)
+}
+
+fn note_source_failure(
+    health: &Mutex<HashMap<(u32, u16), SourceHealth>>,
+    source: Source,
+    message: &str,
+) {
+    let now = Instant::now();
+    let mut map = lock(health);
+    let entry = map.entry(source_key(&source)).or_default();
+    entry.failures = entry.failures.saturating_add(1);
+    let exponent = (entry.failures - 1).min(4);
+    let cooldown = Duration::from_secs(15u64.saturating_mul(1u64 << exponent).min(240));
+    entry.retry_after = Some(now + cooldown);
+    let ip = Ipv4Addr::from(source.ip.to_le_bytes());
+    eprintln!(
+        "ed2k: peer {ip}:{} failed ({message}); cooldown {}s (failure {})",
+        source.port,
+        cooldown.as_secs(),
+        entry.failures
+    );
+}
+
+fn note_source_success(health: &Mutex<HashMap<(u32, u16), SourceHealth>>, source: Source) {
+    lock(health).remove(&source_key(&source));
+}
+
+fn prioritize_peer_sources(
+    sources: &mut Vec<Source>,
+    health: &Mutex<HashMap<(u32, u16), SourceHealth>>,
+    now: Instant,
+) {
+    let map = lock(health);
+    let has_healthy = sources
+        .iter()
+        .any(|source| !source_is_cooled(&map, source, now));
+    if has_healthy {
+        sources.retain(|source| !source_is_cooled(&map, source, now));
+    }
+    sources.sort_by_key(|source| {
+        let entry = map.get(&source_key(source)).copied().unwrap_or_default();
+        let ready_in = entry
+            .retry_after
+            .map(|retry_after| retry_after.saturating_duration_since(now))
+            .unwrap_or_default();
+        (ready_in, entry.failures, source_key(source))
+    });
+}
+
 fn run_peer_worker(ctx: PeerWorkerContext) {
     let file_hash = ctx.file_hash;
     let mut store = match PartFileStore::open(&ctx.part_path) {
@@ -1709,6 +1805,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
             Ok(connection) => connection,
             Err(error) => {
                 *lock(&ctx.last_error) = format!("{address}: {error}");
+                note_source_failure(&ctx.source_health, source, &error.to_string());
                 continue;
             }
         };
@@ -1720,6 +1817,11 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                 connection.enable_client_obfuscation(&user_hash, key_part, marker, &padding)
             {
                 *lock(&ctx.last_error) = format!("{address}: obfuscation handshake: {error}");
+                note_source_failure(
+                    &ctx.source_health,
+                    source,
+                    &format!("obfuscation handshake: {error}"),
+                );
                 continue;
             }
         }
@@ -1778,6 +1880,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
             Err(error) => {
                 remove_active_source(&ctx.active_sources, file_hash, source, &ctx.cancel);
                 *lock(&ctx.last_error) = format!("{address}: {error}");
+                note_source_failure(&ctx.source_health, source, &error.to_string());
                 continue;
             }
         };
@@ -1873,6 +1976,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                         &ctx.cancel,
                         false,
                     );
+                    note_source_success(&ctx.source_health, source);
                     let mut progress = lock(&ctx.progress);
                     progress.claimed.remove(&index);
                     progress.download.gaps.fill(chunk_start, chunk_end);
@@ -1945,6 +2049,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                         },
                     );
                     *lock(&ctx.last_error) = format!("{address}: {error}");
+                    note_source_failure(&ctx.source_health, source, &error.to_string());
                     source_ok = false;
                 }
             }
@@ -1966,6 +2071,7 @@ fn transfer_worker(
     cancel: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
+    source_health: Arc<Mutex<HashMap<(u32, u16), SourceHealth>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     known_sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     commands: Sender<Command>,
@@ -2020,6 +2126,7 @@ fn transfer_worker(
                 progress: Arc::clone(&progress),
                 events: Arc::clone(&events),
                 active_sources: Arc::clone(&active_sources),
+                source_health: Arc::clone(&source_health),
                 sources: Arc::clone(&queue),
                 known_sources: Arc::clone(&known_sources),
                 cancel: Arc::clone(&cancel),
@@ -2832,10 +2939,33 @@ mod tests {
             max_progress, BLOCK_SIZE,
             "partial block progress was discarded on read timeout"
         );
+        let (failures, cooldown) = service.source_health(peer_ip, peer_addr.port());
+        assert_eq!(failures, 1);
+        assert!(cooldown.is_some());
         drop(service);
         let _ = std::fs::remove_file(&path);
         peer.join().unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn cooled_sources_are_deprioritized_against_healthy_peers() {
+        let source_a = Source::plain(u32::from_le_bytes([10, 0, 0, 1]), 5000);
+        let source_b = Source::plain(u32::from_le_bytes([10, 0, 0, 2]), 5001);
+        let health = Mutex::new(HashMap::new());
+        note_source_failure(&health, source_a, "read timeout");
+        let mut sources = vec![source_a, source_b];
+        prioritize_peer_sources(&mut sources, &health, Instant::now());
+        assert_eq!(sources, vec![source_b]);
+
+        // When every source is cooling down they are still kept, earliest
+        // retry first, so a retry can make progress later.
+        note_source_failure(&health, source_b, "read timeout");
+        let mut sources = vec![source_a, source_b];
+        prioritize_peer_sources(&mut sources, &health, Instant::now());
+        assert_eq!(sources.len(), 2);
+        note_source_success(&health, source_a);
+        assert!(!lock(&health).contains_key(&(source_a.ip, source_a.port)));
     }
 
     #[test]

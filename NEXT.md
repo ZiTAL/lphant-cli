@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22, tras fix 502/control): **372 tests**; todas las tareas autónomas
+Estado actual (2026-12-22, tras cooldown de fuentes): **373 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.9`** está publicada en GitHub
 con los cambios posteriores a `0.5.8` (UI, Config de 41 claves con obsoletas
 eliminadas, `config.xml` persistente, límites compartidos, `BTListenPort`
@@ -436,11 +436,20 @@ disponible o hace falta una acción manual, detenerse con
   helper testeable. Validado en `opi5`: búsqueda SAP + `POST /search-download`
   devuelve `302 /search` en ~4.3 s (antes 502); Ubuntu conserva 6 descargas en
   cola (65.9%, 4.29 GB, 4 known sources).
+- Diagnóstico/cooldown de peers mudos (2026-12-22): `Ed2kService` mantiene
+  `source_health` por `ip:puerto` con fallos y cooldown exponencial
+  (15/30/60/120/240 s); al iniciar transferencias se filtran fuentes en
+  cooldown si hay alguna sana (si todas están en cooldown se conservan
+  ordenadas por reintento más próximo); un chunk completado limpia la salud y
+  los fallos se registran en journal (`ed2k: peer ... failed ...; cooldown`).
+  Test de cooldown y ampliación del test de timeout parcial. Desplegado en
+  `opi5`; Ubuntu sigue en ~65.9% con fuentes lentas/intermitentes y se
+  observan cooldowns en journal.
 - Web: `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
   Ubuntu 26.04 sigue descargando (~66% al cierre, peers variables 1-2, 4 known
   sources); las 5 descargas antiguas quedan a 0% con `no sources yet` o
   timeout del único peer (SourceExchange necesita al menos un peer conectado
-  para un fichero); `kad` con ~74 nodos y eDonkey conectado (HighID) a
+  para un fichero); `kad` con ~80 nodos y eDonkey conectado (HighID) a
   `85.17.116.222:6082`.
 - Roadmap: no hay cola automática; T42 completada con la publicación de
   `v0.5.9`; pendientes gated T41f (revisión visual en navegador) y T41g
