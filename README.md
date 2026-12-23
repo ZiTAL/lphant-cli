@@ -18,7 +18,8 @@ fixes de eDonkey/BitTorrent, el refactor web y la alineación del menú, en
 `0.5.11` llegan los fixes y mejoras web/Config/eDonkey acumulados, en
 `0.5.12` los fixes de `SharedFolders`, la persistencia de torrents y la
 normalización de la web, y en `0.5.13` el fastresume de BitTorrent, límites y
-pipeline eDonkey.
+pipeline eDonkey, y en `0.5.14` el diagnóstico por peer y la ventana
+adaptativa RTT/BDP de eDonkey.
 
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por
@@ -28,6 +29,11 @@ restauran al reiniciar, con iconos de control unificados
 torrent/eDonkey/Kad, Speed/progreso `Checking` durante la verificación inicial
 (sin mostrar los bytes verificados como descargados), y Uploads normaliza
 `File size`/`Status` para eDonkey/Kad y torrent.
+
+En `0.5.14` (release publicada en GitHub el 2026-12-23) se añaden el
+diagnóstico por peer de BitTorrent (lista con cliente/estado/bytes y `peers`
+en `/api/status`) y la ventana adaptativa RTT/BDP de eDonkey (3–24 bloques
+según BDP, hasta 3 rangos por `RequestParts`).
 
 En `0.5.13` (release publicada en GitHub el 2026-12-23) los torrents usan la
 persistencia JSON de librqbit (`<config-dir>/bittorrent`: `session.json`,
@@ -148,6 +154,8 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.14`:** publicada en GitHub el 2026-12-23 con diagnóstico
+  por peer de BitTorrent y pipeline eDonkey adaptativo RTT/BDP.
 - **Release `v0.5.13`:** publicada en GitHub el 2026-12-23 con fastresume,
   límites de conexiones/fuentes, diagnóstico de peers y pipeline eDonkey.
 - **Release `v0.5.12`:** publicada en GitHub el 2026-12-23 con `SharedFolders`

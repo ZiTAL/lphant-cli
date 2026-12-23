@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.14 — 2026-12-23
+
+Release con diagnóstico por peer de BitTorrent y ventana adaptativa RTT/BDP
+en eDonkey (publicada en GitHub el 2026-12-23).
 
 ### Added
 - BitTorrent per-peer diagnostics: `BtSession::peers(id)` exposes live peer
@@ -8,8 +11,18 @@
   `per_peer_stats_snapshot` (enabled `http-api-client` feature). `/api/status`
   includes a `peers` array per torrent and Home shows a **Torrent peers**
   card with Peer/Client/Peer state/Torrent/Fetched/Uploaded (hidden when empty).
-  Tests cover the peer row/API mapping (`391 tests` total; `./tests/all.sh`,
-  `fmt` y `clippy -D warnings` verdes).
+  Tests cover the peer row/API mapping.
+- eDonkey adaptive request pipeline (aMule `SendBlockRequests` style): minimum
+  RTT sample per block and a sliding download-rate estimate size the in-flight
+  window as `2 * BDP + 3`, clamped to 3–24 blocks; blocks ride up to 3 ranges
+  per `RequestParts` packet. Unit test covers floor/BDP scaling/cap.
+- Release: `v0.5.14` publicada en GitHub con paquete
+  `lphant-engine-20261223.tar.gz` (SHA-256
+  `bf21aa4ae31928a6322504681f9c967276154d63dfd97606c4d0f488752e7ca7`);
+  desplegada y verificada en `opi5` (ARM64).
+
+### Fixed
+- Tests: **392** total (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
 
 ## 0.5.13 — 2026-12-23
 
