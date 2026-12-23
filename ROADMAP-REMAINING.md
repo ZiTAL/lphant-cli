@@ -4,7 +4,8 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T44, G1–G5, T41a–T41e, T41g y T42 completadas** (386 tests;
+Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
+por el usuario el 2026-12-23; 386 tests;
 versión `0.5.10` publicada en GitHub el 2026-12-23, con cambios post-`v0.5.10`
 en `main` bajo `Unreleased` pendientes de `v0.5.11` con aprobación; incluye los fixes
 post-`v0.5.9`, SourceExchange, >4 GiB, refactor web y alineación del toolbar;
@@ -19,9 +20,10 @@ el 2026-12-18 y se regresó sobre `0.5.6` (arreglo publicado en `0.5.7`; ver
 producto. T40 se completó como release local `v0.5.8` (commit `4092534`, sin
 tag `v0.5.8` ni publicación); los cambios acumulados después se publicaron
 como `v0.5.9` (sección J) y los fixes posteriores/refactor como `v0.5.10`
-(sección M). No queda cola automática: el bucle se detiene en T41f. Queda
-pendiente de supervisión/firma T41f (navegador real); T41g (seeding entrante
-público) se completó el 2026-12-22 y Ubuntu 26.04 se descargó y verificó.
+(sección M). No queda cola automática ni tareas gated: T41f se cerró con la
+firma visual del usuario el 2026-12-23 (botón Save de Change web password en
+azul primario); T41g (seeding entrante público) se completó el 2026-12-22 y
+Ubuntu 26.04 se descargó y verificó.
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -204,8 +206,8 @@ Tareas gated (detienen el bucle con `SUPERVISION_NEEDED`): T41f comprobación
 visual en navegador real, T41g seeding BitTorrent entrante público
 (port-forward) y T42 publicación de la siguiente release en GitHub. T42 se
 completó el 2026-12-22 con la publicación de `v0.5.9`; T41g se completó el
-2026-12-22 (ver `analysis/t41-release-validation.md`); T41f sigue pendiente de
-firma visual humana.
+2026-12-22 y T41f el 2026-12-23 con la firma visual del usuario (ver
+`analysis/t41-release-validation.md`). No quedan tareas gated.
 
 ## I. Cierre de cambios post-0.5.8 sin release (T43–T44)
 
@@ -263,9 +265,9 @@ publicado como `v0.5.9` el 2026-12-22 (356 tests en el release; 357 tras
   `BTMaxConnectionsPerFile=20`, `BTMaxConnectionsTotal=100`,
   `BTSeedRatio=200`; `AutoReconnect`, `TCPPort`, `UDPPort`, `MaxServerFails` y
   `UpdateServerListFromServer` en **eDonkey / Kad**.
-- **Pendientes gated**: T41f (revisión visual/firma en navegador real). T41g
-  quedó completada el 2026-12-22 (seeding entrante público en `51413`) y T42
-  con la publicación de `v0.5.9` en GitHub.
+- **Pendientes gated**: ninguno. T41f quedó completada el 2026-12-23 con la
+  firma visual del usuario; T41g el 2026-12-22 (seeding entrante público en
+  `51413`) y T42 con la publicación de `v0.5.9` en GitHub.
 
 ## K. Post-0.5.8 — auditoría web automatizada (T41f-auto)
 
@@ -364,16 +366,20 @@ y CI de `86240dd` en verde.
   escaneo limitado cada 2 s sigue ficheros añadidos/movidos/renombrados/
   borrados/editados sin reinicio, preservando prioridades y descargas
   completadas fuera de las carpetas (`03fa8da`).
-- **`opi5` verificado (2026-12-23)**: binario ARM64 `0.5.10` ya desplegado a
-  las 16:11 (SHA-256 `6fe50977...`) con `config/password`, Logout oculto sin
-  contraseña, `Set/Change web password` y refresco en caliente de
-  `SharedFolders`; login web con contraseña configurada verificado (`302 /`),
-  Config solo con **Others**, `/api/status` sin `RemotePassword`, 41 claves,
-  `shared` con 3 ficheros y las 5 descargas antiguas al 0% (`no sources yet`).
-  `/home/pi/lphant/src` sigue en `0.5.9` (desactualizado respecto al binario).
-- **Pendiente**: firma visual T41f del usuario; valorar publicación de
-  `v0.5.11` con aprobación explícita. Las 5 descargas antiguas sin fuentes en
-  `opi5` siguen sin borrar.
+- **`opi5` verificado (2026-12-23)**: binario ARM64 `0.5.10` actualizado a las
+  19:55 (SHA-256 `4c3a8721...`) con `config/password`, Logout oculto sin
+  contraseña, `Set/Change web password` con botón Save azul primario y
+  refresco en caliente de `SharedFolders`; login web con contraseña configurada
+  verificado (`302 /`), Config solo con **Others**, `/api/status` sin
+  `RemotePassword`, 41 claves, `shared` con 3 ficheros y las 5 descargas
+  antiguas al 0% (`no sources yet`). `/home/pi/lphant/src` sincronizado con
+  `engine/` y recompilado en ARM64; backup
+  `/home/pi/lphant-engine.bak-0.5.10-prev6`.
+- **T41f cerrada (2026-12-23)**: firma visual del usuario; corregido el color
+  del botón Save (primario azul), test de regresión, suite/clippy verdes y
+  desplegado/verificado en `opi5`. No quedan tareas gated.
+- **Pendiente**: valorar publicación de `v0.5.11` con aprobación explícita.
+  Las 5 descargas antiguas sin fuentes en `opi5` siguen sin borrar.
 
 ## Criterio de terminación del bucle
 

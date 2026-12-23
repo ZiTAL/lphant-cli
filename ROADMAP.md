@@ -2,10 +2,10 @@
 
 > Estado actual (2026-12-23): release `v0.5.10` publicada en GitHub, **386
 > tests** en `main` (último commit `3249680`, código hasta `86240dd`, cambios
-> bajo `Unreleased` pendientes de `v0.5.11` con aprobación); T41g completado y
-> Ubuntu 26.04
-> descargado/verificado; único pendiente gated: **T41f (firma visual del
-> usuario)**. Port R3 completado.
+> bajo `Unreleased` pendientes de `v0.5.11` con aprobación); T41g completado,
+> Ubuntu 26.04 descargado/verificado y **T41f completada con firma visual del
+> usuario** (2026-12-23, botón Save azul primario verificado en `opi5`); sin
+> tareas gated pendientes. Port R3 completado.
 > Host Mono/C# retirado en 0.5.0
 > y producto único el workspace Rust `engine/` con eDonkey, Kad, BitTorrent,
 > CLI, web, empaquetado y CI; G4 y la validación en red real completas
@@ -32,15 +32,16 @@
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
 - Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.10>
-- Pendientes gated tras `v0.5.10`: T41f (comprobación visual/firma en navegador
-  real). T41g quedó completada el 2026-12-22 (seeding entrante público en
-  `51413`).
-- Post-`v0.5.10` (**Unreleased**, `75dce63..3249680`, código hasta `86240dd`,
-  386 tests): limpieza de
-  fallos de descarga directa/`.part` huérfanos, Logout oculto sin contraseña,
-  Config → **Others** (Advanced+Other fusionadas) con **Set/Change web
-  password** en una fila, `RemotePassword` fuera de Config/API y refresco en
-  caliente de `SharedFolders` (config y cambios en disco sin reinicio).
+- T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
+  (corregido el botón **Save** de **Change web password** al azul primario).
+  T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
+  quedan tareas gated pendientes.
+- Post-`v0.5.10` (**Unreleased**, `75dce63..3249680`, código hasta `86240dd`
+  + fix del botón Save azul, 386 tests): limpieza de fallos de descarga
+  directa/`.part` huérfanos, Logout oculto sin contraseña, Config → **Others**
+  (Advanced+Other fusionadas) con **Set/Change web password** en una fila y
+  botón Save primario azul, `RemotePassword` fuera de Config/API y refresco
+  en caliente de `SharedFolders` (config y cambios en disco sin reinicio).
   Próximo paso: decidir publicación de `v0.5.11` con aprobación explícita.
 - Historial: refactor técnico y alineación del toolbar **completados** e
   incluidos en `v0.5.10`. Detalle en `REFACTOR.md` y secciones N/O de
@@ -539,18 +540,18 @@ verde).
   contraseña, Config → Others con Set/Change web password, refresco en
   caliente de `SharedFolders`) irían a `v0.5.11` con aprobación explícita; no
   hay bump/tag/push de release pendiente.
-- **Pendientes**: T41f (firma visual del usuario; único gated); decidir sobre
+- **Pendientes**: ninguno gated (T41f firmada el 2026-12-23); decidir sobre
   las 5 descargas antiguas sin fuentes (no borrar sin confirmación); valorar
   `v0.5.11` con aprobación explícita.
-- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 ya desplegado
-  el 2026-12-23 16:11 (`0.5.10`, SHA-256 `6fe50977...`), con Logout/Config →
-  Others/Set-Change password y refresco en caliente de `SharedFolders`; login
-  web verificado con contraseña configurada (`RemotePassword` presente), Home
-  con Logout, Config con **Others**/**Change web password** y `/api/status` sin
-  el hash; config de 41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`,
-  `AutoReconnect=True`, `AutoReconnectKad=True`, `MaxSourcesPerFile=20`,
-  `MaxConnections=100`, BT 20/100/200); `/home/pi/lphant/src` sigue en `0.5.9`
-  (resincronizar antes de recompilar); backups
-  `/home/pi/lphant-engine.bak-0.5.10-prev*` y
+- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 actualizado
+  el 2026-12-23 19:55 (`0.5.10`, SHA-256 `4c3a8721...`), con Logout/Config →
+  Others/Set-Change password (botón Save azul primario) y refresco en caliente
+  de `SharedFolders`; login web verificado con contraseña configurada
+  (`RemotePassword` presente), Home con Logout, Config con **Others**/**Change
+  web password** y `/api/status` sin el hash; config de 41 claves
+  (`MaxDownloadRate=5120`, `MaxUploadRate=10`, `AutoReconnect=True`,
+  `AutoReconnectKad=True`, `MaxSourcesPerFile=20`, `MaxConnections=100`, BT
+  20/100/200); `/home/pi/lphant/src` sincronizado con `engine/` y recompilado
+  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.10-prev6` (y anteriores) y
   `/home/pi/lphant/backup-20261222-174740`; red pública `91.116.161.248`,
   LAN `192.168.2.25`, puerto BT `51413` con port-forward.

@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Fixed
+- Config → Others: the **Save** button of the **Set/Change web password** form
+  now uses the primary blue style like the rest of primary buttons (removed
+  `class="secondary"`), with a regression assertion in `server/tests.rs`.
+  T41f visual review signed off by the user on 2026-12-23 after this fix.
 - Web auth/UI: with no `RemotePassword` configured, the Logout link is hidden
   (and empty-password state behaves as no auth); `/logout` keeps revoking the
   session when a password is set. Config → Others always exposes a Web

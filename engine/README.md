@@ -218,7 +218,8 @@ entrante público con port-forward TCP `51500`); `0.5.8` cerró el pulido
 web/CLI como release local, `0.5.9` publicó en GitHub los cambios acumulados
 (validación T41a–T41e en `../analysis/t41-release-validation.md`) y `0.5.10`
 consolida fixes de eDonkey/BitTorrent, refactor web y alineación del toolbar.
-T41f (firma visual en navegador real) queda pendiente de supervisión humana;
+T41f (firma visual en navegador real) quedó completada el 2026-12-23 con el
+visto bueno del usuario (botón Save de Change web password en azul primario);
 T41g (seeding entrante público en `51413`) se completó el 2026-12-22. Ver
 `../analysis/g4-network-validation.md`. La suite se ejecuta con
 `../tests/all.sh` (fmt, tests y build de release) y el CI añade

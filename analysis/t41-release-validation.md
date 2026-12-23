@@ -495,24 +495,23 @@ Sin defectos bloqueantes. Esta revisión no sustituye la firma visual del
 usuario para marcar T41f como cerrada. T41g se completó después el 2026-12-22
 (ver sección T41g más abajo).
 
-T41g y T42 quedaron completadas el 2026-12-22; el informe se mantiene
-pendiente solo de la firma visual del usuario en T41f.
+T41g y T42 quedaron completadas el 2026-12-22 y T41f se cerró el 2026-12-23
+con la firma visual del usuario (ver «Cierre de T41f» más abajo).
 
 ## Tareas gated y estado de T41
 
-T41 se mantiene pendiente solo de la firma visual del usuario:
+T41 quedó **completada**:
 
-- **T41f — Comprobación visual en navegador real**: requiere criterio visual
-  del usuario sobre login/logout, navegación, filtros, búsqueda/ordenación,
-  formularios, controles y responsive. Revisión live automatizada ya
-  registrada arriba; pendiente de firma.
+- **T41f — Comprobación visual en navegador real**: completada el 2026-12-23
+  con la firma visual del usuario tras corregir el botón Save de Change web
+  password al azul primario (ver «Cierre de T41f»).
 - **T41g — Seeding BitTorrent entrante público**: completada el 2026-12-22 con
   port-forward `51413 → 192.168.2.25:51413` (ver sección T41g).
 - **T42 — Publicación en GitHub**: completada el 2026-12-22 con la release
   `v0.5.9` y el paquete `lphant-engine-20261222.tar.gz`, por aprobación
   explícita del usuario.
 
-Solo T41f debe detenerse con `SUPERVISION_NEEDED: T41f`.
+No quedan tareas gated ni `SUPERVISION_NEEDED` pendientes.
 
 ## T41f — Revisión visual live sobre `opi5` (2026-12-22, post-v0.5.9)
 
@@ -549,6 +548,26 @@ temporal en `/tmp/opencode/t41f-live`.
 
 Esta revisión automática/asistida no sustituye la firma visual del usuario
 para cerrar T41f.
+
+## Cierre de T41f — firma visual del usuario (2026-12-23)
+
+El usuario revisó la web real de `opi5` (`http://192.168.2.25:4711`, con
+contraseña web activa) tras las mejoras post-`v0.5.10` y dio el visto bueno:
+login/logout, navegación, Home/Search/Files/Servers/Config/Status, formularios,
+controles y responsive **OK**. Único ajuste solicitado: el botón **Save** de
+**Change web password** debía tener el azul primario del resto de botones.
+
+- Corregido en `render_web_password_item`
+  (`engine/crates/web/src/server.rs`): eliminado `class="secondary"`, por lo
+  que aplica el estilo primario `button` (`var(--accent)`).
+- Test de regresión en `server/tests.rs`: el formulario renderiza
+  `<button type="submit">Save</button>` sin `secondary`.
+- `./tests/all.sh` (fmt, **386 tests**, release build) y `clippy -D warnings`
+  en verde.
+- Desplegado en `opi5` el 2026-12-23 19:55 (ARM64 SHA-256
+  `4c3a87210285dc6427a5c910b0ff46f21b57f1d6ac7fe3cf58f0cd1a87e0c072`), servicio
+  activo; verificado por HTTP que Config → Others sirve el botón Save primario.
+- **T41f completada y firmada**; no quedan tareas gated.
 
 ## T41g — Seeding BitTorrent entrante público (2026-12-22, post-v0.5.9)
 

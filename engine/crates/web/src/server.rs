@@ -3825,7 +3825,7 @@ fn render_web_password_item(configured: bool) -> String {
          <div class=\"config-control\"><form method=\"post\" action=\"/config/password\" class=\"config-password-form\">\
          <input id=\"config-password\" name=\"password\" type=\"password\" placeholder=\"New password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"New web password\">\
          <input id=\"config-password-confirm\" name=\"confirm\" type=\"password\" placeholder=\"Confirm password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"Confirm web password\">\
-         <button type=\"submit\" class=\"secondary\">Save</button></form></div></div>"
+         <button type=\"submit\">Save</button></form></div></div>"
     )
 }
 

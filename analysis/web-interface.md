@@ -43,10 +43,11 @@
 >   `sharedpriority <hash-hex> <priority>`.
 >
 > Validación automatizada en `engine/crates/web` y CLI/config; T41f
-> (comprobación visual en navegador real) y T41g (seeding BitTorrent entrante
-> público) quedan gated por supervisión humana. T42 se completó con la
-> publicación de `v0.5.9` en GitHub. El resto de este documento describe el
-> kernel histórico 3.51.
+> (comprobación visual en navegador real) quedó completada el 2026-12-23 con
+> la firma del usuario (botón Save de Change web password en azul primario) y
+> T41g (seeding BitTorrent entrante público) el 2026-12-22. T42 se completó
+> con la publicación de `v0.5.9` en GitHub. El resto de este documento
+> describe el kernel histórico 3.51.
 
 ## Kernel original 3.51 (referencia histórica)
 

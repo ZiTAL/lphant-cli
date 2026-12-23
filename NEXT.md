@@ -5,8 +5,9 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-23): **386 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.10`** está publicada en GitHub.
-T42 y T41g quedaron completadas; la única tarea sin marcar es **T41f** (firma
-visual del usuario), donde el bucle debe detenerse con `SUPERVISION_NEEDED`.
+T42, T41g y **T41f** quedaron completadas: T41f recibió la firma visual del
+usuario el 2026-12-23 tras corregir el color del botón **Save** de **Change web
+password** al azul primario (sin `secondary`). No queda ninguna tarea gated.
 `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la alineación del
 toolbar y la limpieza de `shared` fantasma. En `main` (últimos commits de
 código `86240dd` y de documentación `3249680`, bajo `Unreleased`, pendiente de
@@ -26,13 +27,13 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ### Estado de `pi@opi5` (verificado 2026-12-23)
 - `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
-- Binario ARM64 `/usr/local/bin/lphant-engine` ya actualizado el 2026-12-23
-  16:11 (`lphant-engine 0.5.10`, SHA-256
-  `6fe509772542d3e9defb4c98ed6bd9f578f3c8a280beb19822e07736e59328d0`), con
-  los cambios post-release (`config/password`, `Set/Change web password`).
-  Ojo: `/home/pi/lphant/src` está desactualizado (`0.5.9`); no es la fuente
-  del binario actual, resincronizar antes de recompilar en `opi5`.
-  Backups previos en `/home/pi/lphant-engine.bak-0.5.10-prev*`.
+- Binario ARM64 `/usr/local/bin/lphant-engine` actualizado el 2026-12-23
+  19:55 (`lphant-engine 0.5.10`, SHA-256
+  `4c3a87210285dc6427a5c910b0ff46f21b57f1d6ac7fe3cf58f0cd1a87e0c072`), con
+  los cambios post-release (`config/password`, `Set/Change web password` y
+  botón **Save** azul primario). `/home/pi/lphant/src` está sincronizado con
+  `engine/` y recompilado en ARM64; backup previo en
+  `/home/pi/lphant-engine.bak-0.5.10-prev6` (anteriores `prev*`).
 - Config `/home/pi/.config/lphant/config.xml`: 41 claves de config + 42
   propiedades con `RemotePassword` (SHA-256 del fichero
   `188a251a08e8ac984ee5cba21120923227f05d1733654b2ca3e67c1bb12f8c83`);
@@ -60,19 +61,21 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
   probados devuelven 0); Kad ~80 nodos; BitTorrent escucha `0.0.0.0:51413`
   con port-forward del router `51413 → 192.168.2.25:51413`; T41g validado
   (`check-host.net` + transferencia 15/15 por IP pública).
-- T41f: revisión live Chromium/Playwright hecha (`analysis/t41-release-validation.md`,
-  capturas temporales `/tmp/opencode/t41f-live`), pendiente solo de firma
-  visual del usuario.
+- T41f: **completada y firmada por el usuario el 2026-12-23**. Revisión live
+  Chromium/Playwright (`analysis/t41-release-validation.md`); el usuario
+  aprobó todo salvo el color del botón **Save** de **Change web password**, que
+  se cambió a azul primario y se verificó en `opi5`.
 
 ### Próximos pasos sugeridos
-1. Enseñar/validar con el usuario las capturas de T41f y cerrar la firma.
+1. No hay tareas gated pendientes: T41f quedó cerrada con la firma visual del
+   usuario (2026-12-23).
 2. Decidir si insistir en las 5 descargas sin fuentes (no hay peer inicial
    alcanzable en `ed2k-rust`; 1984/SAP tienen resultados pero peers muertos;
    Lords/lphant sin resultados). No borrar sin confirmación.
-3. Comprobar CI de GitHub en verde tras el último push (`86240dd` y posteriores).
-4. `opi5` ya actualizado y verificado el 2026-12-23: binario `0.5.10` con
-   Logout/Config → Others/Set-Change password y refresco de `SharedFolders`;
-   servicio activo y web con login funcionando (ver estado arriba).
+3. Comprobar CI de GitHub en verde tras el último push.
+4. `opi5` actualizado y verificado el 2026-12-23 (binario `0.5.10` con
+   Logout/Config → Others/Set-Change password azul y refresco de
+   `SharedFolders`); servicio activo y web con login funcionando.
 5. `v0.5.10` publicada el 2026-12-23; los cambios actuales de `Unreleased`
    (386 tests) irían a `v0.5.11` con aprobación explícita.
 
@@ -391,15 +394,18 @@ disponible o hace falta una acción manual, detenerse con
 
 ### T41f — Comprobación visual en navegador real
 
-- [ ] Abrir la web de `0.5.8` en un navegador real y revisar manualmente
+- [x] Abrir la web de `0.5.8` en un navegador real y revisar manualmente
   login/logout, navegación, filtros, búsqueda/ordenación, formularios
   `addlink`/config, botones de control y aspecto responsive.
 - Revisión live Chromium/Playwright realizada el 2026-12-22 sobre `opi5`
   (escritorio/móvil, hamburguesa, Home/Servers/Config/Search/Files/Status;
   evidencia en `analysis/t41-release-validation.md` y
-  `/tmp/opencode/t41f-live`); falta la firma visual del usuario.
-- Aceptación: requiere criterio visual del usuario; el bucle no debe
-  ejecutarla y debe detenerse con `SUPERVISION_NEEDED: T41f: ...`.
+  `/tmp/opencode/t41f-live`).
+- **Firma visual del usuario (2026-12-23)**: todo OK salvo el botón **Save**
+  de **Change web password**, que debía usar el azul primario del resto de
+  botones. Corregido en `render_web_password_item` (sin `class="secondary"`),
+  con test de regresión, `./tests/all.sh`/clippy en verde, desplegado y
+  verificado en `opi5`; T41f cerrada.
 
 ### T41g — Seeding BitTorrent entrante público
 
@@ -645,18 +651,19 @@ disponible o hace falta una acción manual, detenerse con
   build release) y clippy limpio; `main` sincronizado con `origin/main` tras
   el commit de contexto posterior a `3249680`, árbol limpio salvo `rust/` sin
   trackear (no versionar).
-- Verificación `opi5` (2026-12-23): `lphant.service` activo desde las 16:11;
-  binario ARM64 `0.5.10` (SHA-256 `6fe50977...`) con cambios post-release;
-  login web verificado con contraseña configurada (`302 /`), Home con Logout,
-  Config solo con **Others** y **Change web password**, `/api/status` sin
-  `RemotePassword`, 41 claves de config, 3 ficheros en `shared` y las 5
-  descargas antiguas al 0% con `no sources yet`. `/home/pi/lphant/src` sigue
-  en `0.5.9` (desactualizado respecto al binario); backups previos en
-  `/home/pi/lphant-engine.bak-0.5.10-prev*`.
-- Estado para el siguiente agente: `v0.5.10` es la última release publicada;
-  los cambios `Unreleased` (poda de `.part` huérfanos/limpieza de descarga
-  directa, Logout oculto sin contraseña, Config → Others con Set/Change web
-  password en una fila y refresco en caliente de `SharedFolders`) irían a
-  `v0.5.11` con aprobación explícita; T41f sigue siendo el único pendiente
-  gated (firma visual del usuario); `opi5` ya está actualizado y verificado;
+- Verificación `opi5` (2026-12-23): `lphant.service` activo; binario ARM64
+  `0.5.10` actualizado a las 19:55 (SHA-256 `4c3a8721...`) con cambios
+  post-release y botón **Save** azul primario; login web verificado con
+  contraseña configurada (`302 /`), Home con Logout, Config solo con
+  **Others** y **Change web password** con `<button type="submit">Save</button>`
+  (sin `secondary`), `/api/status` sin `RemotePassword`, 41 claves de config,
+  3 ficheros en `shared` y las 5 descargas antiguas al 0% con `no sources yet`.
+  `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en ARM64;
+  backup `/home/pi/lphant-engine.bak-0.5.10-prev6`.
+- Estado para el siguiente agente: **T41f cerrada con firma visual del
+  usuario (2026-12-23)**; no quedan tareas gated. `v0.5.10` es la última
+  release publicada; los cambios `Unreleased` (poda de `.part`
+  huérfanos/limpieza de descarga directa, Logout oculto sin contraseña,
+  Config → Others con Set/Change web password azul en una fila y refresco en
+  caliente de `SharedFolders`) irían a `v0.5.11` con aprobación explícita;
   las 5 descargas antiguas sin fuentes se mantienen sin borrar.

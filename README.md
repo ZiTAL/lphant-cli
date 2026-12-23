@@ -19,9 +19,9 @@ fixes de eDonkey/BitTorrent, el refactor web y la alineación del menú.
 En `main` bajo `Unreleased` (pendiente de `v0.5.11` con aprobación) se añaden
 la limpieza de fallos de descarga directa y la poda de `.part` huérfanos al
 arrancar, Logout oculto sin contraseña, formulario **Set/Change web password**
-en **Config → Others** (pestañas Advanced/Other fusionadas y controles en una
-fila), y refresco en caliente de `SharedFolders` (cambios de config y
-movimientos/renombrados en disco sin reinicio).
+en **Config → Others** (pestañas Advanced/Other fusionadas, controles en una
+fila y botón Save azul primario), y refresco en caliente de `SharedFolders`
+(cambios de config y movimientos/renombrados en disco sin reinicio).
 
 En `0.5.10` (release publicada en GitHub el 2026-12-23) se añaden
 SourceExchange eMule, descargas eDonkey >4 GiB (`RequestPartsI64` y `.part.met`
@@ -130,7 +130,8 @@ ejecución.
   T41a–T41e en `analysis/t41-release-validation.md`.
 - **T41g:** completada el 2026-12-22 con seeding BitTorrent entrante público en
   `51413` (evidencia en `analysis/t41-release-validation.md`).
-- **Pendiente gated:** T41f (firma visual del usuario en navegador real).
+- **T41f:** completada el 2026-12-23 con la firma visual del usuario (botón
+  Save de Change web password en azul primario). No quedan tareas gated.
 
 Ver `ROADMAP.md`, `ROADMAP-REMAINING.md` y `analysis/hito3.md`.
 

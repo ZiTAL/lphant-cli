@@ -832,6 +832,8 @@ fn config_password_form_renders_set_or_change_copy_depending_on_configuration() 
     assert!(with
         .contains(".config-password-form input{flex:1 1 0;width:0;min-width:0;min-height:40px}"));
     assert!(with.contains(".config-password-form button{flex:0 0 auto;white-space:nowrap}"));
+    assert!(with.contains("<button type=\"submit\">Save</button></form>"));
+    assert!(!with.contains("<button type=\"submit\" class=\"secondary\">Save</button>"));
     assert!(!with.contains("id=\"config-password-status\""));
     assert!(!with.contains("5EBE2294ECD0E0F08EAB7690D2A6EE69"));
 
