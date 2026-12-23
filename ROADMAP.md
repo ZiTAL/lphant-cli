@@ -1,8 +1,8 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-23): release `v0.5.12` publicada en GitHub, **390
-> tests** en `main` (`SharedFolders` en segundo plano/sparse, persistencia BT,
-> iconos/Speed y Uploads normalizados);
+> Estado actual (2026-12-23): release `v0.5.13` publicada en GitHub, **391
+> tests** en `main` (fastresume BT, límites, diagnóstico de peers, pipeline
+> eDonkey y fixes de `v0.5.12`);
 > T41g completado, Ubuntu 26.04 descargado/verificado y
 > **T41f completada con firma visual del usuario** (2026-12-23, botón Save
 > azul primario verificado en `opi5`); sin tareas gated pendientes. Port R3
@@ -32,7 +32,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.12>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.13>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -525,24 +525,24 @@ verde).
   (`85.17.116.222:6082`, único servidor con fuentes); Kad ~80 nodos;
   BitTorrent `51413` con port-forward `51413 → 192.168.2.25` y T41g validado.
 
-## Handoff post-v0.5.12 — estado para el siguiente agente (2026-12-23)
+## Handoff post-v0.5.13 — estado para el siguiente agente (2026-12-23)
 
-- **Repositorio**: `main` sincronizado con `origin/main`, tag `v0.5.12`
-  publicado; incluye `SharedFolders` en segundo plano/sparse, persistencia BT
-  con fastresume de librqbit, iconos unificados, Speed/progreso `Checking` y
-  Uploads normalizado. Único cambio local: `rust/` sin trackear (artefactos
-  antiguos; no commitear).
-- **Tests**: **390** en `main`; `./tests/all.sh` verde (fmt, tests y release
+- **Repositorio**: `main` sincronizado con `origin/main`, tag `v0.5.13`
+  publicado; incluye fastresume/persistencia librqbit, límites BT/eDonkey,
+  diagnóstico de peers, pipeline eDonkey, `SharedFolders` en segundo
+  plano/sparse, iconos/Speed `Checking` y Uploads normalizado. Único cambio
+  local: `rust/` sin trackear (artefactos antiguos; no commitear).
+- **Tests**: **391** en `main`; `./tests/all.sh` verde (fmt, tests y release
   build). Clippy con `--config 'build.rustc="/usr/bin/rustc"'` verde. Nota:
   `./tests/all.sh` no ejecuta clippy.
 - **Documentación**: `REFACTOR.md` documenta el refactor web/tests completado
   e incluido en `v0.5.10`; `ROADMAP-REMAINING.md` secciones N (refactor) y O
   (post-`v0.5.10`); `CHANGELOG.md` con `0.5.12` (y anteriores); contexto
   detallado en `NEXT.md` → sesión 2026-12-23.
-- **Release**: **`v0.5.12` publicada** en GitHub (2026-12-23) con paquete
-  `lphant-engine-20261223.tar.gz`; incluye `SharedFolders` no bloqueante,
-  persistencia de torrents, iconos unificados, `Checking` y Uploads
-  normalizado. No hay bump/tag/push de release pendiente.
+- **Release**: **`v0.5.13` publicada** en GitHub (2026-12-23) con paquete
+  `lphant-engine-20261223.tar.gz`; incluye fastresume, límites, diagnóstico de
+  peers, pipeline eDonkey y los fixes de `v0.5.12`. No hay bump/tag/push de
+  release pendiente.
 - **Pendientes**: ninguno gated (T41f firmada el 2026-12-23); no quedan
   descargas eDonkey en cola; el torrent de GTA queda persistido con fastresume
   en `/home/pi/.config/lphant/bittorrent/` y el `.iso` sparse de 206 GB en
@@ -558,25 +558,24 @@ verde).
   descargados) y tabla Uploads normalizada (`Uploaded`, `File size`,
   `Status` con `Uploading`/`Waiting`/`Seeding`/`Checking`/`Paused`/`Error`)
   en web. Tests de regresión; 390 tests.
-- **Post-`v0.5.12` (`Unreleased`)**: fastresume de librqbit (`session.json`,
+- **Post-`v0.5.12` (incluidos en `v0.5.13`)**: fastresume de librqbit (`session.json`,
   `.torrent` y `.bitv` en `<config-dir>/bittorrent`) con migración automática
   de `bittorrent.state`; verificado en `opi5` (segundo reinicio directo a
   `live` con ~5.14 GB conservados). Optimizaciones: `peer_limit` desde
   `BTMaxConnectionsPerFile`/`Total`, `max_request_window=500`, diagnóstico de
   peers BT en API/Home y pipeline eDonkey de 4 bloques/3 rangos por
   `RequestParts` con `MaxSourcesPerFile` aplicado. Tests **391**.
-- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.12` +
-  fastresume/optimizaciones desplegado el 2026-12-23 22:30 (SHA-256
-  `80b846fb...`), con
+- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.13`
+  desplegado el 2026-12-23 22:45 (SHA-256 `b522b8a1...`), con
   Logout/Config → Others/Set-Change password (botón Save azul primario),
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
   Status) y refresco en caliente de `SharedFolders`; login web verificado con
   contraseña configurada (`RemotePassword` presente), Status con badge
-  `v0.5.12` y username `lphant` sin formulario, Config con `UserName` editable
+  `v0.5.13` y username `lphant` sin formulario, Config con `UserName` editable
   y **Others**/**Change web password**, `/api/status` sin el hash; config de
   41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`, `AutoReconnect=True`,
   `AutoReconnectKad=True`, `MaxSourcesPerFile=20`, `MaxConnections=100`, BT
   20/100/200); `/home/pi/lphant/src` sincronizado con `engine/` y recompilado
-  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.12-prev17` (y anteriores) y
+  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.12-prev18` (y anteriores) y
   `/home/pi/lphant/backup-20261222-174740`; red pública `91.116.161.248`,
   LAN `192.168.2.25`, puerto BT `51413` con port-forward.

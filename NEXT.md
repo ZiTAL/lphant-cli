@@ -4,13 +4,12 @@ Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-23): **391 tests**; todas las tareas autónomas
-(T20–T44) están completas y la release **`v0.5.12`** está publicada en GitHub.
-Incluye los fixes post-`v0.5.11` (`SharedFolders` en segundo plano/sparse,
-persistencia de torrents y normalización web). En `main` hay fixes
-post-`v0.5.12` bajo `Unreleased`: fastresume de librqbit con persistencia JSON
+(T20–T44) están completas y la release **`v0.5.13`** está publicada en GitHub.
+Incluye fastresume de librqbit con persistencia JSON
 (`<config-dir>/bittorrent`), cableado de límites (`BTMaxConnections*`,
 `MaxSourcesPerFile`), diagnóstico de peers BT, `max_request_window=500` y
-pipeline eDonkey de 4 bloques/3 rangos por `RequestParts`.
+pipeline eDonkey de 4 bloques/3 rangos por `RequestParts`, además de los fixes
+de `v0.5.12`.
 T42, T41g y **T41f** quedaron completadas: T41f recibió la firma visual del
 usuario el 2026-12-23 tras corregir el color del botón **Save** de **Change web
 password** al azul primario (sin `secondary`). No queda ninguna tarea gated.
@@ -32,8 +31,9 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 ### Estado de `pi@opi5` (verificado 2026-12-23)
 - `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
 - Binario ARM64 `/usr/local/bin/lphant-engine` actualizado el 2026-12-23
-  22:08 (`lphant-engine 0.5.12` + fastresume/persistencia librqbit,
-  SHA-256 `80b846fbdbd5bb93bbd911cd5bcead268e038dfb2f9b543524282ea11ca0838e`),
+  22:45 (`lphant-engine 0.5.13` con fastresume, límites, diagnóstico de peers
+  y pipeline eDonkey, SHA-256
+  `b522b8a19340955b6e440370d9a89a43984b3d314791f30dddec114b41333bef`),
   con
   `config/password`, `Set/Change web password`, botón **Save** azul primario,
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
@@ -41,7 +41,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
   en `/home/pi/.config/lphant/bittorrent/` (`session.json`/`.bitv`), iconos
   unificados torrent/eDonkey y Speed `Checking…` durante `initializing`. `/home/pi/lphant/src`
   está sincronizado con `engine/` y recompilado en ARM64; backup previo en
-  `/home/pi/lphant-engine.bak-0.5.12-prev17` (anteriores `prev*`);
+  `/home/pi/lphant-engine.bak-0.5.12-prev18` (anteriores `prev*`);
   persistencia librqbit en `/home/pi/.config/lphant/bittorrent/`
   (`session.json` + `.torrent` + `.bitv`), `bittorrent.state` migrado y
   eliminado.
@@ -87,8 +87,8 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 4. `opi5` actualizado y verificado el 2026-12-23 (binario `0.5.10` con
    Logout/Config → Others/Set-Change password azul y refresco de
    `SharedFolders`); servicio activo y web con login funcionando.
-5. `v0.5.12` publicada el 2026-12-23; `main` lleva encima fastresume/optimizaciones
-   (391 tests), pendiente de publicar `v0.5.13` con aprobación explícita.
+5. `v0.5.13` publicada el 2026-12-23 con fastresume y optimizaciones (391
+   tests); no quedan releases pendientes de publicación.
 
 ### Notas de entorno
 - El shim local de Cargo (`~/.cargo/config.toml`, `build.rustc=...shim.sh`)
@@ -670,9 +670,9 @@ disponible o hace falta una acción manual, detenerse con
   `live` con ~5.14 GB de progreso conservado y velocidad real, sin rehashear
   los 206 GB. 0 descargas eDonkey en cola y 3 ficheros `shared` tras el
   escaneo de fondo. `/home/pi/lphant/src` sincronizado con `engine/` y
-  recompilado en ARM64; backup `/home/pi/lphant-engine.bak-0.5.12-prev17`.
+  recompilado en ARM64; backup `/home/pi/lphant-engine.bak-0.5.12-prev18`.
 - Estado para el siguiente agente: **T41f cerrada con firma visual del
-  usuario (2026-12-23)**; no quedan tareas gated. **`v0.5.12` es la última
+  usuario (2026-12-23)**; no quedan tareas gated. **`v0.5.13` es la última
   release publicada** (2026-12-23) e incluye `SharedFolders` en segundo
   plano/sparse, persistencia de torrents, iconos y Speed/progreso `Checking`,
   y Uploads normalizado (391 tests). Límites BT (`BTMaxConnectionsPerFile` min

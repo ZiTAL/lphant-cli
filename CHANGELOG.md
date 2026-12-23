@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.13 — 2026-12-23
+
+Release con fastresume de BitTorrent, límites de conexiones/fuentes y pipeline
+eDonkey (publicada en GitHub el 2026-12-23).
 
 ### Fixed
 - BitTorrent fastresume: `BtSession` now enables librqbit's JSON session
@@ -22,6 +25,10 @@
   `RequestParts` packet; `MaxSourcesPerFile` is enforced for queued/known
   sources and retries. Tests cover the multi-block request pipeline and
   `MaxSourcesPerFile` cap.
+- Release: `v0.5.13` publicada en GitHub con paquete
+  `lphant-engine-20261223.tar.gz` (SHA-256
+  `e37d0497a21cdd874847bf36cbaf5b42c9ba2cebbbf02b45f1e18af390ff0066`);
+  desplegada y verificada en `opi5` (ARM64). Tests: 391.
 
 ## 0.5.12 — 2026-12-23
 

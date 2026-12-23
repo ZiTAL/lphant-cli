@@ -15,9 +15,10 @@ en `0.5.5`, se auditó la robustez de red en `0.5.6`, se corrigió el fallback
 de búsqueda Kad en `0.5.7`, se cerró el pulido web/CLI en `0.5.8`, se publicó
 en `0.5.9` la release con la nueva web/Config, en `0.5.10` se consolidan los
 fixes de eDonkey/BitTorrent, el refactor web y la alineación del menú, en
-`0.5.11` llegan los fixes y mejoras web/Config/eDonkey acumulados y en
+`0.5.11` llegan los fixes y mejoras web/Config/eDonkey acumulados, en
 `0.5.12` los fixes de `SharedFolders`, la persistencia de torrents y la
-normalización de la web.
+normalización de la web, y en `0.5.13` el fastresume de BitTorrent, límites y
+pipeline eDonkey.
 
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por
@@ -28,13 +29,14 @@ torrent/eDonkey/Kad, Speed/progreso `Checking` durante la verificación inicial
 (sin mostrar los bytes verificados como descargados), y Uploads normaliza
 `File size`/`Status` para eDonkey/Kad y torrent.
 
-En `main` (`Unreleased`) los torrents usan la persistencia JSON de librqbit
-(`<config-dir>/bittorrent`: `session.json`, `.torrent` y `.bitv`) con
-**fastresume**, de modo que al reiniciar se valida una muestra de piezas en
-lugar de rehashear todo el fichero; el antiguo `bittorrent.state` se migra una
-vez. También se aplican límites de conexiones/ventana de peticiones de
-BitTorrent, se exponen peers del torrent en API/Home y las descargas eDonkey
-hacen pipeline de bloques (hasta 4 en vuelo y 3 rangos por `RequestParts`).
+En `0.5.13` (release publicada en GitHub el 2026-12-23) los torrents usan la
+persistencia JSON de librqbit (`<config-dir>/bittorrent`: `session.json`,
+`.torrent` y `.bitv`) con **fastresume**, de modo que al reiniciar se valida una
+muestra de piezas en lugar de rehashear todo el fichero; el antiguo
+`bittorrent.state` se migra una vez. También se aplican límites de
+conexiones/ventana de peticiones de BitTorrent, se exponen peers del torrent
+en API/Home y las descargas eDonkey hacen pipeline de bloques (hasta 4 en
+vuelo y 3 rangos por `RequestParts`).
 
 En `0.5.11` (release publicada en GitHub el 2026-12-23) se añaden la limpieza
 de fallos de descarga directa y la poda de `.part` huérfanos al arrancar,
@@ -145,6 +147,8 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.13`:** publicada en GitHub el 2026-12-23 con fastresume,
+  límites de conexiones/fuentes, diagnóstico de peers y pipeline eDonkey.
 - **Release `v0.5.12`:** publicada en GitHub el 2026-12-23 con `SharedFolders`
   en segundo plano/sparse, persistencia de torrents, iconos y Uploads
   normalizados.

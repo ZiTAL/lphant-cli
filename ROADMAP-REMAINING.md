@@ -6,10 +6,10 @@ build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
 por el usuario el 2026-12-23; 391 tests;
-versión `0.5.12` publicada en GitHub el 2026-12-23, que incluye los fixes
-post-`v0.5.11` (`SharedFolders`, persistencia BT y normalización web), los
-fixes post-`v0.5.10`, los fixes post-`v0.5.9`, SourceExchange, >4 GiB,
-refactor web y alineación del toolbar;
+versión `0.5.13` publicada en GitHub el 2026-12-23, que incluye fastresume,
+límites y pipeline eDonkey, los fixes post-`v0.5.11` (`SharedFolders`,
+persistencia BT y normalización web), los fixes post-`v0.5.10`, los fixes
+post-`v0.5.9`, SourceExchange, >4 GiB, refactor web y alineación del toolbar;
 con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas,
 límites de memoria/tiempo, CI con `clippy -D warnings`, fallback Kad corregido,
 cierre de pulido web/CLI, validación T41a–T41e en
@@ -372,15 +372,15 @@ paquete `lphant-engine-20261223.tar.gz`. Suite actual: **391 tests**, `fmt`,
   escaneo limitado cada 2 s sigue ficheros añadidos/movidos/renombrados/
   borrados/editados sin reinicio, preservando prioridades y descargas
   completadas fuera de las carpetas (`03fa8da`).
-- **`opi5` verificado (2026-12-23)**: binario ARM64 `0.5.12` + fastresume
-  desplegado (SHA-256 `83abe411...`) con `config/password`, Logout oculto sin
+- **`opi5` verificado (2026-12-23)**: binario ARM64 `0.5.13` desplegado
+  (SHA-256 `b522b8a1...`) con `config/password`, Logout oculto sin
   contraseña, `Set/Change web password` con botón Save azul primario,
   **eDonkey Username** editable en Config → eDonkey / Kad y solo lectura en
-  Status, `SharedFolders` no bloqueante, torrents persistentes con fastresume
-  e iconos/Uploads normalizados; `/status` muestra `v0.5.12`; un segundo
-  reinicio entró directo en `live` con ~5.14 GB conservados; 0 descargas
-  eDonkey en cola. `/home/pi/lphant/src` sincronizado con `engine/` y
-  recompilado en ARM64; backup `/home/pi/lphant-engine.bak-0.5.12-prev16`.
+  Status, `SharedFolders` no bloqueante, torrents persistentes con fastresume,
+  iconos/Uploads normalizados, límites BT/eDonkey, diagnóstico de peers y
+  pipeline eDonkey; `/status` muestra `v0.5.13`; 0 descargas eDonkey en cola.
+  `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en ARM64;
+  backup `/home/pi/lphant-engine.bak-0.5.12-prev18`.
 - **T41f cerrada (2026-12-23)**: firma visual del usuario; corregido el color
   del botón Save (primario azul), test de regresión, suite/clippy verdes y
   desplegado/verificado en `opi5`. No quedan tareas gated.
@@ -399,19 +399,19 @@ paquete `lphant-engine-20261223.tar.gz`. Suite actual: **391 tests**, `fmt`,
   backup `/home/pi/lphant-engine.bak-0.5.12-prev16`), migró
   `bittorrent.state`, generó `.bitv` y un reinicio posterior entró directo en
   `live` con ~5.14 GB conservados.
-- **Post-`v0.5.12` (`Unreleased`)**: fastresume/persistencia JSON de librqbit
+- **Post-`v0.5.12` (incluidos en `v0.5.13`)**: fastresume/persistencia JSON de librqbit
   en `<config-dir>/bittorrent` (migración automática de `bittorrent.state`);
   evita re-verificar el `.iso` sparse en cada arranque. Optimizaciones:
   `peer_limit` desde `BTMaxConnectionsPerFile`/`Total`, `max_request_window=500`,
   diagnóstico de peers BT (`live_peers`/`seeders`/`connecting_peers`/
   `queued_peers`) en API/Home y pipeline eDonkey de 4 bloques con hasta 3
   rangos por `RequestParts`; `MaxSourcesPerFile` aplicado a fuentes/caché.
-  Tests **391**. Desplegado en `opi5` el 2026-12-23 22:30 (SHA-256
-  `80b846fb...`; backup `/home/pi/lphant-engine.bak-0.5.12-prev17`).
-- **Pendiente**: publicar `v0.5.13` con aprobación explícita si se desea; no
-  quedan descargas eDonkey en cola. El torrent de GTA queda persistido en
-  `/home/pi/.config/lphant/bittorrent/` y el `.iso` sparse de 206 GB en `opi5`
-  (no borrar sin confirmación).
+  Tests **391**. Publicado como `v0.5.13` y desplegado en `opi5` el 2026-12-23
+  22:45 (SHA-256 `b522b8a1...`; backup
+  `/home/pi/lphant-engine.bak-0.5.12-prev18`).
+- **Pendiente**: `v0.5.13` publicada; no quedan descargas eDonkey en cola. El
+  torrent de GTA queda persistido en `/home/pi/.config/lphant/bittorrent/` y
+  el `.iso` sparse de 206 GB en `opi5` (no borrar sin confirmación).
 
 ## Criterio de terminación del bucle
 
