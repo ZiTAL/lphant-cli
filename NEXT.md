@@ -9,7 +9,9 @@ Incluye fastresume de librqbit con persistencia JSON
 (`<config-dir>/bittorrent`), cableado de límites (`BTMaxConnections*`,
 `MaxSourcesPerFile`), diagnóstico de peers BT, `max_request_window=500` y
 pipeline eDonkey de 4 bloques/3 rangos por `RequestParts`, además de los fixes
-de `v0.5.12`.
+de `v0.5.12`. En `main` bajo `Unreleased` se añade el diagnóstico por peer
+(`peers` en API y tabla **Torrent peers** en Home con cliente/estado/fetched/
+uploaded).
 T42, T41g y **T41f** quedaron completadas: T41f recibió la firma visual del
 usuario el 2026-12-23 tras corregir el color del botón **Save** de **Change web
 password** al azul primario (sin `secondary`). No queda ninguna tarea gated.
@@ -31,9 +33,9 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 ### Estado de `pi@opi5` (verificado 2026-12-23)
 - `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
 - Binario ARM64 `/usr/local/bin/lphant-engine` actualizado el 2026-12-23
-  22:45 (`lphant-engine 0.5.13` con fastresume, límites, diagnóstico de peers
+  23:00 (`lphant-engine 0.5.13` con fastresume, límites, diagnóstico de peers
   y pipeline eDonkey, SHA-256
-  `b522b8a19340955b6e440370d9a89a43984b3d314791f30dddec114b41333bef`),
+  `3d2633ba26257bff19cf21a2349fa5ff499cf6a7c401e6cd8c8fb2cc7db47e7c`),
   con
   `config/password`, `Set/Change web password`, botón **Save** azul primario,
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
@@ -41,7 +43,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
   en `/home/pi/.config/lphant/bittorrent/` (`session.json`/`.bitv`), iconos
   unificados torrent/eDonkey y Speed `Checking…` durante `initializing`. `/home/pi/lphant/src`
   está sincronizado con `engine/` y recompilado en ARM64; backup previo en
-  `/home/pi/lphant-engine.bak-0.5.12-prev18` (anteriores `prev*`);
+  `/home/pi/lphant-engine.bak-0.5.13-prev20` (anteriores `prev*`);
   persistencia librqbit en `/home/pi/.config/lphant/bittorrent/`
   (`session.json` + `.torrent` + `.bitv`), `bittorrent.state` migrado y
   eliminado.
@@ -670,15 +672,16 @@ disponible o hace falta una acción manual, detenerse con
   `live` con ~5.14 GB de progreso conservado y velocidad real, sin rehashear
   los 206 GB. 0 descargas eDonkey en cola y 3 ficheros `shared` tras el
   escaneo de fondo. `/home/pi/lphant/src` sincronizado con `engine/` y
-  recompilado en ARM64; backup `/home/pi/lphant-engine.bak-0.5.12-prev18`.
+  recompilado en ARM64; backup `/home/pi/lphant-engine.bak-0.5.13-prev20`.
 - Estado para el siguiente agente: **T41f cerrada con firma visual del
   usuario (2026-12-23)**; no quedan tareas gated. **`v0.5.13` es la última
   release publicada** (2026-12-23) e incluye `SharedFolders` en segundo
   plano/sparse, persistencia de torrents, iconos y Speed/progreso `Checking`,
   y Uploads normalizado (391 tests). Límites BT (`BTMaxConnectionsPerFile` min
   `BTMaxConnectionsTotal`) y `max_request_window=500` activos; `/api/status`
-  expone `live_peers`/`seeders`/`connecting_peers`/`queued_peers` y Home los
-  muestra en Peers; `MaxSourcesPerFile` se aplica en eDonkey con pipeline de
-  4 bloques/3 rangos por `RequestParts`. No quedan descargas eDonkey en cola;
+  expone `live_peers`/`seeders`/`connecting_peers`/`queued_peers` y `peers`
+  (address/state/client/uploaded_bytes/fetched_bytes); Home muestra la tabla
+  **Torrent peers** cuando hay peers vivos; `MaxSourcesPerFile` se aplica en
+  eDonkey con pipeline de 4 bloques/3 rangos por `RequestParts`. No quedan descargas eDonkey en cola;
   el torrent de GTA permanece persistido con fastresume en
   `/home/pi/.config/lphant/bittorrent/` en `opi5`.

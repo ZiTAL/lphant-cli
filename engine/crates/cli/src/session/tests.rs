@@ -133,7 +133,7 @@ fn bt_metrics_and_cli_rendering_include_uploaded_bytes() {
     );
     assert_eq!(format_bt_torrents(&[]), "bt: 0 torrents\n");
 
-    let row = bt_row(torrent);
+    let row = bt_row(torrent, Vec::new());
     assert_eq!(row.uploaded_bytes, 4096);
     assert_eq!(row.upload_bytes_per_sec, 128);
 }

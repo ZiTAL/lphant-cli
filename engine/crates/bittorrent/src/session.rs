@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use crate::peer::DEFAULT_BLOCK_SIZE;
 use librqbit::api::TorrentIdOrHash;
+use librqbit::http_api_types::PeerStatsFilter;
 use librqbit::limits::LimitsConfig;
 use librqbit::{
     AddTorrent, AddTorrentOptions, ConnectionOptions, DhtSessionConfig, ListenerOptions,
@@ -94,6 +95,16 @@ impl From<anyhow::Error> for BtError {
     fn from(error: anyhow::Error) -> Self {
         Self(format!("{error:#}"))
     }
+}
+
+/// A live BitTorrent peer as reported by librqbit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BtPeer {
+    pub address: String,
+    pub state: String,
+    pub client: String,
+    pub uploaded_bytes: u64,
+    pub fetched_bytes: u64,
 }
 
 /// A torrent as seen by the CLI and the web UI.
@@ -334,6 +345,28 @@ impl BtSession {
     /// Stats for one torrent.
     pub fn get(&self, id: usize) -> Option<BtTorrent> {
         self.list().into_iter().find(|torrent| torrent.id == id)
+    }
+
+    /// Live peers for one torrent (address, client and per-peer counters).
+    pub fn peers(&self, id: usize) -> Result<Vec<BtPeer>, BtError> {
+        let handle = self.handle(id)?;
+        let Some(live) = handle.live() else {
+            return Ok(Vec::new());
+        };
+        let snapshot = live.per_peer_stats_snapshot(PeerStatsFilter::default());
+        let mut peers: Vec<BtPeer> = snapshot
+            .peers
+            .into_iter()
+            .map(|(address, stats)| BtPeer {
+                address,
+                state: stats.state.to_string(),
+                client: stats.client_name.unwrap_or_default(),
+                uploaded_bytes: stats.counters.uploaded_bytes,
+                fetched_bytes: stats.counters.fetched_bytes,
+            })
+            .collect();
+        peers.sort_by(|left, right| left.address.cmp(&right.address));
+        Ok(peers)
     }
 
     /// Pauses a torrent.

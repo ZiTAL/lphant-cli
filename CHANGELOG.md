@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- BitTorrent per-peer diagnostics: `BtSession::peers(id)` exposes live peer
+  address, state, client name, uploaded and fetched bytes using librqbit's
+  `per_peer_stats_snapshot` (enabled `http-api-client` feature). `/api/status`
+  includes a `peers` array per torrent and Home shows a **Torrent peers**
+  card with Peer/Client/Peer state/Torrent/Fetched/Uploaded (hidden when empty).
+  Tests cover the peer row/API mapping (`391 tests` total; `./tests/all.sh`,
+  `fmt` y `clippy -D warnings` verdes).
+
 ## 0.5.13 — 2026-12-23
 
 Release con fastresume de BitTorrent, límites de conexiones/fuentes y pipeline

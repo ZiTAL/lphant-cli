@@ -506,6 +506,7 @@ fn kad_and_bittorrent_pages_and_json() {
             seeders: 0,
             connecting_peers: 0,
             queued_peers: 0,
+            peers: Vec::new(),
         });
     }
 
@@ -2336,6 +2337,7 @@ fn foreground_control_queues_commands_for_the_repl() {
             seeders: 0,
             connecting_peers: 0,
             queued_peers: 0,
+            peers: Vec::new(),
         });
     }
 
@@ -2451,6 +2453,7 @@ fn control_post_forwards_commands_to_daemon_socket() {
             seeders: 0,
             connecting_peers: 0,
             queued_peers: 0,
+            peers: Vec::new(),
         });
     }
 
@@ -2673,6 +2676,7 @@ fn home_filters_and_search_workflows() {
             seeders: 0,
             connecting_peers: 0,
             queued_peers: 0,
+            peers: Vec::new(),
         });
     }
     let worker = std::thread::spawn(move || {
@@ -3287,6 +3291,7 @@ fn torrent_initializing_shows_checking_in_speed_column() {
         seeders: 0,
         connecting_peers: 0,
         queued_peers: 0,
+        peers: Vec::new(),
     });
     let html = render_home(&state);
     assert!(html.contains(
@@ -3305,15 +3310,26 @@ fn torrent_initializing_shows_checking_in_speed_column() {
     state.bittorrent[0].seeders = 1;
     state.bittorrent[0].connecting_peers = 1;
     state.bittorrent[0].queued_peers = 3;
+    state.bittorrent[0].peers = vec![BtPeerRow {
+        address: "203.0.113.5:51413".into(),
+        state: "live".into(),
+        client: "qBittorrent".into(),
+        uploaded_bytes: 512,
+        fetched_bytes: 4096,
+    }];
     let html = render_home(&state);
     assert!(html.contains("<td class=\"num download-speed\" title=\"2048 bytes/s\">2.00 KB/s</td>"));
     assert!(html.contains("aria-valuetext=\"50.0% (50 B / 100 B)\""));
     assert!(html.contains("50 B / 100 B"));
     assert!(html.contains("title=\"2 live peers (1 seeders, 1 connecting, 3 queued)\">2</span>"));
+    assert!(html.contains("<h2>Torrent peers</h2>"));
+    assert!(html.contains(
+        "<td>203.0.113.5:51413</td><td>qBittorrent</td><td>live</td><td>checking.bin</td><td class=\"num\" title=\"4096 bytes\">4.00 KB</td><td class=\"num\" title=\"512 bytes\">512 B</td>"
+    ));
     assert!(!html.contains("Checking 50.0%"));
     let json = render_json(&state);
     assert!(json.contains(
-        "\"finished\":false,\"live_peers\":2,\"seeders\":1,\"connecting_peers\":1,\"queued_peers\":3"
+        "\"finished\":false,\"live_peers\":2,\"seeders\":1,\"connecting_peers\":1,\"queued_peers\":3,\"peers\":[{\"address\":\"203.0.113.5:51413\",\"state\":\"live\",\"client\":\"qBittorrent\",\"uploaded_bytes\":512,\"fetched_bytes\":4096}]"
     ));
 }
 

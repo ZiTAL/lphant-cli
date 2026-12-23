@@ -409,9 +409,15 @@ paquete `lphant-engine-20261223.tar.gz`. Suite actual: **391 tests**, `fmt`,
   Tests **391**. Publicado como `v0.5.13` y desplegado en `opi5` el 2026-12-23
   22:45 (SHA-256 `b522b8a1...`; backup
   `/home/pi/lphant-engine.bak-0.5.12-prev18`).
-- **Pendiente**: `v0.5.13` publicada; no quedan descargas eDonkey en cola. El
-  torrent de GTA queda persistido en `/home/pi/.config/lphant/bittorrent/` y
-  el `.iso` sparse de 206 GB en `opi5` (no borrar sin confirmación).
+- **Post-`v0.5.13` (`Unreleased`)**: diagnóstico por peer de BitTorrent
+  (`peers` en `/api/status` y tabla **Torrent peers** en Home con
+  cliente/estado/fetched/uploaded desde `per_peer_stats_snapshot`); feature
+  `http-api-client` de librqbit habilitada. Verificado en `opi5` (391 tests;
+  SHA-256 `3d2633ba...`; backup `/home/pi/lphant-engine.bak-0.5.13-prev20`).
+- **Pendiente**: publicar `v0.5.14` con aprobación explícita si se desea; no
+  quedan descargas eDonkey en cola. El torrent de GTA queda persistido en
+  `/home/pi/.config/lphant/bittorrent/` y el `.iso` sparse de 206 GB en `opi5`
+  (no borrar sin confirmación).
 
 ## Criterio de terminación del bucle
 

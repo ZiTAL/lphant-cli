@@ -1,8 +1,9 @@
 # Roadmap — lphant-cli
 
 > Estado actual (2026-12-23): release `v0.5.13` publicada en GitHub, **391
-> tests** en `main` (fastresume BT, límites, diagnóstico de peers, pipeline
-> eDonkey y fixes de `v0.5.12`);
+> tests** en `main` (fastresume BT, límites, diagnóstico de peers por peer,
+> pipeline eDonkey y fixes de `v0.5.12`; diagnóstico por peer de torrent bajo
+> `Unreleased`);
 > T41g completado, Ubuntu 26.04 descargado/verificado y
 > **T41f completada con firma visual del usuario** (2026-12-23, botón Save
 > azul primario verificado en `opi5`); sin tareas gated pendientes. Port R3
@@ -565,8 +566,12 @@ verde).
   `BTMaxConnectionsPerFile`/`Total`, `max_request_window=500`, diagnóstico de
   peers BT en API/Home y pipeline eDonkey de 4 bloques/3 rangos por
   `RequestParts` con `MaxSourcesPerFile` aplicado. Tests **391**.
-- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.13`
-  desplegado el 2026-12-23 22:45 (SHA-256 `b522b8a1...`), con
+- **Post-`v0.5.13` (`Unreleased`)**: diagnóstico por peer de BitTorrent
+  (`peers` en API y tabla **Torrent peers** en Home con cliente/estado/
+  fetched/uploaded); verificado en `opi5` con clientes reales (Zona/μTorrent).
+  Tests 391.
+- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.13` +
+  diagnóstico por peer desplegado el 2026-12-23 23:00 (SHA-256 `3d2633ba...`), con
   Logout/Config → Others/Set-Change password (botón Save azul primario),
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
   Status) y refresco en caliente de `SharedFolders`; login web verificado con
@@ -576,6 +581,6 @@ verde).
   41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`, `AutoReconnect=True`,
   `AutoReconnectKad=True`, `MaxSourcesPerFile=20`, `MaxConnections=100`, BT
   20/100/200); `/home/pi/lphant/src` sincronizado con `engine/` y recompilado
-  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.12-prev18` (y anteriores) y
+  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.13-prev20` (y anteriores) y
   `/home/pi/lphant/backup-20261222-174740`; red pública `91.116.161.248`,
   LAN `192.168.2.25`, puerto BT `51413` con port-forward.

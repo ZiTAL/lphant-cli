@@ -35,8 +35,9 @@ persistencia JSON de librqbit (`<config-dir>/bittorrent`: `session.json`,
 muestra de piezas en lugar de rehashear todo el fichero; el antiguo
 `bittorrent.state` se migra una vez. También se aplican límites de
 conexiones/ventana de peticiones de BitTorrent, se exponen peers del torrent
-en API/Home y las descargas eDonkey hacen pipeline de bloques (hasta 4 en
-vuelo y 3 rangos por `RequestParts`).
+en API/Home (lista con cliente, estado y bytes recibidos/enviados) y las
+descargas eDonkey hacen pipeline de bloques (hasta 4 en vuelo y 3 rangos por
+`RequestParts`).
 
 En `0.5.11` (release publicada en GitHub el 2026-12-23) se añaden la limpieza
 de fallos de descarga directa y la poda de `.part` huérfanos al arrancar,

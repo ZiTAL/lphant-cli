@@ -34,8 +34,8 @@ use lphant_ed2k::{
 };
 use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
 use lphant_web::{
-    BtRow, DownloadRow, Ed2kConnectionRow, KadRow, Network, SearchRow, ServerRow, SharedRow,
-    UploadRow, WebServer, WebState,
+    BtPeerRow, BtRow, DownloadRow, Ed2kConnectionRow, KadRow, Network, SearchRow, ServerRow,
+    SharedRow, UploadRow, WebServer, WebState,
 };
 
 use crate::command::{
@@ -628,7 +628,7 @@ impl Session {
                     });
                 }
                 if let Some(bittorrent) = &bittorrent {
-                    guard.bittorrent = bittorrent.list().into_iter().map(bt_row).collect();
+                    guard.bittorrent = bt_rows(bittorrent);
                 }
             })?;
 
@@ -785,7 +785,7 @@ impl Session {
         state.bittorrent = self
             .bittorrent
             .as_ref()
-            .map(|session| session.list().into_iter().map(bt_row).collect())
+            .map(|session| bt_rows(session))
             .unwrap_or_default();
         state.ed2k_search_results = self
             .search_results
@@ -3938,7 +3938,29 @@ fn format_transfer_status(
     )
 }
 
-fn bt_row(torrent: BtTorrent) -> BtRow {
+fn bt_rows(session: &BtSession) -> Vec<BtRow> {
+    session
+        .list()
+        .into_iter()
+        .map(|torrent| {
+            let peers = session
+                .peers(torrent.id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|peer| BtPeerRow {
+                    address: peer.address,
+                    state: peer.state,
+                    client: peer.client,
+                    uploaded_bytes: peer.uploaded_bytes,
+                    fetched_bytes: peer.fetched_bytes,
+                })
+                .collect();
+            bt_row(torrent, peers)
+        })
+        .collect()
+}
+
+fn bt_row(torrent: BtTorrent, peers: Vec<BtPeerRow>) -> BtRow {
     BtRow {
         id: torrent.id,
         name: torrent.name.unwrap_or_else(|| torrent.info_hash.clone()),
@@ -3954,6 +3976,7 @@ fn bt_row(torrent: BtTorrent) -> BtRow {
         seeders: torrent.seeders,
         connecting_peers: torrent.connecting_peers,
         queued_peers: torrent.queued_peers,
+        peers,
     }
 }
 

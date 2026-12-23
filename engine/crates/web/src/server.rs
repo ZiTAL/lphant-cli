@@ -314,6 +314,17 @@ pub struct BtRow {
     pub seeders: u32,
     pub connecting_peers: u32,
     pub queued_peers: u32,
+    pub peers: Vec<BtPeerRow>,
+}
+
+/// One live BitTorrent peer shown in diagnostics/API.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BtPeerRow {
+    pub address: String,
+    pub state: String,
+    pub client: String,
+    pub uploaded_bytes: u64,
+    pub fetched_bytes: u64,
 }
 
 pub struct WebState {
@@ -2669,6 +2680,38 @@ fn render_home(state: &WebState) -> String {
         ),
     );
 
+    let mut bt_peers = String::new();
+    for torrent in &state.bittorrent {
+        for peer in &torrent.peers {
+            bt_peers.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td></tr>",
+                escape(&peer.address),
+                escape(if peer.client.is_empty() { "—" } else { &peer.client }),
+                escape(&peer.state),
+                escape(&torrent.name),
+                peer.fetched_bytes,
+                format_size(peer.fetched_bytes),
+                peer.uploaded_bytes,
+                format_size(peer.uploaded_bytes)
+            ));
+        }
+    }
+    let bt_peers_empty = bt_peers.is_empty();
+    let bt_peers_section = if bt_peers_empty {
+        String::new()
+    } else {
+        let bt_peers_class = data_table_class(false, "");
+        format!(
+            "<section class=\"card\"><h2>Torrent peers</h2>{}</section>",
+            table_wrap(
+                &bt_peers_class,
+                &format!(
+                    "<thead><tr><th>Peer</th><th>Client</th><th>Peer state</th><th>Torrent</th><th class=\"num\" title=\"Bytes received from peer\">Fetched</th><th class=\"num\" title=\"Bytes uploaded to peer\">Uploaded</th></tr></thead><tbody>{bt_peers}</tbody>"
+                ),
+            )
+        )
+    };
+
     let forms = format!(
         "<div class=\"forms-grid\">\
          <section class=\"card\"><h2>eDonkey / Kad</h2>{}</section>\
@@ -2680,7 +2723,8 @@ fn render_home(state: &WebState) -> String {
     let content = format!(
         "<h1>Home</h1>{forms}\
          <section class=\"card\"><h2>Downloads</h2>{downloads_table}</section>\
-         <section class=\"card\"><h2>Uploads</h2>{uploads_table}</section>{HOME_SCRIPT}"
+         <section class=\"card\"><h2>Uploads</h2>{uploads_table}</section>\
+         {bt_peers_section}{HOME_SCRIPT}"
     );
     page_shell_with_logout(
         "Home",
@@ -4167,8 +4211,22 @@ fn render_json(state: &WebState) -> String {
         .bittorrent
         .iter()
         .map(|torrent| {
+            let peers: Vec<String> = torrent
+                .peers
+                .iter()
+                .map(|peer| {
+                    format!(
+                        "{{\"address\":\"{}\",\"state\":\"{}\",\"client\":\"{}\",\"uploaded_bytes\":{},\"fetched_bytes\":{}}}",
+                        escape_json(&peer.address),
+                        escape_json(&peer.state),
+                        escape_json(&peer.client),
+                        peer.uploaded_bytes,
+                        peer.fetched_bytes
+                    )
+                })
+                .collect();
             format!(
-                "{{\"id\":{},\"name\":\"{}\",\"state\":\"{}\",\"progress_bytes\":{},\"total_bytes\":{},\"uploaded_bytes\":{},\"info_hash\":\"{}\",\"download_bytes_per_sec\":{},\"upload_bytes_per_sec\":{},\"finished\":{},\"live_peers\":{},\"seeders\":{},\"connecting_peers\":{},\"queued_peers\":{}}}",
+                "{{\"id\":{},\"name\":\"{}\",\"state\":\"{}\",\"progress_bytes\":{},\"total_bytes\":{},\"uploaded_bytes\":{},\"info_hash\":\"{}\",\"download_bytes_per_sec\":{},\"upload_bytes_per_sec\":{},\"finished\":{},\"live_peers\":{},\"seeders\":{},\"connecting_peers\":{},\"queued_peers\":{},\"peers\":[{}]}}",
                 torrent.id,
                 escape_json(&torrent.name),
                 escape_json(&torrent.state),
@@ -4182,7 +4240,8 @@ fn render_json(state: &WebState) -> String {
                 torrent.live_peers,
                 torrent.seeders,
                 torrent.connecting_peers,
-                torrent.queued_peers
+                torrent.queued_peers,
+                peers.join(",")
             )
         })
         .collect();
