@@ -4,10 +4,11 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T44, G1–G5, T41a–T41e, T41g y T42 completadas** (376 tests;
-versión `0.5.9` publicada en GitHub el 2026-12-22, con parsers
-eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas, límites
-de memoria/tiempo, CI con `clippy -D warnings`, fallback Kad corregido,
+Estado actual: **T20–T44, G1–G5, T41a–T41e, T41g y T42 completadas** (378 tests;
+versión `0.5.10` publicada en GitHub el 2026-12-23, que incluye los fixes
+post-`v0.5.9`, SourceExchange, >4 GiB, refactor web y alineación del toolbar;
+con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas,
+límites de memoria/tiempo, CI con `clippy -D warnings`, fallback Kad corregido,
 cierre de pulido web/CLI, validación T41a–T41e en
 `analysis/t41-release-validation.md`, pestañas Servers/Files, Config de 41
 claves persistente, descargas eDonkey/Kad con CryptLayer/multi-peer y
@@ -16,10 +17,10 @@ el 2026-12-18 y se regresó sobre `0.5.6` (arreglo publicado en `0.5.7`; ver
 `analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
 producto. T40 se completó como release local `v0.5.8` (commit `4092534`, sin
 tag `v0.5.8` ni publicación); los cambios acumulados después se publicaron
-como `v0.5.9` (sección J), con fixes posteriores en `main` sin release (sección
-M). No queda cola automática: el bucle se detiene en T41f. Queda pendiente de
-supervisión/firma T41f (navegador real); T41g (seeding entrante público) se
-completó el 2026-12-22 y Ubuntu 26.04 se descargó y verificó.
+como `v0.5.9` (sección J) y los fixes posteriores/refactor como `v0.5.10`
+(sección M). No queda cola automática: el bucle se detiene en T41f. Queda
+pendiente de supervisión/firma T41f (navegador real); T41g (seeding entrante
+público) se completó el 2026-12-22 y Ubuntu 26.04 se descargó y verificó.
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -295,10 +296,10 @@ Estado resultante: `main` sincronizado con `origin/main`, release `v0.5.9`
 publicada, T42 completada, 357 tests entonces y pendiente T41f (T41g se
 completó después).
 
-## M. Post-v0.5.9 — fixes sin release y estado de `opi5` (2026-12-22)
+## M. Post-v0.5.9 — fixes y refactor (incluidos en `v0.5.10`, 2026-12-23)
 
-Cambios posteriores a `v0.5.9` en `main` (376 tests; detalle en `CHANGELOG.md`
-→ `Unreleased` y `NEXT.md` → Handoff):
+Cambios posteriores a `v0.5.9` publicados como `v0.5.10` el 2026-12-23
+(378 tests; detalle en `CHANGELOG.md` y `NEXT.md` → Handoff):
 
 - **eDonkey/cola**: deduplicación de `.part.met` por hash al cargar; TTL 60 s
   para repetir Kad y fallback `GetSourcesObfu`→`GetSources` plano; reutilizar
@@ -334,11 +335,11 @@ publicación. Detalle y hallazgos en `REFACTOR.md`.
   rutas, API ni aspecto visual.
 - **Limpieza estructural**: tests de `server.rs` y `session.rs` movidos a
   `server/tests.rs` y `session/tests.rs`.
-- **Validación**: 376 tests, `fmt`, `clippy -D warnings` y `./tests/all.sh`
-  verdes; regresión Playwright/Chromium escritorio (`1366×768`) y móvil
-  (`390×844`) sin overflow ni errores de página, con flujos de login,
-  hamburguesa, `addlink` inválido/válido, Config auto-save, carga de
-  `server.met`, prioridad y username de Status.
+- **Validación**: 378 tests, `fmt`, `clippy -D warnings` y `./tests/all.sh`
+  verdes; regresión Playwright/Chromium escritorio (`1366×768`, `1920×1080`,
+  `1024×768`) y móvil (`390×844`) sin overflow ni errores de página, con
+  flujos de login, hamburguesa, `addlink` inválido/válido, Config auto-save,
+  carga de `server.met`, prioridad y username de Status.
 
 ## Criterio de terminación del bucle
 

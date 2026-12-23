@@ -3,12 +3,12 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-22, tras T41g, Ubuntu verificado y fix límites BT):
-**376 tests**; todas las tareas autónomas (T20–T44) están completas y la
-release **`v0.5.9`** está publicada en GitHub. T42 y T41g quedaron completadas;
-la única tarea sin marcar es **T41f** (firma visual del usuario), donde el bucle
-debe detenerse con `SUPERVISION_NEEDED`. Hay cambios post-`v0.5.9` sin release
-(ver `CHANGELOG.md` → `Unreleased` y el handoff de abajo).
+Estado actual (2026-12-23): **378 tests**; todas las tareas autónomas
+(T20–T44) están completas y la release **`v0.5.10`** está publicada en GitHub.
+T42 y T41g quedaron completadas; la única tarea sin marcar es **T41f** (firma
+visual del usuario), donde el bucle debe detenerse con `SUPERVISION_NEEDED`.
+`v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la alineación del
+toolbar y la limpieza de `shared` fantasma.
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
@@ -51,8 +51,8 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 3. Comprobar CI de GitHub en verde tras el último push (`fae4787` y anteriores).
 4. Opcional: desregistrar de eDonkey al borrar con `bt remove /delete` un
    fichero situado en `SharedFolders` (evita entradas fantasma en `shared`).
-5. Valorar release `v0.5.10` con los cambios `Unreleased` (requiere
-   aprobación explícita del usuario para bump/tag/push/publicación).
+5. `v0.5.10` publicada el 2026-12-23; próximos cambios irían a `v0.5.11`
+   con aprobación explícita.
 
 ### Notas de entorno
 - El shim local de Cargo (`~/.cargo/config.toml`, `build.rustc=...shim.sh`)
@@ -578,8 +578,12 @@ disponible o hace falta una acción manual, detenerse con
   para reutilizar elementos comunes existentes sin crear componentes nuevos ni
   cambiar comportamiento/rutas/API/UI. Plan y hallazgos detallados en
   `REFACTOR.md`; sección N en `ROADMAP-REMAINING.md`.
-- Refactor ejecutado el 2026-12-23 (sin bump/tag/release): helpers comunes de
+- Refactor ejecutado el 2026-12-23: helpers comunes de
   documento/JS/tablas en `lphant-web`, Config usa `#app-toast` (sin
   `#config-toast`), tests de `server.rs`/`session.rs` movidos a
   `server/tests.rs`/`session/tests.rs`; 376 tests, fmt/clippy/`tests/all.sh` y
   regresión visual Playwright OK.
+- Release `v0.5.10` publicada el 2026-12-23 con los fixes post-`v0.5.9`, el
+  refactor web/tests, alineación del toolbar desktop, limpieza de `shared`
+  fantasma al borrar torrents y Status desconectado sin tabla vacía; 378 tests,
+  CI en verde. Sin cola automática; T41f sigue pendiente de firma visual.

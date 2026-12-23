@@ -3,13 +3,15 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2026-12-22): port completado en la versión `0.5.9` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.9` incluye
-las pestañas Servers/Files, Config agrupada con controles tipados y auto-save,
+(2026-12-23): port completado en la versión `0.5.10` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.10`
+consolida SourceExchange, >4 GiB, fixes eDonkey/BitTorrent, refactor web,
+hamburguesa responsive y alineación del menú desktop; `0.5.9` incluyó las
+pestañas Servers/Files, Config agrupada con controles tipados y auto-save,
 búsqueda unificada eDonkey+Kad, temporales `.part`/`.part.met` en
-`TempFolders[0]` con finalización al nombre real y migración legacy, logo/favicon,
-pulido Cimientos UI/UX y comandos `connect`, `disconnect`, `servers refresh` y
-`sharedpriority`.
+`TempFolders[0]` con finalización al nombre real y migración legacy,
+logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
+`servers refresh` y `sharedpriority`.
 
 ## Estado
 
@@ -209,8 +211,11 @@ se construye, prueba y empaqueta sin Mono. La red pública real quedó validada
 en `0.5.1`–`0.5.7` y regresada el 2026-12-18 (eDonkey con descarga pública
 real y fallback de fuentes, Kad, BitTorrent/magnet, seeding local y seeding
 entrante público con port-forward TCP `51500`); `0.5.8` cerró el pulido
-web/CLI como release local y `0.5.9` publica en GitHub los cambios acumulados
-(validación T41a–T41e en `../analysis/t41-release-validation.md`). T41f (firma visual en navegador real) queda pendiente de supervisión
-humana; T41g (seeding entrante público en `51413`) se completó el 2026-12-22. Ver `../analysis/g4-network-validation.md`. La suite se
-ejecuta con `../tests/all.sh` (fmt, tests y build de release) y el CI añade
+web/CLI como release local, `0.5.9` publicó en GitHub los cambios acumulados
+(validación T41a–T41e en `../analysis/t41-release-validation.md`) y `0.5.10`
+consolida fixes de eDonkey/BitTorrent, refactor web y alineación del toolbar.
+T41f (firma visual en navegador real) queda pendiente de supervisión humana;
+T41g (seeding entrante público en `51413`) se completó el 2026-12-22. Ver
+`../analysis/g4-network-validation.md`. La suite se ejecuta con
+`../tests/all.sh` (fmt, tests y build de release) y el CI añade
 `clippy --workspace --all-targets -- -D warnings`.

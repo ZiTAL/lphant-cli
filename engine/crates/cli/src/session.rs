@@ -2963,13 +2963,22 @@ impl Session {
                 },
                 None => self.render_bt(),
             },
-            BtAction::Remove { id, delete_files } => match &self.bittorrent {
-                Some(session) => match session.remove(id, delete_files) {
-                    Ok(()) => format!("bt: removed {id}\n"),
+            BtAction::Remove { id, delete_files } => {
+                let Some(session) = &self.bittorrent else {
+                    return self.render_bt();
+                };
+                match session.remove(id, delete_files) {
+                    Ok(()) => {
+                        if delete_files {
+                            if let Some(service) = &self.ed2k {
+                                prune_missing_shared_files(service);
+                            }
+                        }
+                        format!("bt: removed {id}\n")
+                    }
                     Err(error) => format!("bt remove: {error}\n"),
-                },
-                None => self.render_bt(),
-            },
+                }
+            }
         }
     }
 
@@ -3203,6 +3212,14 @@ fn register_completed_downloads(
         };
         if path.exists() {
             let _ = service.share_download(download, path.clone());
+        }
+    }
+}
+
+fn prune_missing_shared_files(service: &Ed2kService) {
+    for file in service.shared_files() {
+        if !file.path.exists() {
+            service.unshare_file(&file.file_hash);
         }
     }
 }

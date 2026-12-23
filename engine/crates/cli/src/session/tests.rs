@@ -1128,6 +1128,107 @@ fn bt_add_accepts_http_torrent_url() {
 }
 
 #[test]
+fn removing_deleted_torrent_prunes_missing_shared_ed2k_entry() {
+    use std::collections::BTreeMap;
+
+    let dir = unique_path("bt-shared-prune");
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = b"completed torrent in shared folder".to_vec();
+    let file_path = dir.join("existing.bin");
+    std::fs::write(&file_path, &data).unwrap();
+
+    let mut info = BTreeMap::new();
+    info.insert(
+        "length".to_string(),
+        lphant_bittorrent::Value::int(data.len() as i64),
+    );
+    info.insert(
+        "name".to_string(),
+        lphant_bittorrent::Value::text("existing.bin"),
+    );
+    info.insert(
+        "piece length".to_string(),
+        lphant_bittorrent::Value::int(16_384),
+    );
+    info.insert(
+        "pieces".to_string(),
+        lphant_bittorrent::Value::bytes(lphant_bittorrent::sha1(&data).to_vec()),
+    );
+    let mut root = BTreeMap::new();
+    root.insert("announce".to_string(), lphant_bittorrent::Value::text(""));
+    root.insert("info".to_string(), lphant_bittorrent::Value::dict(info));
+    let torrent = lphant_bittorrent::bencode::encode(&lphant_bittorrent::Value::dict(root));
+
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![dir.display().to_string()]),
+    );
+    let mut session = Session::new(config, Vec::new());
+    session.bittorrent = Some(Arc::new(
+        BtSession::new(BtConfig {
+            download_dir: dir.clone(),
+            disable_trackers: true,
+            ..BtConfig::default()
+        })
+        .unwrap(),
+    ));
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+        ..ServiceConfig::default()
+    });
+    assert_eq!(
+        session.ed2k.as_ref().unwrap().shared_files().len(),
+        1,
+        "shared folder file should be registered"
+    );
+
+    let id = session
+        .bittorrent
+        .as_ref()
+        .unwrap()
+        .add_torrent_file(torrent)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Some(torrent) = session.bittorrent.as_ref().unwrap().get(id) {
+            if torrent.finished && torrent.progress_bytes == data.len() as u64 {
+                break;
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        session
+            .bittorrent
+            .as_ref()
+            .unwrap()
+            .get(id)
+            .is_some_and(|torrent| torrent.finished),
+        "existing torrent file was not verified"
+    );
+
+    let output = session.handle(Command::BitTorrent(BtAction::Remove {
+        id,
+        delete_files: true,
+    }));
+    assert!(output.starts_with("bt: removed"), "{output}");
+    assert!(!file_path.exists());
+    assert!(
+        session.ed2k.as_ref().unwrap().shared_files().is_empty(),
+        "removed torrent left a ghost shared entry"
+    );
+    assert!(session
+        .render_shared()
+        .contains("There is no shared files yet."));
+
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn attach_requires_bittorrent_and_a_link() {
     let mut session = Session::new(Config::new("0.02"), Vec::new());
     let link = sample_link("attached.bin", 0x44, 10);

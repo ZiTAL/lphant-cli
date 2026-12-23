@@ -3282,7 +3282,11 @@ fn render_status(state: &WebState) -> String {
     } else {
         ("Not Connected", "status-title disconnected")
     };
-    let details_table = table_wrap("status-table", &format!("<tbody>{details}</tbody>"));
+    let details_table = if details.is_empty() {
+        String::new()
+    } else {
+        table_wrap("status-table", &format!("<tbody>{details}</tbody>"))
+    };
     let runtime_table = table_wrap("status-table", &format!("<tbody>{runtime}</tbody>"));
     let content = format!(
         "<h1>Status</h1>\

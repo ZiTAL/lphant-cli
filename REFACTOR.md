@@ -1,11 +1,11 @@
 # Refactor técnico — contexto y plan (2026-12-23)
 
-Estado: **completado** (2026-12-23) sobre `main` en `788bb92` tras
-`git pull --ff-only` (`bb9cca5..788bb92`), sin bump de versión/tag/release.
-Base validada con 376 tests; tras el refactor siguen siendo 376 tests, con
-`cargo fmt --all --check`, `cargo test --workspace`,
-`cargo clippy --workspace --all-targets -- -D warnings` y `./tests/all.sh` en
-verde.
+Estado: **completado e incluido en `v0.5.10`** (2026-12-23) sobre `main` en
+`788bb92` tras `git pull --ff-only` (`bb9cca5..788bb92`). Base validada con 376
+tests; tras el refactor siguieron 376 y la release `v0.5.10` añadió dos tests
+de regresión (378 en total), con `cargo fmt --all --check`,
+`cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D
+warnings` y `./tests/all.sh` en verde.
 
 ## Decisiones confirmadas
 

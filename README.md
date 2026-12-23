@@ -6,15 +6,23 @@ Motor **Lphant** en Rust: cliente de consola y front-end web para eDonkey2000,
 Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
-`bittorrent`, `web` y `cli`, y el binario `lphant-engine`. Incluye **376
+`bittorrent`, `web` y `cli`, y el binario `lphant-engine`. Incluye **378
 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
 en `0.5.5`, se auditó la robustez de red en `0.5.6`, se corrigió el fallback
-de búsqueda Kad en `0.5.7`, se cerró el pulido web/CLI en `0.5.8` y se publicó
-en `0.5.9` la release con la nueva web, Config persistente, descargas
-eDonkey/Kad con CryptLayer/multi-peer y finalización de `.part`.
+de búsqueda Kad en `0.5.7`, se cerró el pulido web/CLI en `0.5.8`, se publicó
+en `0.5.9` la release con la nueva web/Config y en `0.5.10` se consolidan los
+fixes de eDonkey/BitTorrent, el refactor web y la alineación del menú.
+
+En `0.5.10` (release publicada en GitHub el 2026-12-23) se añaden
+SourceExchange eMule, descargas eDonkey >4 GiB (`RequestPartsI64` y `.part.met`
+LFS `0xE2`), cooldown/timeouts de peers, fix 502 en `/search-download`,
+hamburguesa responsive, `AutoReconnect=True` por defecto en configs nuevas,
+helpers comunes web, tests separados, alineación del toolbar desktop,
+limpieza de `shared` fantasma al borrar torrents y Status desconectado sin
+tabla vacía.
 
 En `0.5.9` (release publicada en GitHub el 2026-12-22) destacan: pestañas
 **Servers** (`/server`, con carga de
@@ -108,6 +116,8 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.10`:** publicada en GitHub el 2026-12-23 con los fixes
+  post-`0.5.9`, SourceExchange, >4 GiB, refactor web y alineación del menú.
 - **Release `v0.5.9`:** publicada en GitHub el 2026-12-22 con los cambios
   acumulados posteriores a `0.5.8` y evidencias de validación previas
   T41a–T41e en `analysis/t41-release-validation.md`.

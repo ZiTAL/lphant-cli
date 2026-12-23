@@ -1,8 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.5.10 — 2026-12-23
+
+Release con los fixes post-`v0.5.9`, el refactor interno y las mejoras
+acumuladas (publicada en GitHub el 2026-12-23).
 
 ### Fixed
+- `bt remove <id> /delete`: after librqbit deletes the torrent files, eDonkey
+  shared entries whose path no longer exists are unshared, avoiding ghost
+  entries in `shared` when the deleted file came from `SharedFolders`. Test
+  covers a completed torrent in `SharedFolders`, deletion and empty `shared`.
+- Status (disconnected): the empty server-connection table is no longer
+  rendered when there are no connection details, removing the stray bordered
+  strip under `Not Connected` in the Status card.
 - Desktop navigation alignment: the toolbar keeps its full-width background
   and border but its inline padding now matches the centered `.shell` content
   container (`max(24px, calc((100% - 1120px) / 2 + 24px))`), and the nav fills
@@ -99,13 +109,18 @@
   movieron a `server/tests.rs` y `session/tests.rs`. Sin cambios de
   comportamiento; regresión Playwright/Chromium escritorio/móvil en
   `/tmp/opencode/refactor-audit`. Detalle en `REFACTOR.md`.
-- Tests: 376 in total; `cargo fmt --all --check`, `cargo test --workspace` y
+- Tests: 378 in total; `cargo fmt --all --check`, `cargo test --workspace` y
   `cargo clippy --workspace --all-targets -- -D warnings` en verde. Incluye
   los fixes post-`v0.5.9` de SourceExchange, `RequestPartsI64`/`.part.met`
   LFS `0xE2` (>4 GiB), cooldown de fuentes, timeouts, `/search-download` 502,
-  menú hamburguesa responsive y límites BT mínimos de 16 KiB. Validación real:
-  Ubuntu 26.04 completado con SHA-256 oficial y T41g de seeding entrante
-  público en `51413` completado.
+  menú hamburguesa responsive, límites BT mínimos de 16 KiB, limpieza de
+  `shared` fantasma al borrar torrents y tabla vacía de Status desconectado,
+  además del refactor de helpers web/tests y la alineación del menú desktop.
+  Validación real: Ubuntu 26.04 completado con SHA-256 oficial y T41g de
+  seeding entrante público en `51413` completado.
+- Release: `v0.5.10` publicada en GitHub con paquete
+  `lphant-engine-20261223.tar.gz`; T41f (validación visual manual) sigue
+  pendiente de firma del usuario.
 
 ## 0.5.9 — 2026-12-22
 

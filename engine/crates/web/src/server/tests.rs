@@ -735,6 +735,15 @@ fn status_runtime_falls_back_to_configured_values() {
 }
 
 #[test]
+fn disconnected_status_omits_empty_connection_table() {
+    let html = render_status(&WebState::default());
+    assert!(html.contains("<h2 class=\"status-title disconnected\">Not Connected</h2>"));
+    assert!(html.contains("<h2>Runtime</h2>"));
+    assert!(!html.contains("<table class=\"status-table\"><tbody></tbody></table>"));
+    assert!(!html.contains("<tbody></tbody>"));
+}
+
+#[test]
 fn status_username_updates_via_control_command() {
     let server = WebServer::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();

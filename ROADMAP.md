@@ -1,15 +1,17 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-22): release `v0.5.9` publicada en GitHub y **376
-> tests** en `main` con cambios post-`v0.5.9` sin release (SourceExchange,
-> soporte >4 GiB I64 + `.part.met` LFS `0xE2`, cooldown/timeouts eDonkey,
-> fix 502 `/search-download`, hamburguesa responsive y clamp de límites BT);
-> T41g completado y Ubuntu 26.04 descargado/verificado; único pendiente gated:
-> **T41f (firma visual del usuario)**. Port R3 completado. Host Mono/C# retirado en 0.5.0
+> Estado actual (2026-12-23): release `v0.5.10` publicada en GitHub y **378
+> tests** en `main`; T41g completado y Ubuntu 26.04 descargado/verificado; único
+> pendiente gated: **T41f (firma visual del usuario)**. Port R3 completado.
+> Host Mono/C# retirado en 0.5.0
 > y producto único el workspace Rust `engine/` con eDonkey, Kad, BitTorrent,
 > CLI, web, empaquetado y CI; G4 y la validación en red real completas
 > (regresadas el 2026-12-18), auditoría de robustez de red y fallback Kad
-> corregido. `v0.5.9` incluye las pestañas Servers/Files con carga de
+> corregido. `v0.5.10` consolida SourceExchange, descargas >4 GiB (`I64` y
+> `.part.met` LFS `0xE2`), cooldown/timeouts eDonkey, fix 502, hamburguesa
+> responsive, `AutoReconnect=True` por defecto en configs nuevas, refactor
+> web/tests, alineación del toolbar desktop, limpieza de `shared` fantasma al
+> borrar torrents y Status desconectado sin tabla vacía. `v0.5.9` incluye las pestañas Servers/Files con carga de
 > `server.met` por URL o fichero, Config agrupada/tipada con auto-save,
 > unidades y 41 claves tras eliminar 15 obsoletas, límites de banda compartidos
 > y reales entre eDonkey/Kad y BitTorrent, `config.xml` persistente en
@@ -26,13 +28,13 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.9>
-- Pendientes gated tras `v0.5.9`: T41f (comprobación visual/firma en navegador
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.10>
+- Pendientes gated tras `v0.5.10`: T41f (comprobación visual/firma en navegador
   real). T41g quedó completada el 2026-12-22 (seeding entrante público en
   `51413`).
-- Próximo trabajo (2026-12-23): refactor técnico y unificación de elementos
-  comunes de la web; **completado** sin bump/tag/release. Detalle en
-  `REFACTOR.md` y sección N de `ROADMAP-REMAINING.md`.
+- Próximo trabajo (2026-12-23): refactor técnico y alineación del toolbar
+  **completados** e incluidos en `v0.5.10`. Detalle en `REFACTOR.md` y sección
+  N de `ROADMAP-REMAINING.md`.
 
 ## Estado de partida (v0.1, verificado)
 
@@ -205,7 +207,7 @@ Referencias:
 - `vendor/lphant-3.51/app/eLePhant.dll`: oráculo verificado
   (SHA-256 `20fb2ff1…d10a8b`).
 
-Estado: **completado** (release `v0.5.9`; sin Mono). Ver
+Estado: **completado** (release `v0.5.10`; sin Mono). Ver
 `analysis/hito1.md`, `analysis/hito2.md`, `analysis/hito3.md` y
 `engine/README.md`.
 
@@ -342,7 +344,7 @@ Criterio cumplido: login + búsqueda contra el mock devuelven resultados.
   tests dependientes retirados en 0.5.0; `lphant-engine` es el único producto.
 - [x] CI de `engine/` con `cargo fmt`, `clippy --workspace --all-targets
   -- -D warnings`, tests y build de release; versión y documentación al día
-  (`0.5.9`, release publicada en GitHub).
+  (`0.5.10`, release publicada en GitHub).
 
 ## Post-0.5.8 — descargas eDonkey/Kad, UI viva y Config (incluidas en v0.5.9)
 
@@ -399,7 +401,7 @@ activo; aMule detenido/deshabilitado) y mejoras en `main` publicadas en
   `UseKadProtocol`.
 
 Tras el pull la suite quedó en 357 tests; tras los fixes post-`v0.5.9` la
-suite actual es de **376 tests** (`./tests/all.sh` verde) y `main` sigue
+suite actual es de **378 tests** (`./tests/all.sh` verde) y `main` sigue
 sincronizado con `origin/main`.
 
 ### Validación y reparación en `opi5` (2026-12-22 tarde)
@@ -481,7 +483,7 @@ sincronizado con `origin/main`.
 
 ## Handoff post-v0.5.9 — estado para el siguiente agente (2026-12-22)
 
-- **Tests**: 376 en `main` (`./tests/all.sh` OK; clippy con
+- **Tests**: 378 en `main` (`./tests/all.sh` OK; clippy con
   `--config 'build.rustc="/usr/bin/rustc"'` OK por el shim local de Cargo).
 - **Commits post-`v0.5.9`** (último `c398fdc`): `4c4e225` dedupe `.part.met`;
   `b3fbb6d` TTL Kad/fallback `GetSources`; `b597924` reutilizar cola desde
