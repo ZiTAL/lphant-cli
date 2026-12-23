@@ -587,3 +587,7 @@ disponible o hace falta una acción manual, detenerse con
   refactor web/tests, alineación del toolbar desktop, limpieza de `shared`
   fantasma al borrar torrents y Status desconectado sin tabla vacía; 378 tests,
   CI en verde. Sin cola automática; T41f sigue pendiente de firma visual.
+- Post-`v0.5.10` (`Unreleased`): las descargas directas eDonkey que fallan
+  antes de entrar en la cola eliminan el `.part`/sidecars recién creados
+  (`TempFolders[0]` sin huérfanos); `cancel_download` usa el mismo helper de
+  limpieza. Regresión en `direct_download_reports_queued_peer_without_alternatives`.

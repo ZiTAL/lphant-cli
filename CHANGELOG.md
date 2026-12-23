@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Direct eDonkey downloads that fail before entering the queue now remove the
+  newly created `.part`/sidecar files instead of leaving orphan `.part` files
+  in `TempFolders[0]`; pre-existing queued parts are preserved, and
+  `cancel_download` reuses the same cleanup helper.
+
 ## 0.5.10 — 2026-12-23
 
 Release con los fixes post-`v0.5.9`, el refactor interno y las mejoras

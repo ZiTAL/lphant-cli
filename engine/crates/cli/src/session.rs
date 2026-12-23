@@ -1397,80 +1397,108 @@ impl Session {
             .downloads
             .store_path_for(&work_dir, &download)
             .map_err(|error| error.to_string())?;
-        let mut store = PartFileStore::open(&path).map_err(|error| error.to_string())?;
+        let created_path = !path.exists();
+        let mut store = match PartFileStore::open(&path) {
+            Ok(store) => store,
+            Err(error) => {
+                if created_path {
+                    remove_part_files(&path);
+                }
+                return Err(error.to_string());
+            }
+        };
 
-        let mut fetched = None;
-        let mut last_error = None;
-        let mut looked_up_sources = false;
-        let mut index = 0;
-        let download_limiter = Arc::clone(&self.rate.edk_download_limiter);
-        let upload_limiter = Arc::clone(&self.rate.edk_upload_limiter);
-        while index < sources.len() {
-            let source = sources[index];
-            let address = SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
-            let mut connect_failed = false;
-            let result =
-                match ServerConnection::connect_timeout(address, DIRECT_PEER_CONNECT_TIMEOUT) {
-                    Ok(mut connection) => {
-                        connection.set_rate_limiters(
-                            Some(Arc::clone(&download_limiter)),
-                            Some(Arc::clone(&upload_limiter)),
-                        );
-                        let _ = connection.set_read_timeout(Some(DIRECT_PEER_READ_TIMEOUT));
-                        download_from_peer(&mut connection, &mut download, &mut store)
+        let fetch_result = (|| -> Result<(usize, SocketAddrV4), String> {
+            let mut fetched = None;
+            let mut last_error = None;
+            let mut looked_up_sources = false;
+            let mut index = 0;
+            let download_limiter = Arc::clone(&self.rate.edk_download_limiter);
+            let upload_limiter = Arc::clone(&self.rate.edk_upload_limiter);
+            while index < sources.len() {
+                let source = sources[index];
+                let address =
+                    SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
+                let mut connect_failed = false;
+                let result =
+                    match ServerConnection::connect_timeout(address, DIRECT_PEER_CONNECT_TIMEOUT) {
+                        Ok(mut connection) => {
+                            connection.set_rate_limiters(
+                                Some(Arc::clone(&download_limiter)),
+                                Some(Arc::clone(&upload_limiter)),
+                            );
+                            let _ = connection.set_read_timeout(Some(DIRECT_PEER_READ_TIMEOUT));
+                            download_from_peer(&mut connection, &mut download, &mut store)
+                        }
+                        Err(error) => {
+                            connect_failed = true;
+                            Err(error)
+                        }
+                    };
+                match result {
+                    Ok(count) => {
+                        fetched = Some((count, address));
+                        break;
                     }
                     Err(error) => {
-                        connect_failed = true;
-                        Err(error)
-                    }
-                };
-            match result {
-                Ok(count) => {
-                    fetched = Some((count, address));
-                    break;
-                }
-                Err(error) => {
-                    if error.kind() == io::ErrorKind::Interrupted {
-                        return Err(error.to_string());
-                    }
-                    let retryable = connect_failed || is_retryable_peer_error(&error);
-                    last_error = Some(format!("{address}: {error}"));
-                    if !retryable {
-                        return Err(last_error.expect("error message set"));
+                        if error.kind() == io::ErrorKind::Interrupted {
+                            return Err(error.to_string());
+                        }
+                        let retryable = connect_failed || is_retryable_peer_error(&error);
+                        last_error = Some(format!("{address}: {error}"));
+                        if !retryable {
+                            return Err(last_error.expect("error message set"));
+                        }
                     }
                 }
-            }
-            index += 1;
-            if index == sources.len() && !looked_up_sources {
-                looked_up_sources = true;
-                if let Some(connection) = self.connection.as_mut() {
-                    if let Ok(extra) = connection
-                        .request_sources(&download.file_hash, DIRECT_SOURCE_LOOKUP_TIMEOUT)
-                    {
-                        for source in extra {
-                            if !sources.contains(&source) {
-                                sources.push(source);
+                index += 1;
+                if index == sources.len() && !looked_up_sources {
+                    looked_up_sources = true;
+                    if let Some(connection) = self.connection.as_mut() {
+                        if let Ok(extra) = connection
+                            .request_sources(&download.file_hash, DIRECT_SOURCE_LOOKUP_TIMEOUT)
+                        {
+                            for source in extra {
+                                if !sources.contains(&source) {
+                                    sources.push(source);
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        let (fetched, address) = match fetched {
-            Some(result) => result,
-            None => return Err(last_error.unwrap_or_else(|| "no sources".to_string())),
-        };
+            fetched.ok_or_else(|| last_error.unwrap_or_else(|| "no sources".to_string()))
+        })();
         drop(store);
+        let (fetched, address) = match fetch_result {
+            Ok(result) => result,
+            Err(error) => {
+                if created_path {
+                    remove_part_files(&path);
+                }
+                return Err(error);
+            }
+        };
         self.credits.record_download(fetched as u64);
         let complete = download.is_complete();
         // The direct path allocated a bare `.part` before the download was
         // added to the queue. Write its `.part.met` beside it so both an
         // incomplete queue save and completion finalization reuse that stem.
-        let stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .ok_or_else(|| format!("invalid part path {}", path.display()))?;
-        write_part_met(&work_dir, stem, &download)?;
+        let stem = match path.file_stem().and_then(|stem| stem.to_str()) {
+            Some(stem) => stem,
+            None => {
+                if created_path {
+                    remove_part_files(&path);
+                }
+                return Err(format!("invalid part path {}", path.display()));
+            }
+        };
+        if let Err(error) = write_part_met(&work_dir, stem, &download) {
+            if created_path {
+                remove_part_files(&path);
+            }
+            return Err(error);
+        }
         let file_hash = download.file_hash;
         if let Some(existing_index) = existing_index {
             if let Some(slot) = self.downloads.get_mut(existing_index) {
@@ -1977,10 +2005,7 @@ impl Session {
         if !download.is_complete() && self.has_download_workspace() {
             let work_dir = self.temp_download_dir();
             if let Ok(part_path) = self.downloads.store_path_for(&work_dir, &download) {
-                let _ = fs::remove_file(&part_path);
-                for path in part_sidecar_paths(&part_path) {
-                    let _ = fs::remove_file(path);
-                }
+                remove_part_files(&part_path);
             }
         }
         if self.downloads.remove(index).is_none() {
@@ -3288,6 +3313,13 @@ fn write_part_met(dir: &Path, stem: &str, download: &Download) -> Result<(), Str
             met_path.display()
         )
     })
+}
+
+fn remove_part_files(part_path: &Path) {
+    let _ = fs::remove_file(part_path);
+    for path in part_sidecar_paths(part_path) {
+        let _ = fs::remove_file(path);
+    }
 }
 
 fn part_sidecar_paths(part_path: &Path) -> Vec<PathBuf> {

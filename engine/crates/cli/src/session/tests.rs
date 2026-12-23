@@ -2067,6 +2067,8 @@ fn direct_download_reports_queued_peer_without_alternatives() {
     let error = session.download(0).unwrap_err();
     assert!(error.contains("peer queued at position 42"), "{error}");
     assert!(session.downloads.is_empty());
+    assert!(!dir.join(".tmp/001.part").exists());
+    assert!(!dir.join(".tmp/001.part.met").exists());
 
     queued.join().unwrap();
     let _ = std::fs::remove_dir_all(dir);
