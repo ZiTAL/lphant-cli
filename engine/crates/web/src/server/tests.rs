@@ -527,7 +527,8 @@ fn kad_and_bittorrent_pages_and_json() {
             "<span class=\"progress-percent\">50.0%</span><span class=\"progress-bytes\" title=\"6 / 12 bytes\">6 B / 12 B</span>"
         ));
     assert!(response.contains("<td class=\"num\" title=\"2048 bytes\">2.00 KB</td>"));
-    assert!(response.contains("<td>live</td>"));
+    assert!(response.contains("<td class=\"num\" title=\"12 bytes\">12 B</td>"));
+    assert!(response.contains("<td>Uploading</td>"));
 
     let response = http_request(address, "GET", "/api/status", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
@@ -1813,16 +1814,26 @@ fn uploads_page_renders_queue_state() {
             id: 1,
             name: "idle-seed.bin".into(),
             state: "live".into(),
+            total_bytes: 8192,
             uploaded_bytes: 9000,
             upload_bytes_per_sec: 0,
+            finished: true,
             ..BtRow::default()
         });
         state.bittorrent.push(BtRow {
             id: 2,
             name: "active-seed.bin".into(),
             state: "live".into(),
+            total_bytes: 4096,
             uploaded_bytes: 2048,
             upload_bytes_per_sec: 512,
+            ..BtRow::default()
+        });
+        state.bittorrent.push(BtRow {
+            id: 3,
+            name: "checking.bin".into(),
+            state: "initializing".into(),
+            total_bytes: 2048,
             ..BtRow::default()
         });
     }
@@ -1836,21 +1847,27 @@ fn uploads_page_renders_queue_state() {
     let response = http_request(address, "GET", "/uploads", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains(
-            "<th>Peer / Torrent</th><th>Network</th><th class=\"num\">Uploaded</th><th class=\"num\">Requested</th><th>Status</th>"
+            "<th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Bytes uploaded\">Uploaded</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th>"
         ));
     let uploads_html = response
         .split("<h2>Uploads</h2>")
         .nth(1)
         .expect("uploads section");
-    assert!(!uploads_html.contains("<td>peer-1</td>"));
-    assert!(!uploads_html.contains("<td>waiting</td>"));
     assert!(uploads_html.contains(
-            "<td>a&lt;b&gt;</td><td><span class=\"badge\">eDonkey</span></td><td class=\"num\" title=\"250 bytes\">250 B</td><td class=\"num\" title=\"5000 bytes\">4.88 KB</td><td>uploading</td>"
+            "<td>peer-1</td><td><span class=\"badge\">eDonkey</span></td><td class=\"num\" title=\"0 bytes\">0 B</td><td class=\"num\" title=\"1000 bytes\">1000 B</td><td>Waiting</td>"
         ));
     assert!(uploads_html.contains(
-            "<td>active-seed.bin</td><td><span class=\"badge\">Torrent</span></td><td class=\"num\" title=\"2048 bytes\">2.00 KB</td><td class=\"num\">—</td><td>live</td>"
+            "<td>a&lt;b&gt;</td><td><span class=\"badge\">eDonkey</span></td><td class=\"num\" title=\"250 bytes\">250 B</td><td class=\"num\" title=\"5000 bytes\">4.88 KB</td><td>Uploading</td>"
         ));
-    assert!(!uploads_html.contains("idle-seed.bin"));
+    assert!(uploads_html.contains(
+            "<td>idle-seed.bin</td><td><span class=\"badge\">Torrent</span></td><td class=\"num\" title=\"9000 bytes\">8.79 KB</td><td class=\"num\" title=\"8192 bytes\">8.00 KB</td><td>Seeding</td>"
+        ));
+    assert!(uploads_html.contains(
+            "<td>active-seed.bin</td><td><span class=\"badge\">Torrent</span></td><td class=\"num\" title=\"2048 bytes\">2.00 KB</td><td class=\"num\" title=\"4096 bytes\">4.00 KB</td><td>Uploading</td>"
+        ));
+    assert!(uploads_html.contains(
+            "<td>checking.bin</td><td><span class=\"badge\">Torrent</span></td><td class=\"num\" title=\"0 bytes\">0 B</td><td class=\"num\" title=\"2048 bytes\">2.00 KB</td><td>Checking</td>"
+        ));
 
     let response = http_request(address, "GET", "/api/status", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
@@ -2105,7 +2122,7 @@ fn amuleweb_pages_render_real_state() {
     assert!(response.contains("<title>Home</title>"));
     assert!(response.contains("<td>peer-1</td>"));
     assert!(response.contains(
-            "<td class=\"num\" title=\"250 bytes\">250 B</td><td class=\"num\" title=\"1000 bytes\">1000 B</td><td>uploading</td>"
+            "<td class=\"num\" title=\"250 bytes\">250 B</td><td class=\"num\" title=\"1000 bytes\">1000 B</td><td>Uploading</td>"
         ));
 
     // ConfigurationPage.asp renders the editable config state.

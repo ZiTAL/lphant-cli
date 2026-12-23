@@ -19,6 +19,12 @@
   `SharedFolders` no longer starve the control socket, so web `Cancel`/control
   actions stop timing out. Tests: **390** total (`./tests/all.sh`, `fmt` y
   `clippy -D warnings` verdes).
+- Uploads table normalized across networks: **Requested** was renamed to
+  **File size** and now shows the requested file/torrent size for both
+  eDonkey/Kad (`UploadPeer.requested`) and Torrent (`total_bytes`); **Status**
+  uses shared labels (`Uploading`, `Waiting`, `Seeding`, `Checking`, `Paused`,
+  `Error`, `Idle`) and rows include eDonkey waiting peers and all torrents
+  (with headers tooltips for Uploaded / File size / Status).
 - Web UI controls: unified torrent and eDonkey/Kad icons to the same SVG set
   (Resume ▶, Stop/Pause ■, Cancel/Remove ✕), keeping per-network labels and
   tones. While a torrent is `initializing`, the Speed column now shows

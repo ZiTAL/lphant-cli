@@ -2625,9 +2625,6 @@ fn render_home(state: &WebState) -> String {
 
     let mut uploads = String::new();
     for upload in &state.uploads {
-        if upload.status != "uploading" {
-            continue;
-        }
         uploads.push_str(&format!(
             "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td></tr>",
             escape(&upload.peer_name),
@@ -2636,20 +2633,19 @@ fn render_home(state: &WebState) -> String {
             format_size(upload.granted),
             upload.requested,
             format_size(upload.requested),
-            escape(&upload.status)
+            upload_status_label(&upload.status)
         ));
     }
     for torrent in &state.bittorrent {
-        if torrent.upload_bytes_per_sec == 0 {
-            continue;
-        }
         uploads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\">—</td><td>{}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td></tr>",
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.uploaded_bytes,
             format_size(torrent.uploaded_bytes),
-            escape(&torrent.state)
+            torrent.total_bytes,
+            format_size(torrent.total_bytes),
+            torrent_upload_status(torrent)
         ));
     }
     let uploads_empty = uploads.is_empty();
@@ -2660,7 +2656,7 @@ fn render_home(state: &WebState) -> String {
     let uploads_table = table_wrap(
         &uploads_class,
         &format!(
-            "<thead><tr><th>Peer / Torrent</th><th>Network</th><th class=\"num\">Uploaded</th><th class=\"num\">Requested</th><th>Status</th></tr></thead><tbody>{uploads}</tbody>"
+            "<thead><tr><th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Bytes uploaded\">Uploaded</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th></tr></thead><tbody>{uploads}</tbody>"
         ),
     );
 
@@ -3460,6 +3456,30 @@ fn render_status(state: &WebState) -> String {
         web_password_configured(state),
         &content,
     )
+}
+
+fn upload_status_label(status: &str) -> &'static str {
+    match status {
+        "uploading" => "Uploading",
+        "waiting" => "Waiting",
+        "paused" => "Paused",
+        "initializing" => "Checking",
+        "error" => "Error",
+        "live" => "Seeding",
+        _ => "Idle",
+    }
+}
+
+fn torrent_upload_status(torrent: &BtRow) -> &'static str {
+    match torrent.state.as_str() {
+        "initializing" => "Checking",
+        "paused" => "Paused",
+        "error" => "Error",
+        "live" if torrent.upload_bytes_per_sec > 0 => "Uploading",
+        "live" if torrent.finished => "Seeding",
+        "live" => "Idle",
+        _ => "Idle",
+    }
 }
 
 fn shared_priority_select(hash: &str, priority: u8, name: &str) -> String {

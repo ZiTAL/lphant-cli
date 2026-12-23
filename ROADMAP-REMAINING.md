@@ -390,13 +390,15 @@ el 2026-12-23 con tag y release en GitHub + paquete
   control mientras un torrent grande descarga en `SharedFolders`. Se añade
   persistencia de torrents en `bittorrent.state` junto a `config.xml`
   (URL/magnet o bytes `.torrent`, restaurados al arrancar y eliminados con
-  `bt remove`); iconos unificados torrent/eDonkey/Kad, Speed `Checking…` y
+  `bt remove`); iconos unificados torrent/eDonkey/Kad, Speed `Checking…`,
   progreso `Checking XX%` / `Verifying existing files` mientras el torrent
-  está `initializing` (polling JS incluido). Tests de regresión, **390 tests**.
-  Desplegado en `opi5` el 2026-12-23 21:52 (SHA-256 `472a4bd4...`; backup
-  `/home/pi/lphant-engine.bak-0.5.11-prev13`); tras reiniciar, el torrent de
-  GTA se restauró solo desde `bittorrent.state` y está verificando el `.iso`
-  parcial.
+  está `initializing` (polling JS incluido) y tabla Uploads normalizada
+  (`Uploaded` / `File size` / `Status` con `Uploading`/`Waiting`/`Seeding`/
+  `Checking`/`Paused`/`Error`, mostrando peers `waiting` y todos los torrents).
+  Tests de regresión, **390 tests**. Desplegado en `opi5` el 2026-12-23 22:02
+  (SHA-256 `46ab4e3f...`; backup `/home/pi/lphant-engine.bak-0.5.11-prev14`);
+  tras reiniciar, el torrent de GTA se restauró solo desde `bittorrent.state` y
+  está verificando el `.iso` parcial.
 - **Pendiente**: decidir publicación de `v0.5.12` con aprobación explícita y
   qué hacer con las 2 descargas antiguas sin fuentes + `Grand Theft Auto
   VI.iso` sparse de 206 GB en `opi5` (no borrar sin confirmación).
