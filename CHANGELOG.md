@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Live `SharedFolders` refresh no longer blocks the daemon main loop: directory
+  scans and ed2k hashing now run in a background thread and are applied from
+  `Session::tick`. Hashes are cached by path + size/mtime, large files are only
+  hashed once metadata is stable across scans, and sparse/incomplete files
+  (e.g. a preallocated BitTorrent output) are deferred until allocated blocks
+  approach their logical size. Growing 206 GB torrent files in
+  `SharedFolders` no longer starve the control socket, so web `Cancel`/control
+  actions stop timing out. Tests: **388** total (`./tests/all.sh`, `fmt` y
+  `clippy -D warnings` verdes).
+
 ## 0.5.11 — 2026-12-23
 
 Release con los cambios acumulados posteriores a `v0.5.10` (publicada en

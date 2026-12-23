@@ -134,6 +134,12 @@ pub struct Session {
     shared_folders_stamp: Vec<(PathBuf, Option<(SystemTime, u64)>)>,
     /// Last time `shared_folders_stamp` was compared (throttles rescans).
     shared_folders_checked_at: Instant,
+    /// Background SharedFolders scan in flight (hashing runs off the main loop).
+    shared_folders_scan: Option<Receiver<SharedFolderScanResult>>,
+    /// Hashes cached by path/metadata to avoid rehashing unchanged files.
+    shared_folders_hashes: SharedFolderHashCache,
+    /// Whether the last scan deferred unstable files (retry next interval).
+    shared_folders_deferred: bool,
     /// Download speed samples per file hash (for `status`/`files`/web).
     download_speeds: HashMap<[u8; 16], SpeedSample>,
     /// Upload-byte counter sample for `status`.
@@ -150,6 +156,15 @@ struct SpeedSample {
 }
 
 type KadSourceQuery = ([u8; 16], Receiver<([u8; 16], Vec<Source>)>);
+type SharedFolderFile = (PathBuf, String, u64, [u8; 16]);
+type SharedFolderHashEntry = (Option<SystemTime>, u64, [u8; 16]);
+type SharedFolderHashCache = HashMap<PathBuf, SharedFolderHashEntry>;
+
+struct SharedFolderScanResult {
+    files: Vec<SharedFolderFile>,
+    hashes: SharedFolderHashCache,
+    deferred: Vec<PathBuf>,
+}
 
 /// Combined bandwidth budget shared by eDonkey and BitTorrent.
 struct RateControl {
@@ -354,6 +369,9 @@ impl Session {
             completed_paths: HashMap::new(),
             shared_folders_stamp: Vec::new(),
             shared_folders_checked_at: Instant::now(),
+            shared_folders_scan: None,
+            shared_folders_hashes: HashMap::new(),
+            shared_folders_deferred: false,
             download_speeds: HashMap::new(),
             last_uploaded: Cell::new(0),
             last_upload_at: Cell::new(Instant::now()),
@@ -470,11 +488,13 @@ impl Session {
                 .map(|dir| dir.join("uploaded.stats"));
             match Ed2kService::start(config) {
                 Ok(service) => {
-                    sync_shared_folders(&service, &self.config, &self.completed_paths);
                     register_completed_downloads(&service, &self.downloads, &self.completed_paths);
                     self.ed2k = Some(service);
-                    self.shared_folders_stamp = shared_folders_stamp(&self.config);
-                    self.shared_folders_checked_at = Instant::now();
+                    self.shared_folders_stamp.clear();
+                    self.shared_folders_scan = None;
+                    self.shared_folders_hashes.clear();
+                    self.shared_folders_deferred = false;
+                    self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
                 }
                 Err(error) => self.ed2k_error = Some(format!("start ed2k service: {error}")),
             }
@@ -1814,11 +1834,11 @@ impl Session {
             self.refresh_rate_totals();
         }
         if key == "SharedFolders" {
-            if let Some(service) = &self.ed2k {
-                sync_shared_folders(service, &self.config, &self.completed_paths);
-            }
-            self.shared_folders_stamp = shared_folders_stamp(&self.config);
-            self.shared_folders_checked_at = Instant::now();
+            // Reconcile asynchronously on the next tick; drop any stale scan
+            // result computed with the previous folder list.
+            self.shared_folders_scan = None;
+            self.shared_folders_deferred = false;
+            self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
         }
         if let Err(error) = self.save_config() {
             return format!("setconfig: {error}\n");
@@ -2336,20 +2356,70 @@ impl Session {
         self.refresh_web();
     }
 
+    fn poll_shared_folder_scan(&mut self) {
+        match self.shared_folders_scan.as_ref().map(Receiver::try_recv) {
+            Some(Ok(result)) => {
+                self.shared_folders_scan = None;
+                self.shared_folders_hashes = result.hashes;
+                self.shared_folders_deferred = !result.deferred.is_empty();
+                if let Some(service) = &self.ed2k {
+                    sync_shared_folders(
+                        service,
+                        &self.config,
+                        &self.completed_paths,
+                        &result.files,
+                        &result.deferred,
+                    );
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.shared_folders_scan = None;
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+    }
+
     fn refresh_shared_folders_if_changed(&mut self) {
         const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
-        if self.ed2k.is_none() || self.shared_folders_checked_at.elapsed() < RESCAN_INTERVAL {
+        self.poll_shared_folder_scan();
+        if self.shared_folders_scan.is_some()
+            || self.ed2k.is_none()
+            || self.shared_folders_checked_at.elapsed() < RESCAN_INTERVAL
+        {
             return;
         }
         self.shared_folders_checked_at = Instant::now();
         let stamp = shared_folders_stamp(&self.config);
-        if stamp == self.shared_folders_stamp {
+        if stamp == self.shared_folders_stamp && !self.shared_folders_deferred {
             return;
         }
-        if let Some(service) = &self.ed2k {
-            sync_shared_folders(service, &self.config, &self.completed_paths);
+        let previous: HashMap<PathBuf, Option<(SystemTime, u64)>> =
+            self.shared_folders_stamp.iter().cloned().collect();
+        let mut target: HashMap<PathBuf, (SystemTime, u64)> = HashMap::new();
+        let mut deferred = Vec::new();
+        for (path, metadata) in &stamp {
+            let Some(metadata) = *metadata else {
+                continue;
+            };
+            let stable = previous.get(path) == Some(&Some(metadata));
+            if stable || metadata.1 <= SHARED_HASH_IMMEDIATE_MAX_BYTES {
+                target.insert(path.clone(), metadata);
+            } else {
+                // Large files being written (e.g. an active BitTorrent
+                // download) are hashed only once their size/mtime is stable
+                // across two scans, and always off the main loop.
+                deferred.push(path.clone());
+            }
         }
+        let folders = configured_shared_folders(&self.config);
+        let cache = std::mem::take(&mut self.shared_folders_hashes);
+        let (sender, receiver) = mpsc::channel();
+        self.shared_folders_scan = Some(receiver);
         self.shared_folders_stamp = stamp;
+        std::thread::spawn(move || {
+            let result = scan_shared_folders(&folders, &target, cache, deferred);
+            let _ = sender.send(result);
+        });
     }
 
     fn poll_kad_source_queries(&mut self) {
@@ -3301,8 +3371,38 @@ fn configured_shared_folders(config: &Config) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-fn shared_folder_files(folders: &[PathBuf]) -> Vec<(PathBuf, String, u64, [u8; 16])> {
+/// Files up to this size are hashed on the first background scan; larger
+/// files wait until their size/mtime is stable across two scans so active
+/// downloads (for example a huge BitTorrent file in `SharedFolders`) are
+/// never hashed repeatedly while still growing.
+const SHARED_HASH_IMMEDIATE_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Preallocated/incomplete files (for example a sparse BitTorrent file still
+/// missing most blocks) are deferred instead of hashing hundreds of GB of
+/// zero holes. They are picked up once their allocated blocks approach the
+/// logical size and metadata is stable.
+fn is_incomplete_sparse_file(metadata: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let allocated = metadata.blocks().saturating_mul(512);
+        metadata.len() > 0 && allocated < metadata.len().saturating_mul(9) / 10
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+fn scan_shared_folders(
+    folders: &[PathBuf],
+    target: &HashMap<PathBuf, (SystemTime, u64)>,
+    cache: SharedFolderHashCache,
+    mut deferred: Vec<PathBuf>,
+) -> SharedFolderScanResult {
     let mut files_out = Vec::new();
+    let mut hashes_out = HashMap::new();
     for folder in folders {
         let Ok(entries) = fs::read_dir(folder) else {
             continue;
@@ -3332,16 +3432,57 @@ fn shared_folder_files(folders: &[PathBuf]) -> Vec<(PathBuf, String, u64, [u8; 1
             let Ok(metadata) = fs::metadata(&path) else {
                 continue;
             };
-            if metadata.len() == 0 {
+            let len = metadata.len();
+            if len == 0 {
                 continue;
             }
-            let Ok(hash) = lphant_core::ed2k::hash_file(&path) else {
+            if len > SHARED_HASH_IMMEDIATE_MAX_BYTES && is_incomplete_sparse_file(&metadata) {
+                deferred.push(path);
+                continue;
+            }
+            let Some(modified) = metadata.modified().ok() else {
+                deferred.push(path);
                 continue;
             };
-            files_out.push((path, name, metadata.len(), hash));
+            let Some(expected) = target.get(&path) else {
+                deferred.push(path);
+                continue;
+            };
+            if *expected != (modified, len) {
+                deferred.push(path);
+                continue;
+            }
+            let hash = match cache.get(&path) {
+                Some((cached_modified, cached_len, hash))
+                    if *cached_modified == Some(modified) && *cached_len == len =>
+                {
+                    *hash
+                }
+                _ => match lphant_core::ed2k::hash_file(&path) {
+                    Ok(hash) => hash,
+                    Err(_) => {
+                        deferred.push(path);
+                        continue;
+                    }
+                },
+            };
+            let Ok(after) = fs::metadata(&path) else {
+                deferred.push(path);
+                continue;
+            };
+            if after.len() != len || after.modified().ok() != Some(modified) {
+                deferred.push(path);
+                continue;
+            }
+            hashes_out.insert(path.clone(), (Some(modified), len, hash));
+            files_out.push((path, name, len, hash));
         }
     }
-    files_out
+    SharedFolderScanResult {
+        files: files_out,
+        hashes: hashes_out,
+        deferred,
+    }
 }
 
 fn shared_folders_stamp(config: &Config) -> Vec<(PathBuf, Option<(SystemTime, u64)>)> {
@@ -3376,6 +3517,8 @@ fn sync_shared_folders(
     service: &Ed2kService,
     config: &Config,
     completed_paths: &HashMap<[u8; 16], PathBuf>,
+    desired: &[SharedFolderFile],
+    deferred: &[PathBuf],
 ) {
     let folders = configured_shared_folders(config);
     let canonical_roots: Vec<PathBuf> = folders
@@ -3386,7 +3529,10 @@ fn sync_shared_folders(
         .values()
         .map(|path| canonical_shared_path(path))
         .collect();
-    let desired = shared_folder_files(&folders);
+    let deferred_canonical: HashSet<PathBuf> = deferred
+        .iter()
+        .map(|path| canonical_shared_path(path))
+        .collect();
     let desired_by_path: HashMap<PathBuf, [u8; 16]> = desired
         .iter()
         .map(|(path, _, _, hash)| (canonical_shared_path(path), *hash))
@@ -3403,7 +3549,7 @@ fn sync_shared_folders(
             continue;
         }
         let canonical = canonical_shared_path(&shared.path);
-        if completed_canonical.contains(&canonical) {
+        if completed_canonical.contains(&canonical) || deferred_canonical.contains(&canonical) {
             continue;
         }
         let in_configured_folder = canonical_roots
@@ -3415,7 +3561,7 @@ fn sync_shared_folders(
         }
     }
 
-    for (path, name, size, hash) in desired {
+    for (path, name, size, hash) in desired.iter().cloned() {
         let canonical = canonical_shared_path(&path);
         if let Some((old_path, priority)) = existing_by_hash.get(&hash) {
             let old_canonical = canonical_shared_path(old_path);

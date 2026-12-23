@@ -10,6 +10,22 @@ use lphant_kad::KadKeyword;
 use std::net::TcpListener;
 use std::thread;
 
+/// Schedules one SharedFolders scan (elapsed interval forced) and waits until
+/// its background result has been applied by `Session::tick`.
+fn run_shared_folder_scan(session: &mut Session) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    session.shared_folders_checked_at = Instant::now() - Duration::from_secs(10);
+    session.tick();
+    while session.shared_folders_scan.is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "shared folder background scan did not finish"
+        );
+        thread::sleep(Duration::from_millis(5));
+        session.tick();
+    }
+}
+
 #[test]
 fn renders_config_and_status() {
     let mut config = Config::new("0.02");
@@ -811,7 +827,7 @@ fn shared_folders_are_registered_as_shared_on_startup() {
     );
     config.write_file(&config_path).unwrap();
 
-    let session = Session::load_with_services(
+    let mut session = Session::load_with_services(
         Some(&config_path),
         None,
         None,
@@ -820,6 +836,7 @@ fn shared_folders_are_registered_as_shared_on_startup() {
             ..ServiceConfig::default()
         },
     );
+    run_shared_folder_scan(&mut session);
     let files = session.ed2k.as_ref().unwrap().shared_files();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].name, "folder.bin");
@@ -863,6 +880,7 @@ fn shared_folders_refresh_without_restart_on_config_change() {
         ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
         ..ServiceConfig::default()
     });
+    run_shared_folder_scan(&mut session);
     let hash_a = md4(&data_a);
     let hash_done = md4(&data_done);
     {
@@ -889,6 +907,7 @@ fn shared_folders_refresh_without_restart_on_config_change() {
     std::fs::write(second.join("b.bin"), &data_b).unwrap();
     let output = session.set_config_value("SharedFolders", &second.display().to_string());
     assert!(output.starts_with("SharedFolders = "), "{output}");
+    run_shared_folder_scan(&mut session);
     let files = session.ed2k.as_ref().unwrap().shared_files();
     let by_name = |name: &str| {
         files
@@ -908,6 +927,7 @@ fn shared_folders_refresh_without_restart_on_config_change() {
     // Clearing SharedFolders drops folder files but keeps completed downloads.
     let output = session.set_config_value("SharedFolders", ",");
     assert!(output.starts_with("SharedFolders = "), "{output}");
+    run_shared_folder_scan(&mut session);
     let files = session.ed2k.as_ref().unwrap().shared_files();
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(files[0].name, "completed.bin");
@@ -943,6 +963,7 @@ fn shared_folders_refresh_automatically_when_entries_move() {
         ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
         ..ServiceConfig::default()
     });
+    run_shared_folder_scan(&mut session);
     let hash_a = md4(&data_a);
     {
         let service = session.ed2k.as_ref().unwrap();
@@ -950,11 +971,10 @@ fn shared_folders_refresh_automatically_when_entries_move() {
         assert!(service.set_shared_priority(&hash_a, 2));
     }
 
-    session.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
     std::thread::sleep(Duration::from_millis(20));
     std::fs::rename(shared.join("a.bin"), shared.join("renamed.bin")).unwrap();
     std::fs::write(shared.join("b.bin"), &data_b).unwrap();
-    session.tick();
+    run_shared_folder_scan(&mut session);
 
     let files = session.ed2k.as_ref().unwrap().shared_files();
     let by_name = |name: &str| {
@@ -969,13 +989,92 @@ fn shared_folders_refresh_automatically_when_entries_move() {
     assert_eq!(by_name("renamed.bin").priority, 2);
     assert_eq!(by_name("b.bin").file_hash, md4(&data_b));
 
-    session.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
     std::thread::sleep(Duration::from_millis(20));
     std::fs::remove_file(shared.join("b.bin")).unwrap();
-    session.tick();
+    run_shared_folder_scan(&mut session);
     let files = session.ed2k.as_ref().unwrap().shared_files();
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(files[0].name, "renamed.bin");
+
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn growing_large_shared_file_is_deferred_until_stable() {
+    let dir = unique_path("shared-growing");
+    let shared = dir.join("shared");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&shared).unwrap();
+    let path = shared.join("big.iso");
+    let len = SHARED_HASH_IMMEDIATE_MAX_BYTES + 1;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .unwrap();
+    file.set_len(len).unwrap();
+    drop(file);
+
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    let mut session = Session::new(config, Vec::new());
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+        ..ServiceConfig::default()
+    });
+
+    // New large files are deferred on the first scan instead of being hashed.
+    run_shared_folder_scan(&mut session);
+    assert!(session.ed2k.as_ref().unwrap().shared_files().is_empty());
+    assert!(session.shared_folders_hashes.is_empty());
+    assert!(session.shared_folders_deferred);
+
+    // While the file grows it keeps changing metadata and stays deferred.
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(len + 4096).unwrap();
+    drop(file);
+    run_shared_folder_scan(&mut session);
+    assert!(session.ed2k.as_ref().unwrap().shared_files().is_empty());
+    assert!(session.shared_folders_hashes.is_empty());
+    assert!(session.shared_folders_deferred);
+
+    // A stable sparse/incomplete file is still deferred (no 206 GB hole hash).
+    run_shared_folder_scan(&mut session);
+    assert!(session.ed2k.as_ref().unwrap().shared_files().is_empty());
+    assert!(session.shared_folders_hashes.is_empty());
+    assert!(session.shared_folders_deferred);
+
+    // Once the file is actually allocated and stable it is hashed and shared.
+    let full = vec![0u8; len as usize];
+    std::fs::write(&path, &full).unwrap();
+    run_shared_folder_scan(&mut session);
+    run_shared_folder_scan(&mut session);
+    let files = session.ed2k.as_ref().unwrap().shared_files();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].name, "big.iso");
+    assert_eq!(files[0].path, path);
+    assert_eq!(
+        files[0].file_hash,
+        lphant_core::ed2k::hash_file(&path).unwrap()
+    );
+    assert!(session.shared_folders_hashes.contains_key(&path));
+    assert!(!session.shared_folders_deferred);
+
+    std::fs::remove_file(&path).unwrap();
+    run_shared_folder_scan(&mut session);
+    assert!(session.ed2k.as_ref().unwrap().shared_files().is_empty());
 
     drop(session);
     let _ = std::fs::remove_dir_all(dir);
@@ -1381,6 +1480,7 @@ fn removing_deleted_torrent_prunes_missing_shared_ed2k_entry() {
         ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
         ..ServiceConfig::default()
     });
+    run_shared_folder_scan(&mut session);
     assert_eq!(
         session.ed2k.as_ref().unwrap().shared_files().len(),
         1,

@@ -5,7 +5,7 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 387 tests;
+por el usuario el 2026-12-23; 388 tests;
 versión `0.5.11` publicada en GitHub el 2026-12-23, que incluye los fixes
 post-`v0.5.10`, los fixes post-`v0.5.9`, SourceExchange, >4 GiB, refactor web
 y alineación del toolbar;
@@ -349,7 +349,7 @@ publicación. Detalle y hallazgos en `REFACTOR.md`.
 Commits `75dce63`, `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd`,
 documentación `3249680` y fixes web posteriores; publicados como **`v0.5.11`**
 el 2026-12-23 con tag y release en GitHub + paquete
-`lphant-engine-20261223.tar.gz`. Suite actual: **387 tests**, `fmt`,
+`lphant-engine-20261223.tar.gz`. Suite actual: **388 tests**, `fmt`,
 `clippy -D warnings` y `./tests/all.sh` en verde y CI en verde.
 
 - **eDonkey/temporales**: las descargas directas que fallan antes de la cola
@@ -384,8 +384,15 @@ el 2026-12-23 con tag y release en GitHub + paquete
 - **T41f cerrada (2026-12-23)**: firma visual del usuario; corregido el color
   del botón Save (primario azul), test de regresión, suite/clippy verdes y
   desplegado/verificado en `opi5`. No quedan tareas gated.
-- **Pendiente**: decidir sobre las 5 descargas antiguas sin fuentes en `opi5`
-  (no borrar sin confirmación). `v0.5.11` ya está publicada.
+- **Post-`v0.5.11` (`Unreleased`)**: `SharedFolders` se escanea/hashea en
+  hilo de fondo con caché por ruta+metadata, defer de ficheros grandes en
+  crecimiento y skip de sparse/incompletos; evita el bloqueo del socket de
+  control mientras un torrent grande descarga en `SharedFolders` (test de
+  regresión, 388 tests). Desplegado en `opi5` el 2026-12-23 21:16 (SHA-256
+  `5f17f0ba...`; backup `/home/pi/lphant-engine.bak-0.5.11-prev10`).
+- **Pendiente**: decidir publicación de `v0.5.12` con aprobación explícita y
+  qué hacer con las 2 descargas antiguas sin fuentes + `Grand Theft Auto
+  VI.iso` sparse de 206 GB en `opi5` (no borrar sin confirmación).
 
 ## Criterio de terminación del bucle
 
