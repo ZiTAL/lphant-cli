@@ -8,11 +8,15 @@ Estado actual (2026-12-23): **386 tests**; todas las tareas autónomas
 T42 y T41g quedaron completadas; la única tarea sin marcar es **T41f** (firma
 visual del usuario), donde el bucle debe detenerse con `SUPERVISION_NEEDED`.
 `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la alineación del
-toolbar y la limpieza de `shared` fantasma. En `main` (bajo `Unreleased`) están
-además la poda de `.part` huérfanos, la limpieza de fallos de descarga directa
-y el fix web de Logout sin contraseña + contraseña web en Config → Others
-(Set/Change, pestañas Advanced/Other fusionadas), además del refresco en
-caliente de `SharedFolders` (config y cambios en disco sin reinicio).
+toolbar y la limpieza de `shared` fantasma. En `main` (último commit
+`86240dd`, bajo `Unreleased`, pendiente de `v0.5.11` con aprobación) están
+además la poda de `.part` huérfanos y limpieza de fallos de descarga directa
+(`75dce63`, `8821647`), Logout oculto sin contraseña y contraseña web en
+Config → Others con Set/Change, pestañas Advanced/Other fusionadas y controles
+en una fila (`e746962`, `03fa8da`, `f2a8737`, `86240dd`), y refresco en
+caliente de `SharedFolders` para cambios de config y ficheros
+añadidos/movidos/renombrados/borrados sin reinicio (`03fa8da`). Suite actual:
+**386 tests** en verde.
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
@@ -52,11 +56,12 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 2. Decidir si insistir en las 5 descargas sin fuentes (no hay peer inicial
    alcanzable en `ed2k-rust`; 1984/SAP tienen resultados pero peers muertos;
    Lords/lphant sin resultados). No borrar sin confirmación.
-3. Comprobar CI de GitHub en verde tras el último push (`fae4787` y anteriores).
-4. Opcional: desregistrar de eDonkey al borrar con `bt remove /delete` un
-   fichero situado en `SharedFolders` (evita entradas fantasma en `shared`).
-5. `v0.5.10` publicada el 2026-12-23; próximos cambios irían a `v0.5.11`
-   con aprobación explícita.
+3. Comprobar CI de GitHub en verde tras el último push (`86240dd` y anteriores).
+4. Actualizar `opi5` con el binario nuevo para ver en la web el Logout oculto
+   sin contraseña y el formulario Set/Change web password en Config → Others
+   (además del refresco en caliente de `SharedFolders`).
+5. `v0.5.10` publicada el 2026-12-23; los cambios actuales de `Unreleased`
+   (386 tests) irían a `v0.5.11` con aprobación explícita.
 
 ### Notas de entorno
 - El shim local de Cargo (`~/.cargo/config.toml`, `build.rustc=...shim.sh`)
@@ -591,10 +596,21 @@ disponible o hace falta una acción manual, detenerse con
   refactor web/tests, alineación del toolbar desktop, limpieza de `shared`
   fantasma al borrar torrents y Status desconectado sin tabla vacía; 378 tests,
   CI en verde. Sin cola automática; T41f sigue pendiente de firma visual.
-- Post-`v0.5.10` (`Unreleased`): las descargas directas eDonkey que fallan
-  antes de entrar en la cola eliminan el `.part`/sidecars recién creados
-  (`TempFolders[0]` sin huérfanos); `cancel_download` usa el mismo helper de
-  limpieza; al cargar la cola se podan `.part` sin `.part.met`/`.part.met.backup`
-  válido (pares válidos y backups se conservan). Tests de regresión en
-  `direct_download_reports_queued_peer_without_alternatives` y
-  `startup_prunes_orphan_and_corrupt_temp_parts`.
+- Post-`v0.5.10` (`Unreleased`, commits `75dce63`, `8821647`, `e746962`,
+  `03fa8da`, `f2a8737`, `86240dd`; 386 tests):
+  - descargas directas fallidas antes de la cola eliminan `.part`/sidecars
+    recién creados y `cancel_download` reutiliza el helper; al cargar la cola
+    se podan `.part` sin `.part.met`/`.part.met.backup` válido conservando
+    pares/backups válidos (`direct_download_reports_queued_peer_without_alternatives`,
+    `startup_prunes_orphan_and_corrupt_temp_parts`);
+  - web: Logout oculto sin contraseña; `RemotePassword` fuera de filas de
+    Config y `/api/status`; Config fusiona Advanced+Other en **Others** y
+    muestra siempre **Set web password** o **Change web password**
+    (`POST /config/password`, alias `/status/password`) con validación,
+    guardado del hash, cierre de sesiones y redirección a `/login`; password,
+    confirmación y Save en una sola fila en escritorio y móvil;
+  - `SharedFolders`: cambio de config reconcilia `shared` al instante y un
+    escaneo limitado cada 2 s sigue ficheros añadidos/movidos/renombrados/
+    borrados/editados, conservando prioridades y descargas completadas fuera
+    de las carpetas (`shared_folders_refresh_without_restart_on_config_change`,
+    `shared_folders_refresh_automatically_when_entries_move`).

@@ -4,8 +4,9 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T44, G1–G5, T41a–T41e, T41g y T42 completadas** (379 tests;
-versión `0.5.10` publicada en GitHub el 2026-12-23, que incluye los fixes
+Estado actual: **T20–T44, G1–G5, T41a–T41e, T41g y T42 completadas** (386 tests;
+versión `0.5.10` publicada en GitHub el 2026-12-23, con cambios post-`v0.5.10`
+en `main` bajo `Unreleased` pendientes de `v0.5.11` con aprobación; incluye los fixes
 post-`v0.5.9`, SourceExchange, >4 GiB, refactor web y alineación del toolbar;
 con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas,
 límites de memoria/tiempo, CI con `clippy -D warnings`, fallback Kad corregido,
@@ -340,6 +341,31 @@ publicación. Detalle y hallazgos en `REFACTOR.md`.
   `1024×768`) y móvil (`390×844`) sin overflow ni errores de página, con
   flujos de login, hamburguesa, `addlink` inválido/válido, Config auto-save,
   carga de `server.met`, prioridad y username de Status.
+
+## O. Post-v0.5.10 — cambios en `main` (`Unreleased`, 2026-12-23)
+
+Commits `75dce63`, `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd`;
+sin bump de versión, tag ni release (la última publicada sigue siendo
+`v0.5.10`). Suite actual: **386 tests**, `fmt`, `clippy -D warnings` y
+`./tests/all.sh` en verde y CI de `86240dd` en verde.
+
+- **eDonkey/temporales**: las descargas directas que fallan antes de la cola
+  eliminan `.part`/sidecars recién creados (`75dce63`); al cargar la cola se
+  podan `.part` huérfanos/corruptos sin `.part.met`/`.part.met.backup` válido
+  conservando pares y backups válidos (`8821647`).
+- **Web/auth/Config**: Logout oculto sin `RemotePassword` (`e746962`);
+  Advanced+Other fusionadas en **Others**, formulario **Set/Change web
+  password** siempre visible en Others (`POST /config/password`, alias
+  `/status/password`), hash fuera de filas/API, cierre de sesiones y redirección
+  a `/login`; password, confirmación y Save en una fila en escritorio/móvil
+  (`03fa8da`, `f2a8737`, `86240dd`).
+- **SharedFolders**: cambio de config reconcilia `shared` al instante y
+  escaneo limitado cada 2 s sigue ficheros añadidos/movidos/renombrados/
+  borrados/editados sin reinicio, preservando prioridades y descargas
+  completadas fuera de las carpetas (`03fa8da`).
+- **Pendiente**: firma visual T41f del usuario; decidir/actualizar `opi5` con
+  el binario nuevo; valorar publicación de `v0.5.11` con aprobación explícita.
+  Las 5 descargas antiguas sin fuentes en `opi5` siguen sin borrar.
 
 ## Criterio de terminación del bucle
 

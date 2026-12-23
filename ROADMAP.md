@@ -1,8 +1,10 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-23): release `v0.5.10` publicada en GitHub y **379
-> tests** en `main`; T41g completado y Ubuntu 26.04 descargado/verificado; único
-> pendiente gated: **T41f (firma visual del usuario)**. Port R3 completado.
+> Estado actual (2026-12-23): release `v0.5.10` publicada en GitHub, **386
+> tests** en `main` (último commit `86240dd`, cambios bajo `Unreleased`
+> pendientes de `v0.5.11` con aprobación); T41g completado y Ubuntu 26.04
+> descargado/verificado; único pendiente gated: **T41f (firma visual del
+> usuario)**. Port R3 completado.
 > Host Mono/C# retirado en 0.5.0
 > y producto único el workspace Rust `engine/` con eDonkey, Kad, BitTorrent,
 > CLI, web, empaquetado y CI; G4 y la validación en red real completas
@@ -32,9 +34,15 @@
 - Pendientes gated tras `v0.5.10`: T41f (comprobación visual/firma en navegador
   real). T41g quedó completada el 2026-12-22 (seeding entrante público en
   `51413`).
-- Próximo trabajo (2026-12-23): refactor técnico y alineación del toolbar
-  **completados** e incluidos en `v0.5.10`. Detalle en `REFACTOR.md` y sección
-  N de `ROADMAP-REMAINING.md`.
+- Post-`v0.5.10` (**Unreleased**, `75dce63..86240dd`, 386 tests): limpieza de
+  fallos de descarga directa/`.part` huérfanos, Logout oculto sin contraseña,
+  Config → **Others** (Advanced+Other fusionadas) con **Set/Change web
+  password** en una fila, `RemotePassword` fuera de Config/API y refresco en
+  caliente de `SharedFolders` (config y cambios en disco sin reinicio).
+  Próximo paso: decidir publicación de `v0.5.11` con aprobación explícita.
+- Historial: refactor técnico y alineación del toolbar **completados** e
+  incluidos en `v0.5.10`. Detalle en `REFACTOR.md` y secciones N/O de
+  `ROADMAP-REMAINING.md`.
 
 ## Estado de partida (v0.1, verificado)
 
@@ -400,9 +408,9 @@ activo; aMule detenido/deshabilitado) y mejoras en `main` publicadas en
   forzar migración de valores explícitos existentes; sin clave
   `UseKadProtocol`.
 
-Tras el pull la suite quedó en 357 tests; tras los fixes post-`v0.5.9` la
-suite actual es de **379 tests** (`./tests/all.sh` verde) y `main` sigue
-sincronizado con `origin/main`.
+Tras el pull la suite quedó en 357 tests; tras los fixes post-`v0.5.9` pasó
+a **379 tests** y actualmente suma **386 tests** en `main` (`./tests/all.sh`
+verde).
 
 ### Validación y reparación en `opi5` (2026-12-22 tarde)
 
@@ -483,8 +491,9 @@ sincronizado con `origin/main`.
 
 ## Handoff post-v0.5.9 — estado para el siguiente agente (2026-12-22)
 
-- **Tests**: 379 en `main` (`./tests/all.sh` OK; clippy con
-  `--config 'build.rustc="/usr/bin/rustc"'` OK por el shim local de Cargo).
+- **Tests**: 379 entonces; **386** actualmente en `main` (`./tests/all.sh`
+  OK; clippy con `--config 'build.rustc="/usr/bin/rustc"'` OK por el shim
+  local de Cargo).
 - **Commits post-`v0.5.9`** (último `c398fdc`): `4c4e225` dedupe `.part.met`;
   `b3fbb6d` TTL Kad/fallback `GetSources`; `b597924` reutilizar cola desde
   búsqueda/filtrar fuentes inválidas; `4cc3433`+`8130a4d` SourceExchange;
