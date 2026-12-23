@@ -1531,6 +1531,93 @@ fn removing_deleted_torrent_prunes_missing_shared_ed2k_entry() {
 }
 
 #[test]
+fn bittorrent_torrents_persist_across_restart_and_removal() {
+    use std::collections::BTreeMap;
+
+    let dir = unique_path("bt-persist");
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = b"persisted torrent payload".to_vec();
+    let mut info = BTreeMap::new();
+    info.insert(
+        "length".to_string(),
+        lphant_bittorrent::Value::int(data.len() as i64),
+    );
+    info.insert(
+        "name".to_string(),
+        lphant_bittorrent::Value::text("persisted.bin"),
+    );
+    info.insert(
+        "piece length".to_string(),
+        lphant_bittorrent::Value::int(16_384),
+    );
+    info.insert(
+        "pieces".to_string(),
+        lphant_bittorrent::Value::bytes(lphant_bittorrent::sha1(&data).to_vec()),
+    );
+    let mut root = BTreeMap::new();
+    root.insert("announce".to_string(), lphant_bittorrent::Value::text(""));
+    root.insert("info".to_string(), lphant_bittorrent::Value::dict(info));
+    let torrent = lphant_bittorrent::bencode::encode(&lphant_bittorrent::Value::dict(root));
+    let torrent_path = dir.join("payload.torrent");
+    std::fs::write(&torrent_path, &torrent).unwrap();
+    let config_path = dir.join("config.xml");
+    let download_dir = dir.join("downloads");
+    std::fs::create_dir_all(&download_dir).unwrap();
+
+    let make_session = |config_path: &std::path::Path, download_dir: &std::path::Path| {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.config_path = Some(config_path.to_path_buf());
+        session.download_dir = Some(download_dir.to_path_buf());
+        let bt = BtSession::new(BtConfig {
+            download_dir: download_dir.to_path_buf(),
+            disable_trackers: true,
+            ..BtConfig::default()
+        })
+        .unwrap();
+        session.bittorrent = Some(Arc::new(bt));
+        session
+    };
+
+    let mut first = make_session(&config_path, &download_dir);
+    let output = first.handle(Command::BitTorrent(BtAction::Add(
+        torrent_path.display().to_string(),
+    )));
+    assert!(output.contains("bt: added torrent"), "{output}");
+    let state_path = config_path.with_file_name("bittorrent.state");
+    assert!(state_path.exists());
+    let state_bytes = std::fs::read(&state_path).unwrap();
+    let decoded = decode_bittorrent_sources(&state_bytes).unwrap();
+    assert_eq!(decoded, vec![BtSource::File(torrent.clone())]);
+    assert!(decode_bittorrent_sources(b"not a state file").is_none());
+    drop(first);
+
+    let mut second = make_session(&config_path, &download_dir);
+    let bt = second.bittorrent.clone().unwrap();
+    second.restore_bittorrent_sources(&bt);
+    let restored = second.render_bt();
+    assert!(restored.contains("persisted.bin"), "{restored}");
+    assert_eq!(second.bt_sources.len(), 1);
+    let id = second.bittorrent.as_ref().unwrap().list()[0].id;
+    let output = second.handle(Command::BitTorrent(BtAction::Remove {
+        id,
+        delete_files: false,
+    }));
+    assert!(output.starts_with("bt: removed"), "{output}");
+    let state_bytes = std::fs::read(&state_path).unwrap();
+    assert_eq!(decode_bittorrent_sources(&state_bytes).unwrap(), Vec::new());
+    drop(second);
+
+    let mut third = make_session(&config_path, &download_dir);
+    let bt = third.bittorrent.clone().unwrap();
+    third.restore_bittorrent_sources(&bt);
+    assert!(third.bittorrent.as_ref().unwrap().list().is_empty());
+    assert!(third.bt_sources.is_empty());
+
+    drop(third);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn attach_requires_bittorrent_and_a_link() {
     let mut session = Session::new(Config::new("0.02"), Vec::new());
     let link = sample_link("attached.bin", 0x44, 10);

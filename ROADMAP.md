@@ -1,7 +1,8 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-23): release `v0.5.11` publicada en GitHub, **388
-> tests** en `main` (fix post-`v0.5.11` de `SharedFolders` bajo `Unreleased`);
+> Estado actual (2026-12-23): release `v0.5.11` publicada en GitHub, **389
+> tests** en `main` (fixes post-`v0.5.11` de `SharedFolders` y persistencia
+> BT bajo `Unreleased`);
 > T41g completado, Ubuntu 26.04 descargado/verificado y
 > **T41f completada con firma visual del usuario** (2026-12-23, botón Save
 > azul primario verificado en `opi5`); sin tareas gated pendientes. Port R3
@@ -530,7 +531,7 @@ verde).
   publicado; último commit de código previo `86240dd` + fixes web (botón Save
   azul, eDonkey Username en Config) y commit de release. Único cambio local:
   `rust/` sin trackear (artefactos antiguos; no commitear).
-- **Tests**: **388** en `main`; `./tests/all.sh` verde (fmt, tests y release
+- **Tests**: **389** en `main`; `./tests/all.sh` verde (fmt, tests y release
   build). Clippy con `--config 'build.rustc="/usr/bin/rustc"'` verde. Nota:
   `./tests/all.sh` no ejecuta clippy.
 - **Documentación**: `REFACTOR.md` documenta el refactor web/tests completado
@@ -550,10 +551,12 @@ verde).
 - **Post-`v0.5.11` (`Unreleased`)**: refresco de `SharedFolders` en hilo de
   fondo con caché por metadata, defer de ficheros grandes en crecimiento y
   skip de sparse/incompletos (evita bloquear el socket de control y permite
-  cancelar descargas mientras un torrent grande escribe en la carpeta). Test
-  de regresión; 388 tests.
+  cancelar descargas mientras un torrent grande escribe en la carpeta);
+  persistencia de torrents en `bittorrent.state` junto a `config.xml`
+  (URL/magnet o bytes `.torrent`, restaurados al arrancar y eliminados con
+  `bt remove`). Tests de regresión; 389 tests.
 - **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.11` +
-  fix post-release desplegado el 2026-12-23 21:16 (SHA-256 `5f17f0ba...`), con
+  fixes post-release desplegado el 2026-12-23 21:23 (SHA-256 `66352d6a...`), con
   Logout/Config → Others/Set-Change password (botón Save azul primario),
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
   Status) y refresco en caliente de `SharedFolders`; login web verificado con
@@ -563,6 +566,6 @@ verde).
   41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`, `AutoReconnect=True`,
   `AutoReconnectKad=True`, `MaxSourcesPerFile=20`, `MaxConnections=100`, BT
   20/100/200); `/home/pi/lphant/src` sincronizado con `engine/` y recompilado
-  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev10` (y anteriores) y
+  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev11` (y anteriores) y
   `/home/pi/lphant/backup-20261222-174740`; red pública `91.116.161.248`,
   LAN `192.168.2.25`, puerto BT `51413` con port-forward.

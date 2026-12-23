@@ -3,12 +3,12 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-23): **388 tests**; todas las tareas autónomas
+Estado actual (2026-12-23): **389 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.11`** está publicada en GitHub.
-En `main` hay un fix post-`v0.5.11` bajo `Unreleased` para el refresco de
-`SharedFolders` (hashing en segundo plano, caché por metadata y defer de
-ficheros sparse/incompletos) que evita bloquear el socket de control mientras
-un torrent grande descarga en `SharedFolders`.
+En `main` hay fixes post-`v0.5.11` bajo `Unreleased`: refresco de
+`SharedFolders` en segundo plano (caché por metadata y defer de ficheros
+grandes/sparse) y persistencia de torrents en `bittorrent.state` para que no
+desaparezcan al reiniciar el servicio.
 T42, T41g y **T41f** quedaron completadas: T41f recibió la firma visual del
 usuario el 2026-12-23 tras corregir el color del botón **Save** de **Change web
 password** al azul primario (sin `secondary`). No queda ninguna tarea gated.
@@ -20,7 +20,7 @@ Advanced/Other fusionadas y controles en una fila (`e746962`, `03fa8da`,
 **eDonkey Username** editable desde Config → eDonkey / Kad (Status solo
 lectura). `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la
 alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
-**388 tests** en verde.
+**389 tests** en verde.
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
@@ -30,13 +30,15 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 ### Estado de `pi@opi5` (verificado 2026-12-23)
 - `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
 - Binario ARM64 `/usr/local/bin/lphant-engine` actualizado el 2026-12-23
-  21:16 (`lphant-engine 0.5.11` + fix post-release de `SharedFolders`,
-  SHA-256 `5f17f0ba4cddaee403b6e3eeafaa3de39f4a8227fcbafd32050e8254ab49828c`),
-  con `config/password`, `Set/Change web password`, botón **Save** azul
-  primario, **eDonkey Username** editable en Config → eDonkey / Kad (solo
-  lectura en Status) y refresco de `SharedFolders` no bloqueante. `/home/pi/lphant/src`
+  21:23 (`lphant-engine 0.5.11` + fixes post-release de `SharedFolders` y
+  persistencia BT, SHA-256
+  `66352d6a808a8a476f1f9dfebe1229cc25c6cd7dcc8f51edb14a969528184984`), con
+  `config/password`, `Set/Change web password`, botón **Save** azul primario,
+  **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
+  Status), refresco de `SharedFolders` no bloqueante y torrents persistentes
+  en `/home/pi/.config/lphant/bittorrent.state`. `/home/pi/lphant/src`
   está sincronizado con `engine/` y recompilado en ARM64; backup previo en
-  `/home/pi/lphant-engine.bak-0.5.11-prev10` (anteriores `prev*`).
+  `/home/pi/lphant-engine.bak-0.5.11-prev11` (anteriores `prev*`).
 - Config `/home/pi/.config/lphant/config.xml`: 41 claves de config + 42
   propiedades con `RemotePassword` y `UserName=lphant` (SHA-256 del fichero
   `2cc432013b032206aee8a5292c9e39e959ae310b7d9215ce7d8e05dc08e16a5f`);
@@ -655,16 +657,19 @@ disponible o hace falta una acción manual, detenerse con
   el commit de contexto posterior a `3249680`, árbol limpio salvo `rust/` sin
   trackear (no versionar).
 - Verificación `opi5` (2026-12-23): `lphant.service` activo; binario ARM64
-  `0.5.11` + fix post-release desplegado a las 21:16 (SHA-256 `5f17f0ba...`);
-  socket de control respondiendo ~0.02 s y hilo principal ~0% mientras el
-  torrent grande estaba en `SharedFolders`; `shared` con 3 ficheros; quedan 2
-  descargas eDonkey en cola (Lords of Dogtown y lphant v1.11) y el
-  `Grand Theft Auto VI.iso` sparse de 206 GB en downloads (no compartido,
-  diferido). `/home/pi/lphant/src` sincronizado con `engine/` y recompilado
-  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev10`.
+  `0.5.11` + fixes post-release desplegado a las 21:23 (SHA-256 `66352d6a...`);
+  socket de control respondiendo tras el fix de `SharedFolders` (hilo
+  principal ~0-1%); `shared` con 3 ficheros; quedan 2 descargas eDonkey en
+  cola (Lords of Dogtown y lphant v1.11). El torrent de GTA se recuperó
+  añadiendo el `.torrent` de transmission (`c895a4ce...`), quedó en estado
+  `initializing` verificando el `Grand Theft Auto VI.iso` parcial de 206 GB y
+  su estado se guardó en `/home/pi/.config/lphant/bittorrent.state`.
+  `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en ARM64;
+  backup `/home/pi/lphant-engine.bak-0.5.11-prev11`.
 - Estado para el siguiente agente: **T41f cerrada con firma visual del
   usuario (2026-12-23)**; no quedan tareas gated. **`v0.5.11` es la última
-  release publicada** (2026-12-23); en `main` bajo `Unreleased` está el fix de
-  `SharedFolders` en segundo plano/sparse (388 tests) pendiente de decidir
-  release de parche (`v0.5.12`) con aprobación explícita. Quedan 2 descargas
-  eDonkey antiguas sin fuentes y el `.iso` sparse del torrent en `opi5`.
+  release publicada** (2026-12-23); en `main` bajo `Unreleased` están el fix
+  de `SharedFolders` en segundo plano/sparse y la persistencia de torrents
+  (389 tests) pendientes de decidir release de parche (`v0.5.12`) con
+  aprobación explícita. Quedan 2 descargas eDonkey antiguas sin fuentes y el
+  `.iso` sparse del torrent en `opi5`.

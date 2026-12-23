@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+- BitTorrent persistence across restarts: added torrents are saved in
+  `bittorrent.state` next to `config.xml` (URL/magnet string or a copy of the
+  `.torrent` bytes), restored automatically when the engine starts, and
+  removed from the state when `bt remove` succeeds. Tests cover add → restart
+  → restored torrent and remove → not restored (`bittorrent_torrents_persist_across_restart_and_removal`).
+
 ### Fixed
 - Live `SharedFolders` refresh no longer blocks the daemon main loop: directory
   scans and ed2k hashing now run in a background thread and are applied from
@@ -10,7 +17,7 @@
   (e.g. a preallocated BitTorrent output) are deferred until allocated blocks
   approach their logical size. Growing 206 GB torrent files in
   `SharedFolders` no longer starve the control socket, so web `Cancel`/control
-  actions stop timing out. Tests: **388** total (`./tests/all.sh`, `fmt` y
+  actions stop timing out. Tests: **389** total (`./tests/all.sh`, `fmt` y
   `clippy -D warnings` verdes).
 
 ## 0.5.11 — 2026-12-23

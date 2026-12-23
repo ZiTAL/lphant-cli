@@ -107,6 +107,8 @@ pub struct Session {
     /// Hybrid attachments: torrent id -> attached ed2k links (metadata only;
     /// the transfer loop treats them as independent sources).
     bt_attachments: HashMap<usize, Vec<String>>,
+    /// Sources of added torrents persisted across restarts (torrent id -> source).
+    bt_sources: HashMap<usize, BtSource>,
     pub kad: Option<Arc<KadService>>,
     pub kad_error: Option<String>,
     pub bittorrent: Option<Arc<BtSession>>,
@@ -165,6 +167,15 @@ struct SharedFolderScanResult {
     hashes: SharedFolderHashCache,
     deferred: Vec<PathBuf>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BtSource {
+    Url(String),
+    File(Vec<u8>),
+}
+
+const BT_STATE_MAGIC: &[u8] = b"LPHBT1\n";
+const BT_STATE_MAX_ENTRY_BYTES: usize = 64 * 1024 * 1024;
 
 /// Combined bandwidth budget shared by eDonkey and BitTorrent.
 struct RateControl {
@@ -351,6 +362,7 @@ impl Session {
             server_met_path: None,
             server_priorities: Vec::new(),
             bt_attachments: HashMap::new(),
+            bt_sources: HashMap::new(),
             kad: None,
             kad_error: None,
             bittorrent: None,
@@ -520,7 +532,12 @@ impl Session {
                 ..BtConfig::default()
             };
             match BtSession::new(bt_config) {
-                Ok(session) => self.bittorrent = Some(Arc::new(session)),
+                Ok(session) => {
+                    let session = Arc::new(session);
+                    self.bittorrent = Some(Arc::clone(&session));
+                    self.bt_sources.clear();
+                    self.restore_bittorrent_sources(&session);
+                }
                 Err(error) => self.bt_error = Some(error.to_string()),
             }
         }
@@ -3053,28 +3070,102 @@ impl Session {
         }
     }
 
+    fn bt_state_path(&self) -> Option<PathBuf> {
+        if let Some(config_path) = &self.config_path {
+            return config_path.parent().map(|dir| dir.join("bittorrent.state"));
+        }
+        self.download_dir
+            .as_ref()
+            .map(|dir| dir.join(".lphant-bittorrent.state"))
+    }
+
+    fn persist_bittorrent_sources(&self) -> Result<(), String> {
+        let Some(path) = self.bt_state_path() else {
+            return Ok(());
+        };
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("create {}: {error}", parent.display()))?;
+            }
+        }
+        let mut entries: Vec<(&usize, &BtSource)> = self.bt_sources.iter().collect();
+        entries.sort_by_key(|(id, _)| **id);
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(BT_STATE_MAGIC);
+        for (_, source) in entries {
+            match source {
+                BtSource::Url(url) => {
+                    bytes.push(0);
+                    write_bt_payload(&mut bytes, url.as_bytes());
+                }
+                BtSource::File(data) => {
+                    bytes.push(1);
+                    write_bt_payload(&mut bytes, data);
+                }
+            }
+        }
+        let tmp = path.with_extension("state.tmp");
+        fs::write(&tmp, &bytes).map_err(|error| format!("write {}: {error}", tmp.display()))?;
+        fs::rename(&tmp, &path)
+            .map_err(|error| format!("rename {} -> {}: {error}", tmp.display(), path.display()))
+    }
+
+    fn restore_bittorrent_sources(&mut self, session: &Arc<BtSession>) {
+        let Some(path) = self.bt_state_path() else {
+            return;
+        };
+        let Ok(bytes) = fs::read(&path) else {
+            return;
+        };
+        let Some(sources) = decode_bittorrent_sources(&bytes) else {
+            eprintln!("bt restore: ignoring malformed {}", path.display());
+            return;
+        };
+        for source in sources {
+            let result = match &source {
+                BtSource::Url(url) => session.add_url(url),
+                BtSource::File(bytes) => session.add_torrent_file(bytes.clone()),
+            };
+            match result {
+                Ok(id) => {
+                    self.bt_sources.insert(id, source);
+                }
+                Err(error) => eprintln!("bt restore: {error}"),
+            }
+        }
+    }
+
     pub fn handle_bt(&mut self, action: BtAction) -> String {
         match action {
             BtAction::List => self.render_bt(),
             BtAction::Add(target) => {
-                let Some(session) = &self.bittorrent else {
+                let Some(session) = self.bittorrent.clone() else {
                     return self.render_bt();
                 };
-                let result = if target.starts_with("magnet:")
+                let is_url = target.starts_with("magnet:")
                     || target.starts_with("http://")
-                    || target.starts_with("https://")
-                {
-                    session.add_url(&target)
+                    || target.starts_with("https://");
+                let source = if is_url {
+                    BtSource::Url(target.clone())
                 } else {
                     match std::fs::read(&target) {
-                        Ok(bytes) => session.add_torrent_file(bytes),
+                        Ok(bytes) => BtSource::File(bytes),
                         Err(error) => {
                             return format!("bt add: cannot read {target}: {error}\n");
                         }
                     }
                 };
+                let result = match &source {
+                    BtSource::Url(url) => session.add_url(url),
+                    BtSource::File(bytes) => session.add_torrent_file(bytes.clone()),
+                };
                 match result {
-                    Ok(id) => format!("bt: added torrent {id}\n"),
+                    Ok(id) => {
+                        self.bt_sources.insert(id, source);
+                        let _ = self.persist_bittorrent_sources();
+                        format!("bt: added torrent {id}\n")
+                    }
                     Err(error) => format!("bt add: {error}\n"),
                 }
             }
@@ -3093,11 +3184,14 @@ impl Session {
                 None => self.render_bt(),
             },
             BtAction::Remove { id, delete_files } => {
-                let Some(session) = &self.bittorrent else {
+                let Some(session) = self.bittorrent.clone() else {
                     return self.render_bt();
                 };
                 match session.remove(id, delete_files) {
                     Ok(()) => {
+                        self.bt_sources.remove(&id);
+                        self.bt_attachments.remove(&id);
+                        let _ = self.persist_bittorrent_sources();
                         if delete_files {
                             if let Some(service) = &self.ed2k {
                                 prune_missing_shared_files(service);
@@ -3573,6 +3667,43 @@ fn sync_shared_folders(
             let _ = service.share_file(hash, name, size, path);
         }
     }
+}
+
+fn write_bt_payload(bytes: &mut Vec<u8>, payload: &[u8]) {
+    bytes.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(payload);
+}
+
+fn decode_bittorrent_sources(bytes: &[u8]) -> Option<Vec<BtSource>> {
+    if !bytes.starts_with(BT_STATE_MAGIC) {
+        return None;
+    }
+    let mut offset = BT_STATE_MAGIC.len();
+    let mut sources = Vec::new();
+    while offset < bytes.len() {
+        let kind = *bytes.get(offset)?;
+        offset += 1;
+        let len_bytes: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
+        offset += 8;
+        let len = usize::try_from(u64::from_be_bytes(len_bytes)).ok()?;
+        if len == 0 || len > BT_STATE_MAX_ENTRY_BYTES {
+            return None;
+        }
+        let payload = bytes.get(offset..offset + len)?;
+        offset += len;
+        match kind {
+            0 => {
+                let url = std::str::from_utf8(payload).ok()?.to_string();
+                if url.contains(['\r', '\n']) {
+                    return None;
+                }
+                sources.push(BtSource::Url(url));
+            }
+            1 => sources.push(BtSource::File(payload.to_vec())),
+            _ => return None,
+        }
+    }
+    Some(sources)
 }
 
 fn write_part_met(dir: &Path, stem: &str, download: &Download) -> Result<(), String> {
