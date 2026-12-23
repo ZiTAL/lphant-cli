@@ -555,9 +555,10 @@ verde).
   persistencia de torrents en `bittorrent.state` junto a `config.xml`
   (URL/magnet o bytes `.torrent`, restaurados al arrancar y eliminados con
   `bt remove`); iconos unificados torrent/eDonkey/Kad y Speed `Checking…`
-  durante `initializing` en web. Tests de regresión; 390 tests.
+  durante `initializing` (progreso `Checking XX%`, sin bytes verificados como
+  descargados) en web. Tests de regresión; 390 tests.
 - **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.11` +
-  fixes post-release desplegado el 2026-12-23 21:42 (SHA-256 `f5f1b2b5...`), con
+  fixes post-release desplegado el 2026-12-23 21:52 (SHA-256 `472a4bd4...`), con
   Logout/Config → Others/Set-Change password (botón Save azul primario),
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
   Status) y refresco en caliente de `SharedFolders`; login web verificado con
@@ -567,6 +568,6 @@ verde).
   41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`, `AutoReconnect=True`,
   `AutoReconnectKad=True`, `MaxSourcesPerFile=20`, `MaxConnections=100`, BT
   20/100/200); `/home/pi/lphant/src` sincronizado con `engine/` y recompilado
-  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev12` (y anteriores) y
+  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev13` (y anteriores) y
   `/home/pi/lphant/backup-20261222-174740`; red pública `91.116.161.248`,
   LAN `192.168.2.25`, puerto BT `51413` con port-forward.

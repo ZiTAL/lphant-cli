@@ -22,7 +22,8 @@ hashea en segundo plano, cachea por metadata y difiere ficheros grandes en
 crecimiento o sparse/incompletos para no bloquear el socket de control; además
 los torrents añadidos se persisten en `bittorrent.state` y se restauran al
 reiniciar, con iconos de control unificados torrent/eDonkey/Kad y Speed
-`Checking…` durante la verificación inicial.
+`Checking XX%` y `Checking…` durante la verificación inicial (sin mostrar los
+bytes verificados como descargados).
 
 En `0.5.11` (release publicada en GitHub el 2026-12-23) se añaden la limpieza
 de fallos de descarga directa y la poda de `.part` huérfanos al arrancar,

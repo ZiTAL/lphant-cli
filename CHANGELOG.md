@@ -22,9 +22,10 @@
 - Web UI controls: unified torrent and eDonkey/Kad icons to the same SVG set
   (Resume ▶, Stop/Pause ■, Cancel/Remove ✕), keeping per-network labels and
   tones. While a torrent is `initializing`, the Speed column now shows
-  `Checking…` with title `Verifying existing files` instead of `0 B/s`;
-  live torrents still show the real download speed (including in the 5 s
-  polling update).
+  `Checking…` with title `Verifying existing files` instead of `0 B/s`, and
+  the progress cell shows `Checking XX%` / `Verifying existing files` instead
+  of presenting verified sparse bytes as downloaded data; live torrents show
+  the real download progress/speed (including in the 5 s polling update).
 
 ## 0.5.11 — 2026-12-23
 

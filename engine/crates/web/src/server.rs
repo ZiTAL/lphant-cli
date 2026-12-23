@@ -2488,6 +2488,18 @@ fn network_badge(network: Network) -> String {
     format!("<span class=\"badge\">{}</span>", escape(network.label()))
 }
 
+fn render_checking_progress(progress: u64, size: u64, row_attrs: &str) -> String {
+    let ratio = if size == 0 {
+        0.0
+    } else {
+        (progress as f64 * 100.0 / size as f64).clamp(0.0, 100.0)
+    };
+    let label = format!("Checking {ratio:.1}%");
+    format!(
+        "<div class=\"progress-cell\"{row_attrs}><div class=\"progress-track\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"{ratio:.1}\" aria-valuetext=\"{label}\"><span class=\"progress-fill\" style=\"width:{ratio:.1}%\"></span></div><div class=\"progress-meta\"><span class=\"progress-percent\">{label}</span><span class=\"progress-bytes\" title=\"Verifying existing files\">Verifying existing files</span></div></div>"
+    )
+}
+
 fn render_progress(progress: u64, size: u64, row_attrs: &str, error: Option<&str>) -> String {
     let ratio = if size == 0 {
         100.0
@@ -2567,13 +2579,23 @@ fn render_home(state: &WebState) -> String {
         } else {
             speed_label(torrent.download_bytes_per_sec)
         };
+        let progress_html = if checking {
+            render_checking_progress(torrent.progress_bytes, torrent.total_bytes, &row_attrs)
+        } else {
+            render_progress(
+                torrent.progress_bytes,
+                torrent.total_bytes,
+                &row_attrs,
+                None,
+            )
+        };
         downloads.push_str(&format!(
             "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{}\">{}</td><td class=\"num\">—</td>{actions}</tr>",
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.total_bytes,
             format_size(torrent.total_bytes),
-            render_progress(torrent.progress_bytes, torrent.total_bytes, &row_attrs, None),
+            progress_html,
             escape(&speed_title),
             escape(&speed_text)
         ));
@@ -2705,7 +2727,7 @@ const HOME_SCRIPT: &str = r#"<script>
   function formatSpeed(bytes) {
     return formatSize(bytes) + '/s';
   }
-  function updateProgress(marker, progress, size) {
+  function updateProgress(marker, progress, size, checking) {
     progress = Number(progress) || 0;
     size = Number(size) || 0;
     var ratio = size === 0 ? 100 : Math.max(0, Math.min(100, progress * 100 / size));
@@ -2715,16 +2737,21 @@ const HOME_SCRIPT: &str = r#"<script>
     var track = marker.querySelector('.progress-track');
     if (track) {
       track.setAttribute('aria-valuenow', ratio.toFixed(1));
-      track.setAttribute('aria-valuetext', pct + ' (' + progressLabel + ' / ' + sizeLabel + ')');
+      track.setAttribute('aria-valuetext', checking ? 'Checking ' + pct : pct + ' (' + progressLabel + ' / ' + sizeLabel + ')');
     }
     var fill = marker.querySelector('.progress-fill');
     if (fill) fill.style.width = ratio.toFixed(1) + '%';
     var percent = marker.querySelector('.progress-percent');
-    if (percent) percent.textContent = pct;
+    if (percent) percent.textContent = checking ? 'Checking ' + pct : pct;
     var bytes = marker.querySelector('.progress-bytes');
     if (bytes) {
-      bytes.textContent = progressLabel + ' / ' + sizeLabel;
-      bytes.title = progress + ' / ' + size + ' bytes';
+      if (checking) {
+        bytes.textContent = 'Verifying existing files';
+        bytes.title = 'Verifying existing files';
+      } else {
+        bytes.textContent = progressLabel + ' / ' + sizeLabel;
+        bytes.title = progress + ' / ' + size + ' bytes';
+      }
     }
   }
   function refreshStatus() {
@@ -2792,7 +2819,7 @@ const HOME_SCRIPT: &str = r#"<script>
           var tmarker = torrentMarkers[j];
           var torrent = torrents[j];
           if (!torrent || torrent.name !== tmarker.getAttribute('data-torrent-name')) continue;
-          updateProgress(tmarker, torrent.progress_bytes, torrent.total_bytes);
+          updateProgress(tmarker, torrent.progress_bytes, torrent.total_bytes, torrent.state === 'initializing');
           var trow = tmarker.closest('tr');
           var tSpeed = trow ? trow.querySelector('.download-speed') : null;
           if (tSpeed) {

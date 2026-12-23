@@ -30,16 +30,16 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 ### Estado de `pi@opi5` (verificado 2026-12-23)
 - `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
 - Binario ARM64 `/usr/local/bin/lphant-engine` actualizado el 2026-12-23
-  21:42 (`lphant-engine 0.5.11` + fixes post-release de `SharedFolders`,
-  persistencia BT e iconos/Speed, SHA-256
-  `f5f1b2b543e977bfbdd6ed89267442c9561ea5206dcd3434a40dfc5c21d16bc1`), con
+  21:52 (`lphant-engine 0.5.11` + fixes post-release de `SharedFolders`,
+  persistencia BT, iconos/Speed y progreso `Checking`, SHA-256
+  `472a4bd4a9219a8bfadfadb4b7e88301e7c0ce1cde9e989c4690504545491a91`), con
   `config/password`, `Set/Change web password`, botón **Save** azul primario,
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
   Status), refresco de `SharedFolders` no bloqueante, torrents persistentes
   en `/home/pi/.config/lphant/bittorrent.state`, iconos unificados
   torrent/eDonkey y Speed `Checking…` durante `initializing`. `/home/pi/lphant/src`
   está sincronizado con `engine/` y recompilado en ARM64; backup previo en
-  `/home/pi/lphant-engine.bak-0.5.11-prev12` (anteriores `prev*`).
+  `/home/pi/lphant-engine.bak-0.5.11-prev13` (anteriores `prev*`).
 - Config `/home/pi/.config/lphant/config.xml`: 41 claves de config + 42
   propiedades con `RemotePassword` y `UserName=lphant` (SHA-256 del fichero
   `2cc432013b032206aee8a5292c9e39e959ae310b7d9215ce7d8e05dc08e16a5f`);
@@ -658,14 +658,15 @@ disponible o hace falta una acción manual, detenerse con
   el commit de contexto posterior a `3249680`, árbol limpio salvo `rust/` sin
   trackear (no versionar).
 - Verificación `opi5` (2026-12-23): `lphant.service` activo; binario ARM64
-  `0.5.11` + fixes post-release desplegado a las 21:42 (SHA-256 `f5f1b2b5...`);
+  `0.5.11` + fixes post-release desplegado a las 21:52 (SHA-256 `472a4bd4...`);
   tras reiniciar, el torrent de GTA se restauró solo desde
   `/home/pi/.config/lphant/bittorrent.state` (id 0, `initializing`, verificando
-  el `.iso` parcial), Speed muestra `Checking…`/`Verifying existing files` y
-  los iconos de control de torrent coinciden con eDonkey/Kad; `shared` con 3
+  el `.iso` parcial), la columna Progress muestra `Checking XX%` /
+  `Verifying existing files` (sin presentar bytes verificados como descargados)
+  y Speed `Checking…`; iconos unificados torrent/eDonkey/Kad; `shared` con 3
   ficheros y quedan 2 descargas eDonkey en cola (Lords of Dogtown y lphant
   v1.11). `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en
-  ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev12`.
+  ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev13`.
 - Estado para el siguiente agente: **T41f cerrada con firma visual del
   usuario (2026-12-23)**; no quedan tareas gated. **`v0.5.11` es la última
   release publicada** (2026-12-23); en `main` bajo `Unreleased` están el fix

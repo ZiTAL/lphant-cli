@@ -3250,13 +3250,20 @@ fn torrent_initializing_shows_checking_in_speed_column() {
     assert!(html.contains(
         "<td class=\"num download-speed\" title=\"Verifying existing files\">Checking…</td>"
     ));
+    assert!(html.contains("Checking 50.0%"));
+    assert!(html.contains("Verifying existing files"));
+    assert!(!html.contains("50 B / 100 B"));
     assert!(html.contains("torrent.state === 'initializing'"));
+    assert!(html.contains("updateProgress(tmarker, torrent.progress_bytes, torrent.total_bytes, torrent.state === 'initializing')"));
     assert!(render_json(&state).contains("\"state\":\"initializing\""));
 
     state.bittorrent[0].state = "live".into();
     state.bittorrent[0].download_bytes_per_sec = 2048;
     let html = render_home(&state);
     assert!(html.contains("<td class=\"num download-speed\" title=\"2048 bytes/s\">2.00 KB/s</td>"));
+    assert!(html.contains("aria-valuetext=\"50.0% (50 B / 100 B)\""));
+    assert!(html.contains("50 B / 100 B"));
+    assert!(!html.contains("Checking 50.0%"));
 }
 
 #[test]
