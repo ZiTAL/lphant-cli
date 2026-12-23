@@ -1085,6 +1085,102 @@ fn growing_large_shared_file_is_deferred_until_stable() {
 }
 
 #[test]
+fn shared_hash_cache_persists_across_sessions() {
+    let dir = unique_path("shared-hash-cache");
+    let shared = dir.join("shared");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&shared).unwrap();
+    let file_path = shared.join("cached.bin");
+    let data = b"cached shared file".to_vec();
+    std::fs::write(&file_path, &data).unwrap();
+    let big_path = shared.join("large.bin");
+    let big_len = (SHARED_HASH_IMMEDIATE_MAX_BYTES + 1024) as usize;
+    let big_data = vec![0x5Au8; big_len];
+    std::fs::write(&big_path, &big_data).unwrap();
+    let big_hash = lphant_core::ed2k::hash_file(&big_path).unwrap();
+    let config_path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    let make_session = |config: Config, config_path: &Path| {
+        let mut session = Session::new(config, Vec::new());
+        session.config_path = Some(config_path.to_path_buf());
+        session.start_services(&ServiceConfig {
+            ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+            ..ServiceConfig::default()
+        });
+        session
+    };
+
+    let mut first = make_session(config.clone(), &config_path);
+    run_shared_folder_scan(&mut first);
+    run_shared_folder_scan(&mut first);
+    let hash = md4(&data);
+    assert_eq!(
+        first
+            .shared_folders_hashes
+            .get(&file_path)
+            .map(|entry| entry.2),
+        Some(hash)
+    );
+    assert_eq!(
+        first
+            .shared_folders_hashes
+            .get(&big_path)
+            .map(|entry| entry.2),
+        Some(big_hash)
+    );
+    let state_path = config_path.with_file_name("shared_hashes.state");
+    let encoded = std::fs::read(&state_path).unwrap();
+    assert_eq!(
+        decode_shared_hash_cache(&encoded),
+        Some(first.shared_folders_hashes.clone())
+    );
+    assert!(decode_shared_hash_cache(b"not a shared hash state").is_none());
+    drop(first);
+
+    let mut second = make_session(config, &config_path);
+    assert_eq!(
+        second
+            .shared_folders_hashes
+            .get(&file_path)
+            .map(|entry| entry.2),
+        Some(hash)
+    );
+    // The first scan defers large files (stamp starts empty) but must keep
+    // their cached hashes instead of wiping the persisted cache.
+    run_shared_folder_scan(&mut second);
+    assert_eq!(
+        second
+            .shared_folders_hashes
+            .get(&big_path)
+            .map(|entry| entry.2),
+        Some(big_hash)
+    );
+    assert_eq!(
+        decode_shared_hash_cache(&std::fs::read(&state_path).unwrap()),
+        Some(second.shared_folders_hashes.clone())
+    );
+    run_shared_folder_scan(&mut second);
+    let files = second.ed2k.as_ref().unwrap().shared_files();
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(files.iter().any(|file| file.file_hash == hash));
+    assert!(files.iter().any(|file| file.file_hash == big_hash));
+
+    drop(second);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn finalize_avoids_collisions_and_removes_temp_metadata() {
     let dir = unique_path("finalize-collision");
     let temp = dir.join(".tmp");

@@ -1,9 +1,10 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-23): release `v0.5.15` publicada en GitHub, **392
+> Estado actual (2026-12-23): release `v0.5.15` publicada en GitHub, **393
 > tests** en `main` (corrige el tag `v0.5.14` incluyendo el pipeline eDonkey
 > adaptativo RTT/BDP; fastresume BT, límites, diagnóstico por peer y fixes de
-> `v0.5.12`/`v0.5.13`);
+> `v0.5.12`/`v0.5.13`; caché persistente de hashes de `SharedFolders` bajo
+> `Unreleased`);
 > T41g completado, Ubuntu 26.04 descargado/verificado y
 > **T41f completada con firma visual del usuario** (2026-12-23, botón Save
 > azul primario verificado en `opi5`); sin tareas gated pendientes. Port R3
@@ -536,7 +537,7 @@ verde).
   `SharedFolders` en segundo plano/sparse, iconos/Speed `Checking` y Uploads
   normalizado. Único cambio local: `rust/` sin trackear (artefactos antiguos;
   no commitear).
-- **Tests**: **392** en `main`; `./tests/all.sh` verde (fmt, tests y release
+- **Tests**: **393** en `main`; `./tests/all.sh` verde (fmt, tests y release
   build). Clippy con `--config 'build.rustc="/usr/bin/rustc"'` verde. Nota:
   `./tests/all.sh` no ejecuta clippy.
 - **Documentación**: `REFACTOR.md` documenta el refactor web/tests completado
@@ -569,7 +570,13 @@ verde).
   `BTMaxConnectionsPerFile`/`Total`, `max_request_window=500`, diagnóstico de
   peers BT en API/Home y pipeline eDonkey de 4 bloques/3 rangos por
   `RequestParts` con `MaxSourcesPerFile` aplicado. Tests **391**.
-- **Post-`v0.5.13` (`Unreleased`)**: diagnóstico por peer de BitTorrent
+- **Post-`v0.5.15` (`Unreleased`)**: caché persistente de hashes de
+  `SharedFolders` en `shared_hashes.state` junto a `config.xml` (formato
+  LPHFSH1, escritura atómica, carga al arranque y conservación de entradas
+  válidas para ficheros grandes diferidos); evita rehashear el ISO de 6,5 GB
+  en cada reinicio. Verificado en `opi5` (`shared` con 3 ficheros en ~21 s;
+  caché 349 B persistente).
+- **Post-`v0.5.13` (incluidos en `v0.5.14`)**: diagnóstico por peer de BitTorrent
   (`peers` en API y tabla **Torrent peers** en Home con cliente/estado/
   fetched/uploaded); verificado en `opi5` con clientes reales (Zona/μTorrent).
   Prueba de `BTMaxConnectionsPerFile` en `opi5` (config restaurada a 20): 20 →

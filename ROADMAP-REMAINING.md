@@ -424,9 +424,15 @@ paquete `lphant-engine-20261223.tar.gz`. Suite actual: **392 tests**, `fmt`,
   progreso 0; el cuello parece ser disponibilidad de seeders/piezas del
   torrent, no solo el límite de conexiones. Config original restaurada
   (SHA-256 `2cc432013b032206aee8a5292c9e39e959ae310b7d9215ce7d8e05dc08e16a5f`).
-- **Pendiente**: `v0.5.15` publicada; no quedan descargas eDonkey en cola. El
-  torrent de GTA queda persistido en `/home/pi/.config/lphant/bittorrent/` y
-  el `.iso` sparse de 206 GB en `opi5` (no borrar sin confirmación).
+- **Post-`v0.5.15` (`Unreleased`)**: caché persistente de hashes de
+  `SharedFolders` en `shared_hashes.state` (LPHFSH1) junto a `config.xml`;
+  conserva hashes válidos de ficheros grandes diferidos y evita rehashear en
+  cada arranque. Verificado en `opi5` (393 tests; SHA-256 `d9549108...`;
+  backup `/home/pi/lphant-engine.bak-0.5.15-prev24`).
+- **Pendiente**: publicar `v0.5.16` con aprobación explícita si se desea; no
+  quedan descargas eDonkey en cola. El torrent de GTA queda persistido en
+  `/home/pi/.config/lphant/bittorrent/` y el `.iso` sparse de 206 GB en `opi5`
+  (no borrar sin confirmación).
 
 ## Criterio de terminación del bucle
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- `SharedFolders` hash cache persisted to `shared_hashes.state` next to
+  `config.xml` (binary LPHFSH1 format: path, mtime/size, ed2k hash; atomic
+  write, 16 MiB cap, corrupt files ignored). Loaded on startup so unchanged
+  shared files reuse hashes instead of rehashing (e.g. the 6.5 GB Ubuntu ISO)
+  after every restart; deferred large files keep their valid cache entries.
+  Test covers round-trip, corrupt state rejection, reload across sessions and
+  preserving cached hashes for deferred large files (`393 tests` total;
+  `./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+
 ## 0.5.15 — 2026-12-23
 
 Release correctiva de `v0.5.14`: incluye en el repositorio el pipeline eDonkey

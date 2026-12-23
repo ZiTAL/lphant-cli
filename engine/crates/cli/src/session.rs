@@ -506,7 +506,7 @@ impl Session {
                     self.ed2k = Some(service);
                     self.shared_folders_stamp.clear();
                     self.shared_folders_scan = None;
-                    self.shared_folders_hashes.clear();
+                    self.shared_folders_hashes = self.load_shared_hash_cache();
                     self.shared_folders_deferred = false;
                     self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
                 }
@@ -2400,6 +2400,7 @@ impl Session {
             Some(Ok(result)) => {
                 self.shared_folders_scan = None;
                 self.shared_folders_hashes = result.hashes;
+                let _ = self.persist_shared_hash_cache();
                 self.shared_folders_deferred = !result.deferred.is_empty();
                 if let Some(service) = &self.ed2k {
                     sync_shared_folders(
@@ -3101,6 +3102,50 @@ impl Session {
             .map(|dir| dir.join(".lphant-bittorrent.state"))
     }
 
+    fn shared_hashes_path(&self) -> Option<PathBuf> {
+        if let Some(config_path) = &self.config_path {
+            return config_path
+                .parent()
+                .map(|dir| dir.join("shared_hashes.state"));
+        }
+        self.download_dir
+            .as_ref()
+            .map(|dir| dir.join(".lphant-shared-hashes.state"))
+    }
+
+    fn load_shared_hash_cache(&self) -> SharedFolderHashCache {
+        let Some(path) = self.shared_hashes_path() else {
+            return HashMap::new();
+        };
+        let Ok(metadata) = fs::metadata(&path) else {
+            return HashMap::new();
+        };
+        if metadata.len() > SHARED_HASH_STATE_MAX_BYTES {
+            return HashMap::new();
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            return HashMap::new();
+        };
+        decode_shared_hash_cache(&bytes).unwrap_or_default()
+    }
+
+    fn persist_shared_hash_cache(&self) -> Result<(), String> {
+        let Some(path) = self.shared_hashes_path() else {
+            return Ok(());
+        };
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("create {}: {error}", parent.display()))?;
+            }
+        }
+        let bytes = encode_shared_hash_cache(&self.shared_folders_hashes);
+        let tmp = path.with_extension("state.tmp");
+        fs::write(&tmp, &bytes).map_err(|error| format!("write {}: {error}", tmp.display()))?;
+        fs::rename(&tmp, &path)
+            .map_err(|error| format!("rename {} -> {}: {error}", tmp.display(), path.display()))
+    }
+
     fn bt_persistence_dir(&self, download_dir: &Path) -> PathBuf {
         if let Some(config_path) = &self.config_path {
             if let Some(parent) = config_path.parent() {
@@ -3496,6 +3541,16 @@ fn scan_shared_folders(
 ) -> SharedFolderScanResult {
     let mut files_out = Vec::new();
     let mut hashes_out = HashMap::new();
+    let remember_cached = |path: &PathBuf,
+                           modified: Option<SystemTime>,
+                           len: u64,
+                           hashes_out: &mut SharedFolderHashCache| {
+        if let Some(entry) = cache.get(path) {
+            if entry.0 == modified && entry.1 == len {
+                hashes_out.insert(path.clone(), *entry);
+            }
+        }
+    };
     for folder in folders {
         let Ok(entries) = fs::read_dir(folder) else {
             continue;
@@ -3529,19 +3584,24 @@ fn scan_shared_folders(
             if len == 0 {
                 continue;
             }
+            let modified_opt = metadata.modified().ok();
             if len > SHARED_HASH_IMMEDIATE_MAX_BYTES && is_incomplete_sparse_file(&metadata) {
+                remember_cached(&path, modified_opt, len, &mut hashes_out);
                 deferred.push(path);
                 continue;
             }
-            let Some(modified) = metadata.modified().ok() else {
+            let Some(modified) = modified_opt else {
+                remember_cached(&path, None, len, &mut hashes_out);
                 deferred.push(path);
                 continue;
             };
             let Some(expected) = target.get(&path) else {
+                remember_cached(&path, Some(modified), len, &mut hashes_out);
                 deferred.push(path);
                 continue;
             };
             if *expected != (modified, len) {
+                remember_cached(&path, Some(modified), len, &mut hashes_out);
                 deferred.push(path);
                 continue;
             }
@@ -3666,6 +3726,80 @@ fn sync_shared_folders(
             let _ = service.share_file(hash, name, size, path);
         }
     }
+}
+
+const SHARED_HASH_MAGIC: &[u8] = b"LPHFSH1\n";
+const SHARED_HASH_STATE_MAX_BYTES: u64 = 16 * 1024 * 1024;
+const SHARED_HASH_MAX_PATH_BYTES: usize = 4096;
+
+fn encode_shared_hash_cache(cache: &SharedFolderHashCache) -> Vec<u8> {
+    let mut entries: Vec<(&PathBuf, &SharedFolderHashEntry)> = cache.iter().collect();
+    entries.sort_by(|left, right| left.0.cmp(right.0));
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(SHARED_HASH_MAGIC);
+    for (path, (modified, len, hash)) in entries {
+        let path_bytes = path.to_string_lossy();
+        bytes.extend_from_slice(&(path_bytes.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(path_bytes.as_bytes());
+        match modified {
+            Some(time) => {
+                let duration = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+                bytes.push(1);
+                bytes.extend_from_slice(&duration.as_secs().to_be_bytes());
+                bytes.extend_from_slice(&duration.subsec_nanos().to_be_bytes());
+            }
+            None => {
+                bytes.push(0);
+                bytes.extend_from_slice(&0u64.to_be_bytes());
+                bytes.extend_from_slice(&0u32.to_be_bytes());
+            }
+        }
+        bytes.extend_from_slice(&len.to_be_bytes());
+        bytes.extend_from_slice(hash);
+    }
+    bytes
+}
+
+fn decode_shared_hash_cache(bytes: &[u8]) -> Option<SharedFolderHashCache> {
+    if !bytes.starts_with(SHARED_HASH_MAGIC) {
+        return None;
+    }
+    let mut offset = SHARED_HASH_MAGIC.len();
+    let mut cache = HashMap::new();
+    while offset < bytes.len() {
+        let path_len_bytes: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
+        offset += 8;
+        let path_len = usize::try_from(u64::from_be_bytes(path_len_bytes)).ok()?;
+        if path_len == 0 || path_len > SHARED_HASH_MAX_PATH_BYTES {
+            return None;
+        }
+        let path_bytes = bytes.get(offset..offset + path_len)?;
+        offset += path_len;
+        let path = PathBuf::from(std::str::from_utf8(path_bytes).ok()?);
+        let flag = *bytes.get(offset)?;
+        offset += 1;
+        let secs: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
+        offset += 8;
+        let nanos: [u8; 4] = bytes.get(offset..offset + 4)?.try_into().ok()?;
+        offset += 4;
+        let modified = match flag {
+            0 => None,
+            1 => {
+                let nanos = u32::from_be_bytes(nanos);
+                if nanos >= 1_000_000_000 {
+                    return None;
+                }
+                Some(UNIX_EPOCH.checked_add(Duration::new(u64::from_be_bytes(secs), nanos))?)
+            }
+            _ => return None,
+        };
+        let len_bytes: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
+        offset += 8;
+        let hash: [u8; 16] = bytes.get(offset..offset + 16)?.try_into().ok()?;
+        offset += 16;
+        cache.insert(path, (modified, u64::from_be_bytes(len_bytes), hash));
+    }
+    Some(cache)
 }
 
 fn decode_bittorrent_sources(bytes: &[u8]) -> Option<Vec<BtSource>> {

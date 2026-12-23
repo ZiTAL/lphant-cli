@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-23): **392 tests**; todas las tareas autónomas
+Estado actual (2026-12-23): **393 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.15`** está publicada en GitHub
 (corrección de `v0.5.14` para incluir en el tag el pipeline adaptativo).
 Incluye fastresume de librqbit, límites BT/eDonkey, diagnóstico por peer de
@@ -22,7 +22,7 @@ Advanced/Other fusionadas y controles en una fila (`e746962`, `03fa8da`,
 **eDonkey Username** editable desde Config → eDonkey / Kad (Status solo
 lectura). `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la
 alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
-**392 tests** en verde.
+**393 tests** en verde.
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
@@ -34,7 +34,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 - Binario ARM64 `/usr/local/bin/lphant-engine` actualizado el 2026-12-23
   23:30 (`lphant-engine 0.5.15` con diagnóstico por peer y pipeline adaptativo
   eDonkey incluido en el tag, SHA-256
-  `991f401dda418681bdc04c8b98cdfe5a613e07a95a7fb3ac323e78a49e1dfa8d`),
+  `d9549108eab85ca6cc8c8f06634ac0ce27411db0f33be35ede8aa492ff39683b`),
   con
   `config/password`, `Set/Change web password`, botón **Save** azul primario,
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
@@ -42,7 +42,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
   en `/home/pi/.config/lphant/bittorrent/` (`session.json`/`.bitv`), iconos
   unificados torrent/eDonkey y Speed `Checking…` durante `initializing`. `/home/pi/lphant/src`
   está sincronizado con `engine/` y recompilado en ARM64; backup previo en
-  `/home/pi/lphant-engine.bak-0.5.14-prev22` (anteriores `prev*`);
+  `/home/pi/lphant-engine.bak-0.5.15-prev24` (anteriores `prev*`);
   persistencia librqbit en `/home/pi/.config/lphant/bittorrent/`
   (`session.json` + `.torrent` + `.bitv`), `bittorrent.state` migrado y
   eliminado.
