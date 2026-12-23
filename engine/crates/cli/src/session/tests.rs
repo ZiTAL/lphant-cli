@@ -1562,7 +1562,9 @@ fn bittorrent_torrents_persist_across_restart_and_removal() {
     std::fs::write(&torrent_path, &torrent).unwrap();
     let config_path = dir.join("config.xml");
     let download_dir = dir.join("downloads");
+    let persistence_dir = dir.join("bittorrent");
     std::fs::create_dir_all(&download_dir).unwrap();
+    std::fs::write(download_dir.join("persisted.bin"), &data).unwrap();
 
     let make_session = |config_path: &std::path::Path, download_dir: &std::path::Path| {
         let mut session = Session::new(Config::new("0.02"), Vec::new());
@@ -1571,11 +1573,27 @@ fn bittorrent_torrents_persist_across_restart_and_removal() {
         let bt = BtSession::new(BtConfig {
             download_dir: download_dir.to_path_buf(),
             disable_trackers: true,
+            persistence_dir: Some(persistence_dir.clone()),
+            fastresume: true,
             ..BtConfig::default()
         })
         .unwrap();
         session.bittorrent = Some(Arc::new(bt));
         session
+    };
+    let wait_for = |session: &Session, present: bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let has = session
+                .bittorrent
+                .as_ref()
+                .is_some_and(|bt| !bt.list().is_empty());
+            if has == present {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("timed out waiting for torrent present={present}");
     };
 
     let mut first = make_session(&config_path, &download_dir);
@@ -1583,37 +1601,77 @@ fn bittorrent_torrents_persist_across_restart_and_removal() {
         torrent_path.display().to_string(),
     )));
     assert!(output.contains("bt: added torrent"), "{output}");
-    let state_path = config_path.with_file_name("bittorrent.state");
-    assert!(state_path.exists());
-    let state_bytes = std::fs::read(&state_path).unwrap();
-    let decoded = decode_bittorrent_sources(&state_bytes).unwrap();
-    assert_eq!(decoded, vec![BtSource::File(torrent.clone())]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if first
+            .bittorrent
+            .as_ref()
+            .unwrap()
+            .list()
+            .first()
+            .is_some_and(|torrent| torrent.finished)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(persistence_dir.join("session.json").exists());
+    assert!(std::fs::read_dir(&persistence_dir).unwrap().any(|entry| {
+        entry
+            .ok()
+            .is_some_and(|entry| entry.path().extension().is_some_and(|ext| ext == "bitv"))
+    }));
     assert!(decode_bittorrent_sources(b"not a state file").is_none());
     drop(first);
 
+    // librqbit session persistence restores the torrent without our old helper.
     let mut second = make_session(&config_path, &download_dir);
-    let bt = second.bittorrent.clone().unwrap();
-    second.restore_bittorrent_sources(&bt);
+    wait_for(&second, true);
     let restored = second.render_bt();
     assert!(restored.contains("persisted.bin"), "{restored}");
-    assert_eq!(second.bt_sources.len(), 1);
     let id = second.bittorrent.as_ref().unwrap().list()[0].id;
     let output = second.handle(Command::BitTorrent(BtAction::Remove {
         id,
         delete_files: false,
     }));
     assert!(output.starts_with("bt: removed"), "{output}");
-    let state_bytes = std::fs::read(&state_path).unwrap();
-    assert_eq!(decode_bittorrent_sources(&state_bytes).unwrap(), Vec::new());
     drop(second);
 
-    let mut third = make_session(&config_path, &download_dir);
-    let bt = third.bittorrent.clone().unwrap();
-    third.restore_bittorrent_sources(&bt);
+    let third = make_session(&config_path, &download_dir);
+    wait_for(&third, false);
     assert!(third.bittorrent.as_ref().unwrap().list().is_empty());
-    assert!(third.bt_sources.is_empty());
-
     drop(third);
+
+    // Legacy bittorrent.state is migrated once into librqbit persistence.
+    let mut legacy = b"LPHBT1\n".to_vec();
+    legacy.push(1);
+    legacy.extend_from_slice(&(torrent.len() as u64).to_be_bytes());
+    legacy.extend_from_slice(&torrent);
+    let legacy_path = config_path.with_file_name("bittorrent.state");
+    std::fs::write(&legacy_path, &legacy).unwrap();
+    assert_eq!(
+        decode_bittorrent_sources(&legacy).unwrap(),
+        vec![BtSource::File(torrent.clone())]
+    );
+    let mut fourth = Session::new(Config::new("0.02"), Vec::new());
+    fourth.config_path = Some(config_path.clone());
+    fourth.download_dir = Some(download_dir.clone());
+    let bt = Arc::new(
+        BtSession::new(BtConfig {
+            download_dir: download_dir.clone(),
+            disable_trackers: true,
+            persistence_dir: Some(persistence_dir.clone()),
+            fastresume: true,
+            ..BtConfig::default()
+        })
+        .unwrap(),
+    );
+    fourth.bittorrent = Some(Arc::clone(&bt));
+    fourth.migrate_legacy_bittorrent_state(&bt);
+    assert!(!legacy_path.exists());
+    assert!(!bt.list().is_empty());
+    drop(fourth);
+
     let _ = std::fs::remove_dir_all(dir);
 }
 

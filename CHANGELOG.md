@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- BitTorrent fastresume: `BtSession` now enables librqbit's JSON session
+  persistence (`<config-dir>/bittorrent`: `session.json`, `.torrent` copies and
+  `.bitv` piece bitfields) with `fastresume: true`. On restart librqbit
+  validates only sampled pieces instead of re-hashing the whole file (for a
+  preallocated sparse 206 GB torrent, the `Checking` phase should no longer
+  scan all bytes every start). The previous `bittorrent.state` file is migrated
+  once automatically and removed; `bt remove` updates librqbit persistence.
+  Test covers add → restart → restore → remove → empty restore and legacy
+  migration (`390 tests` total; `./tests/all.sh`, `fmt` y `clippy -D warnings`
+  verdes).
+
 ## 0.5.12 — 2026-12-23
 
 Release con los fixes post-`v0.5.11` para `SharedFolders`, persistencia de

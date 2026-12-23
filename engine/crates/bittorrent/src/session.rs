@@ -18,7 +18,7 @@ use librqbit::api::TorrentIdOrHash;
 use librqbit::limits::LimitsConfig;
 use librqbit::{
     AddTorrent, AddTorrentOptions, DhtSessionConfig, ListenerOptions, Session, SessionOptions,
-    TorrentStatsState,
+    SessionPersistenceConfig, TorrentStatsState,
 };
 use tokio::runtime::Runtime;
 
@@ -49,6 +49,11 @@ pub struct BtConfig {
     pub download_limit_bps: Option<u64>,
     /// Upload limit in bytes/s (`None` = unlimited, shared quota).
     pub upload_limit_bps: Option<u64>,
+    /// Folder for librqbit's JSON session persistence (torrent list, .torrent
+    /// copies and piece bitfields). `None` disables session persistence.
+    pub persistence_dir: Option<PathBuf>,
+    /// Reuse persisted piece bitfields to avoid a full recheck on startup.
+    pub fastresume: bool,
 }
 
 impl Default for BtConfig {
@@ -61,6 +66,8 @@ impl Default for BtConfig {
             trackers: Vec::new(),
             download_limit_bps: None,
             upload_limit_bps: None,
+            persistence_dir: None,
+            fastresume: false,
         }
     }
 }
@@ -134,6 +141,12 @@ impl BtSession {
             } else {
                 None
             },
+            fastresume: config.fastresume,
+            persistence: config
+                .persistence_dir
+                .map(|folder| SessionPersistenceConfig::Json {
+                    folder: Some(folder),
+                }),
             ratelimits: LimitsConfig {
                 download_bps: nonzero_limit(config.download_limit_bps),
                 upload_bps: nonzero_limit(config.upload_limit_bps),

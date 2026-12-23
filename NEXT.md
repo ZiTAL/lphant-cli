@@ -5,10 +5,11 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-23): **390 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.12`** está publicada en GitHub.
-Incluye los fixes post-`v0.5.11`: refresco de `SharedFolders` en segundo plano
-(caché por metadata y defer de ficheros grandes/sparse), persistencia de
-torrents en `bittorrent.state` y normalización web (iconos, `Checking`,
-Uploads).
+Incluye los fixes post-`v0.5.11` (`SharedFolders` en segundo plano/sparse,
+persistencia de torrents y normalización web). En `main` hay un fix
+post-`v0.5.12` bajo `Unreleased`: fastresume de librqbit con persistencia JSON
+(`<config-dir>/bittorrent`) y migración automática de `bittorrent.state` para
+evitar re-verificar los 206 GB sparse en cada arranque.
 T42, T41g y **T41f** quedaron completadas: T41f recibió la firma visual del
 usuario el 2026-12-23 tras corregir el color del botón **Save** de **Change web
 password** al azul primario (sin `secondary`). No queda ninguna tarea gated.
@@ -30,16 +31,19 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 ### Estado de `pi@opi5` (verificado 2026-12-23)
 - `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
 - Binario ARM64 `/usr/local/bin/lphant-engine` actualizado el 2026-12-23
-  22:10 (`lphant-engine 0.5.12` con `SharedFolders`, persistencia BT,
-  iconos/Speed, progreso `Checking` y Uploads normalizado, SHA-256
-  `c9cfc6f6984dd3bf6125c2593ea5512d23910b0c5f4b1968cf17a1280b325805`), con
+  22:08 (`lphant-engine 0.5.12` + fastresume/persistencia librqbit,
+  SHA-256 `83abe4117238cff0b4c68334d714b9c3201443d8b255f07a22c1030a9fb9b81b`),
+  con
   `config/password`, `Set/Change web password`, botón **Save** azul primario,
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
   Status), refresco de `SharedFolders` no bloqueante, torrents persistentes
-  en `/home/pi/.config/lphant/bittorrent.state`, iconos unificados
-  torrent/eDonkey y Speed `Checking…` durante `initializing`. `/home/pi/lphant/src`
+  en `/home/pi/.config/lphant/bittorrent/` (`session.json`/`.bitv`), iconos
+  unificados torrent/eDonkey y Speed `Checking…` durante `initializing`. `/home/pi/lphant/src`
   está sincronizado con `engine/` y recompilado en ARM64; backup previo en
-  `/home/pi/lphant-engine.bak-0.5.11-prev15` (anteriores `prev*`).
+  `/home/pi/lphant-engine.bak-0.5.12-prev16` (anteriores `prev*`);
+  persistencia librqbit en `/home/pi/.config/lphant/bittorrent/`
+  (`session.json` + `.torrent` + `.bitv`), `bittorrent.state` migrado y
+  eliminado.
 - Config `/home/pi/.config/lphant/config.xml`: 41 claves de config + 42
   propiedades con `RemotePassword` y `UserName=lphant` (SHA-256 del fichero
   `2cc432013b032206aee8a5292c9e39e959ae310b7d9215ce7d8e05dc08e16a5f`);
@@ -658,17 +662,18 @@ disponible o hace falta una acción manual, detenerse con
   el commit de contexto posterior a `3249680`, árbol limpio salvo `rust/` sin
   trackear (no versionar).
 - Verificación `opi5` (2026-12-23): `lphant.service` activo; binario ARM64
-  `0.5.12` desplegado a las 22:10 (SHA-256 `c9cfc6f6...`); `/status` muestra
-  `v0.5.12`; el torrent de GTA se restauró solo desde
-  `/home/pi/.config/lphant/bittorrent.state` (id 0, `initializing`,
-  verificando el `.iso` parcial), Progress `Checking XX%`/`Verifying existing
-  files`, Speed `Checking…`, iconos unificados torrent/eDonkey/Kad y tabla
-  Uploads normalizada (`Uploaded`/`File size`/`Status`); 0 descargas eDonkey en
-  cola. `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en
-  ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev15`.
+  `0.5.12` + fastresume desplegado a las 22:08 (SHA-256 `83abe411...`); el
+  primer arranque migró `bittorrent.state`, creó
+  `/home/pi/.config/lphant/bittorrent/` (`session.json`, `.torrent`, `.bitv`
+  de 6150 B) y verificó una vez; un segundo reinicio entró directamente en
+  `live` con ~5.14 GB de progreso conservado y velocidad real, sin rehashear
+  los 206 GB. 0 descargas eDonkey en cola y 3 ficheros `shared` tras el
+  escaneo de fondo. `/home/pi/lphant/src` sincronizado con `engine/` y
+  recompilado en ARM64; backup `/home/pi/lphant-engine.bak-0.5.12-prev16`.
 - Estado para el siguiente agente: **T41f cerrada con firma visual del
   usuario (2026-12-23)**; no quedan tareas gated. **`v0.5.12` es la última
   release publicada** (2026-12-23) e incluye `SharedFolders` en segundo
   plano/sparse, persistencia de torrents, iconos y Speed/progreso `Checking`,
   y Uploads normalizado (390 tests). No quedan descargas eDonkey en cola; el
-  torrent de GTA permanece persistido en `bittorrent.state` en `opi5`.
+  torrent de GTA permanece persistido con fastresume en
+  `/home/pi/.config/lphant/bittorrent/` en `opi5`.

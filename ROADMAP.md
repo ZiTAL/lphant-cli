@@ -529,7 +529,7 @@ verde).
 
 - **Repositorio**: `main` sincronizado con `origin/main`, tag `v0.5.12`
   publicado; incluye `SharedFolders` en segundo plano/sparse, persistencia BT
-  en `bittorrent.state`, iconos unificados, Speed/progreso `Checking` y
+  con fastresume de librqbit, iconos unificados, Speed/progreso `Checking` y
   Uploads normalizado. Único cambio local: `rust/` sin trackear (artefactos
   antiguos; no commitear).
 - **Tests**: **390** en `main`; `./tests/all.sh` verde (fmt, tests y release
@@ -544,9 +544,9 @@ verde).
   persistencia de torrents, iconos unificados, `Checking` y Uploads
   normalizado. No hay bump/tag/push de release pendiente.
 - **Pendientes**: ninguno gated (T41f firmada el 2026-12-23); no quedan
-  descargas eDonkey en cola; el torrent de GTA queda persistido en
-  `bittorrent.state` y el `.iso` sparse de 206 GB en `opi5` (no borrar sin
-  confirmación).
+  descargas eDonkey en cola; el torrent de GTA queda persistido con fastresume
+  en `/home/pi/.config/lphant/bittorrent/` y el `.iso` sparse de 206 GB en
+  `opi5` (no borrar sin confirmación).
 - **Post-`v0.5.11` (incluidos en `v0.5.12`)**: refresco de `SharedFolders` en hilo de
   fondo con caché por metadata, defer de ficheros grandes en crecimiento y
   skip de sparse/incompletos (evita bloquear el socket de control y permite
@@ -558,8 +558,13 @@ verde).
   descargados) y tabla Uploads normalizada (`Uploaded`, `File size`,
   `Status` con `Uploading`/`Waiting`/`Seeding`/`Checking`/`Paused`/`Error`)
   en web. Tests de regresión; 390 tests.
-- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.12`
-  desplegado el 2026-12-23 22:10 (SHA-256 `c9cfc6f6...`), con
+- **Post-`v0.5.12` (`Unreleased`)**: fastresume de librqbit (`session.json`,
+  `.torrent` y `.bitv` en `<config-dir>/bittorrent`) con migración automática
+  de `bittorrent.state`; verificado en `opi5`: primer arranque creó `.bitv` y
+  un segundo reinicio entró directo en `live` con ~5.14 GB conservados sin
+  rehashear. Tests 390.
+- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.12` +
+  fastresume desplegado el 2026-12-23 22:08 (SHA-256 `83abe411...`), con
   Logout/Config → Others/Set-Change password (botón Save azul primario),
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
   Status) y refresco en caliente de `SharedFolders`; login web verificado con

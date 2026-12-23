@@ -107,8 +107,6 @@ pub struct Session {
     /// Hybrid attachments: torrent id -> attached ed2k links (metadata only;
     /// the transfer loop treats them as independent sources).
     bt_attachments: HashMap<usize, Vec<String>>,
-    /// Sources of added torrents persisted across restarts (torrent id -> source).
-    bt_sources: HashMap<usize, BtSource>,
     pub kad: Option<Arc<KadService>>,
     pub kad_error: Option<String>,
     pub bittorrent: Option<Arc<BtSession>>,
@@ -362,7 +360,6 @@ impl Session {
             server_met_path: None,
             server_priorities: Vec::new(),
             bt_attachments: HashMap::new(),
-            bt_sources: HashMap::new(),
             kad: None,
             kad_error: None,
             bittorrent: None,
@@ -523,20 +520,22 @@ impl Session {
                 .clone()
                 .or_else(|| self.download_dir.clone())
                 .unwrap_or_else(|| PathBuf::from("."));
+            let persistence_dir = self.bt_persistence_dir(&dir);
             let bt_config = BtConfig {
                 download_dir: dir,
                 listen_port: port,
                 enable_dht: true,
                 download_limit_bps: bt_download_bps,
                 upload_limit_bps: bt_upload_bps,
+                persistence_dir: Some(persistence_dir),
+                fastresume: true,
                 ..BtConfig::default()
             };
             match BtSession::new(bt_config) {
                 Ok(session) => {
                     let session = Arc::new(session);
                     self.bittorrent = Some(Arc::clone(&session));
-                    self.bt_sources.clear();
-                    self.restore_bittorrent_sources(&session);
+                    self.migrate_legacy_bittorrent_state(&session);
                 }
                 Err(error) => self.bt_error = Some(error.to_string()),
             }
@@ -3079,39 +3078,20 @@ impl Session {
             .map(|dir| dir.join(".lphant-bittorrent.state"))
     }
 
-    fn persist_bittorrent_sources(&self) -> Result<(), String> {
-        let Some(path) = self.bt_state_path() else {
-            return Ok(());
-        };
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)
-                    .map_err(|error| format!("create {}: {error}", parent.display()))?;
-            }
-        }
-        let mut entries: Vec<(&usize, &BtSource)> = self.bt_sources.iter().collect();
-        entries.sort_by_key(|(id, _)| **id);
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(BT_STATE_MAGIC);
-        for (_, source) in entries {
-            match source {
-                BtSource::Url(url) => {
-                    bytes.push(0);
-                    write_bt_payload(&mut bytes, url.as_bytes());
-                }
-                BtSource::File(data) => {
-                    bytes.push(1);
-                    write_bt_payload(&mut bytes, data);
+    fn bt_persistence_dir(&self, download_dir: &Path) -> PathBuf {
+        if let Some(config_path) = &self.config_path {
+            if let Some(parent) = config_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    return parent.join("bittorrent");
                 }
             }
         }
-        let tmp = path.with_extension("state.tmp");
-        fs::write(&tmp, &bytes).map_err(|error| format!("write {}: {error}", tmp.display()))?;
-        fs::rename(&tmp, &path)
-            .map_err(|error| format!("rename {} -> {}: {error}", tmp.display(), path.display()))
+        download_dir.join(".lphant-bittorrent")
     }
 
-    fn restore_bittorrent_sources(&mut self, session: &Arc<BtSession>) {
+    /// One-time migration from the old `bittorrent.state` list to librqbit's
+    /// session persistence (which also stores piece bitfields for fastresume).
+    fn migrate_legacy_bittorrent_state(&mut self, session: &Arc<BtSession>) {
         let Some(path) = self.bt_state_path() else {
             return;
         };
@@ -3119,21 +3099,23 @@ impl Session {
             return;
         };
         let Some(sources) = decode_bittorrent_sources(&bytes) else {
-            eprintln!("bt restore: ignoring malformed {}", path.display());
+            eprintln!("bt migrate: ignoring malformed {}", path.display());
             return;
         };
+        if !session.list().is_empty() {
+            let _ = fs::remove_file(&path);
+            return;
+        }
         for source in sources {
             let result = match &source {
                 BtSource::Url(url) => session.add_url(url),
                 BtSource::File(bytes) => session.add_torrent_file(bytes.clone()),
             };
-            match result {
-                Ok(id) => {
-                    self.bt_sources.insert(id, source);
-                }
-                Err(error) => eprintln!("bt restore: {error}"),
+            if let Err(error) = result {
+                eprintln!("bt migrate: {error}");
             }
         }
+        let _ = fs::remove_file(&path);
     }
 
     pub fn handle_bt(&mut self, action: BtAction) -> String {
@@ -3161,11 +3143,7 @@ impl Session {
                     BtSource::File(bytes) => session.add_torrent_file(bytes.clone()),
                 };
                 match result {
-                    Ok(id) => {
-                        self.bt_sources.insert(id, source);
-                        let _ = self.persist_bittorrent_sources();
-                        format!("bt: added torrent {id}\n")
-                    }
+                    Ok(id) => format!("bt: added torrent {id}\n"),
                     Err(error) => format!("bt add: {error}\n"),
                 }
             }
@@ -3189,9 +3167,7 @@ impl Session {
                 };
                 match session.remove(id, delete_files) {
                     Ok(()) => {
-                        self.bt_sources.remove(&id);
                         self.bt_attachments.remove(&id);
-                        let _ = self.persist_bittorrent_sources();
                         if delete_files {
                             if let Some(service) = &self.ed2k {
                                 prune_missing_shared_files(service);
@@ -3667,11 +3643,6 @@ fn sync_shared_folders(
             let _ = service.share_file(hash, name, size, path);
         }
     }
-}
-
-fn write_bt_payload(bytes: &mut Vec<u8>, payload: &[u8]) {
-    bytes.extend_from_slice(&(payload.len() as u64).to_be_bytes());
-    bytes.extend_from_slice(payload);
 }
 
 fn decode_bittorrent_sources(bytes: &[u8]) -> Option<Vec<BtSource>> {

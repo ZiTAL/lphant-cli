@@ -22,11 +22,17 @@ normalización de la web.
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por
 metadata y difiere ficheros grandes en crecimiento o sparse/incompletos para
-no bloquear el socket de control; además los torrents añadidos se persisten en
-`bittorrent.state` y se restauran al reiniciar, con iconos de control
-unificados torrent/eDonkey/Kad, Speed/progreso `Checking` durante la
-verificación inicial (sin mostrar los bytes verificados como descargados), y
-Uploads normaliza `File size`/`Status` para eDonkey/Kad y torrent.
+no bloquear el socket de control; además los torrents añadidos se persisten y
+restauran al reiniciar, con iconos de control unificados
+torrent/eDonkey/Kad, Speed/progreso `Checking` durante la verificación inicial
+(sin mostrar los bytes verificados como descargados), y Uploads normaliza
+`File size`/`Status` para eDonkey/Kad y torrent.
+
+En `main` (`Unreleased`) los torrents usan la persistencia JSON de librqbit
+(`<config-dir>/bittorrent`: `session.json`, `.torrent` y `.bitv`) con
+**fastresume**, de modo que al reiniciar se valida una muestra de piezas en
+lugar de rehashear todo el fichero; el antiguo `bittorrent.state` se migra una
+vez.
 
 En `0.5.11` (release publicada en GitHub el 2026-12-23) se añaden la limpieza
 de fallos de descarga directa y la poda de `.part` huérfanos al arrancar,
