@@ -6,7 +6,7 @@ Motor **Lphant** en Rust: cliente de consola y front-end web para eDonkey2000,
 Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
-`bittorrent`, `web` y `cli`, y el binario `lphant-engine`. Incluye **393
+`bittorrent`, `web` y `cli`, y el binario `lphant-engine`. Incluye **395
 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
@@ -20,8 +20,9 @@ fixes de eDonkey/BitTorrent, el refactor web y la alineación del menú, en
 normalización de la web, y en `0.5.13` el fastresume de BitTorrent, límites y
 pipeline eDonkey, en `0.5.14` el diagnóstico por peer y en `0.5.15` la
 corrección del release para incluir también el pipeline adaptativo RTT/BDP de
-eDonkey en el tag, y en `0.5.16` la caché persistente de hashes de
-`SharedFolders`.
+eDonkey en el tag, en `0.5.16` la caché persistente de hashes de
+`SharedFolders`, y en `0.5.17` la subida eDonkey sin bloquear los locks
+globales durante E/S.
 
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por
@@ -50,6 +51,10 @@ descargas eDonkey hacen pipeline de bloques (hasta 4 en vuelo y 3 rangos por
 En `0.5.16` (release publicada en GitHub el 2026-12-23) la caché de hashes de
 `SharedFolders` se persiste en `shared_hashes.state` junto a `config.xml` para
 no rehashear ficheros sin cambios en cada arranque.
+
+En `0.5.17` (release publicada en GitHub el 2026-12-23) el servido de subida
+eDonkey libera los mutex globales de `UploadQueue`/`CreditLedger` durante las
+lecturas de disco y envíos de socket, registrando grants/créditos por bloque.
 
 En `0.5.11` (release publicada en GitHub el 2026-12-23) se añaden la limpieza
 de fallos de descarga directa y la poda de `.part` huérfanos al arrancar,
@@ -160,6 +165,8 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.17`:** publicada en GitHub el 2026-12-23 con la subida
+  eDonkey sin bloquear `UploadQueue`/`CreditLedger` durante E/S.
 - **Release `v0.5.16`:** publicada en GitHub el 2026-12-23 con la caché
   persistente de hashes de `SharedFolders` (`shared_hashes.state`).
 - **Release `v0.5.15`:** publicada en GitHub el 2026-12-23; corrige el release

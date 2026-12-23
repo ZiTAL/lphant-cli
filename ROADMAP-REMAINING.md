@@ -5,9 +5,10 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 392 tests;
-versión `0.5.16` publicada en GitHub el 2026-12-23, que incluye caché
-persistente de hashes de `SharedFolders`, diagnóstico
+por el usuario el 2026-12-23; 395 tests;
+versión `0.5.17` publicada en GitHub el 2026-12-23, que incluye subida eDonkey
+sin bloquear los locks globales durante E/S, caché persistente de hashes de
+`SharedFolders`, diagnóstico
 por peer y pipeline eDonkey adaptativo RTT/BDP, fastresume, límites y pipeline
 eDonkey, los fixes post-`v0.5.11` (`SharedFolders`,
 persistencia BT y normalización web), los fixes post-`v0.5.10`, los fixes
@@ -353,7 +354,7 @@ Commits `75dce63`, `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd`,
 documentación `3249680`, fixes web posteriores y los fixes post-`v0.5.11`
 (`8c95a5b`, `df9c6ac`, `cd1d00b`, `48e9cb5`, `af5c35a`); publicados en
 **`v0.5.11`** y **`v0.5.12`** el 2026-12-23 con tag y release en GitHub +
-paquete `lphant-engine-20261223.tar.gz`. Suite actual: **392 tests**, `fmt`,
+paquete `lphant-engine-20261223.tar.gz`. Suite actual: **395 tests**, `fmt`,
 `clippy -D warnings` y `./tests/all.sh` en verde y CI en verde.
 
 - **eDonkey/temporales**: las descargas directas que fallan antes de la cola
@@ -429,7 +430,14 @@ paquete `lphant-engine-20261223.tar.gz`. Suite actual: **392 tests**, `fmt`,
   conserva hashes válidos de ficheros grandes diferidos y evita rehashear en
   cada arranque. Publicado como `v0.5.16` y desplegado en `opi5` (393 tests;
   SHA-256 `2f8c4c44...`; backup `/home/pi/lphant-engine.bak-0.5.15-prev25`).
-- **Pendiente**: `v0.5.16` publicada; no quedan descargas eDonkey en cola. El
+- **Post-`v0.5.16` (incluidos en `v0.5.17`)**: `handle_upload_peer` usa
+  `upload_file_to_peer_shared` para mantener `UploadQueue`/`CreditLedger`
+  libres durante lecturas de disco y envíos de socket, registrando grants y
+  créditos por bloque; tests de contabilidad y de locks disponibles con el
+  peer bloqueado en `send()`. Publicado como `v0.5.17` y desplegado en `opi5`
+  (395 tests; SHA-256 `694f53aa...`; backup
+  `/home/pi/lphant-engine.bak-0.5.16-prev26`).
+- **Pendiente**: `v0.5.17` publicada; no quedan descargas eDonkey en cola. El
   torrent de GTA queda persistido en `/home/pi/.config/lphant/bittorrent/` y
   el `.iso` sparse de 206 GB en `opi5` (no borrar sin confirmación).
 

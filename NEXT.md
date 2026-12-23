@@ -3,10 +3,11 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-23): **393 tests**; todas las tareas autónomas
-(T20–T44) están completas y la release **`v0.5.16`** está publicada en GitHub
-(caché persistente de hashes de `SharedFolders`; incluye la corrección de
-`v0.5.14` con el pipeline adaptativo).
+Estado actual (2026-12-23): **395 tests**; todas las tareas autónomas
+(T20–T44) están completas y la release **`v0.5.17`** está publicada en GitHub
+(subida eDonkey sin locks globales durante E/S; incluye la caché persistente
+de hashes de `SharedFolders` y la corrección de `v0.5.14` con el pipeline
+adaptativo).
 Incluye fastresume de librqbit, límites BT/eDonkey, diagnóstico por peer de
 BitTorrent (`peers` en API y tabla **Torrent peers** en Home con
 cliente/estado/fetched/uploaded) y pipeline eDonkey adaptativo RTT/BDP
@@ -23,7 +24,7 @@ Advanced/Other fusionadas y controles en una fila (`e746962`, `03fa8da`,
 **eDonkey Username** editable desde Config → eDonkey / Kad (Status solo
 lectura). `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la
 alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
-**393 tests** en verde.
+**395 tests** en verde.
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
@@ -33,9 +34,9 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 ### Estado de `pi@opi5` (verificado 2026-12-23)
 - `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
 - Binario ARM64 `/usr/local/bin/lphant-engine` actualizado el 2026-12-23
-  23:30 (`lphant-engine 0.5.15` con diagnóstico por peer y pipeline adaptativo
-  eDonkey incluido en el tag, SHA-256
-  `2f8c4c442340d9b1dfb4922600e2f0326bce2efd9f433f07c2645734a413db1a`),
+  23:00 (`lphant-engine 0.5.17` con subida eDonkey sin locks globales durante
+  E/S, SHA-256
+  `694f53aaa246793bcaf9171dcb386d54078944b638157cbe6e32348ba85eff5f`),
   con
   `config/password`, `Set/Change web password`, botón **Save** azul primario,
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
@@ -43,7 +44,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
   en `/home/pi/.config/lphant/bittorrent/` (`session.json`/`.bitv`), iconos
   unificados torrent/eDonkey y Speed `Checking…` durante `initializing`. `/home/pi/lphant/src`
   está sincronizado con `engine/` y recompilado en ARM64; backup previo en
-  `/home/pi/lphant-engine.bak-0.5.15-prev25` (anteriores `prev*`);
+  `/home/pi/lphant-engine.bak-0.5.16-prev26` (anteriores `prev*`);
   persistencia librqbit en `/home/pi/.config/lphant/bittorrent/`
   (`session.json` + `.torrent` + `.bitv`), `bittorrent.state` migrado y
   eliminado.
@@ -89,8 +90,9 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 4. `opi5` actualizado y verificado el 2026-12-23 (binario `0.5.10` con
    Logout/Config → Others/Set-Change password azul y refresco de
    `SharedFolders`); servicio activo y web con login funcionando.
-5. `v0.5.16` publicada el 2026-12-23 con la caché persistente de hashes de
-   `SharedFolders` (393 tests); no quedan releases pendientes.
+5. `v0.5.17` publicada el 2026-12-23 con la subida eDonkey sin bloquear
+   `UploadQueue`/`CreditLedger` durante E/S (395 tests); no quedan releases
+   pendientes.
 
 ### Notas de entorno
 - El shim local de Cargo (`~/.cargo/config.toml`, `build.rustc=...shim.sh`)
@@ -672,11 +674,11 @@ disponible o hace falta una acción manual, detenerse con
   `live` con ~5.14 GB de progreso conservado y velocidad real, sin rehashear
   los 206 GB. 0 descargas eDonkey en cola y 3 ficheros `shared` tras el
   escaneo de fondo. `/home/pi/lphant/src` sincronizado con `engine/` y
-  recompilado en ARM64; backup `/home/pi/lphant-engine.bak-0.5.15-prev25`.
+  recompilado en ARM64; backup `/home/pi/lphant-engine.bak-0.5.16-prev26`.
   Verificado además que `shared_hashes.state` (349 B) persiste entre reinicios
   y `shared` vuelve con los 3 ficheros en ~21 s sin rehashear el ISO.
 - Estado para el siguiente agente: **T41f cerrada con firma visual del
-  usuario (2026-12-23)**; no quedan tareas gated. **`v0.5.16` es la última
+  usuario (2026-12-23)**; no quedan tareas gated. **`v0.5.17` es la última
   release publicada** (2026-12-23) e incluye `SharedFolders` en segundo
   plano/sparse, persistencia de torrents, iconos y Speed/progreso `Checking`,
   y Uploads normalizado (391 tests). Límites BT (`BTMaxConnectionsPerFile` min

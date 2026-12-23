@@ -40,7 +40,7 @@ use crate::server::{
 };
 use crate::tags::{TagId, TagValue};
 use crate::upload::{CreditLedger, UploadPeer, UploadQueue, UploadSlot};
-use crate::uploader::upload_file_to_peer;
+use crate::uploader::upload_file_to_peer_shared;
 
 /// Configuration of the background server connection.
 #[derive(Debug, Clone)]
@@ -887,7 +887,7 @@ fn handle_upload_peer(
             let Ok(mut file) = File::open(&shared_file.path) else {
                 break;
             };
-            let result = {
+            {
                 let mut uploads = lock(uploads);
                 uploads.enqueue_with_priority(
                     UploadPeer::new(user_hash, user_name.clone(), shared_file.size)
@@ -895,18 +895,17 @@ fn handle_upload_peer(
                     shared_file.priority,
                 );
                 uploads.grant_next();
-                let mut credits = lock(credits);
-                upload_file_to_peer(
-                    &mut connection,
-                    &mut uploads,
-                    &mut credits,
-                    &user_hash,
-                    file_hash,
-                    &mut file,
-                    shared_file.size,
-                    &blocks,
-                )
-            };
+            }
+            let result = upload_file_to_peer_shared(
+                &mut connection,
+                uploads,
+                credits,
+                &user_hash,
+                file_hash,
+                &mut file,
+                shared_file.size,
+                &blocks,
+            );
             match result {
                 Ok(sent) if sent > 0 => {
                     let mut counters = lock(file_uploaded);

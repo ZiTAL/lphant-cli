@@ -9,6 +9,7 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::Mutex;
 
 use crate::client::{
     AcceptUploadRequest, BlockRequest, CancelTransfer, SendingPart, SendingPartI64,
@@ -38,27 +39,7 @@ use crate::upload::{CreditLedger, UploadQueue};
 /// Returns the total number of payload bytes sent. Completing/removing the
 /// slot once the peer has what it asked for stays with the caller
 /// ([`UploadQueue::complete`]).
-/// Serves already-parsed block ranges from `file` (on disk) to the peer.
-///
-/// Same slot/credit policy as [`upload_to_peer`], but reads each block from
-/// disk instead of an in-memory image, so shared files are not loaded whole.
-#[allow(clippy::too_many_arguments)]
-pub fn upload_file_to_peer(
-    connection: &mut Connection,
-    queue: &mut UploadQueue,
-    ledger: &mut CreditLedger,
-    user_hash: &[u8; 16],
-    file_hash: [u8; 16],
-    file: &mut File,
-    file_size: u64,
-    blocks: &[(u64, u64)],
-) -> io::Result<u64> {
-    if !queue.is_active(user_hash) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "peer has no active upload slot",
-        ));
-    }
+fn validate_upload_blocks(file_size: u64, blocks: &[(u64, u64)]) -> io::Result<()> {
     for &(start, end) in blocks {
         if end < start || end > file_size {
             return Err(io::Error::new(
@@ -67,7 +48,16 @@ pub fn upload_file_to_peer(
             ));
         }
     }
+    Ok(())
+}
 
+fn upload_file_blocks(
+    connection: &mut Connection,
+    file: &mut File,
+    file_hash: [u8; 16],
+    blocks: &[(u64, u64)],
+    mut on_sent: impl FnMut(u64),
+) -> io::Result<u64> {
     let mut sent = 0u64;
     for &(start, end) in blocks {
         let mut cursor = start;
@@ -95,13 +85,78 @@ pub fn upload_file_to_peer(
                 connection.send(&part.to_packet())?;
             }
             let bytes = next - cursor;
-            queue.record_granted(user_hash, bytes);
-            ledger.record_upload(bytes);
+            on_sent(bytes);
             sent += bytes;
             cursor = next;
         }
     }
     Ok(sent)
+}
+
+/// Serves already-parsed block ranges from `file` (on disk) to the peer.
+///
+/// Same slot/credit policy as [`upload_to_peer`], but reads each block from
+/// disk instead of an in-memory image, so shared files are not loaded whole.
+#[allow(clippy::too_many_arguments)]
+pub fn upload_file_to_peer(
+    connection: &mut Connection,
+    queue: &mut UploadQueue,
+    ledger: &mut CreditLedger,
+    user_hash: &[u8; 16],
+    file_hash: [u8; 16],
+    file: &mut File,
+    file_size: u64,
+    blocks: &[(u64, u64)],
+) -> io::Result<u64> {
+    if !queue.is_active(user_hash) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "peer has no active upload slot",
+        ));
+    }
+    validate_upload_blocks(file_size, blocks)?;
+    upload_file_blocks(connection, file, file_hash, blocks, |bytes| {
+        queue.record_granted(user_hash, bytes);
+        ledger.record_upload(bytes);
+    })
+}
+
+/// Like [`upload_file_to_peer`], but records grants/credits under short-lived
+/// locks instead of holding the shared upload queue and credit ledger during
+/// disk I/O and network sends (aMule-style pipelining without global stalls).
+#[allow(clippy::too_many_arguments)]
+pub fn upload_file_to_peer_shared(
+    connection: &mut Connection,
+    queue: &Mutex<UploadQueue>,
+    ledger: &Mutex<CreditLedger>,
+    user_hash: &[u8; 16],
+    file_hash: [u8; 16],
+    file: &mut File,
+    file_size: u64,
+    blocks: &[(u64, u64)],
+) -> io::Result<u64> {
+    {
+        let queue = queue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !queue.is_active(user_hash) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "peer has no active upload slot",
+            ));
+        }
+    }
+    validate_upload_blocks(file_size, blocks)?;
+    upload_file_blocks(connection, file, file_hash, blocks, |bytes| {
+        queue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .record_granted(user_hash, bytes);
+        ledger
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .record_upload(bytes);
+    })
 }
 
 pub fn upload_to_peer(
@@ -418,5 +473,141 @@ mod tests {
         assert_eq!(queue.active()[0].granted, 150_000);
         peer.join().unwrap();
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn shared_file_upload_records_grants_and_credits_per_block() {
+        let file_hash = [0x61; 16];
+        let user_hash = [4; 16];
+        let data: Vec<u8> = (0..120_000u32).map(|i| (i * 7 + 1) as u8).collect();
+        let path = std::env::temp_dir().join(format!(
+            "lphant-upload-shared-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, &data).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let expected = data[10_000..70_000].to_vec();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut received = Vec::new();
+            while received.len() < expected.len() {
+                let packet = Packet::read(&mut stream).unwrap();
+                if packet.command != ClientCommand::SendingPart as u8 {
+                    continue;
+                }
+                let part = SendingPart::parse(&packet.payload).unwrap();
+                assert_eq!(part.file_hash, file_hash);
+                assert_eq!(part.start as usize, 10_000 + received.len());
+                received.extend_from_slice(&part.data);
+            }
+            assert_eq!(received, expected);
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        let queue = Mutex::new(granted_queue(user_hash, 60_000));
+        let ledger = Mutex::new(CreditLedger::default());
+        let mut file = File::open(&path).unwrap();
+        let sent = upload_file_to_peer_shared(
+            &mut connection,
+            &queue,
+            &ledger,
+            &user_hash,
+            file_hash,
+            &mut file,
+            data.len() as u64,
+            &[(10_000, 70_000)],
+        )
+        .unwrap();
+
+        assert_eq!(sent, 60_000);
+        assert_eq!(ledger.lock().unwrap().uploaded, 60_000);
+        assert_eq!(queue.lock().unwrap().active()[0].granted, 60_000);
+        peer.join().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn shared_file_upload_releases_locks_while_sending() {
+        use std::sync::mpsc;
+        use std::sync::Arc;
+
+        let file_hash = [0x62; 16];
+        let user_hash = [5; 16];
+        // Far larger than the loopback socket buffer so the sender blocks
+        // once the peer stops reading until it is released.
+        let total = 64u64 * 1024 * 1024;
+        let path = std::env::temp_dir().join(format!(
+            "lphant-upload-lockfree-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let file = File::create(&path).unwrap();
+        file.set_len(total).unwrap();
+        drop(file);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let packet = Packet::read(&mut stream).unwrap();
+            assert_eq!(packet.command, ClientCommand::SendingPart as u8);
+            started_tx.send(()).unwrap();
+            // Keep the socket stalled so the uploader sits in send() while
+            // the test checks that the global upload locks are available.
+            thread::sleep(Duration::from_millis(500));
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        let queue = Arc::new(Mutex::new(granted_queue(user_hash, total)));
+        let ledger = Arc::new(Mutex::new(CreditLedger::default()));
+        let upload_queue = Arc::clone(&queue);
+        let upload_ledger = Arc::clone(&ledger);
+        let uploader = thread::spawn(move || {
+            let mut file = File::open(&path).unwrap();
+            let result = upload_file_to_peer_shared(
+                &mut connection,
+                &upload_queue,
+                &upload_ledger,
+                &user_hash,
+                file_hash,
+                &mut file,
+                total,
+                &[(0, total)],
+            );
+            let _ = std::fs::remove_file(path);
+            result
+        });
+
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        thread::sleep(Duration::from_millis(50));
+        let queue_lock = queue.try_lock();
+        let ledger_lock = ledger.try_lock();
+        assert!(queue_lock.is_ok(), "upload queue lock held during send");
+        assert!(ledger_lock.is_ok(), "credit ledger lock held during send");
+        drop(queue_lock);
+        drop(ledger_lock);
+        assert!(queue.lock().unwrap().active()[0].granted > 0);
+        assert!(ledger.lock().unwrap().uploaded > 0);
+
+        // The peer closes after 500 ms; the blocked send fails, which is all
+        // this test needs once lock availability has been observed.
+        peer.join().unwrap();
+        let _ = uploader.join().unwrap();
     }
 }

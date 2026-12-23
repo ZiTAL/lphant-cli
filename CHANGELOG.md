@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.17 — 2026-12-23
+
+Release con el servido de subida eDonkey sin bloquear la cola global de
+uploads/créditos (publicada en GitHub el 2026-12-23).
+
+### Fixed
+- eDonkey upload: `handle_upload_peer` now calls
+  `upload_file_to_peer_shared`, which only locks `UploadQueue` to check the
+  active slot and to record each sent block's grant, and `CreditLedger` only
+  to record each block's credit. Disk reads and socket writes happen outside
+  those global mutexes, so a stalled upload peer no longer blocks other peers'
+  slot grants/accounting (aMule-style pipelining without global stalls).
+  Shared helper validates all ranges before sending and splits blocks at
+  `BLOCK_SIZE`. Tests cover shared upload accounting and verify both locks
+  remain available while the uploader is blocked in `send()`.
+- Release: `v0.5.17` publicada en GitHub con paquete
+  `lphant-engine-20261223.tar.gz` (SHA-256
+  `34121ff7515566f5d92e2cbb6aa0b35ba733f0834cade6d330cd943879c82855`);
+  desplegada en `opi5` (ARM64). Tests: **395** (`./tests/all.sh`, `fmt` y
+  `clippy -D warnings` verdes).
+
 ## 0.5.16 — 2026-12-23
 
 Release con la caché persistente de hashes de `SharedFolders` (publicada en
