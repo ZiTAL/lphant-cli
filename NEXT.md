@@ -672,7 +672,9 @@ disponible o hace falta una acción manual, detenerse con
   `live` con ~5.14 GB de progreso conservado y velocidad real, sin rehashear
   los 206 GB. 0 descargas eDonkey en cola y 3 ficheros `shared` tras el
   escaneo de fondo. `/home/pi/lphant/src` sincronizado con `engine/` y
-  recompilado en ARM64; backup `/home/pi/lphant-engine.bak-0.5.14-prev22`.
+  recompilado en ARM64; backup `/home/pi/lphant-engine.bak-0.5.15-prev24`.
+  Verificado además que `shared_hashes.state` (349 B) persiste entre reinicios
+  y `shared` vuelve con los 3 ficheros en ~21 s sin rehashear el ISO.
 - Estado para el siguiente agente: **T41f cerrada con firma visual del
   usuario (2026-12-23)**; no quedan tareas gated. **`v0.5.15` es la última
   release publicada** (2026-12-23) e incluye `SharedFolders` en segundo
