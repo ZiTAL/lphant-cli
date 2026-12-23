@@ -17,8 +17,14 @@
   (e.g. a preallocated BitTorrent output) are deferred until allocated blocks
   approach their logical size. Growing 206 GB torrent files in
   `SharedFolders` no longer starve the control socket, so web `Cancel`/control
-  actions stop timing out. Tests: **389** total (`./tests/all.sh`, `fmt` y
+  actions stop timing out. Tests: **390** total (`./tests/all.sh`, `fmt` y
   `clippy -D warnings` verdes).
+- Web UI controls: unified torrent and eDonkey/Kad icons to the same SVG set
+  (Resume ▶, Stop/Pause ■, Cancel/Remove ✕), keeping per-network labels and
+  tones. While a torrent is `initializing`, the Speed column now shows
+  `Checking…` with title `Verifying existing files` instead of `0 B/s`;
+  live torrents still show the real download speed (including in the 5 s
+  polling update).
 
 ## 0.5.11 — 2026-12-23
 

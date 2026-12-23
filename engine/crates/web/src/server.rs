@@ -2302,20 +2302,14 @@ fn render_login(error: bool) -> String {
 
 fn control_icon(action: &str) -> &'static str {
     match action {
-        "stop" => {
+        "stop" | "bt-pause" => {
             r#"<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>"#
         }
         "resume" | "bt-resume" => {
             r#"<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.5v13l10.5-6.5z"/></svg>"#
         }
-        "cancel" => {
+        "cancel" | "bt-remove" => {
             r#"<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>"#
-        }
-        "bt-pause" => {
-            r#"<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="7" y="5" width="3.5" height="14" rx="1"/><rect x="13.5" y="5" width="3.5" height="14" rx="1"/></svg>"#
-        }
-        "bt-remove" => {
-            r#"<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M7 7l1 13h8l1-13"/><path d="M10 11v6M14 11v6"/></svg>"#
         }
         _ => "",
     }
@@ -2562,15 +2556,26 @@ fn render_home(state: &WebState) -> String {
             torrent.id,
             escape(&torrent.name)
         );
+        let checking = torrent.state == "initializing";
+        let speed_title = if checking {
+            "Verifying existing files".to_string()
+        } else {
+            format!("{} bytes/s", torrent.download_bytes_per_sec)
+        };
+        let speed_text = if checking {
+            "Checking…".to_string()
+        } else {
+            speed_label(torrent.download_bytes_per_sec)
+        };
         downloads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{} bytes/s\">{}</td><td class=\"num\">—</td>{actions}</tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{}\">{}</td><td class=\"num\">—</td>{actions}</tr>",
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.total_bytes,
             format_size(torrent.total_bytes),
             render_progress(torrent.progress_bytes, torrent.total_bytes, &row_attrs, None),
-            torrent.download_bytes_per_sec,
-            speed_label(torrent.download_bytes_per_sec)
+            escape(&speed_title),
+            escape(&speed_text)
         ));
     }
     let download_colspan = if controls { 7 } else { 6 };
@@ -2792,8 +2797,13 @@ const HOME_SCRIPT: &str = r#"<script>
           var tSpeed = trow ? trow.querySelector('.download-speed') : null;
           if (tSpeed) {
             var tSpeedValue = Number(torrent.download_bytes_per_sec) || 0;
-            tSpeed.textContent = formatSpeed(tSpeedValue);
-            tSpeed.title = tSpeedValue + ' bytes/s';
+            if (torrent.state === 'initializing') {
+              tSpeed.textContent = 'Checking…';
+              tSpeed.title = 'Verifying existing files';
+            } else {
+              tSpeed.textContent = formatSpeed(tSpeedValue);
+              tSpeed.title = tSpeedValue + ' bytes/s';
+            }
           }
         }
       }

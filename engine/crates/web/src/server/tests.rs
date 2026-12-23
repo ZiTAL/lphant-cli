@@ -3224,8 +3224,39 @@ fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
         ));
     assert!(active.contains("<path d=\"M8 5.5v13l10.5-6.5z\"/>"));
     assert!(active.contains("<path d=\"M6 6l12 12M18 6 6 18\"/>"));
-    assert!(live.contains("<rect x=\"7\" y=\"5\" width=\"3.5\" height=\"14\" rx=\"1\"/>"));
-    assert!(live.contains("<path d=\"M4 7h16\"/>"));
+    assert!(live.contains("<rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"1.5\"/>"));
+    assert!(live.contains("<path d=\"M6 6l12 12M18 6 6 18\"/>"));
+    assert_eq!(control_icon("resume"), control_icon("bt-resume"));
+    assert_eq!(control_icon("stop"), control_icon("bt-pause"));
+    assert_eq!(control_icon("cancel"), control_icon("bt-remove"));
+}
+
+#[test]
+fn torrent_initializing_shows_checking_in_speed_column() {
+    let mut state = WebState::default();
+    state.bittorrent.push(BtRow {
+        id: 1,
+        name: "checking.bin".into(),
+        state: "initializing".into(),
+        progress_bytes: 50,
+        total_bytes: 100,
+        uploaded_bytes: 0,
+        info_hash: "bb".into(),
+        download_bytes_per_sec: 0,
+        upload_bytes_per_sec: 0,
+        finished: false,
+    });
+    let html = render_home(&state);
+    assert!(html.contains(
+        "<td class=\"num download-speed\" title=\"Verifying existing files\">Checking…</td>"
+    ));
+    assert!(html.contains("torrent.state === 'initializing'"));
+    assert!(render_json(&state).contains("\"state\":\"initializing\""));
+
+    state.bittorrent[0].state = "live".into();
+    state.bittorrent[0].download_bytes_per_sec = 2048;
+    let html = render_home(&state);
+    assert!(html.contains("<td class=\"num download-speed\" title=\"2048 bytes/s\">2.00 KB/s</td>"));
 }
 
 #[test]
