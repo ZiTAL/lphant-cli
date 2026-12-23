@@ -344,10 +344,11 @@ publicación. Detalle y hallazgos en `REFACTOR.md`.
 
 ## O. Post-v0.5.10 — cambios en `main` (`Unreleased`, 2026-12-23)
 
-Commits `75dce63`, `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd`;
-sin bump de versión, tag ni release (la última publicada sigue siendo
-`v0.5.10`). Suite actual: **386 tests**, `fmt`, `clippy -D warnings` y
-`./tests/all.sh` en verde y CI de `86240dd` en verde.
+Commits `75dce63`, `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd` y
+documentación `3249680` (pull `788bb92..3249680` del 2026-12-23); sin bump de
+versión, tag ni release (la última publicada sigue siendo `v0.5.10`). Suite
+actual: **386 tests**, `fmt`, `clippy -D warnings` y `./tests/all.sh` en verde
+y CI de `86240dd` en verde.
 
 - **eDonkey/temporales**: las descargas directas que fallan antes de la cola
   eliminan `.part`/sidecars recién creados (`75dce63`); al cargar la cola se

@@ -1,8 +1,9 @@
 # Roadmap — lphant-cli
 
 > Estado actual (2026-12-23): release `v0.5.10` publicada en GitHub, **386
-> tests** en `main` (último commit `86240dd`, cambios bajo `Unreleased`
-> pendientes de `v0.5.11` con aprobación); T41g completado y Ubuntu 26.04
+> tests** en `main` (último commit `3249680`, código hasta `86240dd`, cambios
+> bajo `Unreleased` pendientes de `v0.5.11` con aprobación); T41g completado y
+> Ubuntu 26.04
 > descargado/verificado; único pendiente gated: **T41f (firma visual del
 > usuario)**. Port R3 completado.
 > Host Mono/C# retirado en 0.5.0
@@ -34,7 +35,8 @@
 - Pendientes gated tras `v0.5.10`: T41f (comprobación visual/firma en navegador
   real). T41g quedó completada el 2026-12-22 (seeding entrante público en
   `51413`).
-- Post-`v0.5.10` (**Unreleased**, `75dce63..86240dd`, 386 tests): limpieza de
+- Post-`v0.5.10` (**Unreleased**, `75dce63..3249680`, código hasta `86240dd`,
+  386 tests): limpieza de
   fallos de descarga directa/`.part` huérfanos, Logout oculto sin contraseña,
   Config → **Others** (Advanced+Other fusionadas) con **Set/Change web
   password** en una fila, `RemotePassword` fuera de Config/API y refresco en
@@ -518,3 +520,31 @@ verde).
 - **Red**: IP pública `91.116.161.248`; eDonkey `ed2k-rust`
   (`85.17.116.222:6082`, único servidor con fuentes); Kad ~80 nodos;
   BitTorrent `51413` con port-forward `51413 → 192.168.2.25` y T41g validado.
+
+## Handoff post-v0.5.10 — estado para el siguiente agente (2026-12-23)
+
+- **Repositorio**: `main` sincronizado con `origin/main` en `3249680` tras
+  `git pull --ff-only` (`788bb92..3249680`, 10 commits, tag `v0.5.10`). Único
+  cambio local: `rust/` sin trackear (artefactos antiguos; no commitear).
+- **Tests**: **386** en `main`; `./tests/all.sh` verde (fmt, tests y release
+  build). Clippy con `--config 'build.rustc="/usr/bin/rustc"'` verde. Nota:
+  `./tests/all.sh` no ejecuta clippy.
+- **Documentación**: `REFACTOR.md` documenta el refactor web/tests completado
+  e incluido en `v0.5.10`; `ROADMAP-REMAINING.md` secciones N (refactor) y O
+  (post-`v0.5.10`); `CHANGELOG.md` con `0.5.10` y `Unreleased`; contexto
+  detallado en `NEXT.md` → sesión 2026-12-23.
+- **Release**: última publicada `v0.5.10` (2026-12-23). Cambios actuales de
+  `Unreleased` (limpieza de `.part` directos/huérfanos, Logout oculto sin
+  contraseña, Config → Others con Set/Change web password, refresco en
+  caliente de `SharedFolders`) irían a `v0.5.11` con aprobación explícita; no
+  hay bump/tag/push de release pendiente.
+- **Pendientes**: T41f (firma visual del usuario; único gated); actualizar
+  `opi5` con el binario post-`v0.5.10`; decidir sobre las 5 descargas antiguas
+  sin fuentes (no borrar sin confirmación).
+- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 actualmente
+  desplegado `0.5.9` + fixes (pendiente recompilar/desplegar `0.5.10` y
+  `Unreleased`); config de 41 claves (`MaxDownloadRate=5120`,
+  `MaxUploadRate=10`, `AutoReconnect=True`, `AutoReconnectKad=True`,
+  `MaxSourcesPerFile=20`, `MaxConnections=100`, BT 20/100/200); backup
+  `/home/pi/lphant/backup-20261222-174740`; red pública
+  `91.116.161.248`, LAN `192.168.2.25`, puerto BT `51413` con port-forward.

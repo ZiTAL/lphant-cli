@@ -8,8 +8,9 @@ Estado actual (2026-12-23): **386 tests**; todas las tareas autónomas
 T42 y T41g quedaron completadas; la única tarea sin marcar es **T41f** (firma
 visual del usuario), donde el bucle debe detenerse con `SUPERVISION_NEEDED`.
 `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la alineación del
-toolbar y la limpieza de `shared` fantasma. En `main` (último commit
-`86240dd`, bajo `Unreleased`, pendiente de `v0.5.11` con aprobación) están
+toolbar y la limpieza de `shared` fantasma. En `main` (últimos commits de
+código `86240dd` y de documentación `3249680`, bajo `Unreleased`, pendiente de
+`v0.5.11` con aprobación) están
 además la poda de `.part` huérfanos y limpieza de fallos de descarga directa
 (`75dce63`, `8821647`), Logout oculto sin contraseña y contraseña web en
 Config → Others con Set/Change, pestañas Advanced/Other fusionadas y controles
@@ -614,3 +615,28 @@ disponible o hace falta una acción manual, detenerse con
     borrados/editados, conservando prioridades y descargas completadas fuera
     de las carpetas (`shared_folders_refresh_without_restart_on_config_change`,
     `shared_folders_refresh_automatically_when_entries_move`).
+
+## Contexto de continuación (sesión 2026-12-23 — pull y documentación)
+
+- `git pull --ff-only` incorporó `788bb92..3249680` (10 commits, incluido el
+  tag `v0.5.10` y el commit de docs `3249680`). El remoto trajo el refactor
+  web/tests separado en `server/tests.rs` y `session/tests.rs`, el documento
+  nuevo **`REFACTOR.md`** (decisiones, implementación y validación del
+  refactor), la release `v0.5.10`, los fixes post-`v0.5.10` (`75dce63`,
+  `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd`) y la actualización
+  de contexto/roadmap (`579f11d`, `3249680`).
+- Documentación nueva/actualizada revisada y asumida en el contexto:
+  `REFACTOR.md`, `ROADMAP.md`, `ROADMAP-REMAINING.md` (secciones N/O),
+  `CHANGELOG.md` (`Unreleased` + `0.5.10`), `README.md`, `engine/README.md`,
+  `analysis/web-interface.md` y `NEXT.md`.
+- Verificación local tras el pull: `./tests/all.sh` verde (fmt, **386 tests** y
+  build release); `main` en `3249680`, árbol limpio salvo `rust/` sin
+  trackear (no versionar).
+- Estado para el siguiente agente: `v0.5.10` es la última release publicada;
+  los cambios `Unreleased` (poda de `.part` huérfanos/limpieza de descarga
+  directa, Logout oculto sin contraseña, Config → Others con Set/Change web
+  password en una fila y refresco en caliente de `SharedFolders`) irían a
+  `v0.5.11` con aprobación explícita; T41f sigue siendo el único pendiente
+  gated (firma visual del usuario); `opi5` aún no se ha actualizado con el
+  binario post-`v0.5.10`; las 5 descargas antiguas sin fuentes se mantienen sin
+  borrar.
