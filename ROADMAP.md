@@ -560,11 +560,14 @@ verde).
   en web. Tests de regresión; 390 tests.
 - **Post-`v0.5.12` (`Unreleased`)**: fastresume de librqbit (`session.json`,
   `.torrent` y `.bitv` en `<config-dir>/bittorrent`) con migración automática
-  de `bittorrent.state`; verificado en `opi5`: primer arranque creó `.bitv` y
-  un segundo reinicio entró directo en `live` con ~5.14 GB conservados sin
-  rehashear. Tests 390.
+  de `bittorrent.state`; verificado en `opi5` (segundo reinicio directo a
+  `live` con ~5.14 GB conservados). Optimizaciones: `peer_limit` desde
+  `BTMaxConnectionsPerFile`/`Total`, `max_request_window=500`, diagnóstico de
+  peers BT en API/Home y pipeline eDonkey de 4 bloques/3 rangos por
+  `RequestParts` con `MaxSourcesPerFile` aplicado. Tests **391**.
 - **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.12` +
-  fastresume desplegado el 2026-12-23 22:08 (SHA-256 `83abe411...`), con
+  fastresume/optimizaciones desplegado el 2026-12-23 22:30 (SHA-256
+  `80b846fb...`), con
   Logout/Config → Others/Set-Change password (botón Save azul primario),
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
   Status) y refresco en caliente de `SharedFolders`; login web verificado con
@@ -574,6 +577,6 @@ verde).
   41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`, `AutoReconnect=True`,
   `AutoReconnectKad=True`, `MaxSourcesPerFile=20`, `MaxConnections=100`, BT
   20/100/200); `/home/pi/lphant/src` sincronizado con `engine/` y recompilado
-  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev15` (y anteriores) y
+  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.12-prev17` (y anteriores) y
   `/home/pi/lphant/backup-20261222-174740`; red pública `91.116.161.248`,
   LAN `192.168.2.25`, puerto BT `51413` con port-forward.

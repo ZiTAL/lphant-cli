@@ -5,7 +5,7 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 390 tests;
+por el usuario el 2026-12-23; 391 tests;
 versión `0.5.12` publicada en GitHub el 2026-12-23, que incluye los fixes
 post-`v0.5.11` (`SharedFolders`, persistencia BT y normalización web), los
 fixes post-`v0.5.10`, los fixes post-`v0.5.9`, SourceExchange, >4 GiB,
@@ -351,7 +351,7 @@ Commits `75dce63`, `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd`,
 documentación `3249680`, fixes web posteriores y los fixes post-`v0.5.11`
 (`8c95a5b`, `df9c6ac`, `cd1d00b`, `48e9cb5`, `af5c35a`); publicados en
 **`v0.5.11`** y **`v0.5.12`** el 2026-12-23 con tag y release en GitHub +
-paquete `lphant-engine-20261223.tar.gz`. Suite actual: **390 tests**, `fmt`,
+paquete `lphant-engine-20261223.tar.gz`. Suite actual: **391 tests**, `fmt`,
 `clippy -D warnings` y `./tests/all.sh` en verde y CI en verde.
 
 - **eDonkey/temporales**: las descargas directas que fallan antes de la cola
@@ -401,9 +401,13 @@ paquete `lphant-engine-20261223.tar.gz`. Suite actual: **390 tests**, `fmt`,
   `live` con ~5.14 GB conservados.
 - **Post-`v0.5.12` (`Unreleased`)**: fastresume/persistencia JSON de librqbit
   en `<config-dir>/bittorrent` (migración automática de `bittorrent.state`);
-  evita re-verificar el `.iso` sparse en cada arranque (390 tests). Desplegado
-  en `opi5` el 2026-12-23 22:08 (SHA-256 `83abe411...`; backup
-  `/home/pi/lphant-engine.bak-0.5.12-prev16`).
+  evita re-verificar el `.iso` sparse en cada arranque. Optimizaciones:
+  `peer_limit` desde `BTMaxConnectionsPerFile`/`Total`, `max_request_window=500`,
+  diagnóstico de peers BT (`live_peers`/`seeders`/`connecting_peers`/
+  `queued_peers`) en API/Home y pipeline eDonkey de 4 bloques con hasta 3
+  rangos por `RequestParts`; `MaxSourcesPerFile` aplicado a fuentes/caché.
+  Tests **391**. Desplegado en `opi5` el 2026-12-23 22:30 (SHA-256
+  `80b846fb...`; backup `/home/pi/lphant-engine.bak-0.5.12-prev17`).
 - **Pendiente**: publicar `v0.5.13` con aprobación explícita si se desea; no
   quedan descargas eDonkey en cola. El torrent de GTA queda persistido en
   `/home/pi/.config/lphant/bittorrent/` y el `.iso` sparse de 206 GB en `opi5`

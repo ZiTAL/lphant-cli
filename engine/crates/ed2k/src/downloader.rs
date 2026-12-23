@@ -3,6 +3,7 @@
 use std::io::{self, Read};
 
 use flate2::read::ZlibDecoder;
+use lphant_core::gaps::GapList;
 use lphant_core::md4::md4;
 use lphant_core::partfile::PartFileStore;
 
@@ -426,20 +427,59 @@ struct CompressedBlock {
     data: Vec<u8>,
 }
 
-fn block_request_packet(file_hash: [u8; 16], offset: u64, block_end: u64) -> Packet {
-    if block_end > u32::MAX as u64 {
+struct BlockTransfer {
+    start: u64,
+    end: u64,
+    missing: GapList,
+    compressed: Option<CompressedBlock>,
+}
+
+/// Number of blocks kept in flight to overlap peer RTT with transfer time
+/// (inspired by eMule/aMule request pipelining).
+const BLOCK_PIPELINE_DEPTH: usize = 4;
+/// `RequestParts` carries at most three block ranges per packet.
+const BLOCKS_PER_REQUEST: usize = 3;
+
+fn block_requests_packet(file_hash: [u8; 16], ranges: &[(u64, u64)]) -> Packet {
+    if ranges
+        .iter()
+        .any(|(_, block_end)| *block_end > u32::MAX as u64)
+    {
         BlockRequestI64 {
             file_hash,
-            blocks: vec![(offset, block_end)],
+            blocks: ranges.to_vec(),
         }
         .to_packet()
     } else {
         BlockRequest {
             file_hash,
-            blocks: vec![(offset as u32, block_end as u32)],
+            blocks: ranges
+                .iter()
+                .map(|(start, end)| (*start as u32, *end as u32))
+                .collect(),
         }
         .to_packet()
     }
+}
+
+#[cfg(test)]
+fn block_request_packet(file_hash: [u8; 16], offset: u64, block_end: u64) -> Packet {
+    block_requests_packet(file_hash, &[(offset, block_end)])
+}
+
+fn resend_pending_blocks(
+    connection: &mut Connection,
+    file_hash: [u8; 16],
+    pending: &std::collections::VecDeque<BlockTransfer>,
+) -> io::Result<()> {
+    let ranges: Vec<(u64, u64)> = pending
+        .iter()
+        .map(|block| (block.start, block.end))
+        .collect();
+    for chunk in ranges.chunks(BLOCKS_PER_REQUEST) {
+        connection.send(&block_requests_packet(file_hash, chunk))?;
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -454,162 +494,195 @@ fn download_chunk(
     on_sources: &mut dyn FnMut(Vec<Source>),
 ) -> io::Result<()> {
     let (start, end) = download.chunk_range(index);
-    let mut offset = start;
+    let mut next_offset = start;
+    let mut pending: std::collections::VecDeque<BlockTransfer> = std::collections::VecDeque::new();
 
-    while offset < end {
+    loop {
         if should_stop() {
             return Err(cancelled());
         }
-        let block_end = (offset + BLOCK_SIZE).min(end);
-        if !download.gaps.intersects(offset, block_end) {
-            // Already received and persisted before a restart/reconnect.
-            offset = block_end;
+
+        while pending.len() < BLOCK_PIPELINE_DEPTH && next_offset < end {
+            let mut ranges = Vec::new();
+            let max_batch = BLOCKS_PER_REQUEST.min(BLOCK_PIPELINE_DEPTH - pending.len());
+            while ranges.len() < max_batch && next_offset < end {
+                let block_end = (next_offset + BLOCK_SIZE).min(end);
+                if !download.gaps.intersects(next_offset, block_end) {
+                    next_offset = block_end;
+                    continue;
+                }
+                ranges.push((next_offset, block_end));
+                let mut missing = GapList::new();
+                missing.add(next_offset, block_end);
+                pending.push_back(BlockTransfer {
+                    start: next_offset,
+                    end: block_end,
+                    missing,
+                    compressed: None,
+                });
+                next_offset = block_end;
+            }
+            if ranges.is_empty() {
+                break;
+            }
+            connection.send(&block_requests_packet(download.file_hash, &ranges))?;
+        }
+
+        if pending.is_empty() {
+            if next_offset >= end {
+                break;
+            }
             continue;
         }
-        let block_len = (block_end - offset) as usize;
-        let block_request = block_request_packet(download.file_hash, offset, block_end);
-        connection.send(&block_request)?;
 
-        let mut received_until = offset;
-        let mut compressed: Option<CompressedBlock> = None;
-        while received_until < block_end {
-            let packet = connection.recv()?;
+        let packet = connection.recv()?;
 
-            if handle_source_exchange_packet(
-                &packet,
-                &download.file_hash,
-                exchange_version,
-                on_sources,
-            )? {
-                continue;
-            }
+        if handle_source_exchange_packet(
+            &packet,
+            &download.file_hash,
+            exchange_version,
+            on_sources,
+        )? {
+            continue;
+        }
 
-            if packet.protocol == ProtocolType::EMule
-                && (packet.command == ClientCommandExt::CompressedPart as u8
-                    || packet.command == ClientCommandExt::CompressedPartI64 as u8)
-            {
-                let (part_hash, part_start, part_size, part_data) =
-                    if packet.command == ClientCommandExt::CompressedPartI64 as u8 {
-                        let part = CompressedPartI64::parse(&packet.payload)?;
-                        (part.file_hash, part.start, part.compressed_size, part.data)
-                    } else {
-                        let part = CompressedPart::parse(&packet.payload)?;
-                        (
-                            part.file_hash,
-                            part.start as u64,
-                            part.compressed_size,
-                            part.data,
-                        )
-                    };
-                if part_hash != download.file_hash {
-                    continue;
-                }
-                if part_start != offset && compressed.is_none() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("compressed block starts at {part_start}, requested {offset}"),
-                    ));
-                }
-                let max_compressed = block_len.saturating_add(1024);
-                if part_size as usize > max_compressed {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!(
-                            "compressed block size {} exceeds maximum {max_compressed}",
-                            part_size
-                        ),
-                    ));
-                }
-                let block = compressed.get_or_insert_with(|| CompressedBlock {
-                    start: part_start,
-                    compressed_size: part_size as usize,
-                    data: Vec::with_capacity(part_size as usize),
-                });
-                if block.start != part_start || block.compressed_size != part_size as usize {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "inconsistent compressed block fragments",
-                    ));
-                }
-                block.data.extend_from_slice(&part_data);
-                if block.data.len() > block.compressed_size {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "compressed block exceeded declared size",
-                    ));
-                }
-                if block.data.len() == block.compressed_size {
-                    let data = decompress_block(&block.data, block_len)?;
-                    store.write_at(offset, &data)?;
-                    download.receive(offset, block_end);
-                    received_until = block_end;
-                    if block_end < end {
-                        on_progress(download);
-                    }
-                }
-                continue;
-            }
-
-            match ClientCommand::from_u8(packet.command) {
-                Some(ClientCommand::AcceptUploadRequest) => {
-                    // Some peers grant the slot after our first part request;
-                    // resend it so they serve the block.
-                    connection.send(&block_request)?;
-                    let _ = AcceptUploadRequest::parse(&packet.payload);
-                    continue;
-                }
-                Some(ClientCommand::CancelTransfer) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::ConnectionAborted,
-                        "peer cancelled transfer",
-                    ));
-                }
-                Some(ClientCommand::FileRequestAnswerNoFile) => return Err(no_file_error()),
-                Some(ClientCommand::OutOfPartRequest) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::WouldBlock,
-                        "peer has no requested part",
-                    ));
-                }
-                _ => {}
-            }
-            let (part_hash, part_start, part_end, part_data) = if packet.protocol
-                == ProtocolType::EMule
-                && packet.command == ClientCommandExt::SendingPartI64 as u8
-            {
-                let part = SendingPartI64::parse(&packet.payload)?;
-                (part.file_hash, part.start, part.end, part.data)
-            } else if packet.command == ClientCommand::SendingPart as u8 {
-                let part = SendingPart::parse(&packet.payload)?;
-                (
-                    part.file_hash,
-                    part.start as u64,
-                    part.end as u64,
-                    part.data,
-                )
-            } else {
-                continue;
-            };
+        if packet.protocol == ProtocolType::EMule
+            && (packet.command == ClientCommandExt::CompressedPart as u8
+                || packet.command == ClientCommandExt::CompressedPartI64 as u8)
+        {
+            let (part_hash, part_start, part_size, part_data) =
+                if packet.command == ClientCommandExt::CompressedPartI64 as u8 {
+                    let part = CompressedPartI64::parse(&packet.payload)?;
+                    (part.file_hash, part.start, part.compressed_size, part.data)
+                } else {
+                    let part = CompressedPart::parse(&packet.payload)?;
+                    (
+                        part.file_hash,
+                        part.start as u64,
+                        part.compressed_size,
+                        part.data,
+                    )
+                };
             if part_hash != download.file_hash {
                 continue;
             }
-            if part_start < offset || part_end > block_end {
+            let Some(block_index) = pending
+                .iter()
+                .position(|block| part_start >= block.start && part_start < block.end)
+            else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("compressed block starts at {part_start}, not requested"),
+                ));
+            };
+            let block_start = pending[block_index].start;
+            let block_end = pending[block_index].end;
+            let block_len = (block_end - block_start) as usize;
+            let max_compressed = block_len.saturating_add(1024);
+            if part_size as usize > max_compressed {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
-                        "uncompressed part [{part_start}, {part_end}) outside requested block [{offset}, {block_end})"
+                        "compressed block size {} exceeds maximum {max_compressed}",
+                        part_size
                     ),
                 ));
             }
-            store.write_at(part_start, &part_data)?;
-            download.receive(part_start, part_end);
-            received_until = received_until.max(part_end);
-            if !(part_end == block_end && block_end == end) {
-                on_progress(download);
+            let block = &mut pending[block_index];
+            let compressed = block.compressed.get_or_insert_with(|| CompressedBlock {
+                start: part_start,
+                compressed_size: part_size as usize,
+                data: Vec::with_capacity(part_size as usize),
+            });
+            if compressed.start != part_start || compressed.compressed_size != part_size as usize {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "inconsistent compressed block fragments",
+                ));
             }
+            compressed.data.extend_from_slice(&part_data);
+            if compressed.data.len() > compressed.compressed_size {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "compressed block exceeded declared size",
+                ));
+            }
+            if compressed.data.len() == compressed.compressed_size {
+                let data = decompress_block(&compressed.data, block_len)?;
+                store.write_at(block_start, &data)?;
+                download.receive(block_start, block_end);
+                pending[block_index].missing.fill(block_start, block_end);
+                pending.remove(block_index);
+                if !(block_start == start && block_end == end) {
+                    on_progress(download);
+                }
+            }
+            continue;
         }
 
-        offset = block_end;
+        match ClientCommand::from_u8(packet.command) {
+            Some(ClientCommand::AcceptUploadRequest) => {
+                // Some peers grant the slot after our first part request;
+                // resend pending requests so they serve the blocks.
+                resend_pending_blocks(connection, download.file_hash, &pending)?;
+                let _ = AcceptUploadRequest::parse(&packet.payload);
+                continue;
+            }
+            Some(ClientCommand::CancelTransfer) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "peer cancelled transfer",
+                ));
+            }
+            Some(ClientCommand::FileRequestAnswerNoFile) => return Err(no_file_error()),
+            Some(ClientCommand::OutOfPartRequest) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "peer has no requested part",
+                ));
+            }
+            _ => {}
+        }
+        let (part_hash, part_start, part_end, part_data) = if packet.protocol == ProtocolType::EMule
+            && packet.command == ClientCommandExt::SendingPartI64 as u8
+        {
+            let part = SendingPartI64::parse(&packet.payload)?;
+            (part.file_hash, part.start, part.end, part.data)
+        } else if packet.command == ClientCommand::SendingPart as u8 {
+            let part = SendingPart::parse(&packet.payload)?;
+            (
+                part.file_hash,
+                part.start as u64,
+                part.end as u64,
+                part.data,
+            )
+        } else {
+            continue;
+        };
+        if part_hash != download.file_hash {
+            continue;
+        }
+        let Some(block_index) = pending
+            .iter()
+            .position(|block| part_start >= block.start && part_end <= block.end)
+        else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("uncompressed part [{part_start}, {part_end}) outside requested blocks"),
+            ));
+        };
+        store.write_at(part_start, &part_data)?;
+        download.receive(part_start, part_end);
+        let block_end = pending[block_index].end;
+        pending[block_index].missing.fill(part_start, part_end);
+        let complete = pending[block_index].missing.is_empty();
+        if complete {
+            pending.remove(block_index);
+        }
+        if !(complete && part_end == end) {
+            on_progress(download);
+        }
+        let _ = block_end;
     }
 
     let data = store.read_at(start, (end - start) as usize)?;

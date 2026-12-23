@@ -310,6 +310,10 @@ pub struct BtRow {
     pub download_bytes_per_sec: u64,
     pub upload_bytes_per_sec: u64,
     pub finished: bool,
+    pub live_peers: u32,
+    pub seeders: u32,
+    pub connecting_peers: u32,
+    pub queued_peers: u32,
 }
 
 pub struct WebState {
@@ -2590,14 +2594,19 @@ fn render_home(state: &WebState) -> String {
             )
         };
         downloads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{}\">{}</td><td class=\"num\">—</td>{actions}</tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{}\">{}</td><td class=\"num\"><span class=\"peer-count\" title=\"{} live peers ({} seeders, {} connecting, {} queued)\">{}</span></td>{actions}</tr>",
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.total_bytes,
             format_size(torrent.total_bytes),
             progress_html,
             escape(&speed_title),
-            escape(&speed_text)
+            escape(&speed_text),
+            torrent.live_peers,
+            torrent.seeders,
+            torrent.connecting_peers,
+            torrent.queued_peers,
+            torrent.live_peers
         ));
     }
     let download_colspan = if controls { 7 } else { 6 };
@@ -4159,7 +4168,7 @@ fn render_json(state: &WebState) -> String {
         .iter()
         .map(|torrent| {
             format!(
-                "{{\"id\":{},\"name\":\"{}\",\"state\":\"{}\",\"progress_bytes\":{},\"total_bytes\":{},\"uploaded_bytes\":{},\"info_hash\":\"{}\",\"download_bytes_per_sec\":{},\"upload_bytes_per_sec\":{},\"finished\":{}}}",
+                "{{\"id\":{},\"name\":\"{}\",\"state\":\"{}\",\"progress_bytes\":{},\"total_bytes\":{},\"uploaded_bytes\":{},\"info_hash\":\"{}\",\"download_bytes_per_sec\":{},\"upload_bytes_per_sec\":{},\"finished\":{},\"live_peers\":{},\"seeders\":{},\"connecting_peers\":{},\"queued_peers\":{}}}",
                 torrent.id,
                 escape_json(&torrent.name),
                 escape_json(&torrent.state),
@@ -4169,7 +4178,11 @@ fn render_json(state: &WebState) -> String {
                 escape_json(&torrent.info_hash),
                 torrent.download_bytes_per_sec,
                 torrent.upload_bytes_per_sec,
-                torrent.finished
+                torrent.finished,
+                torrent.live_peers,
+                torrent.seeders,
+                torrent.connecting_peers,
+                torrent.queued_peers
             )
         })
         .collect();

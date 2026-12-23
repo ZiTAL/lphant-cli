@@ -11,8 +11,17 @@
   scan all bytes every start). The previous `bittorrent.state` file is migrated
   once automatically and removed; `bt remove` updates librqbit persistence.
   Test covers add → restart → restore → remove → empty restore and legacy
-  migration (`390 tests` total; `./tests/all.sh`, `fmt` y `clippy -D warnings`
+  migration (`391 tests` total; `./tests/all.sh`, `fmt` y `clippy -D warnings`
   verdes).
+- Performance/config wiring: BitTorrent `peer_limit` now applies
+  `BTMaxConnectionsPerFile` (clamped by `BTMaxConnectionsTotal`) and
+  `max_request_window` is raised from librqbit's 128 to 500. `/api/status` and
+  the web Peers column expose torrent peer diagnostics (`live_peers`,
+  `seeders`, `connecting_peers`, `queued_peers`). eDonkey downloads now
+  pipeline up to 4 blocks in flight and batch up to 3 ranges per
+  `RequestParts` packet; `MaxSourcesPerFile` is enforced for queued/known
+  sources and retries. Tests cover the multi-block request pipeline and
+  `MaxSourcesPerFile` cap.
 
 ## 0.5.12 — 2026-12-23
 

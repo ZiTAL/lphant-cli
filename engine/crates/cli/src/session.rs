@@ -489,6 +489,11 @@ impl Session {
             config.tcp_port = self.config.get_ushort("TCPPort").unwrap_or(4662);
             config.udp_port = self.config.get_ushort("UDPPort").unwrap_or(4672);
             config.listen_port = Some(config.tcp_port);
+            config.max_sources_per_file = self
+                .config
+                .get_int("MaxSourcesPerFile")
+                .and_then(|value| usize::try_from(value).ok())
+                .unwrap_or(20);
             config.download_limiter = Some(edk_download_limiter);
             config.upload_limiter = Some(edk_upload_limiter);
             config.upload_stats_path = self
@@ -521,6 +526,22 @@ impl Session {
                 .or_else(|| self.download_dir.clone())
                 .unwrap_or_else(|| PathBuf::from("."));
             let persistence_dir = self.bt_persistence_dir(&dir);
+            let per_file_limit = self
+                .config
+                .get_int("BTMaxConnectionsPerFile")
+                .and_then(|value| usize::try_from(value).ok())
+                .filter(|value| *value > 0);
+            let total_limit = self
+                .config
+                .get_int("BTMaxConnectionsTotal")
+                .and_then(|value| usize::try_from(value).ok())
+                .filter(|value| *value > 0);
+            let peer_limit = match (per_file_limit, total_limit) {
+                (Some(per_file), Some(total)) => Some(per_file.min(total)),
+                (Some(per_file), None) => Some(per_file),
+                (None, Some(total)) => Some(total),
+                (None, None) => None,
+            };
             let bt_config = BtConfig {
                 download_dir: dir,
                 listen_port: port,
@@ -529,6 +550,8 @@ impl Session {
                 upload_limit_bps: bt_upload_bps,
                 persistence_dir: Some(persistence_dir),
                 fastresume: true,
+                peer_limit,
+                max_request_window: Some(500),
                 ..BtConfig::default()
             };
             match BtSession::new(bt_config) {
@@ -3927,6 +3950,10 @@ fn bt_row(torrent: BtTorrent) -> BtRow {
         download_bytes_per_sec: torrent.download_bytes_per_sec,
         upload_bytes_per_sec: torrent.upload_bytes_per_sec,
         finished: torrent.finished,
+        live_peers: torrent.live_peers,
+        seeders: torrent.seeders,
+        connecting_peers: torrent.connecting_peers,
+        queued_peers: torrent.queued_peers,
     }
 }
 

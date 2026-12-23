@@ -501,6 +501,11 @@ fn kad_and_bittorrent_pages_and_json() {
             download_bytes_per_sec: 1024,
             upload_bytes_per_sec: 8,
             finished: false,
+
+            live_peers: 0,
+            seeders: 0,
+            connecting_peers: 0,
+            queued_peers: 0,
         });
     }
 
@@ -2326,6 +2331,11 @@ fn foreground_control_queues_commands_for_the_repl() {
             download_bytes_per_sec: 0,
             upload_bytes_per_sec: 0,
             finished: false,
+
+            live_peers: 0,
+            seeders: 0,
+            connecting_peers: 0,
+            queued_peers: 0,
         });
     }
 
@@ -2436,6 +2446,11 @@ fn control_post_forwards_commands_to_daemon_socket() {
             download_bytes_per_sec: 0,
             upload_bytes_per_sec: 0,
             finished: false,
+
+            live_peers: 0,
+            seeders: 0,
+            connecting_peers: 0,
+            queued_peers: 0,
         });
     }
 
@@ -2653,6 +2668,11 @@ fn home_filters_and_search_workflows() {
             download_bytes_per_sec: 1024,
             upload_bytes_per_sec: 8,
             finished: false,
+
+            live_peers: 0,
+            seeders: 0,
+            connecting_peers: 0,
+            queued_peers: 0,
         });
     }
     let worker = std::thread::spawn(move || {
@@ -3262,6 +3282,11 @@ fn torrent_initializing_shows_checking_in_speed_column() {
         download_bytes_per_sec: 0,
         upload_bytes_per_sec: 0,
         finished: false,
+
+        live_peers: 0,
+        seeders: 0,
+        connecting_peers: 0,
+        queued_peers: 0,
     });
     let html = render_home(&state);
     assert!(html.contains(
@@ -3276,11 +3301,20 @@ fn torrent_initializing_shows_checking_in_speed_column() {
 
     state.bittorrent[0].state = "live".into();
     state.bittorrent[0].download_bytes_per_sec = 2048;
+    state.bittorrent[0].live_peers = 2;
+    state.bittorrent[0].seeders = 1;
+    state.bittorrent[0].connecting_peers = 1;
+    state.bittorrent[0].queued_peers = 3;
     let html = render_home(&state);
     assert!(html.contains("<td class=\"num download-speed\" title=\"2048 bytes/s\">2.00 KB/s</td>"));
     assert!(html.contains("aria-valuetext=\"50.0% (50 B / 100 B)\""));
     assert!(html.contains("50 B / 100 B"));
+    assert!(html.contains("title=\"2 live peers (1 seeders, 1 connecting, 3 queued)\">2</span>"));
     assert!(!html.contains("Checking 50.0%"));
+    let json = render_json(&state);
+    assert!(json.contains(
+        "\"finished\":false,\"live_peers\":2,\"seeders\":1,\"connecting_peers\":1,\"queued_peers\":3"
+    ));
 }
 
 #[test]

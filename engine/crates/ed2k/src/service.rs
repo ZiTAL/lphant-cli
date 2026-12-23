@@ -68,6 +68,8 @@ pub struct Ed2kConfig {
     pub upload_limiter: Option<Arc<TokenBucket>>,
     /// Optional file used to persist per-file uploaded byte counters.
     pub upload_stats_path: Option<PathBuf>,
+    /// Maximum sources kept per file (0 = unlimited).
+    pub max_sources_per_file: usize,
 }
 
 impl Ed2kConfig {
@@ -86,6 +88,7 @@ impl Ed2kConfig {
             download_limiter: None,
             upload_limiter: None,
             upload_stats_path: None,
+            max_sources_per_file: 20,
         }
     }
 }
@@ -1275,6 +1278,9 @@ fn session_loop(
                     }
                     dedupe_sources(&mut peers);
                     prioritize_peer_sources(&mut peers, source_health, Instant::now());
+                    if config.max_sources_per_file > 0 {
+                        peers.truncate(config.max_sources_per_file);
+                    }
                     let count = peers.len();
                     if count > 0 {
                         let cancel = Arc::new(AtomicBool::new(false));
@@ -1295,6 +1301,7 @@ fn session_loop(
                         let retry_delay = config.retry_delay;
                         let download_limiter = config.download_limiter.clone();
                         let upload_limiter = config.upload_limiter.clone();
+                        let max_sources_per_file = config.max_sources_per_file;
                         let client_id = lock(status).client_id.unwrap_or(0);
                         let (server_ip, server_port) = match config.server {
                             SocketAddr::V4(address) => {
@@ -1338,6 +1345,7 @@ fn session_loop(
                                     retry_delay,
                                     download_limiter,
                                     upload_limiter,
+                                    max_sources_per_file,
                                 )
                             })
                             .ok();
@@ -1701,6 +1709,7 @@ struct TransferProgress {
 struct PeerWorkerContext {
     file_hash: [u8; 16],
     part_path: PathBuf,
+    max_sources: usize,
     progress: Arc<Mutex<TransferProgress>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
@@ -1849,12 +1858,18 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
         let mut local_download = lock(&ctx.progress).download.clone();
         let queue_sources = Arc::clone(&ctx.sources);
         let known_sources = Arc::clone(&ctx.known_sources);
+        let max_sources = ctx.max_sources;
         let current_source = source;
         let mut on_sources = move |incoming: Vec<Source>| {
             let mut fresh = Vec::new();
             {
                 let mut known = lock(&known_sources);
                 let entry = known.entry(file_hash).or_default();
+                let known_cap = if max_sources > 0 {
+                    max_sources.min(MAX_SOURCE_EXCHANGE_SOURCES)
+                } else {
+                    MAX_SOURCE_EXCHANGE_SOURCES
+                };
                 for candidate in incoming {
                     if !valid_peer_source(&candidate)
                         || (candidate.ip == current_source.ip
@@ -1867,7 +1882,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                         .any(|known| known.ip == candidate.ip && known.port == candidate.port)
                     {
                         entry.push(candidate);
-                        if entry.len() > MAX_SOURCE_EXCHANGE_SOURCES {
+                        while entry.len() > known_cap.max(1) {
                             entry.remove(0);
                         }
                     }
@@ -1876,6 +1891,9 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
             }
             let mut queue = lock(&queue_sources);
             for candidate in fresh {
+                if max_sources > 0 && queue.len() >= max_sources.saturating_sub(1) {
+                    break;
+                }
                 if candidate.ip == current_source.ip && candidate.port == current_source.port {
                     continue;
                 }
@@ -2098,6 +2116,7 @@ fn transfer_worker(
     retry_delay: Duration,
     download_limiter: Option<Arc<TokenBucket>>,
     upload_limiter: Option<Arc<TokenBucket>>,
+    max_sources_per_file: usize,
 ) {
     let file_hash = download.file_hash;
     {
@@ -2123,8 +2142,12 @@ fn transfer_worker(
         claimed: HashSet::new(),
         completed: false,
     }));
+    let max_sources = max_sources_per_file;
     let last_error = Arc::new(Mutex::new("no sources".to_string()));
     let mut current_sources = sources;
+    if max_sources > 0 {
+        current_sources.truncate(max_sources);
+    }
     for attempt in 0..attempts.max(1) {
         if cancel.load(Ordering::Relaxed) {
             return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
@@ -2141,6 +2164,7 @@ fn transfer_worker(
             let ctx = PeerWorkerContext {
                 file_hash,
                 part_path: part_path.clone(),
+                max_sources,
                 progress: Arc::clone(&progress),
                 events: Arc::clone(&events),
                 active_sources: Arc::clone(&active_sources),
@@ -2188,6 +2212,9 @@ fn transfer_worker(
                 }
                 if !fresh.is_empty() {
                     current_sources = merge_sources(fresh, current_sources);
+                    if max_sources > 0 {
+                        current_sources.truncate(max_sources);
+                    }
                 }
             }
         }
@@ -2889,7 +2916,10 @@ mod tests {
             let request = Packet::read(&mut stream).unwrap();
             assert_eq!(request.command, ClientCommand::RequestParts as u8);
             let request = BlockRequest::parse(&request.payload).unwrap();
-            assert_eq!(request.blocks, vec![(0, BLOCK_SIZE as u32)]);
+            assert_eq!(
+                request.blocks,
+                vec![(0, BLOCK_SIZE as u32), (BLOCK_SIZE as u32, 200_000)]
+            );
             SendingPart {
                 file_hash: hash,
                 start: 0,
@@ -2963,6 +2993,48 @@ mod tests {
         drop(service);
         let _ = std::fs::remove_file(&path);
         peer.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn max_sources_per_file_caps_queued_sources() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x7F00_0002u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            while Packet::read(&mut stream).is_ok() {}
+        });
+        let mut config = Ed2kConfig::new(server_addr);
+        config.max_sources_per_file = 2;
+        config.peer_connect_timeout = Duration::from_millis(50);
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| service.status().connected));
+        let path = std::env::temp_dir().join(format!(
+            "lphant-max-sources-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sources = (0..5)
+            .map(|port| Source::plain(u32::from_le_bytes([127, 0, 0, 1]), 40000 + port))
+            .collect();
+        let download = Download::new([0xAB; 16], 100, vec![]);
+        let count = service
+            .download(download, path.clone(), sources, 1)
+            .unwrap();
+        assert_eq!(count, 2);
+        drop(service);
+        let _ = std::fs::remove_file(&path);
+        let _ = listener; // server thread exits when the stream closes
         server.join().unwrap();
     }
 

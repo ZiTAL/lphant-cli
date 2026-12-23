@@ -106,6 +106,10 @@ fn sample_bt_torrent() -> BtTorrent {
         upload_bytes_per_sec: 128,
         finished: true,
         error: None,
+        live_peers: 0,
+        seeders: 0,
+        connecting_peers: 0,
+        queued_peers: 0,
     }
 }
 

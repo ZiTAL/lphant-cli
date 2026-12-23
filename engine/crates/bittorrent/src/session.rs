@@ -17,8 +17,8 @@ use crate::peer::DEFAULT_BLOCK_SIZE;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::limits::LimitsConfig;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, DhtSessionConfig, ListenerOptions, Session, SessionOptions,
-    SessionPersistenceConfig, TorrentStatsState,
+    AddTorrent, AddTorrentOptions, ConnectionOptions, DhtSessionConfig, ListenerOptions,
+    PeerConnectionOptions, Session, SessionOptions, SessionPersistenceConfig, TorrentStatsState,
 };
 use tokio::runtime::Runtime;
 
@@ -54,6 +54,10 @@ pub struct BtConfig {
     pub persistence_dir: Option<PathBuf>,
     /// Reuse persisted piece bitfields to avoid a full recheck on startup.
     pub fastresume: bool,
+    /// Default maximum connected peers per torrent (`BTMaxConnectionsPerFile`).
+    pub peer_limit: Option<usize>,
+    /// Outstanding block request window per peer (librqbit default is 128).
+    pub max_request_window: Option<usize>,
 }
 
 impl Default for BtConfig {
@@ -68,6 +72,8 @@ impl Default for BtConfig {
             upload_limit_bps: None,
             persistence_dir: None,
             fastresume: false,
+            peer_limit: None,
+            max_request_window: None,
         }
     }
 }
@@ -105,6 +111,10 @@ pub struct BtTorrent {
     pub upload_bytes_per_sec: u64,
     pub finished: bool,
     pub error: Option<String>,
+    pub live_peers: u32,
+    pub seeders: u32,
+    pub connecting_peers: u32,
+    pub queued_peers: u32,
 }
 
 impl BtTorrent {
@@ -147,12 +157,22 @@ impl BtSession {
                 .map(|folder| SessionPersistenceConfig::Json {
                     folder: Some(folder),
                 }),
+            peer_limit: config.peer_limit,
             ratelimits: LimitsConfig {
                 download_bps: nonzero_limit(config.download_limit_bps),
                 upload_bps: nonzero_limit(config.upload_limit_bps),
             },
             ..SessionOptions::default()
         };
+        if let Some(max_request_window) = config.max_request_window {
+            options.connect = Some(ConnectionOptions {
+                peer_opts: Some(PeerConnectionOptions {
+                    max_request_window: Some(max_request_window.max(1)),
+                    ..PeerConnectionOptions::default()
+                }),
+                ..ConnectionOptions::default()
+            });
+        }
         if let Some(port) = config.listen_port {
             options.listen = Some(ListenerOptions {
                 listen_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
@@ -286,6 +306,7 @@ impl BtSession {
                     TorrentStatsState::Initializing { .. } => ("initializing".to_string(), 0, 0),
                     TorrentStatsState::Error => ("error".to_string(), 0, 0),
                 };
+                let peer_stats = stats.live.as_ref().map(|live| &live.snapshot.peer_stats);
                 BtTorrent {
                     id,
                     info_hash: handle.info_hash().as_string(),
@@ -298,6 +319,10 @@ impl BtSession {
                     upload_bytes_per_sec: upload,
                     finished: stats.finished,
                     error: stats.error,
+                    live_peers: peer_stats.map_or(0, |peers| peers.live),
+                    seeders: peer_stats.map_or(0, |peers| peers.live_seeders),
+                    connecting_peers: peer_stats.map_or(0, |peers| peers.connecting),
+                    queued_peers: peer_stats.map_or(0, |peers| peers.queued),
                 }
             })
             .collect::<Vec<_>>()
