@@ -5,16 +5,25 @@
 ### Fixed
 - Web auth/UI: with no `RemotePassword` configured, the Logout link is hidden
   (and empty-password state behaves as no auth); `/logout` keeps revoking the
-  session when a password is set. With a password configured, Status → Runtime
-  now exposes a Web password form (`POST /status/password`, new password +
-  confirmation, 1–256 chars) that hashes and saves `RemotePassword` through
-  `setconfig`, clears all web sessions and redirects to `/login`.
-  `RemotePassword` stays out of the Config page and `/api/status`.
+  session when a password is set. With a password configured, Config → Others
+  exposes a Web password form (`POST /config/password`, with
+  `/status/password` kept as an alias; new password + confirmation, 1–256
+  chars) that hashes and saves `RemotePassword` through `setconfig`, clears
+  all web sessions and redirects to `/login`. `RemotePassword` stays out of
+  config rows and `/api/status`.
+- Config tabs: **Advanced** and **Other** are merged into a single final
+  **Others** tab containing the advanced keys, custom/unknown keys and the
+  Web password form (removed from Status → Runtime).
+- Shared folders refresh without restart: changing `SharedFolders` in the
+  running daemon now reconciles the eDonkey shared list immediately, and a
+  throttled directory scan (every 2 s) follows added, moved, renamed or
+  deleted/edited files. Completed downloads remain shared outside the folders,
+  priorities are preserved for moved files and disappeared paths are pruned.
 - Startup queue loading prunes orphan `.part` files in `TempFolders[0]` when
   there is no readable `.part.met`/`.part.met.backup` (including corrupt
   metadata); valid normal/backup pairs are preserved. Test covers orphan,
   corrupt pair, valid pair and valid backup pair.
-  Tests: 384 total (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+  Tests: 386 total (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
 - Direct eDonkey downloads that fail before entering the queue now remove the
   newly created `.part`/sidecar files instead of leaving orphan `.part` files
   in `TempFolders[0]`; pre-existing queued parts are preserved, and

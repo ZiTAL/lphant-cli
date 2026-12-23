@@ -831,6 +831,157 @@ fn shared_folders_are_registered_as_shared_on_startup() {
 }
 
 #[test]
+fn shared_folders_refresh_without_restart_on_config_change() {
+    let dir = unique_path("shared-refresh");
+    let first = dir.join("first");
+    let second = dir.join("second");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+
+    let data_a = b"first shared file".to_vec();
+    let data_b = b"second shared file".to_vec();
+    let data_done = b"completed download outside folders".to_vec();
+    std::fs::write(first.join("a.bin"), &data_a).unwrap();
+    let completed = dir.join("completed.bin");
+    std::fs::write(&completed, &data_done).unwrap();
+
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![first.display().to_string()]),
+    );
+    let mut session = Session::new(config, Vec::new());
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+        ..ServiceConfig::default()
+    });
+    let hash_a = md4(&data_a);
+    let hash_done = md4(&data_done);
+    {
+        let service = session.ed2k.as_ref().unwrap();
+        assert_eq!(service.shared_files().len(), 1);
+        assert_eq!(service.shared_files()[0].path, first.join("a.bin"));
+        assert!(service.set_shared_priority(&hash_a, 2));
+        service
+            .share_file_with_priority(
+                hash_done,
+                "completed.bin",
+                data_done.len() as u64,
+                completed.clone(),
+                3,
+            )
+            .unwrap();
+    }
+    session.completed_paths.insert(hash_done, completed.clone());
+
+    // A file moved to the newly configured folder follows its new path and
+    // keeps its priority; a newly added file is registered too, and the
+    // completed download outside SharedFolders remains shared.
+    std::fs::rename(first.join("a.bin"), second.join("a.bin")).unwrap();
+    std::fs::write(second.join("b.bin"), &data_b).unwrap();
+    let output = session.set_config_value("SharedFolders", &second.display().to_string());
+    assert!(output.starts_with("SharedFolders = "), "{output}");
+    let files = session.ed2k.as_ref().unwrap().shared_files();
+    let by_name = |name: &str| {
+        files
+            .iter()
+            .find(|file| file.name == name)
+            .unwrap_or_else(|| panic!("missing shared file {name}: {files:?}"))
+    };
+    assert_eq!(files.len(), 3, "{files:?}");
+    assert_eq!(by_name("a.bin").path, second.join("a.bin"));
+    assert_eq!(by_name("a.bin").file_hash, hash_a);
+    assert_eq!(by_name("a.bin").priority, 2);
+    assert_eq!(by_name("b.bin").path, second.join("b.bin"));
+    assert_eq!(by_name("b.bin").file_hash, md4(&data_b));
+    assert_eq!(by_name("completed.bin").path, completed);
+    assert_eq!(by_name("completed.bin").priority, 3);
+
+    // Clearing SharedFolders drops folder files but keeps completed downloads.
+    let output = session.set_config_value("SharedFolders", ",");
+    assert!(output.starts_with("SharedFolders = "), "{output}");
+    let files = session.ed2k.as_ref().unwrap().shared_files();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].name, "completed.bin");
+
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn shared_folders_refresh_automatically_when_entries_move() {
+    let dir = unique_path("shared-watch");
+    let shared = dir.join("shared");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&shared).unwrap();
+
+    let data_a = b"watched shared file".to_vec();
+    let data_b = b"added shared file".to_vec();
+    std::fs::write(shared.join("a.bin"), &data_a).unwrap();
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    let mut session = Session::new(config, Vec::new());
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+        ..ServiceConfig::default()
+    });
+    let hash_a = md4(&data_a);
+    {
+        let service = session.ed2k.as_ref().unwrap();
+        assert_eq!(service.shared_files().len(), 1);
+        assert!(service.set_shared_priority(&hash_a, 2));
+    }
+
+    session.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::rename(shared.join("a.bin"), shared.join("renamed.bin")).unwrap();
+    std::fs::write(shared.join("b.bin"), &data_b).unwrap();
+    session.tick();
+
+    let files = session.ed2k.as_ref().unwrap().shared_files();
+    let by_name = |name: &str| {
+        files
+            .iter()
+            .find(|file| file.name == name)
+            .unwrap_or_else(|| panic!("missing shared file {name}: {files:?}"))
+    };
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert_eq!(by_name("renamed.bin").path, shared.join("renamed.bin"));
+    assert_eq!(by_name("renamed.bin").file_hash, hash_a);
+    assert_eq!(by_name("renamed.bin").priority, 2);
+    assert_eq!(by_name("b.bin").file_hash, md4(&data_b));
+
+    session.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::remove_file(shared.join("b.bin")).unwrap();
+    session.tick();
+    let files = session.ed2k.as_ref().unwrap().shared_files();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].name, "renamed.bin");
+
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn finalize_avoids_collisions_and_removes_temp_metadata() {
     let dir = unique_path("finalize-collision");
     let temp = dir.join(".tmp");

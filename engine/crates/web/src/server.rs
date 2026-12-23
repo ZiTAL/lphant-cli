@@ -551,7 +551,11 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     if request.path == "/status/username" && request.method == "POST" {
         return handle_status_username(&mut stream, &request, state);
     }
-    if request.path == "/status/password" && request.method == "POST" {
+    if matches!(
+        request.path.as_str(),
+        "/config/password" | "/status/password"
+    ) && request.method == "POST"
+    {
         return handle_status_password(&mut stream, &request, state);
     }
 
@@ -3375,22 +3379,12 @@ fn render_runtime_details(state: &WebState) -> String {
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| "—".to_string());
-    let password_row = if web_password_configured(state) {
-        "<tr><th>Web password</th><td><form method=\"post\" action=\"/status/password\" class=\"inline-form\">\
-         <input id=\"status-password\" name=\"password\" type=\"password\" placeholder=\"New password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"New web password\">\
-         <input id=\"status-password-confirm\" name=\"confirm\" type=\"password\" placeholder=\"Confirm password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"Confirm web password\">\
-         <button type=\"submit\" class=\"secondary\">Save</button>\
-         <p id=\"status-password-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form></td></tr>"
-    } else {
-        ""
-    };
     format!(
         "<tr><th>eDonkey ID</th><td>{}</td></tr>\
          <tr><th>eDonkey Username</th><td><form method=\"post\" action=\"/status/username\" class=\"inline-form\">\
          <input id=\"status-username\" name=\"username\" type=\"text\" value=\"{ed2k_username}\" maxlength=\"256\" required autocomplete=\"off\">\
          <button type=\"submit\" class=\"secondary\">Save</button>\
          <p id=\"status-username-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form></td></tr>\
-         {password_row}\
          <tr><th>Kad ID</th><td>{}</td></tr>\
          <tr><th>Kad IP</th><td>{}</td></tr>",
         escape(&ed2k_id),
@@ -3443,25 +3437,6 @@ const STATUS_SCRIPT: &str = r#"<script>
       invalidMessage: 'Enter a username between 1 and 256 characters.',
       successMessage: 'Saved',
       successUrl: '/status'
-    });
-  }
-  var passwordForm = document.querySelector('form[action="/status/password"]');
-  if (passwordForm) {
-    window.enhanceForm(passwordForm, {
-      endpoint: '/status/password',
-      input: passwordForm.querySelector('input[name="password"]'),
-      requireInput: true,
-      validate: function (form) {
-        var password = form.querySelector('input[name="password"]');
-        var confirm = form.querySelector('input[name="confirm"]');
-        if (!password || !confirm || password.value !== confirm.value) {
-          return 'Passwords do not match.';
-        }
-        return '';
-      },
-      invalidMessage: 'Enter a web password between 1 and 256 characters.',
-      successMessage: 'Saved',
-      successUrl: '/login'
     });
   }
 })();
@@ -3599,19 +3574,17 @@ enum ConfigGroup {
     BitTorrent,
     Network,
     Files,
-    Advanced,
+    Others,
     Runtime,
-    Other,
 }
 
 impl ConfigGroup {
-    const ORDER: [Self; 6] = [
+    const ORDER: [Self; 5] = [
         Self::Ed2k,
         Self::BitTorrent,
         Self::Network,
         Self::Files,
-        Self::Advanced,
-        Self::Other,
+        Self::Others,
     ];
 
     fn title(self) -> &'static str {
@@ -3620,9 +3593,8 @@ impl ConfigGroup {
             Self::BitTorrent => "BitTorrent",
             Self::Network => "Network",
             Self::Files => "Files / Sharing",
-            Self::Advanced => "Advanced",
+            Self::Others => "Others",
             Self::Runtime => "Runtime",
-            Self::Other => "Other",
         }
     }
 
@@ -3632,9 +3604,8 @@ impl ConfigGroup {
             Self::BitTorrent => "bittorrent",
             Self::Network => "network",
             Self::Files => "files",
-            Self::Advanced => "advanced",
+            Self::Others => "others",
             Self::Runtime => "runtime",
-            Self::Other => "other",
         }
     }
 }
@@ -3674,9 +3645,10 @@ fn config_group(key: &str) -> ConfigGroup {
         | "ReceiveMessageFromFriendOnly"
         | "MessageFilter"
         | "DownloadServerMet"
-        | "ServerMetUri" => ConfigGroup::Advanced,
-        "ID" | "UserName" | "KadID" | "KadIP" | "RemotePassword" => ConfigGroup::Runtime,
-        _ => ConfigGroup::Other,
+        | "ServerMetUri" => ConfigGroup::Others,
+        "RemotePassword" => ConfigGroup::Others,
+        "ID" | "UserName" | "KadID" | "KadIP" => ConfigGroup::Runtime,
+        _ => ConfigGroup::Others,
     }
 }
 
@@ -3845,6 +3817,17 @@ fn config_control(id: &str, key: &str, ty: &str, value: &str, readonly: bool) ->
     }
 }
 
+fn render_web_password_item() -> &'static str {
+    "<div class=\"config-item\">\
+     <div class=\"config-info\"><label for=\"config-password\">Web password</label>\
+     <div class=\"config-meta\"><span class=\"muted\">Change the password used to sign in to the web interface.</span></div></div>\
+     <div class=\"config-control\"><form method=\"post\" action=\"/config/password\" class=\"inline-form\">\
+     <input id=\"config-password\" name=\"password\" type=\"password\" placeholder=\"New password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"New web password\">\
+     <input id=\"config-password-confirm\" name=\"confirm\" type=\"password\" placeholder=\"Confirm password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"Confirm web password\">\
+     <button type=\"submit\" class=\"secondary\">Save</button>\
+     <p id=\"config-password-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form></div></div>"
+}
+
 fn render_config(state: &WebState) -> String {
     let mut content = String::from("<h1>Configuration</h1>");
     if state.config.is_empty() {
@@ -3860,7 +3843,9 @@ fn render_config(state: &WebState) -> String {
             .config
             .iter()
             .enumerate()
-            .filter(|(_, (key, _))| key != "ServerMetUri" && config_group(key) == group)
+            .filter(|(_, (key, _))| {
+                key != "ServerMetUri" && key != "RemotePassword" && config_group(key) == group
+            })
             .map(|(index, (key, value))| (index, key.as_str(), value.as_str(), config_label(key)))
             .collect();
         entries.sort_by(|left, right| {
@@ -3892,6 +3877,9 @@ fn render_config(state: &WebState) -> String {
                      <div class=\"config-control\">{control}</div></div>"
                 ));
             }
+        }
+        if group == ConfigGroup::Others && web_password_configured(state) {
+            items.push_str(render_web_password_item());
         }
         if items.is_empty() {
             continue;
@@ -3999,6 +3987,25 @@ const CONFIG_SCRIPT: &str = r#"<script>
       });
     }
   });
+  var passwordForm = document.querySelector('form[action="/config/password"]');
+  if (passwordForm) {
+    window.enhanceForm(passwordForm, {
+      endpoint: '/config/password',
+      input: passwordForm.querySelector('input[name="password"]'),
+      requireInput: true,
+      validate: function (form) {
+        var password = form.querySelector('input[name="password"]');
+        var confirm = form.querySelector('input[name="confirm"]');
+        if (!password || !confirm || password.value !== confirm.value) {
+          return 'Passwords do not match.';
+        }
+        return '';
+      },
+      invalidMessage: 'Enter a web password between 1 and 256 characters.',
+      successMessage: 'Saved',
+      successUrl: '/login'
+    });
+  }
 })();
 </script>"#;
 

@@ -802,23 +802,32 @@ fn status_username_updates_via_control_command() {
 }
 
 #[test]
-fn status_password_form_only_renders_when_a_password_is_configured() {
-    let without = render_status(&WebState::default());
-    assert!(!without.contains("<form method=\"post\" action=\"/status/password\""));
-    assert!(!without.contains("id=\"status-password\""));
+fn config_password_form_only_renders_when_a_password_is_configured() {
+    let without = render_config(&WebState::default());
+    assert!(!without.contains("<form method=\"post\" action=\"/config/password\""));
+    assert!(!without.contains("id=\"config-password\""));
     assert!(!without.contains("Web password"));
 
-    let with = render_status(&WebState {
+    let with = render_config(&WebState {
         password: Some(lphant_core::md5::md5_hex(b"secret")),
         ..WebState::default()
     });
-    assert!(with.contains("<form method=\"post\" action=\"/status/password\""));
-    assert!(with.contains("id=\"status-password\""));
-    assert!(with.contains("id=\"status-password-confirm\""));
-    assert!(with.contains("<tr><th>Web password</th>"));
-    assert!(with.contains("endpoint: '/status/password'"));
+    assert!(with.contains("<h2>Others</h2>"));
+    assert!(with.contains("<form method=\"post\" action=\"/config/password\""));
+    assert!(with.contains("id=\"config-password\""));
+    assert!(with.contains("id=\"config-password-confirm\""));
+    assert!(with.contains("<label for=\"config-password\">Web password</label>"));
+    assert!(with.contains("endpoint: '/config/password'"));
     assert!(with.contains("Passwords do not match."));
     assert!(!with.contains("5EBE2294ECD0E0F08EAB7690D2A6EE69"));
+
+    let status = render_status(&WebState {
+        password: Some(lphant_core::md5::md5_hex(b"secret")),
+        ..WebState::default()
+    });
+    assert!(!status.contains("Web password"));
+    assert!(!status.contains("/config/password"));
+    assert!(!status.contains("/config/password"));
 }
 
 #[test]
@@ -837,7 +846,7 @@ fn logout_link_is_hidden_without_a_configured_password() {
     assert_nav(&home, "/status", "normal", "Status");
     let status = http_request(address, "GET", "/status", None, "");
     assert!(status.starts_with("HTTP/1.1 200 OK"), "{status}");
-    assert!(!status.contains("<form method=\"post\" action=\"/status/password\""));
+    assert!(!status.contains("Web password"));
     let config = http_request(address, "GET", "/config", None, "");
     assert!(config.starts_with("HTTP/1.1 200 OK"), "{config}");
     assert!(!config.contains("href=\"/logout\""));
@@ -849,7 +858,7 @@ fn logout_link_is_hidden_without_a_configured_password() {
 }
 
 #[test]
-fn password_change_requires_login_matches_confirmation_and_sends_setconfig() {
+fn config_password_change_requires_login_matches_confirmation_and_sends_setconfig() {
     let server = WebServer::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();
     let state = server.state();
@@ -868,7 +877,7 @@ fn password_change_requires_login_matches_confirmation_and_sends_setconfig() {
     let response = http_request(
         address,
         "POST",
-        "/status/password",
+        "/config/password",
         None,
         "password=newpass&confirm=newpass",
     );
@@ -878,7 +887,7 @@ fn password_change_requires_login_matches_confirmation_and_sends_setconfig() {
     let response = http_request(
         address,
         "POST",
-        "/status/password",
+        "/config/password",
         cookie,
         "password=newpass&confirm=newpass",
     );
@@ -892,14 +901,14 @@ fn password_change_requires_login_matches_confirmation_and_sends_setconfig() {
         "password=&confirm=",
         "password=a%0Ab&confirm=a%0Ab",
     ] {
-        let response = http_request(address, "POST", "/status/password", cookie, bad);
+        let response = http_request(address, "POST", "/config/password", cookie, bad);
         assert!(
             response.starts_with("HTTP/1.1 400 Bad Request"),
             "{bad}: {response}"
         );
     }
     let too_long = format!("password={0}&confirm={0}", "a".repeat(257));
-    let response = http_request(address, "POST", "/status/password", cookie, &too_long);
+    let response = http_request(address, "POST", "/config/password", cookie, &too_long);
     assert!(
         response.starts_with("HTTP/1.1 400 Bad Request"),
         "{response}"
@@ -923,7 +932,7 @@ fn password_change_is_rejected_when_no_password_is_configured() {
     let response = http_request(
         address,
         "POST",
-        "/status/password",
+        "/config/password",
         None,
         "password=newpass&confirm=newpass",
     );
@@ -1283,7 +1292,7 @@ fn config_post_queues_setconfig_commands() {
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("role=\"tablist\""));
     assert!(response.contains("<h2>eDonkey / Kad</h2>"));
-    assert!(response.contains("<h2>Advanced</h2>"));
+    assert!(response.contains("<h2>Others</h2>"));
     assert!(response.contains("<code>MaxConnections</code>"));
     assert!(response.contains("data-config-key=\"MaxConnections\""));
     assert!(
@@ -1371,6 +1380,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
             ),
             ("CustomThing".into(), "x".into()),
         ],
+        password: Some("5EBE2294ECD0E0F08EAB7690D2A6EE69".into()),
         config_types: vec![
             ("MaxConnections".into(), "int".into()),
             ("MaxDownloadRate".into(), "float".into()),
@@ -1402,14 +1412,15 @@ fn config_page_groups_keys_and_uses_typed_controls() {
         "<h2>BitTorrent</h2>",
         "<h2>Network</h2>",
         "<h2>Files / Sharing</h2>",
-        "<h2>Advanced</h2>",
-        "<h2>Other</h2>",
+        "<h2>Others</h2>",
     ] {
         assert!(html.contains(heading), "missing {heading}");
     }
     for removed in [
         "<h2>Kad</h2>",
         "<h2>Runtime</h2>",
+        "<h2>Advanced</h2>",
+        "<h2>Other</h2>",
         "<h2>Web / Remote / Interfaces</h2>",
         "<h2>Web Cache / Proxy</h2>",
         "<h2>Privacy / Obfuscation</h2>",
@@ -1420,14 +1431,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     // Groups are presented as tabs/panels; only the Save of the custom
     // setting form remains (no per-row Save button).
     assert!(html.contains("role=\"tablist\""));
-    for tab in [
-        "ed2k",
-        "bittorrent",
-        "network",
-        "files",
-        "advanced",
-        "other",
-    ] {
+    for tab in ["ed2k", "bittorrent", "network", "files", "others"] {
         assert!(
             html.contains(&format!("role=\"tab\" id=\"tab-{tab}\"")),
             "{tab}"
@@ -1437,13 +1441,16 @@ fn config_page_groups_keys_and_uses_typed_controls() {
             "{tab}"
         );
     }
-    for removed in ["kad", "web", "webcache", "privacy", "runtime"] {
+    for removed in [
+        "kad", "web", "webcache", "privacy", "runtime", "advanced", "other",
+    ] {
         assert!(
             !html.contains(&format!("id=\"tab-{removed}\"")),
             "unexpected tab {removed}"
         );
     }
-    assert_eq!(html.matches(">Save</button>").count(), 0);
+    assert_eq!(html.matches(">Save</button>").count(), 1);
+    assert!(html.contains("<form method=\"post\" action=\"/config/password\""));
     assert!(!html.contains("Add custom setting"));
     assert!(!html.contains("ServerMetUri"));
     assert!(html.contains("<code>TCPPort</code>"));
@@ -1463,14 +1470,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     assert!(html.contains("Saving…"));
     // Tabs follow the declared group order.
     let mut previous = 0;
-    for tab in [
-        "ed2k",
-        "bittorrent",
-        "network",
-        "files",
-        "advanced",
-        "other",
-    ] {
+    for tab in ["ed2k", "bittorrent", "network", "files", "others"] {
         let position = html.find(&format!("id=\"tab-{tab}\"")).unwrap();
         assert!(position >= previous, "unexpected tab order at {tab}");
         previous = position;
@@ -1543,10 +1543,14 @@ fn config_page_groups_keys_and_uses_typed_controls() {
         assert!(!html[network_panel..files_panel].contains(&format!("<code>{key}</code>")));
     }
     assert!(html.contains("<span class=\"unit\">KB/s</span>"));
-    // Unknown keys land in Other and remain editable.
+    // Unknown keys and advanced keys share the Others panel and remain editable.
     assert!(html.contains("data-config-key=\"CustomThing\""));
-    // The web password hash is managed from Status, never rendered in Config.
-    assert!(!html.contains("RemotePassword"));
+    let others_panel = html.find("id=\"panel-others\"").unwrap();
+    assert!(html[others_panel..].contains("data-config-key=\"CustomThing\""));
+    assert!(html[others_panel..].contains("data-config-key=\"Language\""));
+    // The web password hash is managed from Others, never rendered as a row.
+    assert!(!html.contains("data-config-key=\"RemotePassword\""));
+    assert!(!html.contains("<code>RemotePassword</code>"));
     assert!(!html.contains("5EBE2294ECD0E0F08EAB7690D2A6EE69"));
 }
 
@@ -1556,9 +1560,16 @@ fn config_catalog_covers_all_41_default_keys() {
     assert_eq!(config.properties.len(), 41);
     assert!(config.get("StartNextStoppedFile").is_none());
     for property in &config.properties {
-        assert_ne!(
-            config_group(&property.key),
-            ConfigGroup::Other,
+        assert!(
+            matches!(
+                config_group(&property.key),
+                ConfigGroup::Ed2k
+                    | ConfigGroup::BitTorrent
+                    | ConfigGroup::Network
+                    | ConfigGroup::Files
+                    | ConfigGroup::Others
+                    | ConfigGroup::Runtime
+            ),
             "default key {} is not grouped",
             property.key
         );
@@ -1583,15 +1594,15 @@ fn config_catalog_covers_all_41_default_keys() {
     assert_eq!(config_group("IPFilterEnabled"), ConfigGroup::Network);
     assert_eq!(config_group("MaxDownloadRate"), ConfigGroup::Network);
     assert_eq!(config_group("MaxUploadRate"), ConfigGroup::Network);
-    assert_eq!(config_group("ServerMetUri"), ConfigGroup::Advanced);
-    assert_eq!(config_group("DownloadServerMet"), ConfigGroup::Advanced);
+    assert_eq!(config_group("ServerMetUri"), ConfigGroup::Others);
+    assert_eq!(config_group("DownloadServerMet"), ConfigGroup::Others);
     assert_eq!(config_group("BTSeedRatio"), ConfigGroup::BitTorrent);
-    assert_eq!(config_group("Language"), ConfigGroup::Advanced);
-    assert_eq!(config_group("MessageFilter"), ConfigGroup::Advanced);
+    assert_eq!(config_group("Language"), ConfigGroup::Others);
+    assert_eq!(config_group("MessageFilter"), ConfigGroup::Others);
     assert_eq!(config_group("TempFolders"), ConfigGroup::Files);
     assert_eq!(config_group("ID"), ConfigGroup::Runtime);
     assert_eq!(config_group("UserName"), ConfigGroup::Runtime);
-    assert_eq!(config_group("RemotePassword"), ConfigGroup::Runtime);
+    assert_eq!(config_group("RemotePassword"), ConfigGroup::Others);
     assert_eq!(config_unit("MaxDownloadRate"), Some("KB/s"));
     assert_eq!(config_unit("MaxUploadRate"), Some("KB/s"));
     assert_eq!(config_unit("BTSeedRatio"), Some("%"));
@@ -2571,7 +2582,7 @@ fn home_filters_and_search_workflows() {
     assert_nav(&home, "/config", "normal", "Config");
     assert_nav(&home, "/status", "normal", "Status");
     assert!(!home.contains("href=\"/logout\""));
-    assert!(!home.contains("action=\"/status/password\""));
+    assert!(!home.contains("action=\"/config/password\""));
     assert!(!home.contains("aria-label=\"Network filter\""));
     assert!(!home.contains("?network="));
     assert!(!home.contains("Kad network"));

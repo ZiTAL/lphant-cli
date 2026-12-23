@@ -129,6 +129,11 @@ pub struct Session {
     kad_source_cache: HashMap<[u8; 16], Vec<Source>>,
     /// Final paths of completed downloads (after `.part` -> real name).
     completed_paths: HashMap<[u8; 16], PathBuf>,
+    /// Last observed paths/metadata of SharedFolders files used to trigger
+    /// a live rescan when entries are added, moved or removed.
+    shared_folders_stamp: Vec<(PathBuf, Option<(SystemTime, u64)>)>,
+    /// Last time `shared_folders_stamp` was compared (throttles rescans).
+    shared_folders_checked_at: Instant,
     /// Download speed samples per file hash (for `status`/`files`/web).
     download_speeds: HashMap<[u8; 16], SpeedSample>,
     /// Upload-byte counter sample for `status`.
@@ -347,6 +352,8 @@ impl Session {
             kad_lookup_done: HashMap::new(),
             kad_source_cache: HashMap::new(),
             completed_paths: HashMap::new(),
+            shared_folders_stamp: Vec::new(),
+            shared_folders_checked_at: Instant::now(),
             download_speeds: HashMap::new(),
             last_uploaded: Cell::new(0),
             last_upload_at: Cell::new(Instant::now()),
@@ -463,9 +470,11 @@ impl Session {
                 .map(|dir| dir.join("uploaded.stats"));
             match Ed2kService::start(config) {
                 Ok(service) => {
-                    share_shared_folders(&service, &self.config);
+                    sync_shared_folders(&service, &self.config, &self.completed_paths);
                     register_completed_downloads(&service, &self.downloads, &self.completed_paths);
                     self.ed2k = Some(service);
+                    self.shared_folders_stamp = shared_folders_stamp(&self.config);
+                    self.shared_folders_checked_at = Instant::now();
                 }
                 Err(error) => self.ed2k_error = Some(format!("start ed2k service: {error}")),
             }
@@ -1804,6 +1813,13 @@ impl Session {
         if matches!(key, "MaxDownloadRate" | "MaxUploadRate") {
             self.refresh_rate_totals();
         }
+        if key == "SharedFolders" {
+            if let Some(service) = &self.ed2k {
+                sync_shared_folders(service, &self.config, &self.completed_paths);
+            }
+            self.shared_folders_stamp = shared_folders_stamp(&self.config);
+            self.shared_folders_checked_at = Instant::now();
+        }
         if let Err(error) = self.save_config() {
             return format!("setconfig: {error}\n");
         }
@@ -2314,9 +2330,26 @@ impl Session {
         self.drain_transfer_events();
         self.poll_kad_source_queries();
         self.retry_pending_transfers();
+        self.refresh_shared_folders_if_changed();
         self.sample_rate_usage();
         self.apply_rate_limits();
         self.refresh_web();
+    }
+
+    fn refresh_shared_folders_if_changed(&mut self) {
+        const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
+        if self.ed2k.is_none() || self.shared_folders_checked_at.elapsed() < RESCAN_INTERVAL {
+            return;
+        }
+        self.shared_folders_checked_at = Instant::now();
+        let stamp = shared_folders_stamp(&self.config);
+        if stamp == self.shared_folders_stamp {
+            return;
+        }
+        if let Some(service) = &self.ed2k {
+            sync_shared_folders(service, &self.config, &self.completed_paths);
+        }
+        self.shared_folders_stamp = stamp;
     }
 
     fn poll_kad_source_queries(&mut self) {
@@ -3250,15 +3283,27 @@ fn prune_missing_shared_files(service: &Ed2kService) {
     }
 }
 
-fn share_shared_folders(service: &Ed2kService, config: &Config) {
-    let Some(folders) = config.get_string_array("SharedFolders") else {
-        return;
-    };
+fn canonical_shared_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn configured_shared_folders(config: &Config) -> Vec<PathBuf> {
+    config
+        .get_string_array("SharedFolders")
+        .map(|folders| {
+            folders
+                .iter()
+                .map(|folder| folder.trim())
+                .filter(|folder| !folder.is_empty())
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn shared_folder_files(folders: &[PathBuf]) -> Vec<(PathBuf, String, u64, [u8; 16])> {
+    let mut files_out = Vec::new();
     for folder in folders {
-        let folder = folder.trim();
-        if folder.is_empty() {
-            continue;
-        }
         let Ok(entries) = fs::read_dir(folder) else {
             continue;
         };
@@ -3269,7 +3314,11 @@ fn share_shared_folders(service: &Ed2kService, config: &Config) {
             .collect();
         files.sort();
         for path in files {
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            let Some(name) = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+            else {
                 continue;
             };
             if name.starts_with('.')
@@ -3289,7 +3338,93 @@ fn share_shared_folders(service: &Ed2kService, config: &Config) {
             let Ok(hash) = lphant_core::ed2k::hash_file(&path) else {
                 continue;
             };
-            let _ = service.share_file(hash, name.to_string(), metadata.len(), path);
+            files_out.push((path, name, metadata.len(), hash));
+        }
+    }
+    files_out
+}
+
+fn shared_folders_stamp(config: &Config) -> Vec<(PathBuf, Option<(SystemTime, u64)>)> {
+    let mut stamp = Vec::new();
+    for folder in configured_shared_folders(config) {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+            .collect();
+        files.sort();
+        for path in files {
+            let metadata = fs::metadata(&path).ok();
+            let modified = metadata
+                .as_ref()
+                .and_then(|metadata| metadata.modified().ok());
+            let len = metadata.map_or(0, |metadata| metadata.len());
+            stamp.push((path, modified.map(|modified| (modified, len))));
+        }
+    }
+    stamp
+}
+
+/// Reconciles the running eDonkey service with the configured
+/// `SharedFolders`: shares new files, follows moved/renamed files, drops
+/// files whose folder was removed (unless they are completed downloads)
+/// and preserves the upload priority of files that remain shared.
+fn sync_shared_folders(
+    service: &Ed2kService,
+    config: &Config,
+    completed_paths: &HashMap<[u8; 16], PathBuf>,
+) {
+    let folders = configured_shared_folders(config);
+    let canonical_roots: Vec<PathBuf> = folders
+        .iter()
+        .map(|folder| canonical_shared_path(folder))
+        .collect();
+    let completed_canonical: HashSet<PathBuf> = completed_paths
+        .values()
+        .map(|path| canonical_shared_path(path))
+        .collect();
+    let desired = shared_folder_files(&folders);
+    let desired_by_path: HashMap<PathBuf, [u8; 16]> = desired
+        .iter()
+        .map(|(path, _, _, hash)| (canonical_shared_path(path), *hash))
+        .collect();
+    let existing = service.shared_files();
+    let existing_by_hash: HashMap<[u8; 16], (PathBuf, u8)> = existing
+        .iter()
+        .map(|file| (file.file_hash, (file.path.clone(), file.priority)))
+        .collect();
+
+    for shared in &existing {
+        if !shared.path.exists() {
+            service.unshare_file(&shared.file_hash);
+            continue;
+        }
+        let canonical = canonical_shared_path(&shared.path);
+        if completed_canonical.contains(&canonical) {
+            continue;
+        }
+        let in_configured_folder = canonical_roots
+            .iter()
+            .any(|root| canonical.starts_with(root));
+        let still_desired = desired_by_path.get(&canonical) == Some(&shared.file_hash);
+        if !in_configured_folder || !still_desired {
+            service.unshare_file(&shared.file_hash);
+        }
+    }
+
+    for (path, name, size, hash) in desired {
+        let canonical = canonical_shared_path(&path);
+        if let Some((old_path, priority)) = existing_by_hash.get(&hash) {
+            let old_canonical = canonical_shared_path(old_path);
+            if old_canonical == canonical || completed_canonical.contains(&old_canonical) {
+                continue;
+            }
+            let _ = service.share_file_with_priority(hash, name, size, path, *priority);
+        } else {
+            let _ = service.share_file(hash, name, size, path);
         }
     }
 }

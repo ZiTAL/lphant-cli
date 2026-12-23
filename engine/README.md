@@ -125,11 +125,14 @@ además de los campos previos):
 - `/files`: ficheros eDonkey compartidos con tamaño, hash, prioridad de subida
   auto-guardada, ruta, peers y carpetas compartidas configuradas.
 - `/config`: claves agrupadas en pestañas (`eDonkey / Kad`, `BitTorrent`,
-  `Network`, `Files / Sharing`, `Advanced`, `Other`) con
+  `Network`, `Files / Sharing`, `Others`) con
   claves ordenadas alfabéticamente por etiqueta dentro de cada pestaña y
   controles tipados (selectores, números
   acotados con unidad visible como `KB/s`, `%`, `ratio (0–1)` o
-  `connections`, listas separadas por comas) y auto-save al cambiar. El CLI
+  `connections`, listas separadas por comas) y auto-save al cambiar. `Others`
+  agrupa las claves avanzadas, las personalizadas y el cambio de contraseña
+  web (`POST /config/password`, visible solo si hay contraseña configurada).
+  El CLI
   usa siempre un `config.xml`: `--config PATH` o por defecto
   `$XDG_CONFIG_HOME/lphant/config.xml` (`~/.config/lphant/config.xml`); si no
   existe se crea con las 41 claves por defecto (claves estándar vigentes +

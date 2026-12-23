@@ -3,14 +3,16 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-23): **384 tests**; todas las tareas autónomas
+Estado actual (2026-12-23): **386 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.10`** está publicada en GitHub.
 T42 y T41g quedaron completadas; la única tarea sin marcar es **T41f** (firma
 visual del usuario), donde el bucle debe detenerse con `SUPERVISION_NEEDED`.
 `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la alineación del
 toolbar y la limpieza de `shared` fantasma. En `main` (bajo `Unreleased`) están
 además la poda de `.part` huérfanos, la limpieza de fallos de descarga directa
-y el fix web de Logout sin contraseña + cambio de contraseña en Status.
+y el fix web de Logout sin contraseña + cambio de contraseña en Config → Others
+(pestañas Advanced/Other fusionadas), además del refresco en caliente de
+`SharedFolders` (config y cambios en disco sin reinicio).
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.

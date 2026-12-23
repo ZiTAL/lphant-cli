@@ -20,11 +20,11 @@
 >   ficheros eDonkey compartidos con tamaño, hash, prioridad de subida
 >   auto-guardada por fila, ruta, peers y `SharedFolders` configuradas.
 > - **Config (`/config`, alias `.asp`):** claves agrupadas en pestañas
->   (`eDonkey / Network`, `Kad`, `BitTorrent`, `Web / Remote / Interfaces`,
->   `Advanced`, `Other`) con controles tipados por tipo (selectores para
->   bool/enum/idioma, números acotados, listas separadas por comas), campos
->   read-only para claves de runtime (`KadID`, `KadIP`, `ID`) y auto-save al
->   cambiar cada campo editable.
+>   (`eDonkey / Kad`, `BitTorrent`, `Network`, `Files / Sharing`, `Others`)
+>   con controles tipados por tipo (selectores para bool/enum/idioma, números
+>   acotados, listas separadas por comas), auto-save al cambiar cada campo
+>   editable y formulario de contraseña web en `Others` cuando hay contraseña
+>   configurada.
 > - **Search (`/search`):** una sola consulta ejecuta búsqueda eDonkey y Kad a
 >   la vez y pinta una tabla combinada con badge de red, ordenación
 >   `size`/`availability` (`asc`/`desc`), acciones de descarga y errores
