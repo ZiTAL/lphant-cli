@@ -1,6 +1,6 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-23): release `v0.5.10` publicada en GitHub y **378
+> Estado actual (2026-12-23): release `v0.5.10` publicada en GitHub y **379
 > tests** en `main`; T41g completado y Ubuntu 26.04 descargado/verificado; único
 > pendiente gated: **T41f (firma visual del usuario)**. Port R3 completado.
 > Host Mono/C# retirado en 0.5.0
@@ -401,7 +401,7 @@ activo; aMule detenido/deshabilitado) y mejoras en `main` publicadas en
   `UseKadProtocol`.
 
 Tras el pull la suite quedó en 357 tests; tras los fixes post-`v0.5.9` la
-suite actual es de **378 tests** (`./tests/all.sh` verde) y `main` sigue
+suite actual es de **379 tests** (`./tests/all.sh` verde) y `main` sigue
 sincronizado con `origin/main`.
 
 ### Validación y reparación en `opi5` (2026-12-22 tarde)
@@ -483,7 +483,7 @@ sincronizado con `origin/main`.
 
 ## Handoff post-v0.5.9 — estado para el siguiente agente (2026-12-22)
 
-- **Tests**: 378 en `main` (`./tests/all.sh` OK; clippy con
+- **Tests**: 379 en `main` (`./tests/all.sh` OK; clippy con
   `--config 'build.rustc="/usr/bin/rustc"'` OK por el shim local de Cargo).
 - **Commits post-`v0.5.9`** (último `c398fdc`): `4c4e225` dedupe `.part.met`;
   `b3fbb6d` TTL Kad/fallback `GetSources`; `b597924` reutilizar cola desde

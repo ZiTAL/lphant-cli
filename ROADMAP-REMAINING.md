@@ -4,7 +4,7 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T44, G1–G5, T41a–T41e, T41g y T42 completadas** (378 tests;
+Estado actual: **T20–T44, G1–G5, T41a–T41e, T41g y T42 completadas** (379 tests;
 versión `0.5.10` publicada en GitHub el 2026-12-23, que incluye los fixes
 post-`v0.5.9`, SourceExchange, >4 GiB, refactor web y alineación del toolbar;
 con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas,
@@ -335,7 +335,7 @@ publicación. Detalle y hallazgos en `REFACTOR.md`.
   rutas, API ni aspecto visual.
 - **Limpieza estructural**: tests de `server.rs` y `session.rs` movidos a
   `server/tests.rs` y `session/tests.rs`.
-- **Validación**: 378 tests, `fmt`, `clippy -D warnings` y `./tests/all.sh`
+- **Validación**: 379 tests, `fmt`, `clippy -D warnings` y `./tests/all.sh`
   verdes; regresión Playwright/Chromium escritorio (`1366×768`, `1920×1080`,
   `1024×768`) y móvil (`390×844`) sin overflow ni errores de página, con
   flujos de login, hamburguesa, `addlink` inválido/válido, Config auto-save,

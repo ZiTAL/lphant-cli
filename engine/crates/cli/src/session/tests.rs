@@ -686,6 +686,57 @@ fn migrates_legacy_parts_and_restores_temp_downloads() {
 }
 
 #[test]
+fn startup_prunes_orphan_and_corrupt_temp_parts() {
+    let dir = unique_path("prune-orphans");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&temp).unwrap();
+
+    let mut queue = DownloadQueue::new();
+    let mut pending = Download::new([0xAA; 16], 100, vec![[0xAA; 16]]);
+    pending.name = "keep.bin".into();
+    pending.receive(0, 50);
+    queue.add(pending);
+    queue.save_to_dir(&temp, now_secs()).unwrap();
+
+    std::fs::write(temp.join("002.part"), b"orphan without metadata").unwrap();
+    std::fs::write(temp.join("003.part"), b"corrupt metadata").unwrap();
+    std::fs::write(temp.join("003.part.met"), b"not a part.met").unwrap();
+
+    let mut backup = Download::new([0xBB; 16], 40, vec![[0xBB; 16]]);
+    backup.receive(0, 20);
+    let mut backup_met = Vec::new();
+    backup
+        .to_part_file(now_secs(), Vec::new())
+        .write(&mut backup_met)
+        .unwrap();
+    std::fs::write(temp.join("004.part"), vec![0u8; 40]).unwrap();
+    std::fs::write(temp.join("004.part.met.backup"), backup_met).unwrap();
+
+    let config_path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.write_file(&config_path).unwrap();
+
+    let session =
+        Session::load_with_services(Some(&config_path), None, None, &ServiceConfig::default());
+    assert_eq!(session.downloads.len(), 2);
+    assert!(temp.join("001.part").exists());
+    assert!(temp.join("001.part.met").exists());
+    assert!(temp.join("004.part").exists());
+    assert!(temp.join("004.part.met.backup").exists());
+    assert!(!temp.join("002.part").exists());
+    assert!(!temp.join("002.part.met").exists());
+    assert!(!temp.join("003.part").exists());
+    assert!(!temp.join("003.part.met").exists());
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn complete_part_in_temp_is_finalized_into_shared_folder_on_restart() {
     let dir = unique_path("temp-complete");
     let temp = dir.join("temp");

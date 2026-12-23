@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- Startup queue loading prunes orphan `.part` files in `TempFolders[0]` when
+  there is no readable `.part.met`/`.part.met.backup` (including corrupt
+  metadata); valid normal/backup pairs are preserved. Test covers orphan,
+  corrupt pair, valid pair and valid backup pair.
+  Tests: 379 total (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
 - Direct eDonkey downloads that fail before entering the queue now remove the
   newly created `.part`/sidecar files instead of leaving orphan `.part` files
   in `TempFolders[0]`; pre-existing queued parts are preserved, and

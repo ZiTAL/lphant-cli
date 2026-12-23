@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-23): **378 tests**; todas las tareas autónomas
+Estado actual (2026-12-23): **379 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.10`** está publicada en GitHub.
 T42 y T41g quedaron completadas; la única tarea sin marcar es **T41f** (firma
 visual del usuario), donde el bucle debe detenerse con `SUPERVISION_NEEDED`.
@@ -590,4 +590,7 @@ disponible o hace falta una acción manual, detenerse con
 - Post-`v0.5.10` (`Unreleased`): las descargas directas eDonkey que fallan
   antes de entrar en la cola eliminan el `.part`/sidecars recién creados
   (`TempFolders[0]` sin huérfanos); `cancel_download` usa el mismo helper de
-  limpieza. Regresión en `direct_download_reports_queued_peer_without_alternatives`.
+  limpieza; al cargar la cola se podan `.part` sin `.part.met`/`.part.met.backup`
+  válido (pares válidos y backups se conservan). Tests de regresión en
+  `direct_download_reports_queued_peer_without_alternatives` y
+  `startup_prunes_orphan_and_corrupt_temp_parts`.

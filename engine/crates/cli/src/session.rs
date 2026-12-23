@@ -838,6 +838,7 @@ impl Session {
             return;
         }
         let work_dir = self.temp_download_dir();
+        prune_orphan_parts(&work_dir);
         let legacy_dir = self.download_dir.clone();
         let mut combined = DownloadQueue::new();
 
@@ -3319,6 +3320,37 @@ fn remove_part_files(part_path: &Path) {
     let _ = fs::remove_file(part_path);
     for path in part_sidecar_paths(part_path) {
         let _ = fs::remove_file(path);
+    }
+}
+
+fn part_has_valid_met(dir: &Path, stem: &str) -> bool {
+    [".part.met", ".part.met.backup"].into_iter().any(|suffix| {
+        let path = dir.join(format!("{stem}{suffix}"));
+        let Ok(bytes) = fs::read(path) else {
+            return false;
+        };
+        lphant_ed2k::PartFile::read(&mut std::io::Cursor::new(bytes)).is_ok()
+    })
+}
+
+fn prune_orphan_parts(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut part_paths = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "part") {
+            part_paths.push(path);
+        }
+    }
+    for part_path in part_paths {
+        let Some(stem) = part_path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if !part_has_valid_met(dir, stem) {
+            remove_part_files(&part_path);
+        }
     }
 }
 
