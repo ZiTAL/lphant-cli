@@ -19,7 +19,8 @@ uploads/créditos (publicada en GitHub el 2026-12-23).
   `lphant-engine-20261223.tar.gz` (SHA-256
   `34121ff7515566f5d92e2cbb6aa0b35ba733f0834cade6d330cd943879c82855`);
   desplegada en `opi5` (ARM64). Tests: **395** (`./tests/all.sh`, `fmt` y
-  `clippy -D warnings` verdes).
+  `clippy -D warnings` verdes). CI del push de release en verde
+  (run `51448717833`).
 
 ## 0.5.16 — 2026-12-23
 

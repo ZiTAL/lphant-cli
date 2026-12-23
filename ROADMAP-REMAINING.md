@@ -6,9 +6,9 @@ build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
 por el usuario el 2026-12-23; 395 tests;
-versión `0.5.17` publicada en GitHub el 2026-12-23, que incluye subida eDonkey
-sin bloquear los locks globales durante E/S, caché persistente de hashes de
-`SharedFolders`, diagnóstico
+versión `0.5.17` publicada en GitHub el 2026-12-23 (commit `6600a23`, CI verde
+run `51448717833`), que incluye subida eDonkey sin bloquear los locks globales
+durante E/S, caché persistente de hashes de `SharedFolders`, diagnóstico
 por peer y pipeline eDonkey adaptativo RTT/BDP, fastresume, límites y pipeline
 eDonkey, los fixes post-`v0.5.11` (`SharedFolders`,
 persistencia BT y normalización web), los fixes post-`v0.5.10`, los fixes
@@ -440,6 +440,13 @@ paquete `lphant-engine-20261223.tar.gz`. Suite actual: **395 tests**, `fmt`,
 - **Pendiente**: `v0.5.17` publicada; no quedan descargas eDonkey en cola. El
   torrent de GTA queda persistido en `/home/pi/.config/lphant/bittorrent/` y
   el `.iso` sparse de 206 GB en `opi5` (no borrar sin confirmación).
+- **Próxima sesión (2026-12-24)**: partir de `6600a23` (CI verde) y `opi5` en
+  `0.5.17`. Orden sugerido: (1) Kad/fuentes muertas aMule
+  (`DeadSourceList`/`PartFile.cpp`, TTL/límites/reintentos); (2) cola/pipeline
+  de subida eDonkey (`MAX_BLOCK_REQUESTS=256`, fairness entre peers);
+  (3) diagnóstico trackers/DHT de BitTorrent y seguimiento del torrent GTA.
+  No tocar config/`.iso`/estado del torrent sin confirmación; `v0.5.18` solo
+  con aprobación explícita.
 
 ## Criterio de terminación del bucle
 

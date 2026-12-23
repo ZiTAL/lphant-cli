@@ -529,9 +529,10 @@ verde).
 
 ## Handoff post-v0.5.17 — estado para el siguiente agente (2026-12-23)
 
-- **Repositorio**: `main` sincronizado con `origin/main`, tag `v0.5.17`
-  publicado; incluye subida eDonkey sin locks globales durante E/S, caché
-  persistente de hashes de `SharedFolders`,
+- **Repositorio**: `main` sincronizado con `origin/main` en `6600a23`
+  (CI verde run `51448717833`), tag `v0.5.17` publicado; incluye subida
+  eDonkey sin locks globales durante E/S, caché persistente de hashes de
+  `SharedFolders`,
   diagnóstico por peer de BitTorrent, pipeline
   eDonkey adaptativo RTT/BDP, fastresume/persistencia librqbit, límites
   BT/eDonkey,
@@ -545,15 +546,21 @@ verde).
   e incluido en `v0.5.10`; `ROADMAP-REMAINING.md` secciones N (refactor) y O
   (post-`v0.5.10`); `CHANGELOG.md` con `0.5.12` (y anteriores); contexto
   detallado en `NEXT.md` → sesión 2026-12-23.
-- **Release**: **`v0.5.17` publicada** en GitHub (2026-12-23) con paquete
-  `lphant-engine-20261223.tar.gz`; incluye subida eDonkey sin locks globales
-  durante E/S, caché persistente de hashes de `SharedFolders`, pipeline
-  eDonkey adaptativo, diagnóstico por peer y fixes anteriores. No hay
-  bump/tag/push de release pendiente.
+- **Release**: **`v0.5.17` publicada** en GitHub (2026-12-23, CI verde run
+  `51448717833`) con paquete `lphant-engine-20261223.tar.gz`; incluye subida
+  eDonkey sin locks globales durante E/S, caché persistente de hashes de
+  `SharedFolders`, pipeline eDonkey adaptativo, diagnóstico por peer y fixes
+  anteriores. No hay bump/tag/push de release pendiente.
 - **Pendientes**: ninguno gated (T41f firmada el 2026-12-23); no quedan
   descargas eDonkey en cola; el torrent de GTA queda persistido con fastresume
   en `/home/pi/.config/lphant/bittorrent/` y el `.iso` sparse de 206 GB en
   `opi5` (no borrar sin confirmación).
+- **Próxima sesión (2026-12-24)**: partir de `6600a23` y `opi5` en `0.5.17`.
+  Candidatos: (1) Kad/fuentes muertas aMule (`DeadSourceList`/`PartFile.cpp`,
+  TTL/límites/reintentos); (2) cola/pipeline de subida eDonkey
+  (`MAX_BLOCK_REQUESTS=256`, fairness entre peers, tras liberar locks en
+  `v0.5.17`); (3) diagnóstico de trackers/DHT de BitTorrent y seguimiento del
+  torrent GTA. `v0.5.18` solo con aprobación explícita.
 - **Post-`v0.5.11` (incluidos en `v0.5.12`)**: refresco de `SharedFolders` en hilo de
   fondo con caché por metadata, defer de ficheros grandes en crecimiento y
   skip de sparse/incompletos (evita bloquear el socket de control y permite

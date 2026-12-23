@@ -86,13 +86,43 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 2. Decidir si insistir en las 5 descargas sin fuentes (no hay peer inicial
    alcanzable en `ed2k-rust`; 1984/SAP tienen resultados pero peers muertos;
    Lords/lphant sin resultados). No borrar sin confirmación.
-3. Comprobar CI de GitHub en verde tras el último push.
-4. `opi5` actualizado y verificado el 2026-12-23 (binario `0.5.10` con
-   Logout/Config → Others/Set-Change password azul y refresco de
-   `SharedFolders`); servicio activo y web con login funcionando.
+3. CI de `v0.5.17` en verde el 2026-12-23 (run `51448717833`, commit
+   `6600a23`).
+4. `opi5` actualizado y verificado el 2026-12-23 (binario `0.5.17`, servicio
+   activo y web con login funcionando; `shared` con 3 ficheros y torrent GTA
+   `live` con fastresume ~8.74 GB).
 5. `v0.5.17` publicada el 2026-12-23 con la subida eDonkey sin bloquear
    `UploadQueue`/`CreditLedger` durante E/S (395 tests); no quedan releases
    pendientes.
+
+### Próxima sesión — candidatos (2026-12-24)
+
+Estado de partida: `main` en `6600a23`, CI verde, `opi5` en `0.5.17`, **395
+tests**, árbol limpio salvo `rust/` sin trackear. No hay tareas gated ni
+releases pendientes.
+
+1. **Recomendado: Kad/fuentes muertas estilo aMule**
+   - Revisar `reference/`/`decompiled/` (`DeadSourceList`, `PartFile.cpp`) y
+     aplicar políticas de fuentes muertas/TTL/reintentos (`GetMaxSources`,
+     `MAX_SOURCES_FILE_SOFT/UDP`) en `engine/crates/ed2k`/`kad`.
+   - Tests: fuente muerta entra en cuarentena y deja de pedirse hasta TTL;
+     límite de fuentes por fichero respetado; reintento no bloquea.
+2. **eDonkey subida: siguiente paso tras liberar locks**
+   - Cola de peticiones por peer (`MAX_BLOCK_REQUESTS=256` estilo aMule
+     `UploadClient.cpp`/`UploadQueue`) y fairness entre peers; estado actual
+     ya libera `UploadQueue`/`CreditLedger` durante E/S.
+   - Tests con varias `RequestParts` encoladas, cancelación y reparto entre
+     dos peers sin bloquear grants/créditos.
+3. **BitTorrent: diagnóstico de trackers/DHT**
+   - Exponer estado/errores de trackers/DHT (si librqbit lo permite) en
+     `/api/status`/Home y seguir la evolución del torrent GTA (~8.74 GB,
+     `live`, fastresume).
+4. **No tocar sin confirmación**: config de `opi5` (SHA-256 `2cc432...`),
+   `Grand Theft Auto VI.iso` sparse de 206 GB ni estado del torrent; `rust/`
+   local no se commitea.
+5. Al cerrar un bloque: `./tests/all.sh`, clippy con
+   `--config 'build.rustc="/usr/bin/rustc"'`, revisar docs y publicar
+   `v0.5.18` solo con aprobación explícita.
 
 ### Notas de entorno
 - El shim local de Cargo (`~/.cargo/config.toml`, `build.rustc=...shim.sh`)
