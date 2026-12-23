@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- Desktop navigation alignment: the toolbar keeps its full-width background
+  and border but its inline padding now matches the centered `.shell` content
+  container (`max(24px, calc((100% - 1120px) / 2 + 24px))`), and the nav fills
+  the remaining width so Logout aligns with the right content edge on wide
+  screens; the mobile hamburger padding remains unchanged.
 - BitTorrent tiny rate limits: `librqbit` uses governor `Quota::per_second(bps)`
   and fails uploads with `InsufficientCapacity` when the configured limit is
   smaller than a 16 KiB block (default `MaxUploadRate=10` KB/s dropped incoming

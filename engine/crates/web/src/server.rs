@@ -1629,12 +1629,12 @@ h1{margin:0 0 24px;font-size:28px;font-weight:700;line-height:1.2}
 h2{margin:0 0 16px;font-size:20px;font-weight:600;line-height:1.3}
 p{margin:0 0 16px}
 code{padding:2px 6px;border-radius:4px;background:var(--accent-soft);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
-.toolbar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;padding:12px 24px;background:var(--surface);border-bottom:1px solid var(--line)}
-.toolbar nav{display:flex;flex-wrap:nowrap;align-items:center;gap:4px}
+.toolbar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;padding-block:12px;padding-inline:max(24px,calc((100% - 1120px) / 2 + 24px));background:var(--surface);border-bottom:1px solid var(--line)}
+.toolbar nav{display:flex;flex:1;flex-wrap:nowrap;align-items:center;gap:4px}
 .nav-toggle{display:none;align-items:center;justify-content:center;width:44px;min-width:44px;margin-left:auto;padding:0;border-color:var(--line);background:var(--surface);color:var(--ink)}
 .nav-toggle:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .nav-toggle-icon{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
-.toolbar .brand{display:inline-flex;align-items:center;min-height:44px;margin-right:16px;padding:0 8px;color:var(--ink);font-size:20px;font-weight:700}
+.toolbar .brand{display:inline-flex;align-items:center;min-height:44px;margin-right:16px;padding:0 8px 0 0;color:var(--ink);font-size:20px;font-weight:700}
 .brand-logo{display:block;height:36px;width:auto}
 .login-logo{display:block;width:104px;height:auto;margin:0 0 16px}
 .toolbar .brand:hover{text-decoration:none}

@@ -3025,6 +3025,11 @@ fn pages_share_accessible_responsive_shell() {
     assert!(
         downloads.contains(".toolbar nav{display:none;position:absolute;left:0;right:0;top:100%")
     );
+    assert!(downloads.contains(
+        ".toolbar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;padding-block:12px;padding-inline:max(24px,calc((100% - 1120px) / 2 + 24px));background:var(--surface);border-bottom:1px solid var(--line)}"
+    ));
+    assert!(downloads
+        .contains(".toolbar nav{display:flex;flex:1;flex-wrap:nowrap;align-items:center;gap:4px}"));
     assert!(downloads.contains(".toolbar.nav-open nav{display:flex}"));
     assert!(downloads.contains(".toolbar nav .normal{width:100%;justify-content:flex-start"));
     assert!(downloads.contains("navToggle.setAttribute('aria-expanded'"));
