@@ -1,6 +1,7 @@
 //! Sequential block downloader for a single eDonkey peer.
 
 use std::io::{self, Read};
+use std::time::{Duration, Instant};
 
 use flate2::read::ZlibDecoder;
 use lphant_core::gaps::GapList;
@@ -432,13 +433,48 @@ struct BlockTransfer {
     end: u64,
     missing: GapList,
     compressed: Option<CompressedBlock>,
+    sent_at: Instant,
+    rtt_recorded: bool,
 }
 
-/// Number of blocks kept in flight to overlap peer RTT with transfer time
-/// (inspired by eMule/aMule request pipelining).
-const BLOCK_PIPELINE_DEPTH: usize = 4;
+/// Minimum/maximum in-flight request window (aMule `STANDARD_BLOCKS_REQUEST`
+/// floor and 24-block OS socket-buffer ceiling).
+const MIN_PIPELINE_DEPTH: usize = 3;
+const MAX_PIPELINE_DEPTH: usize = 24;
 /// `RequestParts` carries at most three block ranges per packet.
 const BLOCKS_PER_REQUEST: usize = 3;
+
+/// Sizes the request window from bandwidth-delay product:
+/// `2 * BDP + floor`, clamped to [3, 24] like aMule's `SendBlockRequests`.
+fn adaptive_pipeline_depth(min_rtt: Option<Duration>, rate_bps: f64) -> usize {
+    let rtt_secs = min_rtt
+        .map(|rtt| rtt.as_secs_f64())
+        .unwrap_or(0.001)
+        .max(0.001);
+    let bdp_blocks = rate_bps.max(0.0) * rtt_secs / BLOCK_SIZE as f64;
+    let cap = 2 * (bdp_blocks as usize) + MIN_PIPELINE_DEPTH;
+    cap.clamp(MIN_PIPELINE_DEPTH, MAX_PIPELINE_DEPTH)
+}
+
+fn record_rate_sample(
+    window_start: &mut Instant,
+    window_bytes: &mut u64,
+    rate_bps: &mut f64,
+    bytes: u64,
+) {
+    *window_bytes = window_bytes.saturating_add(bytes);
+    let elapsed = window_start.elapsed();
+    if elapsed >= Duration::from_millis(250) {
+        let sample = *window_bytes as f64 / elapsed.as_secs_f64();
+        *rate_bps = if *rate_bps <= 0.0 {
+            sample
+        } else {
+            0.5 * *rate_bps + 0.5 * sample
+        };
+        *window_start = Instant::now();
+        *window_bytes = 0;
+    }
+}
 
 fn block_requests_packet(file_hash: [u8; 16], ranges: &[(u64, u64)]) -> Packet {
     if ranges
@@ -496,15 +532,20 @@ fn download_chunk(
     let (start, end) = download.chunk_range(index);
     let mut next_offset = start;
     let mut pending: std::collections::VecDeque<BlockTransfer> = std::collections::VecDeque::new();
+    let mut min_rtt: Option<Duration> = None;
+    let mut rate_bps = 0.0f64;
+    let mut rate_window_start = Instant::now();
+    let mut rate_window_bytes = 0u64;
 
     loop {
         if should_stop() {
             return Err(cancelled());
         }
 
-        while pending.len() < BLOCK_PIPELINE_DEPTH && next_offset < end {
+        let pipeline_depth = adaptive_pipeline_depth(min_rtt, rate_bps);
+        while pending.len() < pipeline_depth && next_offset < end {
             let mut ranges = Vec::new();
-            let max_batch = BLOCKS_PER_REQUEST.min(BLOCK_PIPELINE_DEPTH - pending.len());
+            let max_batch = BLOCKS_PER_REQUEST.min(pipeline_depth - pending.len());
             while ranges.len() < max_batch && next_offset < end {
                 let block_end = (next_offset + BLOCK_SIZE).min(end);
                 if !download.gaps.intersects(next_offset, block_end) {
@@ -519,6 +560,8 @@ fn download_chunk(
                     end: block_end,
                     missing,
                     compressed: None,
+                    sent_at: Instant::now(),
+                    rtt_recorded: false,
                 });
                 next_offset = block_end;
             }
@@ -575,6 +618,17 @@ fn download_chunk(
                     format!("compressed block starts at {part_start}, not requested"),
                 ));
             };
+            if part_start == pending[block_index].start && !pending[block_index].rtt_recorded {
+                let sample = pending[block_index].sent_at.elapsed();
+                min_rtt = Some(min_rtt.map_or(sample, |current| current.min(sample)));
+                pending[block_index].rtt_recorded = true;
+            }
+            record_rate_sample(
+                &mut rate_window_start,
+                &mut rate_window_bytes,
+                &mut rate_bps,
+                part_data.len() as u64,
+            );
             let block_start = pending[block_index].start;
             let block_end = pending[block_index].end;
             let block_len = (block_end - block_start) as usize;
@@ -671,6 +725,17 @@ fn download_chunk(
                 format!("uncompressed part [{part_start}, {part_end}) outside requested blocks"),
             ));
         };
+        if part_start == pending[block_index].start && !pending[block_index].rtt_recorded {
+            let sample = pending[block_index].sent_at.elapsed();
+            min_rtt = Some(min_rtt.map_or(sample, |current| current.min(sample)));
+            pending[block_index].rtt_recorded = true;
+        }
+        record_rate_sample(
+            &mut rate_window_start,
+            &mut rate_window_bytes,
+            &mut rate_bps,
+            part_data.len() as u64,
+        );
         store.write_at(part_start, &part_data)?;
         download.receive(part_start, part_end);
         let block_end = pending[block_index].end;
@@ -1236,6 +1301,23 @@ mod tests {
         let _ = std::fs::remove_file(path);
         drop(connection);
         peer.join().unwrap();
+    }
+
+    #[test]
+    fn adaptive_pipeline_depth_scales_with_bdp_and_clamps() {
+        assert_eq!(adaptive_pipeline_depth(None, 0.0), MIN_PIPELINE_DEPTH);
+        assert_eq!(
+            adaptive_pipeline_depth(Some(Duration::from_millis(10)), 10.0 * 1024.0 * 1024.0),
+            MIN_PIPELINE_DEPTH
+        );
+        assert_eq!(
+            adaptive_pipeline_depth(Some(Duration::from_millis(100)), 2_000_000.0),
+            5
+        );
+        assert_eq!(
+            adaptive_pipeline_depth(Some(Duration::from_secs(1)), 100_000_000.0),
+            MAX_PIPELINE_DEPTH
+        );
     }
 
     #[test]
