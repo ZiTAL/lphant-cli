@@ -31,8 +31,8 @@
   real). T41g quedó completada el 2026-12-22 (seeding entrante público en
   `51413`).
 - Próximo trabajo (2026-12-23): refactor técnico y unificación de elementos
-  comunes de la web reutilizando piezas existentes; plan en `REFACTOR.md` y
-  sección N de `ROADMAP-REMAINING.md`.
+  comunes de la web; **completado** sin bump/tag/release. Detalle en
+  `REFACTOR.md` y sección N de `ROADMAP-REMAINING.md`.
 
 ## Estado de partida (v0.1, verificado)
 

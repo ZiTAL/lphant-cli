@@ -1,0 +1,2857 @@
+#![allow(clippy::while_let_loop)]
+
+use super::*;
+use lphant_core::md4::md4;
+use lphant_ed2k::{
+    AcceptUploadRequest, BlockRequest, ClientCommand, ClientCommandExt, ClientHello, FileStatus,
+    FileTag, Packet, ProtocolType, SendingPart, Tag, TagId, TagValue, UploadPeer,
+};
+use lphant_kad::KadKeyword;
+use std::net::TcpListener;
+use std::thread;
+
+#[test]
+fn renders_config_and_status() {
+    let mut config = Config::new("0.02");
+    config.set("Language", "string", Value::String("en-US".into()));
+    config.set("MaxConnections", "int", Value::Int(140));
+
+    let session = Session::new(config, Vec::new());
+    let config_text = session.render_config();
+    assert!(config_text.contains("Language = en-US"));
+    assert!(config_text.contains("MaxConnections = 140"));
+
+    let status = session.render_status();
+    assert!(status.contains("Connected to: Not Connected (Files: 0"));
+    assert!(status.contains("HighID: False"));
+}
+
+#[test]
+fn kad_source_lookup_is_repeated_after_ttl() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let hash = [0xAB; 16];
+    let now = Instant::now();
+    assert!(session.kad_lookup_due(&hash, now));
+    session.kad_lookup_done.insert(hash, now);
+    assert!(!session.kad_lookup_due(&hash, now + KAD_SOURCE_LOOKUP_TTL - Duration::from_secs(1)));
+    assert!(session.kad_lookup_due(&hash, now + KAD_SOURCE_LOOKUP_TTL));
+}
+
+#[test]
+fn web_snapshot_maps_the_session_state() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session
+        .downloads
+        .add(Download::new([0xAB; 16], 100, vec![]));
+    session
+        .uploads
+        .enqueue(UploadPeer::new([1; 16], "peer-1", 1_000));
+    session
+        .config
+        .set("Language", "string", Value::String("en-US".into()));
+
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.downloads.len(), 1);
+    assert_eq!(snapshot.downloads[0].size, 100);
+    assert_eq!(snapshot.downloads[0].network, Network::Ed2k);
+    assert_eq!(snapshot.downloads[0].error, None);
+    assert_eq!(snapshot.downloads[0].known_sources, 0);
+    assert!(!snapshot.downloads[0].retry_pending);
+    session
+        .transfer_errors
+        .insert([0xAB; 16], "no sources yet".to_string());
+    session.pending_transfers.insert([0xAB; 16], Instant::now());
+    let snapshot = session.web_snapshot();
+    assert_eq!(
+        snapshot.downloads[0].error.as_deref(),
+        Some("no sources yet")
+    );
+    assert!(snapshot.downloads[0].retry_pending);
+    assert_eq!(snapshot.uploads[0].status, "waiting");
+    assert_eq!(snapshot.uploads[0].network, Network::Ed2k);
+    assert!(snapshot
+        .config
+        .iter()
+        .any(|(key, value)| key == "Language" && value == "en-US"));
+    assert!(snapshot.kad.is_none());
+    assert!(snapshot.bittorrent.is_empty());
+}
+
+fn sample_bt_torrent() -> BtTorrent {
+    BtTorrent {
+        id: 0,
+        info_hash: "e1b035c2ff5eebf01e4e55b8c4b9cd7f8f48fb5e".into(),
+        name: Some("public.epub".into()),
+        state: "live".into(),
+        progress_bytes: 231169,
+        total_bytes: 231169,
+        uploaded_bytes: 4096,
+        download_bytes_per_sec: 0,
+        upload_bytes_per_sec: 128,
+        finished: true,
+        error: None,
+    }
+}
+
+#[test]
+fn bt_metrics_and_cli_rendering_include_uploaded_bytes() {
+    let torrent = sample_bt_torrent();
+    assert_eq!(
+        bt_metrics(std::slice::from_ref(&torrent)),
+        BtMetrics {
+            downloaded: 231169,
+            uploaded: 4096,
+            down_rate: 0,
+            up_rate: 128,
+        }
+    );
+    let rendered = format_bt_torrents(std::slice::from_ref(&torrent));
+    assert!(rendered.contains("bt: 1 torrents"), "{rendered}");
+    assert!(
+        rendered.contains("231169/231169 uploaded=4096 public.epub"),
+        "{rendered}"
+    );
+    assert_eq!(format_bt_torrents(&[]), "bt: 0 torrents\n");
+
+    let row = bt_row(torrent);
+    assert_eq!(row.uploaded_bytes, 4096);
+    assert_eq!(row.upload_bytes_per_sec, 128);
+}
+
+#[test]
+fn status_transfer_lines_break_down_edk_and_bt() {
+    let lines = format_transfer_status(100, 200, 300, 400, 1000, 2000, 3000, 4000);
+    assert!(
+        lines.contains("Downloaded:300 (EDK: 100)(BT: 200)(Webcache: 0)"),
+        "{lines}"
+    );
+    assert!(
+        lines.contains("Uploaded:700 (EDK: 300)(BT: 400)"),
+        "{lines}"
+    );
+    assert!(
+        lines.contains("Download Speed:3000 (EDK: 1000)(BT: 2000)"),
+        "{lines}"
+    );
+    assert!(
+        lines.contains("Upload Speed:7000 (EDK: 3000)(BT: 4000)"),
+        "{lines}"
+    );
+    assert!(lines.contains("Avg. Down speed:1000"), "{lines}");
+}
+
+#[test]
+fn web_ui_serves_kad_and_json() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session
+        .config
+        .set("Language", "string", Value::String("en-US".into()));
+    session
+        .downloads
+        .add(Download::new([0xAB; 16], 100, vec![]));
+    session.start_services(&ServiceConfig {
+        kad_port: Some(0),
+        ..ServiceConfig::default()
+    });
+    session.start_web(0, None).unwrap();
+    let addr = session.web_addr.unwrap();
+
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    use std::io::{Read, Write};
+    stream
+        .write_all(b"GET /api/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(
+        response.contains("\"downloads\":[{\"name\":\"\""),
+        "{response}"
+    );
+    assert!(
+            response.contains(
+                "\"progress\":0,\"speed\":0,\"network\":\"ed2k\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0,\"known_sources\":0,\"retry_pending\":false,\"error\":null}"
+            ),
+            "{response}"
+        );
+    assert!(
+        response.contains("\"config\":{\"Language\":\"en-US\"}"),
+        "{response}"
+    );
+    assert!(
+        response.contains("\"ed2k_search\":{\"query\":\"\",\"results\":[],\"error\":null}"),
+        "{response}"
+    );
+    assert!(
+        response.contains("\"kad_search\":{\"query\":\"\",\"results\":[],\"error\":null}"),
+        "{response}"
+    );
+    assert!(
+        response.contains("\"kad\":{\"addr\":\"0.0.0.0:"),
+        "{response}"
+    );
+    assert!(response.contains("\"bittorrent\":[]"), "{response}");
+}
+
+fn spawn_mock_ed2k_server() -> (SocketAddr, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let login = Packet::read(&mut stream).unwrap();
+        assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+
+        let mut ident = vec![0u8; 30];
+        ident.extend_from_slice(&10u16.to_le_bytes());
+        ident.extend_from_slice(b"MockServer");
+        ident.extend_from_slice(&0u32.to_le_bytes());
+        ident.extend_from_slice(&0u16.to_le_bytes());
+        Packet::new(ServerCommand::ServerIdent as u8, ident)
+            .write(&mut stream)
+            .unwrap();
+
+        let mut id = 0x7F00_0001u32.to_le_bytes().to_vec();
+        id.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, id)
+            .write(&mut stream)
+            .unwrap();
+
+        let search = Packet::read(&mut stream).unwrap();
+        assert_eq!(search.command, ServerCommand::SearchRequest as u8);
+        let mut result = 1u32.to_le_bytes().to_vec();
+        result.extend_from_slice(&[0xAB; 16]);
+        result.extend_from_slice(&0u32.to_le_bytes());
+        result.extend_from_slice(&5000u16.to_le_bytes());
+        result.extend_from_slice(&2u32.to_le_bytes());
+        Tag::new(TagId::Id(1), TagValue::String("mock.bin".into()))
+            .write(&mut result)
+            .unwrap();
+        Tag::new(TagId::Id(2), TagValue::Uint32(1234))
+            .write(&mut result)
+            .unwrap();
+        Packet::new(ServerCommand::SearchResult as u8, result)
+            .write(&mut stream)
+            .unwrap();
+        Packet::new(
+            ServerCommand::SearchResult as u8,
+            0u32.to_le_bytes().to_vec(),
+        )
+        .write(&mut stream)
+        .unwrap();
+
+        loop {
+            let sources = match Packet::read(&mut stream) {
+                Ok(packet) => packet,
+                Err(_) => break,
+            };
+            if sources.command != ServerCommand::GetSourcesObfu as u8 {
+                continue;
+            }
+            let mut payload = sources.payload.clone();
+            payload.push(1);
+            payload.extend_from_slice(&u32::from_le_bytes([10, 0, 0, 1]).to_le_bytes());
+            payload.extend_from_slice(&5000u16.to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+        }
+    });
+    (addr, handle)
+}
+
+#[test]
+fn background_ed2k_service_connects_searches_and_reports_status() {
+    let (addr, server) = spawn_mock_ed2k_server();
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.config.set("TCPPort", "ushort", Value::UShort(0));
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some(addr),
+        ..ServiceConfig::default()
+    });
+    let service = session.ed2k.as_ref().expect("ed2k service");
+    for _ in 0..250 {
+        if service.status().client_id.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(service.status().connected, "{:?}", service.status());
+
+    let status = session.handle(Command::Status);
+    assert!(status.contains("MockServer"), "{status}");
+    assert!(status.contains("HighID: True"), "{status}");
+
+    let results = session.search("mock").unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].name(), Some("mock.bin"));
+    assert_eq!(session.last_search_results().len(), 1);
+
+    let mut download = Download::new([0xAB; 16], 1234, vec![[0xAB; 16]]);
+    download.name = "mock.bin".to_string();
+    session.downloads.add(download);
+    let sources = session.render_sources(0, false);
+    assert!(sources.contains("10.0.0.1:5000"), "{sources}");
+
+    drop(session);
+    server.join().unwrap();
+}
+
+#[test]
+fn status_reports_not_connected_after_service_disconnect() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let login = Packet::read(&mut stream).unwrap();
+        assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+        let mut ident = vec![0u8; 30];
+        ident.extend_from_slice(&10u16.to_le_bytes());
+        ident.extend_from_slice(b"MockServer");
+        ident.extend_from_slice(&0u32.to_le_bytes());
+        ident.extend_from_slice(&0u16.to_le_bytes());
+        Packet::new(ServerCommand::ServerIdent as u8, ident)
+            .write(&mut stream)
+            .unwrap();
+        let mut id = 0x7F00_0001u32.to_le_bytes().to_vec();
+        id.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, id)
+            .write(&mut stream)
+            .unwrap();
+        thread::sleep(Duration::from_millis(100));
+    });
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.config.set("TCPPort", "ushort", Value::UShort(0));
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some(addr),
+        ..ServiceConfig::default()
+    });
+
+    let connected = session.ed2k.as_ref().expect("ed2k service").status();
+    let _ = connected;
+    for _ in 0..250 {
+        let status = session.ed2k.as_ref().unwrap().status();
+        if status.connected && status.client_id.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let status = session.handle(Command::Status);
+    assert!(status.contains("MockServer"), "{status}");
+    assert!(status.contains("HighID: True"), "{status}");
+
+    for _ in 0..250 {
+        if !session.ed2k.as_ref().unwrap().status().connected {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let status = session.handle(Command::Status);
+    assert!(
+        status.starts_with("Connected to: Not Connected (Files: 0"),
+        "{status}"
+    );
+    assert!(status.contains("HighID: False"), "{status}");
+    assert!(!status.contains("MockServer"), "{status}");
+
+    drop(session);
+    server.join().unwrap();
+}
+
+fn peer_hello_and_file_status(stream: &mut std::net::TcpStream, hash: [u8; 16]) {
+    assert_eq!(
+        Packet::read(stream).unwrap().command,
+        ClientCommand::Hello as u8
+    );
+    ClientHello {
+        user_hash: [0x55; 16],
+        user_id: 0,
+        tcp_port: 4662,
+        user_name: "peer".to_string(),
+        udp_port: 0,
+        server_ip: 0,
+        server_port: 0,
+        response: true,
+    }
+    .to_packet()
+    .write(stream)
+    .unwrap();
+    let source_request = Packet::read(stream).unwrap();
+    assert_eq!(source_request.protocol, ProtocolType::EMule);
+    assert_eq!(
+        source_request.command,
+        ClientCommandExt::SourcesRequest as u8
+    );
+    assert_eq!(source_request.payload, hash);
+    assert_eq!(
+        Packet::read(stream).unwrap().command,
+        ClientCommand::SetRequestFileID as u8
+    );
+    FileStatus {
+        file_hash: Some(hash),
+        chunks: vec![true],
+    }
+    .to_packet(ClientCommand::FileState as u8)
+    .write(stream)
+    .unwrap();
+}
+
+fn accept_download_peer(stream: &mut std::net::TcpStream, hash: [u8; 16]) {
+    peer_hello_and_file_status(stream, hash);
+    assert_eq!(
+        Packet::read(stream).unwrap().command,
+        ClientCommand::StartUploadRequest as u8
+    );
+    AcceptUploadRequest.to_packet().write(stream).unwrap();
+}
+
+fn spawn_queued_peer(hash: [u8; 16], rank: u16) -> (SocketAddr, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        peer_hello_and_file_status(&mut stream, hash);
+        assert_eq!(
+            Packet::read(&mut stream).unwrap().command,
+            ClientCommand::StartUploadRequest as u8
+        );
+        let mut payload = rank.to_le_bytes().to_vec();
+        payload.extend_from_slice(&[0u8; 10]);
+        Packet::with_protocol(
+            ClientCommandExt::QueueRanking as u8,
+            ProtocolType::EMule,
+            payload,
+        )
+        .write(&mut stream)
+        .unwrap();
+        thread::sleep(Duration::from_millis(20));
+    });
+    (addr, handle)
+}
+
+fn spawn_mock_peer(data: Vec<u8>, hash: [u8; 16]) -> (SocketAddr, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        accept_download_peer(&mut stream, hash);
+        loop {
+            let request = match Packet::read(&mut stream) {
+                Ok(packet) => packet,
+                Err(_) => break,
+            };
+            if request.command != ClientCommand::RequestParts as u8 {
+                continue;
+            }
+            let request = BlockRequest::parse(&request.payload).unwrap();
+            for (start, end) in request.blocks {
+                let mut cursor = start;
+                while cursor < end {
+                    let next = (cursor + 10_000).min(end);
+                    SendingPart {
+                        file_hash: hash,
+                        start: cursor,
+                        end: next,
+                        data: data[cursor as usize..next as usize].to_vec(),
+                    }
+                    .to_packet()
+                    .write(&mut stream)
+                    .unwrap();
+                    cursor = next;
+                }
+            }
+        }
+    });
+    (addr, handle)
+}
+
+fn spawn_source_server(
+    peer: SocketAddr,
+    hash: [u8; 16],
+    keepalive: Duration,
+) -> (SocketAddr, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let login = Packet::read(&mut stream).unwrap();
+        assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+        let mut id = 0x7F00_0001u32.to_le_bytes().to_vec();
+        id.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, id)
+            .write(&mut stream)
+            .unwrap();
+
+        let request = Packet::read(&mut stream).unwrap();
+        assert_eq!(request.command, ServerCommand::GetSourcesObfu as u8);
+        let mut payload = hash.to_vec();
+        payload.push(1);
+        let peer_ip = match peer {
+            SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+            _ => unreachable!(),
+        };
+        payload.extend_from_slice(&peer_ip.to_le_bytes());
+        payload.extend_from_slice(&peer.port().to_le_bytes());
+        Packet::new(ServerCommand::FoundSources as u8, payload)
+            .write(&mut stream)
+            .unwrap();
+        thread::sleep(keepalive);
+    });
+    (addr, handle)
+}
+
+#[test]
+fn addlink_downloads_in_background_and_updates_the_queue() {
+    let data: Vec<u8> = (0..20_000).map(|i| (i * 31 + 7) as u8).collect();
+    let hash = md4(&data);
+    let (peer_addr, peer) = spawn_mock_peer(data.clone(), hash);
+    let (server_addr, server) = spawn_source_server(peer_addr, hash, Duration::from_secs(3));
+
+    let dir = unique_path("transfer");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.config.set("TCPPort", "ushort", Value::UShort(0));
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some(server_addr),
+        ..ServiceConfig::default()
+    });
+    let service = session.ed2k.as_ref().expect("ed2k service");
+    for _ in 0..250 {
+        if service.status().client_id.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    let link = format!(
+        "ed2k://|file|demo.bin|{}|{}|/",
+        data.len(),
+        hex(&hash).to_uppercase()
+    );
+    let added = session.add_link(&link);
+    assert!(
+        added.contains("downloading from 1 source") || added.contains("no sources"),
+        "{added}"
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        session.handle(Command::Files(FilesFilter::default()));
+        if session
+            .downloads
+            .get(0)
+            .map(|download| download.is_complete())
+            .unwrap_or(false)
+        {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            panic!(
+                "transfer did not complete: {}",
+                session.render_files(FilesFilter::default())
+            );
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    let final_path = dir.join("demo.bin");
+    assert_eq!(std::fs::read(&final_path).unwrap(), data);
+    assert!(!dir.join(".tmp").join("001.part").exists());
+    assert!(!dir.join(".tmp").join("001.part.met").exists());
+    assert_eq!(
+        session.ed2k.as_ref().unwrap().shared_files()[0].path,
+        final_path
+    );
+    assert!(session.transfer_errors.is_empty());
+    assert!(session
+        .render_files(FilesFilter::default())
+        .contains("| 0 E! demo.bin"));
+
+    drop(session);
+    peer.join().unwrap();
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn completed_downloads_are_registered_as_shared() {
+    let dir = unique_path("shared");
+    let temp_dir = dir.join(".tmp");
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let mut queue = DownloadQueue::new();
+    let mut download = Download::new([0x77; 16], 100, vec![[0x77; 16]]);
+    download.name = "shared.bin".to_string();
+    download.receive(0, 100);
+    queue.add(download);
+    queue.save_to_dir(&temp_dir, now_secs()).unwrap();
+    assert!(temp_dir.join("001.part").exists());
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.config.set("TCPPort", "ushort", Value::UShort(0));
+    session.download_dir = Some(dir.clone());
+    session.load_persisted_downloads();
+
+    assert_eq!(
+        session.completed_paths.get(&[0x77; 16]),
+        Some(&dir.join("shared.bin"))
+    );
+    assert!(dir.join("shared.bin").exists());
+    assert!(!temp_dir.join("001.part").exists());
+    assert!(!temp_dir.join("001.part.met").exists());
+
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+        ..ServiceConfig::default()
+    });
+    let service = session.ed2k.as_ref().expect("ed2k service");
+    assert!(service.listen_addr().is_some());
+    assert_eq!(service.shared_files().len(), 1);
+    assert_eq!(service.shared_files()[0].path, dir.join("shared.bin"));
+
+    let shared = session.render_shared();
+    assert!(shared.contains("shared.bin"), "{shared}");
+    assert_eq!(session.render_uploads(), "No uploads right now.\n");
+    let status = session.render_status();
+    assert!(status.contains("Uploaded:0 (EDK: 0)(BT: 0)"), "{status}");
+
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn migrates_legacy_parts_and_restores_temp_downloads() {
+    let dir = unique_path("migrate");
+    let legacy = dir.join("legacy");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&legacy).unwrap();
+
+    let done_data = b"completed legacy download".to_vec();
+    let done_hash = md4(&done_data);
+    let mut complete = Download::new(done_hash, done_data.len() as u64, vec![done_hash]);
+    complete.name = "done.bin".into();
+    complete.receive(0, done_data.len() as u64);
+
+    let pending_hash = [0xE2; 16];
+    let mut pending = Download::new(pending_hash, 100, vec![[0xE3; 16]]);
+    pending.name = "pending.bin".into();
+    pending.receive(0, 25);
+
+    let mut queue = DownloadQueue::new();
+    queue.add(complete);
+    queue.add(pending);
+    queue.save_to_dir(&legacy, now_secs()).unwrap();
+    std::fs::write(legacy.join("001.part"), &done_data).unwrap();
+
+    let config_path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.write_file(&config_path).unwrap();
+
+    let session = Session::load_with_services(
+        Some(&config_path),
+        None,
+        Some(&legacy),
+        &ServiceConfig::default(),
+    );
+    assert_eq!(session.downloads.len(), 2);
+    assert_eq!(std::fs::read(legacy.join("done.bin")).unwrap(), done_data);
+    assert!(!legacy.join("001.part").exists());
+    assert!(!legacy.join("001.part.met").exists());
+    assert!(!legacy.join("002.part").exists());
+    assert!(!legacy.join("002.part.met").exists());
+    assert_eq!(
+        session.completed_paths.get(&done_hash),
+        Some(&legacy.join("done.bin"))
+    );
+
+    assert!(temp.join("001.part").exists());
+    assert!(temp.join("001.part.met").exists());
+    let restored_pending = session
+        .downloads
+        .iter()
+        .find(|download| download.file_hash == pending_hash)
+        .unwrap();
+    assert_eq!(restored_pending.gaps.ranges(), &[(25, 100)]);
+    assert!(session.pending_transfers.contains_key(&pending_hash));
+    assert!(!session.pending_transfers.contains_key(&done_hash));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn complete_part_in_temp_is_finalized_into_shared_folder_on_restart() {
+    let dir = unique_path("temp-complete");
+    let temp = dir.join("temp");
+    let shared = dir.join("shared");
+    std::fs::create_dir_all(&temp).unwrap();
+
+    let data = b"complete temp download".to_vec();
+    let hash = md4(&data);
+    let mut download = Download::new(hash, data.len() as u64, vec![hash]);
+    download.name = "from-temp.bin".into();
+    download.receive(0, data.len() as u64);
+    let mut queue = DownloadQueue::new();
+    queue.add(download);
+    queue.save_to_dir(&temp, now_secs()).unwrap();
+    std::fs::write(temp.join("001.part"), &data).unwrap();
+
+    let config_path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    config.write_file(&config_path).unwrap();
+
+    let session =
+        Session::load_with_services(Some(&config_path), None, None, &ServiceConfig::default());
+    assert_eq!(std::fs::read(shared.join("from-temp.bin")).unwrap(), data);
+    assert!(!temp.join("001.part").exists());
+    assert!(!temp.join("001.part.met").exists());
+    assert_eq!(
+        session.completed_paths.get(&hash),
+        Some(&shared.join("from-temp.bin"))
+    );
+    assert_eq!(session.downloads.len(), 1);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn shared_folders_are_registered_as_shared_on_startup() {
+    let dir = unique_path("shared-folders");
+    let shared = dir.join("shared");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&shared).unwrap();
+
+    let data = b"a shared folder file".to_vec();
+    std::fs::write(shared.join("folder.bin"), &data).unwrap();
+    std::fs::write(shared.join("empty.bin"), b"").unwrap();
+    std::fs::write(shared.join(".hidden.bin"), b"hidden").unwrap();
+    std::fs::write(shared.join("ignored.part"), b"part").unwrap();
+    std::fs::write(shared.join("ignored.part.met"), b"met").unwrap();
+
+    let config_path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    config.write_file(&config_path).unwrap();
+
+    let session = Session::load_with_services(
+        Some(&config_path),
+        None,
+        None,
+        &ServiceConfig {
+            ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+            ..ServiceConfig::default()
+        },
+    );
+    let files = session.ed2k.as_ref().unwrap().shared_files();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name, "folder.bin");
+    assert_eq!(files[0].file_hash, md4(&data));
+    assert_eq!(files[0].size, data.len() as u64);
+    assert_eq!(files[0].path, shared.join("folder.bin"));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn finalize_avoids_collisions_and_removes_temp_metadata() {
+    let dir = unique_path("finalize-collision");
+    let temp = dir.join(".tmp");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("collide.bin"), b"existing").unwrap();
+
+    let data: Vec<u8> = (0..5_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let hash = md4(&data);
+    let mut download = Download::new(hash, data.len() as u64, vec![hash]);
+    download.name = "collide.bin".into();
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.downloads.add(download);
+    session.persist_downloads().unwrap();
+    assert!(temp.join("001.part").exists());
+    assert!(temp.join("001.part.met").exists());
+    std::fs::write(temp.join("001.part"), &data).unwrap();
+    session
+        .downloads
+        .get_mut(0)
+        .unwrap()
+        .receive(0, data.len() as u64);
+
+    session.finalize_completed_hash(&hash);
+    assert_eq!(std::fs::read(dir.join("collide.bin")).unwrap(), b"existing");
+    assert_eq!(std::fs::read(dir.join("collide (1).bin")).unwrap(), data);
+    assert!(!temp.join("001.part").exists());
+    assert!(!temp.join("001.part.met").exists());
+    assert_eq!(
+        session.completed_paths.get(&hash),
+        Some(&dir.join("collide (1).bin"))
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn sanitize_download_name_blocks_path_traversal() {
+    let hash = [0x11; 16];
+    assert_eq!(
+        sanitize_download_name("../evil/name.bin", &hash),
+        ".._evil_name.bin"
+    );
+    assert_eq!(
+        sanitize_download_name("..", &hash),
+        format!("lphant-{}", hex(&hash))
+    );
+    assert_eq!(
+        sanitize_download_name("  ", &hash),
+        format!("lphant-{}", hex(&hash))
+    );
+    assert_eq!(sanitize_download_name("a\\b\0c.txt", &hash), "a_b_c.txt");
+    let long = "x".repeat(300);
+    let sanitized = sanitize_download_name(&long, &hash);
+    assert!(sanitized.len() <= 200);
+    assert!(sanitized.ends_with(&format!("-{}", &hex(&hash)[..8])));
+}
+
+#[test]
+fn tick_refreshes_the_web_snapshot_without_a_command() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.start_web(0, None).unwrap();
+    let mut download = Download::new([0x42; 16], 100, vec![[0x42; 16]]);
+    download.name = "queued.bin".into();
+    session.downloads.add(download);
+    session.tick();
+    {
+        let state = session.web_state.as_ref().unwrap().read().unwrap();
+        assert_eq!(state.downloads.len(), 1);
+        assert_eq!(state.downloads[0].name, "queued.bin");
+        assert_eq!(state.downloads[0].progress, 0);
+    }
+    session.downloads.get_mut(0).unwrap().receive(0, 100);
+    session.tick();
+    let state = session.web_state.as_ref().unwrap().read().unwrap();
+    assert_eq!(state.downloads[0].progress, 100);
+}
+
+#[test]
+fn takes_foreground_web_commands() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.start_web(0, None).unwrap();
+    session
+        .web_state
+        .as_ref()
+        .unwrap()
+        .write()
+        .unwrap()
+        .pending_commands
+        .push("status".to_string());
+    assert_eq!(session.take_web_commands(), vec!["status".to_string()]);
+    assert!(session.take_web_commands().is_empty());
+    session
+        .web_state
+        .as_ref()
+        .unwrap()
+        .write()
+        .unwrap()
+        .search_pending = true;
+    session.finish_web_commands();
+    assert!(
+        !session
+            .web_state
+            .as_ref()
+            .unwrap()
+            .read()
+            .unwrap()
+            .search_pending
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn web_serves_concurrent_requests_while_control_blocks() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::os::unix::net::UnixListener;
+
+    let socket_path = unique_path("web-concurrency.sock");
+    let _ = std::fs::remove_file(&socket_path);
+    let listener = UnixListener::bind(&socket_path).unwrap();
+    let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let mock = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        accepted_tx.send(()).unwrap();
+        let _ = release_rx.recv_timeout(Duration::from_secs(3));
+        stream.write_all(b"ok\n").unwrap();
+        stream.flush().unwrap();
+    });
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.start_web(0, None).unwrap();
+    let address = session.web_addr.unwrap();
+    session
+        .web_state
+        .as_ref()
+        .unwrap()
+        .write()
+        .unwrap()
+        .control_socket = Some(socket_path.clone());
+
+    fn raw_http(address: std::net::SocketAddr, request: &str) -> String {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    let body = "action=stop&index=0";
+    let slow_request = format!(
+        "POST /control HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+             Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let slow = thread::spawn(move || raw_http(address, &slow_request));
+    accepted_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // While /control waits on the daemon socket, /status must still answer.
+    let started = Instant::now();
+    let fast = raw_http(
+        address,
+        "GET /status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    let elapsed = started.elapsed();
+    assert!(fast.starts_with("HTTP/1.1 200 OK"), "{fast}");
+    let _ = release_tx.send(());
+    slow.join().unwrap();
+    mock.join().unwrap();
+    let _ = std::fs::remove_file(&socket_path);
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "concurrent request was blocked for {elapsed:?}"
+    );
+}
+
+#[test]
+fn web_config_and_addlink_apply_through_session_commands() {
+    use std::io::{Read, Write};
+
+    let dir = unique_path("web-commands");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("MaxConnections", "int", Value::Int(140));
+    config.write_file(&path).unwrap();
+
+    let mut session = Session::load(Some(&path), None);
+    session.start_web(0, None).unwrap();
+    let address = session.web_addr.unwrap();
+
+    let post = |path: &str, body: &str| -> String {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+                 Content-Type: application/x-www-form-urlencoded\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    };
+    let get = |path: &str| -> String {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let request =
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    };
+
+    let response = post("/config", "key=MaxConnections&value=200");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    let hash = "C".repeat(32);
+    let body = format!("elink=ed2k%3A%2F%2F%7Cfile%7Cweb.bin%7C5%7C{}%7C%2F", hash);
+    let response = post("/addlink", &body);
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+
+    let commands = session.take_web_commands();
+    assert_eq!(
+        commands,
+        vec![
+            "setconfig MaxConnections 200".to_string(),
+            format!("ed2k://|file|web.bin|5|{hash}|/"),
+        ]
+    );
+    for command in commands {
+        let parsed = crate::command::parse(&command).unwrap();
+        session.handle(parsed);
+    }
+
+    assert_eq!(session.config.get_int("MaxConnections"), Some(200));
+    let reloaded = Config::parse_file(&path).unwrap();
+    assert_eq!(reloaded.get_int("MaxConnections"), Some(200));
+    assert_eq!(session.downloads.len(), 1);
+    assert_eq!(session.downloads.get(0).unwrap().name, "web.bin");
+
+    let config_page = get("/config");
+    assert!(
+        config_page.contains("<code>MaxConnections</code>"),
+        "{config_page}"
+    );
+    assert!(
+        config_page
+            .contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"200\""),
+        "{config_page}"
+    );
+    let home = get("/");
+    assert!(home.contains("web.bin"), "{home}");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn status_files_and_web_report_real_transfer_speeds() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let link = sample_link("speed.bin", 0x66, 100);
+    session.add_link(&link);
+    let hash = session.downloads.get(0).unwrap().file_hash;
+    session.download_speeds.insert(
+        hash,
+        SpeedSample {
+            bytes: 0,
+            at: Instant::now(),
+            per_sec: 2048,
+        },
+    );
+
+    let status = session.render_status();
+    assert!(
+        status.contains("Download Speed:2048 (EDK: 2048)(BT: 0)"),
+        "{status}"
+    );
+    let files = session.render_files(FilesFilter::default());
+    assert!(files.contains("2KB/s"), "{files}");
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.downloads[0].speed, 2048);
+}
+
+#[test]
+fn bt_add_accepts_http_torrent_url() {
+    use std::collections::BTreeMap;
+    use std::io::{Read, Write};
+
+    let mut info = BTreeMap::new();
+    info.insert("length".to_string(), lphant_bittorrent::Value::int(12));
+    info.insert(
+        "name".to_string(),
+        lphant_bittorrent::Value::text("url.bin"),
+    );
+    info.insert(
+        "piece length".to_string(),
+        lphant_bittorrent::Value::int(16_384),
+    );
+    info.insert(
+        "pieces".to_string(),
+        lphant_bittorrent::Value::bytes(lphant_bittorrent::sha1(b"hello lphant!").to_vec()),
+    );
+    let mut root = BTreeMap::new();
+    root.insert("announce".to_string(), lphant_bittorrent::Value::text(""));
+    root.insert("info".to_string(), lphant_bittorrent::Value::dict(info));
+    let body = lphant_bittorrent::bencode::encode(&lphant_bittorrent::Value::dict(root));
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 2048];
+        let _ = stream.read(&mut request);
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-bittorrent\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).unwrap();
+        stream.write_all(&body).unwrap();
+        stream.flush().unwrap();
+    });
+
+    let dir = unique_path("bt-url");
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.bittorrent = Some(Arc::new(
+        BtSession::new(BtConfig {
+            download_dir: dir.clone(),
+            disable_trackers: true,
+            ..BtConfig::default()
+        })
+        .unwrap(),
+    ));
+    let output = session.handle(Command::BitTorrent(BtAction::Add(format!(
+        "http://{address}/url.torrent"
+    ))));
+    assert!(output.contains("bt: added torrent"), "{output}");
+    server.join().unwrap();
+
+    let listing = session.render_bt();
+    assert!(listing.contains("url.bin"), "{listing}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn attach_requires_bittorrent_and_a_link() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let link = sample_link("attached.bin", 0x44, 10);
+    let output = session.handle(Command::Attach {
+        index: 0,
+        link: link.clone(),
+    });
+    assert!(output.contains("BitTorrent is disabled"), "{output}");
+    let output = session.handle(Command::DetachLink { index: 0 });
+    assert!(output.contains("no links attached"), "{output}");
+}
+
+#[test]
+fn renders_kad_and_bittorrent_disabled() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    assert_eq!(
+        session.handle(Command::Kad(KadAction::Status)),
+        "kad: disabled\n"
+    );
+    assert_eq!(
+        session.handle(Command::BitTorrent(BtAction::List)),
+        "bt: disabled\n"
+    );
+}
+
+#[test]
+fn starts_kad_on_an_ephemeral_port() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.start_services(&ServiceConfig {
+        kad_port: Some(0),
+        ..ServiceConfig::default()
+    });
+    let text = session.handle(Command::Kad(KadAction::Status));
+    assert!(text.starts_with("kad: listening on 0.0.0.0:"), "{text}");
+    assert!(text.contains("kad id: "), "{text}");
+    assert!(text.contains("nodes: 0"), "{text}");
+
+    let bootstrap = session.handle(Command::Kad(KadAction::Bootstrap(
+        "127.0.0.1:1".to_string(),
+    )));
+    assert!(
+        bootstrap.starts_with("kad: bootstrap sent to 127.0.0.1:1"),
+        "{bootstrap}"
+    );
+    assert_eq!(
+        session.handle(Command::Kad(KadAction::Refresh)),
+        "kad: refreshed 0 node(s)\n"
+    );
+    assert_eq!(
+        session.handle(Command::Kad(KadAction::Firewall)),
+        "kad firewall: no known nodes\n"
+    );
+    assert_eq!(
+        session.handle(Command::Kad(KadAction::SearchKeyword("bad".to_string()))),
+        "kad searchkey: key must be 32 hex characters\n"
+    );
+}
+
+#[test]
+fn kad_searchkey_renders_keyword_results() {
+    let mut a = Session::new(Config::new("0.02"), Vec::new());
+    let mut b = Session::new(Config::new("0.02"), Vec::new());
+    a.kad = Some(Arc::new(
+        KadService::start(NodeId([0x71; 16]), "127.0.0.1:0").unwrap(),
+    ));
+    b.kad = Some(Arc::new(
+        KadService::start(NodeId([0x72; 16]), "127.0.0.1:0").unwrap(),
+    ));
+    let b_addr = b.kad.as_ref().unwrap().local_addr();
+    let bootstrap = a.handle(Command::Kad(KadAction::Bootstrap(b_addr.to_string())));
+    assert!(bootstrap.contains("bootstrap sent"), "{bootstrap}");
+    for _ in 0..100 {
+        if a.kad.as_ref().unwrap().status().nodes >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(a.kad.as_ref().unwrap().status().nodes >= 1);
+
+    let key = NodeId([0xBB; 16]);
+    let keyword = KadKeyword::new([0x42; 16], "keyword.bin", 4096);
+    assert!(
+        a.kad
+            .as_ref()
+            .unwrap()
+            .publish(key, KadValue::Keyword(keyword))
+            .unwrap()
+            >= 1
+    );
+    for _ in 0..100 {
+        if b.kad.as_ref().unwrap().status().value_keys >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = a.handle(Command::Kad(KadAction::SearchKeyword(key.hex())));
+    assert_eq!(
+            out,
+            "kad: 1 keyword result(s) for bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n  keyword.bin size=4096 hash=42424242424242424242424242424242\n"
+        );
+}
+
+#[test]
+fn web_snapshot_marks_network_origin_and_uploads() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let mut download = Download::new([0xAB; 16], 100, vec![]);
+    download.name = "kad.bin".into();
+    session.downloads.add(download);
+    session.download_origins.insert([0xAB; 16], Network::Kad);
+    session
+        .uploads
+        .enqueue(UploadPeer::new([1; 16], "kad-peer", 100).with_file_hash([0xAB; 16]));
+    session
+        .uploads
+        .enqueue(UploadPeer::new([2; 16], "ed2k-peer", 100).with_file_hash([0xCD; 16]));
+    session.uploads.grant_next();
+    session
+        .kad_search_results
+        .push(KadKeyword::new([0x42; 16], "keyword.bin", 4096));
+
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.downloads[0].network, Network::Kad);
+    let kad_upload = snapshot
+        .uploads
+        .iter()
+        .find(|upload| upload.peer_name == "kad-peer")
+        .unwrap();
+    assert_eq!(kad_upload.network, Network::Kad);
+    let ed2k_upload = snapshot
+        .uploads
+        .iter()
+        .find(|upload| upload.peer_name == "ed2k-peer")
+        .unwrap();
+    assert_eq!(ed2k_upload.network, Network::Ed2k);
+    assert_eq!(snapshot.kad_search_results.len(), 1);
+    assert_eq!(snapshot.kad_search_results[0].name, "keyword.bin");
+    assert_eq!(snapshot.kad_search_results[0].size, 4096);
+}
+
+#[test]
+fn download_from_kad_result_marks_origin_and_resolves_sources() {
+    let a = KadService::start(NodeId([0x71; 16]), "127.0.0.1:0").unwrap();
+    let b = KadService::start(NodeId([0x72; 16]), "127.0.0.1:0").unwrap();
+    a.bootstrap(b.local_addr()).unwrap();
+    for _ in 0..100 {
+        if a.status().nodes >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let file_hash = [0x42; 16];
+    let source = KadSource::new(u32::from_le_bytes([127, 0, 0, 1]), 4672, 4662);
+    a.publish(NodeId(file_hash), KadValue::Source(source))
+        .unwrap();
+    for _ in 0..100 {
+        if b.status().value_keys >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.kad = Some(Arc::new(a));
+    session
+        .kad_search_results
+        .push(KadKeyword::new(file_hash, "kad.bin", 1000));
+    let out = session.handle(Command::Kad(KadAction::Download(0)));
+    assert!(out.contains("Added kad.bin"), "{out}");
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.downloads.len(), 1);
+    assert_eq!(snapshot.downloads[0].name, "kad.bin");
+    assert_eq!(snapshot.downloads[0].network, Network::Kad);
+}
+
+#[test]
+fn search_errors_are_exposed_in_web_snapshot() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let out = session.handle(Command::Search {
+        query: "ubuntu".into(),
+    });
+    assert!(out.starts_with("search:"), "{out}");
+    let snapshot = session.web_snapshot();
+    assert!(snapshot.ed2k_search_error.is_some());
+    assert!(snapshot.ed2k_search_results.is_empty());
+
+    let out = session.handle(Command::Kad(KadAction::SearchKeyword("bad".into())));
+    assert!(out.contains("32 hex"), "{out}");
+    let snapshot = session.web_snapshot();
+    assert!(snapshot.kad_search_error.is_some());
+}
+
+#[test]
+fn decodes_base64_kad_ids() {
+    let decoded = decode_base64("l2A0/L7jAkaTO4PJ61YZ7g==").unwrap();
+    assert_eq!(decoded.len(), 16);
+    assert_eq!(decoded[0], 0x97);
+    assert!(decode_base64("bad!").is_none());
+}
+
+#[test]
+fn renders_uploads_queue() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    assert_eq!(session.handle(Command::Uploads), "No uploads right now.\n");
+    assert_eq!(session.render_uploads(), "No uploads right now.\n");
+
+    session
+        .uploads
+        .enqueue(UploadPeer::new([1; 16], "peer-1", 1_000));
+    session
+        .uploads
+        .enqueue(UploadPeer::new([2; 16], "peer-2", 5_000));
+    session.uploads.grant_next();
+    session.uploads.record_granted(&[1; 16], 250);
+    session.credits.record_upload(250);
+
+    let rendered = session.render_uploads();
+    assert!(
+        rendered.contains(
+            "|peer-1            |                                 |      250 B |      0KB/s|"
+        ),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "|peer-2            |                                 |          0 |      0KB/s|"
+        ),
+        "{rendered}"
+    );
+    assert_eq!(session.handle(Command::Uploads), rendered);
+    assert!(session.render_status().contains("Uploaded:250"));
+}
+
+#[test]
+fn formats_ip_little_endian() {
+    assert_eq!(format_ip(0xC3F5_F4F3_u32.swap_bytes()), "195.245.244.243");
+}
+
+#[test]
+fn size_to_string_matches_the_oracle() {
+    assert_eq!(size_to_string(0), "0");
+    assert_eq!(size_to_string(999), "999 B");
+    assert_eq!(size_to_string(1024), "1 KB");
+    assert_eq!(size_to_string(2047), "1 KB");
+    assert_eq!(size_to_string(1024 * 1024), "1 MB");
+    assert_eq!(size_to_string(10 * 1024 * 1024), "10 MB");
+    assert_eq!(size_to_string(3 * 1024 * 1024 / 2), "1.5 MB");
+    assert_eq!(size_to_string(1024 * 1024 * 1024), "1 GB");
+}
+
+#[test]
+fn files_table_matches_3_51_oracle() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    assert_eq!(
+        session.render_files(FilesFilter::default()),
+        "No files to download yet.\n"
+    );
+
+    let mut download = Download::new([0xAB; 16], 10 * 1024 * 1024, vec![]);
+    download.name = "movie.bin".to_string();
+    download.receive(0, 5 * 1024 * 1024);
+    session.downloads.add(download);
+
+    let rendered = session.render_files(FilesFilter::default());
+    assert_eq!(
+        rendered,
+        concat!(
+            "+----------------------------------+----------+------+------------+-----------+\n",
+            "| n - File Name                    |      size|    % |    Sources |     Speed |\n",
+            "+----------------------------------+----------+------+------------+-----------+\n",
+            "| 0 E! movie.bin                   |     10 MB|  50% |      0/0/0 |      0KB/s|\n",
+        )
+    );
+    assert!(
+        rendered.lines().all(|line| line.chars().count() == 79),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn files_table_truncates_long_names_to_28_chars() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let mut download = Download::new([0xAB; 16], 0, vec![]);
+    download.name = "a-very-long-file-name-exceeding.bin".to_string();
+    download.receive(0, 0);
+    session.downloads.add(download);
+
+    let rendered = session.render_files(FilesFilter::default());
+    assert!(
+        rendered.contains("| 0 E! a-very-long-file-name-exceed|         0| 100% |"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("a-very-long-file-name-exceeding"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn servers_table_matches_3_51_oracle() {
+    let named = ServerMetEntry {
+        ip: u32::from_le_bytes([195, 245, 244, 243]),
+        port: 4661,
+        tags: vec![
+            Tag::new(TagId::Id(1), TagValue::String("Razorback 2.0".to_string())),
+            Tag::new(TagId::Name("users".to_string()), TagValue::Uint32(1234)),
+            Tag::new(TagId::Name("files".to_string()), TagValue::Uint32(5678)),
+        ],
+    };
+    let unnamed = ServerMetEntry {
+        ip: u32::from_le_bytes([10, 0, 0, 2]),
+        port: 4662,
+        tags: Vec::new(),
+    };
+    let session = Session::new(Config::new("0.02"), vec![named, unnamed]);
+    let rendered = session.render_servers(None);
+    assert_eq!(
+        rendered,
+        concat!(
+            "+------------------------------------+------------+----------------+----------+\n",
+            "| n - Server Name                    | Users      | Files          | Priority |\n",
+            "+------------------------------------+------------+----------------+----------+\n",
+            "| 0 Razorback 2.0:4661               |       1234 |           5678 | Normal   |\n",
+            "| 1 (unnamed):4662                   |          0 |              0 | Normal   |\n",
+        )
+    );
+    assert!(
+        rendered.lines().all(|line| line.chars().count() == 79),
+        "{rendered}"
+    );
+
+    // The limit still applies, and the empty message is unchanged.
+    assert_eq!(session.render_servers(Some(1)).lines().count(), 4);
+    let empty = Session::new(Config::new("0.02"), Vec::new());
+    assert_eq!(
+        empty.render_servers(None),
+        "No servers loaded (pass --server-met PATH)\n"
+    );
+}
+
+#[test]
+fn uploads_table_matches_3_51_oracle() {
+    let rendered = {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session
+            .uploads
+            .enqueue(UploadPeer::new([1; 16], "peer-1", 1_000));
+        session
+            .uploads
+            .enqueue(UploadPeer::new([2; 16], "peer-2", 5_000));
+        session.uploads.grant_next();
+        session.uploads.record_granted(&[1; 16], 250);
+        session.render_uploads()
+    };
+    assert_eq!(
+        rendered,
+        concat!(
+            "+------------------+---------------------------------+------------+-----------+\n",
+            "| User name        | File Name                       |   uploaded |     Speed |\n",
+            "+------------------+---------------------------------+------------+-----------+\n",
+            "|peer-1            |                                 |      250 B |      0KB/s|\n",
+            "|peer-2            |                                 |          0 |      0KB/s|\n",
+        )
+    );
+    assert!(
+        rendered.lines().all(|line| line.chars().count() == 79),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn connect_and_search_against_mock_server() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+
+        let _login = Packet::read(&mut stream).unwrap();
+        let payload = 0x1122_3344u32.to_le_bytes().to_vec();
+        Packet::new(ServerCommand::IDChange as u8, payload)
+            .write(&mut stream)
+            .unwrap();
+
+        let search = Packet::read(&mut stream).unwrap();
+        assert_eq!(search.command, ServerCommand::SearchRequest as u8);
+
+        let mut payload = 1u32.to_le_bytes().to_vec();
+        payload.extend_from_slice(&[0xEE; 16]);
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        payload.extend_from_slice(&0u16.to_le_bytes());
+        payload.extend_from_slice(&2u32.to_le_bytes());
+        Tag::new(TagId::Id(1), TagValue::String("found.bin".into()))
+            .write(&mut payload)
+            .unwrap();
+        Tag::new(TagId::Id(2), TagValue::Uint32(500))
+            .write(&mut payload)
+            .unwrap();
+        Packet::new(ServerCommand::SearchResult as u8, payload)
+            .write(&mut stream)
+            .unwrap();
+        // Dropping the stream closes it; the client stops on EOF.
+    });
+
+    let entry = ServerMetEntry {
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: address.port(),
+        tags: Vec::new(),
+    };
+    let mut session = Session::new(Config::new("0.02"), vec![entry]);
+
+    let message = session.connect_to(0).unwrap();
+    assert!(message.contains("Connected"));
+
+    let results = session.search("found").unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].name(), Some("found.bin"));
+    assert_eq!(results[0].size(), Some(500));
+    assert_eq!(session.last_search_results().len(), 1);
+
+    server.join().unwrap();
+}
+
+#[test]
+fn search_falls_back_to_global_udp_when_local_is_unavailable() {
+    let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let udp_addr = server.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let mut buffer = [0u8; 2048];
+        let (length, sender) = server.recv_from(&mut buffer).unwrap();
+        assert_eq!(
+            &buffer[..length],
+            lphant_ed2k::GlobalSearchRequest::new("zital")
+                .to_udp_bytes()
+                .as_slice()
+        );
+        let mut datagram = vec![0xE3, 0x99];
+        datagram.extend_from_slice(&[0x55; 16]);
+        datagram.extend_from_slice(&0u32.to_le_bytes());
+        datagram.extend_from_slice(&0u16.to_le_bytes());
+        datagram.extend_from_slice(&2u32.to_le_bytes());
+        Tag::new(TagId::Id(1), TagValue::String("zital-global.bin".into()))
+            .write(&mut datagram)
+            .unwrap();
+        Tag::new(TagId::Id(2), TagValue::Uint32(1_234))
+            .write(&mut datagram)
+            .unwrap();
+        server.send_to(&datagram, sender).unwrap();
+    });
+    let entry = ServerMetEntry {
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: udp_addr.port() - 4,
+        tags: Vec::new(),
+    };
+    let mut session = Session::new(Config::new("0.02"), vec![entry]);
+    let results = session.search("zital").unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].hash, [0x55; 16]);
+    assert_eq!(results[0].name(), Some("zital-global.bin"));
+    assert_eq!(results[0].size(), Some(1_234));
+    assert_eq!(session.last_search_results().len(), 1);
+    handle.join().unwrap();
+}
+
+#[test]
+fn server_list_merges_deduplicates_and_persists() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let mock_ip = u32::from_le_bytes([127, 0, 0, 1]);
+
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _login = Packet::read(&mut stream).unwrap();
+        let payload = 0x1122_3344u32.to_le_bytes().to_vec();
+        Packet::new(ServerCommand::IDChange as u8, payload)
+            .write(&mut stream)
+            .unwrap();
+
+        let request = Packet::read(&mut stream).unwrap();
+        assert_eq!(request.command, ServerCommand::GetServerList as u8);
+        assert_eq!(request.command, 0x14);
+        assert!(request.payload.is_empty());
+
+        // Existing server, a new one, a duplicate of it and another.
+        let mut payload = vec![4u8];
+        for (ip, port) in [
+            (mock_ip, address.port()),
+            (u32::from_le_bytes([10, 0, 0, 2]), 4661),
+            (u32::from_le_bytes([10, 0, 0, 2]), 4661),
+            (u32::from_le_bytes([10, 0, 0, 3]), 4662),
+        ] {
+            payload.extend_from_slice(&ip.to_le_bytes());
+            payload.extend_from_slice(&port.to_le_bytes());
+        }
+        Packet::new(ServerCommand::ServerList as u8, payload)
+            .write(&mut stream)
+            .unwrap();
+    });
+
+    let dir = unique_path("server-list");
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.xml");
+    Config::new("0.02").write_file(&config_path).unwrap();
+    let path = dir.join("server.met");
+    let existing = ServerMetEntry {
+        ip: mock_ip,
+        port: address.port(),
+        tags: vec![Tag::new(
+            TagId::Id(1),
+            TagValue::String("MockServer".to_string()),
+        )],
+    };
+    std::fs::write(&path, serialize_server_met(std::slice::from_ref(&existing))).unwrap();
+
+    let mut session = Session::load(Some(&config_path), Some(&path));
+    assert_eq!(session.servers, vec![existing]);
+    session.connect_to(0).unwrap();
+
+    assert_eq!(session.refresh_server_list().unwrap(), 2);
+    assert_eq!(session.servers.len(), 3);
+    assert_eq!(session.servers[0].name(), Some("MockServer"));
+    assert!(session
+        .servers
+        .iter()
+        .any(|server| { server.ip == u32::from_le_bytes([10, 0, 0, 2]) && server.port == 4661 }));
+    assert!(session
+        .servers
+        .iter()
+        .any(|server| { server.ip == u32::from_le_bytes([10, 0, 0, 3]) && server.port == 4662 }));
+    assert_eq!(session.server_priorities.len(), 3);
+
+    // Persisted to server.met and readable back.
+    let persisted = parse_server_met(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(persisted, session.servers);
+
+    // Merging the same list again adds nothing.
+    let again = vec![
+        ServerListEntry {
+            ip: u32::from_le_bytes([10, 0, 0, 2]),
+            port: 4661,
+        },
+        ServerListEntry {
+            ip: mock_ip,
+            port: address.port(),
+        },
+    ];
+    assert_eq!(session.merge_server_list(&again), 0);
+    assert_eq!(session.servers.len(), 3);
+
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+
+    // Without a connection the refresh fails cleanly.
+    let mut offline = Session::new(Config::new("0.02"), Vec::new());
+    assert!(offline
+        .refresh_server_list()
+        .unwrap_err()
+        .contains("not connected"));
+}
+
+#[test]
+fn load_servers_replaces_list_and_persists() {
+    let dir = unique_path("load-servers");
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.xml");
+    Config::new("0.02").write_file(&config_path).unwrap();
+    let persisted_path = dir.join("server.met");
+    std::fs::write(&persisted_path, serialize_server_met(&[])).unwrap();
+    let input_path = dir.join("new-server.met");
+    let entries = vec![
+        ServerMetEntry {
+            ip: u32::from_le_bytes([10, 0, 0, 2]),
+            port: 4661,
+            tags: vec![Tag::new(
+                TagId::Id(1),
+                TagValue::String("Loaded".to_string()),
+            )],
+        },
+        ServerMetEntry {
+            ip: u32::from_le_bytes([10, 0, 0, 3]),
+            port: 4662,
+            tags: Vec::new(),
+        },
+    ];
+    std::fs::write(&input_path, serialize_server_met(&entries)).unwrap();
+
+    let mut session = Session::load(Some(&config_path), Some(&persisted_path));
+    session.server_priorities = vec![2, 0];
+    let output = session.handle(Command::LoadServers {
+        target: input_path.display().to_string(),
+        cleanup: false,
+    });
+    assert_eq!(output, "servers loaded: 2 server(s)\n");
+    assert_eq!(session.servers, entries);
+    assert_eq!(session.server_priorities, vec![1, 1]);
+    let persisted = parse_server_met(&std::fs::read(&persisted_path).unwrap()).unwrap();
+    assert_eq!(persisted, entries);
+
+    // A malformed file leaves the current list untouched.
+    let bad_path = dir.join("bad.met");
+    std::fs::write(&bad_path, b"not a server.met").unwrap();
+    let output = session.load_servers_from_path(&bad_path.display().to_string(), false);
+    assert!(output.starts_with("servers load: "), "{output}");
+    assert_eq!(session.servers, entries);
+
+    // Import removes the temporary upload after reading it.
+    let upload_path = dir.join("upload.met");
+    let single = vec![entries[0].clone()];
+    std::fs::write(&upload_path, serialize_server_met(&single)).unwrap();
+    let output = session.load_servers_from_path(&upload_path.display().to_string(), true);
+    assert_eq!(output, "servers loaded: 1 server(s)\n");
+    assert_eq!(session.servers, single);
+    assert!(!upload_path.exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn download_from_mock_peer() {
+    let data: Vec<u8> = (0..10_000).map(|i| (i * 13 + 3) as u8).collect();
+    let hash = md4(&data);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let peer_data = data.clone();
+    let peer = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        accept_download_peer(&mut stream, hash);
+
+        loop {
+            let request = match Packet::read(&mut stream) {
+                Ok(packet) => packet,
+                Err(_) => break,
+            };
+            if request.command != ClientCommand::RequestParts as u8 {
+                continue;
+            }
+            let request = BlockRequest::parse(&request.payload).unwrap();
+            for (start, end) in request.blocks {
+                let mut cursor = start;
+                while cursor < end {
+                    let next = (cursor + 4096).min(end);
+                    SendingPart {
+                        file_hash: hash,
+                        start: cursor,
+                        end: next,
+                        data: peer_data[cursor as usize..next as usize].to_vec(),
+                    }
+                    .to_packet()
+                    .write(&mut stream)
+                    .unwrap();
+                    cursor = next;
+                }
+            }
+        }
+    });
+
+    let item = SearchResultItem {
+        hash,
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: address.port(),
+        tags: vec![
+            Tag::new(TagId::Id(1), TagValue::String("file.bin".into())),
+            Tag::new(TagId::Id(2), TagValue::Uint32(data.len() as u32)),
+        ],
+    };
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let dir = unique_path("direct-download");
+    std::fs::create_dir_all(&dir).unwrap();
+    session.download_dir = Some(dir.clone());
+    session.set_search_results(vec![item]);
+
+    let message = session.download(0).unwrap();
+    assert!(message.contains("complete: true"));
+    assert_eq!(session.downloads.len(), 1);
+    assert!(session.downloads.get(0).unwrap().is_complete());
+    assert_eq!(session.downloads.get(0).unwrap().name, "file.bin");
+    assert_eq!(std::fs::read(dir.join("file.bin")).unwrap(), data);
+    assert!(!dir.join(".tmp/001.part").exists());
+    assert!(!dir.join(".tmp/001.part.met").exists());
+    assert_eq!(
+        session.completed_paths.get(&hash),
+        Some(&dir.join("file.bin"))
+    );
+    assert!(!dir.join("002.part").exists());
+    assert!(!dir.join("002.part.met").exists());
+
+    peer.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn direct_download_reuses_queued_hash_without_duplicating() {
+    let data: Vec<u8> = (0..10_000).map(|i| (i * 23 + 7) as u8).collect();
+    let hash = md4(&data);
+    let (peer_addr, peer) = spawn_mock_peer(data.clone(), hash);
+    let item = SearchResultItem {
+        hash,
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: peer_addr.port(),
+        tags: vec![
+            Tag::new(TagId::Id(1), TagValue::String("new.bin".into())),
+            Tag::new(TagId::Id(2), TagValue::Uint32(data.len() as u32)),
+        ],
+    };
+    let dir = unique_path("direct-reuse");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    let mut existing = Download::new(hash, data.len() as u64, Vec::new());
+    existing.name = "reused.bin".into();
+    session.downloads.add(existing);
+    session.set_search_results(vec![item]);
+
+    let message = session.download(0).unwrap();
+    assert!(message.contains("complete: true"), "{message}");
+    assert_eq!(session.downloads.len(), 1);
+    let queued = session.downloads.get(0).unwrap();
+    assert_eq!(queued.name, "reused.bin");
+    assert!(queued.is_complete());
+    assert_eq!(std::fs::read(dir.join("reused.bin")).unwrap(), data);
+
+    peer.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn direct_download_falls_back_to_found_source() {
+    let data: Vec<u8> = (0..10_000).map(|i| (i * 17 + 9) as u8).collect();
+    let hash = md4(&data);
+    let (peer_addr, peer) = spawn_mock_peer(data.clone(), hash);
+    let (server_addr, server) = spawn_source_server(peer_addr, hash, Duration::from_millis(50));
+
+    let dead_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_addr = dead_listener.local_addr().unwrap();
+    drop(dead_listener);
+
+    let item = SearchResultItem {
+        hash,
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: dead_addr.port(),
+        tags: vec![
+            Tag::new(TagId::Id(1), TagValue::String("fallback.bin".into())),
+            Tag::new(TagId::Id(2), TagValue::Uint32(data.len() as u32)),
+        ],
+    };
+    let server_entry = ServerMetEntry {
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: server_addr.port(),
+        tags: Vec::new(),
+    };
+    let dir = unique_path("direct-fallback");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::new(Config::new("0.02"), vec![server_entry]);
+    session.download_dir = Some(dir.clone());
+    session.connect_to(0).unwrap();
+    session.set_search_results(vec![item]);
+
+    let message = session.download(0).unwrap();
+    assert!(message.contains("complete: true"), "{message}");
+    assert!(message.contains(&peer_addr.to_string()), "{message}");
+    assert_eq!(session.downloads.len(), 1);
+    assert_eq!(std::fs::read(dir.join("fallback.bin")).unwrap(), data);
+    assert!(!dir.join(".tmp/001.part").exists());
+    assert!(!dir.join(".tmp/001.part.met").exists());
+    assert!(!dir.join("002.part").exists());
+
+    drop(session);
+    peer.join().unwrap();
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn direct_download_tries_next_source_after_queued_peer() {
+    let data: Vec<u8> = (0..10_000).map(|i| (i * 19 + 5) as u8).collect();
+    let hash = md4(&data);
+    let (peer_addr, peer) = spawn_mock_peer(data.clone(), hash);
+    let (queued_addr, queued) = spawn_queued_peer(hash, 7);
+    let (server_addr, server) = spawn_source_server(peer_addr, hash, Duration::from_millis(50));
+
+    let item = SearchResultItem {
+        hash,
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: queued_addr.port(),
+        tags: vec![
+            Tag::new(TagId::Id(1), TagValue::String("queued.bin".into())),
+            Tag::new(TagId::Id(2), TagValue::Uint32(data.len() as u32)),
+        ],
+    };
+    let server_entry = ServerMetEntry {
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: server_addr.port(),
+        tags: Vec::new(),
+    };
+    let dir = unique_path("direct-queued");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::new(Config::new("0.02"), vec![server_entry]);
+    session.download_dir = Some(dir.clone());
+    session.connect_to(0).unwrap();
+    session.set_search_results(vec![item]);
+
+    let message = session.download(0).unwrap();
+    assert!(message.contains("complete: true"), "{message}");
+    assert!(message.contains(&peer_addr.to_string()), "{message}");
+    assert_eq!(std::fs::read(dir.join("queued.bin")).unwrap(), data);
+    assert!(!dir.join(".tmp/001.part").exists());
+    assert!(!dir.join(".tmp/001.part.met").exists());
+
+    drop(session);
+    queued.join().unwrap();
+    peer.join().unwrap();
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn direct_download_reports_queued_peer_without_alternatives() {
+    let data: Vec<u8> = (0..1000).map(|i| (i * 11 + 3) as u8).collect();
+    let hash = md4(&data);
+    let (queued_addr, queued) = spawn_queued_peer(hash, 42);
+    let item = SearchResultItem {
+        hash,
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: queued_addr.port(),
+        tags: vec![
+            Tag::new(TagId::Id(1), TagValue::String("only-queued.bin".into())),
+            Tag::new(TagId::Id(2), TagValue::Uint32(data.len() as u32)),
+        ],
+    };
+    let dir = unique_path("direct-queued-only");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.set_search_results(vec![item]);
+
+    let error = session.download(0).unwrap_err();
+    assert!(error.contains("peer queued at position 42"), "{error}");
+    assert!(session.downloads.is_empty());
+
+    queued.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn unique_path(tag: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "lphant-session-{tag}-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+fn sample_link(name: &str, hash: u8, size: u64) -> String {
+    format!(
+        "ed2k://|file|{name}|{size}|{}|/",
+        hex(&[hash; 16]).to_uppercase()
+    )
+}
+
+#[test]
+fn shared_priority_by_hash_updates_download_and_web_snapshot() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let mut download = Download::new([0x55; 16], 100, vec![[0x55; 16]]);
+    download.name = "shared.bin".into();
+    download.receive(0, 100);
+    session.downloads.add(download);
+
+    let hash = hex(&[0x55; 16]).to_uppercase();
+    let output = session.handle(Command::SharedPriority {
+        hash: hash.clone(),
+        priority: 2,
+    });
+    assert_eq!(output, "shared.bin: upload priority = High\n");
+    assert_eq!(session.downloads.get(0).unwrap().up_priority, 2);
+
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.shared_files.len(), 1);
+    assert_eq!(snapshot.shared_files[0].name, "shared.bin");
+    assert_eq!(snapshot.shared_files[0].size, 100);
+    assert_eq!(snapshot.shared_files[0].hash, hash.to_ascii_lowercase());
+    assert_eq!(snapshot.shared_files[0].priority, 2);
+
+    let bad = session.handle(Command::SharedPriority {
+        hash: "zz".into(),
+        priority: 2,
+    });
+    assert!(bad.contains("hash must be 32 hex"), "{bad}");
+    let unknown = session.handle(Command::SharedPriority {
+        hash: "0123456789abcdef0123456789abcdef".into(),
+        priority: 2,
+    });
+    assert!(unknown.contains("file is not shared"), "{unknown}");
+}
+
+#[test]
+fn disconnect_and_refresh_without_connection_fail_cleanly() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    assert_eq!(
+        session.handle(Command::Disconnect),
+        "disconnect: not connected\n"
+    );
+    let output = session.handle(Command::RefreshServers);
+    assert!(
+        output.contains("servers refresh: not connected"),
+        "{output}"
+    );
+}
+
+#[test]
+fn web_snapshot_maps_server_priority_and_connection_defaults() {
+    use lphant_ed2k::{Tag, TagId, TagValue};
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.servers.push(ServerMetEntry {
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: 4661,
+        tags: vec![Tag::new(
+            TagId::Id(1),
+            TagValue::String("MockServer".into()),
+        )],
+    });
+    session.server_priorities = vec![2];
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.servers.len(), 1);
+    assert_eq!(snapshot.servers[0].name, "MockServer");
+    assert_eq!(snapshot.servers[0].address, "127.0.0.1:4661");
+    assert_eq!(snapshot.servers[0].priority, 2);
+    assert!(!snapshot.servers[0].connected);
+    assert_eq!(snapshot.servers[0].ping, None);
+    assert!(!snapshot.ed2k_connection.active);
+    assert!(!snapshot.ed2k_connection.connected);
+}
+
+#[test]
+fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
+    let mut session = Session::load(None, None);
+    assert_eq!(session.config.properties.len(), 41);
+    assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
+    assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
+    // `AutoReconnectKad` defaults to True, so loading starts Kad on
+    // UDP 4672 (or records the bind error if the port is busy).
+    assert!(session.kad.is_some() || session.kad_error.is_some());
+    assert!(session.ed2k.is_none());
+    assert!(session.bittorrent.is_none());
+
+    let config_text = session.render_config();
+    assert!(
+        config_text.contains("MaxConnections = 100"),
+        "{config_text}"
+    );
+    assert!(
+        config_text.contains("MaxSourcesPerFile = 20"),
+        "{config_text}"
+    );
+    assert!(
+        config_text.contains("AutoReconnect = True"),
+        "{config_text}"
+    );
+    assert!(
+        config_text.contains("AutoReconnectKad = True"),
+        "{config_text}"
+    );
+    assert!(config_text.contains("ICHEnabled = True"), "{config_text}");
+    assert!(
+        config_text.contains("AutoExtendSearch = True"),
+        "{config_text}"
+    );
+    assert!(
+        config_text.contains("WebInterfacePort = 0"),
+        "{config_text}"
+    );
+    assert!(
+        config_text.contains("MaxDownloadRate = 55"),
+        "{config_text}"
+    );
+
+    session.start_web(0, None).unwrap();
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.config.len(), 41);
+    assert_eq!(snapshot.config_types.len(), 41);
+    assert!(snapshot
+        .config_types
+        .iter()
+        .any(|(key, ty)| key == "TCPPort" && ty == "ushort"));
+    assert!(snapshot
+        .config
+        .iter()
+        .any(|(key, value)| key == "MaxConnections" && value == "100"));
+    assert!(snapshot
+        .config
+        .iter()
+        .any(|(key, value)| key == "Language" && value == "en-US"));
+}
+
+#[test]
+fn default_config_path_is_lowercase_xdg_location() {
+    assert_eq!(
+        default_config_path_for(Some(Path::new("/tmp/xdg")), Some(Path::new("/tmp/home"))),
+        PathBuf::from("/tmp/xdg/lphant/config.xml")
+    );
+    assert_eq!(
+        default_config_path_for(None, Some(Path::new("/tmp/home"))),
+        PathBuf::from("/tmp/home/.config/lphant/config.xml")
+    );
+    assert_eq!(
+        default_config_path_for(None, None),
+        PathBuf::from("config.xml")
+    );
+}
+
+#[test]
+fn config_file_is_created_with_defaults_when_missing() {
+    let dir = unique_path("config-create");
+    let path = dir.join("nested").join("config.xml");
+    assert!(!path.exists());
+
+    let mut session = Session::load(Some(&path), None);
+    assert_eq!(session.config_error, None);
+    assert!(path.exists());
+    let created = Config::parse_file(&path).unwrap();
+    assert_eq!(created.properties.len(), 41);
+    assert_eq!(created.get_ushort("TCPPort"), Some(4662));
+    assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
+
+    let output = session.set_config_value("MaxConnections", "222");
+    assert!(output.contains("MaxConnections = 222"), "{output}");
+    assert_eq!(
+        Config::parse_file(&path).unwrap().get_int("MaxConnections"),
+        Some(222)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn existing_config_file_is_loaded_and_migrated_without_overwrite() {
+    let dir = unique_path("config-existing");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("MaxConnections", "int", Value::Int(111));
+    for key in OBSOLETE_CONFIG_KEYS {
+        config.set(key, "string", Value::String("legacy".into()));
+    }
+    config.write_file(&path).unwrap();
+
+    assert!(ensure_config_file(&path).is_ok());
+    let migrated = Config::parse_file(&path).unwrap();
+    assert_eq!(migrated.get_int("MaxConnections"), Some(111));
+    assert_eq!(migrated.get_ushort("BTListenPort"), Some(51413));
+    for key in OBSOLETE_CONFIG_KEYS {
+        assert!(migrated.get(key).is_none(), "obsolete key {key} kept");
+    }
+    let session = Session::load(Some(&path), None);
+    assert_eq!(session.config_error, None);
+    assert_eq!(session.config.get_int("MaxConnections"), Some(111));
+    assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
+    for key in OBSOLETE_CONFIG_KEYS {
+        assert!(session.config.get(key).is_none());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn existing_config_keeps_explicit_false_defaults() {
+    let dir = unique_path("config-preserve-false");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    for key in [
+        "AutoReconnect",
+        "AutoReconnectKad",
+        "ICHEnabled",
+        "AutoExtendSearch",
+    ] {
+        config.set(key, "bool", Value::Bool(false));
+    }
+    config.write_file(&path).unwrap();
+
+    assert!(ensure_config_file(&path).is_ok());
+    let migrated = Config::parse_file(&path).unwrap();
+    for key in [
+        "AutoReconnect",
+        "AutoReconnectKad",
+        "ICHEnabled",
+        "AutoExtendSearch",
+    ] {
+        assert_eq!(migrated.get_bool(key), Some(false), "{key}");
+    }
+    let session = Session::load(Some(&path), None);
+    assert_eq!(session.config_error, None);
+    for key in [
+        "AutoReconnect",
+        "AutoReconnectKad",
+        "ICHEnabled",
+        "AutoExtendSearch",
+    ] {
+        assert_eq!(session.config.get_bool(key), Some(false), "{key}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn bit_torrent_listen_port_resolution_prefers_cli_then_config() {
+    assert_eq!(resolve_bt_listen_port(None, None), Some(51413));
+    assert_eq!(resolve_bt_listen_port(None, Some(6881)), Some(6881));
+    assert_eq!(resolve_bt_listen_port(None, Some(0)), None);
+    assert_eq!(resolve_bt_listen_port(Some(51500), Some(6881)), Some(51500));
+    assert_eq!(resolve_bt_listen_port(Some(0), Some(6881)), None);
+}
+
+#[test]
+fn corrupt_config_file_is_reported_and_preserved() {
+    let dir = unique_path("config-corrupt");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.xml");
+    let broken = b"<lphantKernel><properties><broken";
+    std::fs::write(&path, broken).unwrap();
+
+    let error = ensure_config_file(&path).unwrap_err();
+    assert!(error.contains("load"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), broken);
+
+    let session = Session::load(Some(&path), None);
+    assert!(session
+        .config_error
+        .as_deref()
+        .is_some_and(|message| message.contains("load")));
+    assert_eq!(session.config.properties.len(), 41);
+    assert_eq!(std::fs::read(&path).unwrap(), broken);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn setconfig_updates_typed_values_and_persists() {
+    let dir = unique_path("config");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("MaxConnections", "int", Value::Int(140));
+    config.write_file(&path).unwrap();
+
+    let mut session = Session::load(Some(&path), None);
+    let output = session.handle(Command::SetConfig {
+        key: "MaxConnections".into(),
+        value: "200".into(),
+    });
+    assert_eq!(output, "MaxConnections = 200\n");
+    assert_eq!(session.config.get_int("MaxConnections"), Some(200));
+    let reloaded = Config::parse_file(&path).unwrap();
+    assert_eq!(reloaded.get_int("MaxConnections"), Some(200));
+
+    let output = session.set_config_value("MaxConnections", "nope");
+    assert!(output.contains("invalid int"), "{output}");
+    assert_eq!(session.config.get_int("MaxConnections"), Some(200));
+
+    let output = session.set_config_value("NewFlag", "true");
+    assert_eq!(output, "NewFlag = True\n");
+    assert_eq!(session.config.get_bool("NewFlag"), Some(true));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn setpass_stores_the_md5_hash_and_updates_the_web_state() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.start_web(0, None).unwrap();
+    session
+        .web_state
+        .as_ref()
+        .unwrap()
+        .write()
+        .unwrap()
+        .sessions
+        .push("old-session".to_string());
+    let output = session.handle(Command::SetPass {
+        password: "secret".into(),
+    });
+    assert!(output.contains("New password: secret"));
+    assert_eq!(
+        session.config.get_string("RemotePassword"),
+        Some("5EBE2294ECD0E0F08EAB7690D2A6EE69")
+    );
+    let state = session.web_state.as_ref().unwrap().read().unwrap();
+    assert_eq!(
+        state.password.as_deref(),
+        Some("5EBE2294ECD0E0F08EAB7690D2A6EE69")
+    );
+    assert!(state.sessions.is_empty());
+}
+
+#[test]
+fn tick_preserves_web_login_sessions() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session
+        .start_web(0, Some("5EBE2294ECD0E0F08EAB7690D2A6EE69".into()))
+        .unwrap();
+    session
+        .web_state
+        .as_ref()
+        .unwrap()
+        .write()
+        .unwrap()
+        .sessions
+        .push("live-session".into());
+    session.tick();
+    let state = session.web_state.as_ref().unwrap().read().unwrap();
+    assert_eq!(state.sessions, vec!["live-session".to_string()]);
+    assert_eq!(
+        state.password.as_deref(),
+        Some("5EBE2294ECD0E0F08EAB7690D2A6EE69")
+    );
+}
+
+#[test]
+fn addlink_stores_stop_resume_cancel_and_rejects_duplicates() {
+    let dir = unique_path("queue");
+    let temp_dir = dir.join(".tmp");
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+
+    let link = sample_link("movie.avi", 0xAB, 100);
+    let output = session.handle(Command::AddLink { link: link.clone() });
+    assert!(output.contains("Added movie.avi"), "{output}");
+    assert_eq!(session.downloads.len(), 1);
+    assert_eq!(session.downloads.get(0).unwrap().name, "movie.avi");
+    assert!(temp_dir.join("001.part.met").exists());
+
+    let output = session.add_link(&link);
+    assert!(output.contains("already in the queue"), "{output}");
+
+    let output = session.handle(Command::Stop {
+        index: Some(0),
+        all: false,
+    });
+    assert!(output.contains("stopped 1"), "{output}");
+    assert!(session.downloads.get(0).unwrap().is_stopped());
+    assert!(session
+        .render_files(FilesFilter::default())
+        .contains("| 0 #! movie.avi"));
+
+    let output = session.handle(Command::Resume {
+        index: None,
+        all: true,
+    });
+    assert!(output.contains("resumed 1"), "{output}");
+    assert!(!session.downloads.get(0).unwrap().is_stopped());
+
+    let output = session.handle(Command::Cancel { index: 0 });
+    assert!(output.contains("cancelled movie.avi"), "{output}");
+    assert!(session.downloads.is_empty());
+    assert!(!temp_dir.join("001.part").exists());
+    assert!(!temp_dir.join("001.part.met").exists());
+
+    assert!(session
+        .add_link("ed2k://|file|bad|1|zz|/")
+        .contains("hash must be"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn priority_files_and_shared_and_invalid_values() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.add_link(&sample_link("shared.bin", 0x11, 10));
+
+    let output = session.set_priority(PriorityTarget::Files, 2, 0);
+    assert!(output.contains("download priority = High"), "{output}");
+    assert_eq!(session.downloads.get(0).unwrap().down_priority, 2);
+
+    let output = session.set_priority(PriorityTarget::Files, 4, 0);
+    assert_eq!(output, "Too high priority\n");
+    assert_eq!(session.downloads.get(0).unwrap().down_priority, 2);
+
+    // Completing the file moves it into the shared list.
+    session.downloads.get_mut(0).unwrap().receive(0, 10);
+    let output = session.set_priority(PriorityTarget::Shared, 3, 0);
+    assert!(output.contains("upload priority = VeryHigh"), "{output}");
+    assert_eq!(session.downloads.get(0).unwrap().up_priority, 3);
+
+    assert!(session
+        .set_priority(PriorityTarget::Servers, 1, 0)
+        .contains("invalid server index"));
+}
+
+#[test]
+fn fileinfo_filenames_comments_and_sources() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.add_link(&sample_link("info.bin", 0x22, 20));
+    session.downloads.get_mut(0).unwrap().receive(0, 10);
+
+    let info = session.handle(Command::FileInfo { index: 0 });
+    assert!(info.contains("Name : info.bin"), "{info}");
+    assert!(info.contains("PercentCompleted : 50"), "{info}");
+    assert!(info.contains("Status : Ready"), "{info}");
+    assert!(
+        info.contains("Hash : 22222222222222222222222222222222"),
+        "{info}"
+    );
+
+    let names = session.handle(Command::FileNames { index: 0 });
+    assert!(names.contains("info.bin"), "{names}");
+    let comments = session.handle(Command::FileComments { index: 0 });
+    assert!(comments.contains("None"), "{comments}");
+    let sources = session.handle(Command::Sources {
+        index: 0,
+        only_downloading: false,
+    });
+    assert_eq!(sources, "No sources found\n");
+    assert!(session.render_file_info(9).contains("invalid file index"));
+}
+
+#[test]
+fn sources_d_filter_shows_only_the_active_source() {
+    let data = vec![0u8; 100];
+    let hash = md4(&data);
+
+    let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer_addr = peer_listener.local_addr().unwrap();
+    let peer_ip = match peer_addr {
+        SocketAddr::V4(address) => u32::from_le_bytes(address.ip().octets()),
+        _ => unreachable!(),
+    };
+    let active = Source {
+        ip: peer_ip,
+        port: peer_addr.port(),
+        crypt_options: 0,
+        user_hash: None,
+    };
+    let inactive = Source {
+        ip: u32::from_le_bytes([10, 0, 0, 9]),
+        port: 5000,
+        crypt_options: 0,
+        user_hash: None,
+    };
+    let peer = thread::spawn(move || {
+        let (stream, _) = peer_listener.accept().unwrap();
+        thread::sleep(Duration::from_millis(800));
+        drop(stream);
+    });
+
+    let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server_addr = server_listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = server_listener.accept().unwrap();
+        let login = Packet::read(&mut stream).unwrap();
+        assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+        let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, payload)
+            .write(&mut stream)
+            .unwrap();
+        loop {
+            let request = match Packet::read(&mut stream) {
+                Ok(packet) => packet,
+                Err(_) => break,
+            };
+            if request.command != ServerCommand::GetSourcesObfu as u8 {
+                continue;
+            }
+            assert_eq!(request.payload, hash);
+            let mut payload = hash.to_vec();
+            payload.push(2);
+            payload.extend_from_slice(&active.ip.to_le_bytes());
+            payload.extend_from_slice(&active.port.to_le_bytes());
+            payload.extend_from_slice(&inactive.ip.to_le_bytes());
+            payload.extend_from_slice(&inactive.port.to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+        }
+    });
+
+    let service = Ed2kService::start(Ed2kConfig::new(server_addr)).unwrap();
+    let mut logged_in = false;
+    for _ in 0..250 {
+        if service.status().client_id.is_some() {
+            logged_in = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(logged_in, "service did not log in");
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let download = Download::new(hash, data.len() as u64, vec![hash]);
+    session.downloads.add(download.clone());
+    session.ed2k = Some(service);
+    let path = unique_path("sources-d").with_extension("part");
+    session
+        .ed2k
+        .as_ref()
+        .unwrap()
+        .download(download, path.clone(), vec![active], 1)
+        .expect("download");
+
+    let mut active_seen = false;
+    for _ in 0..250 {
+        if session.ed2k.as_ref().unwrap().active_source(&hash) == Some(active) {
+            active_seen = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(active_seen, "active source was not registered");
+
+    let active_text = format!(
+        "{}:{}",
+        Ipv4Addr::from(active.ip.to_le_bytes()),
+        active.port
+    );
+    let inactive_text = format!(
+        "{}:{}",
+        Ipv4Addr::from(inactive.ip.to_le_bytes()),
+        inactive.port
+    );
+    let all = session.render_sources(0, false);
+    assert!(all.contains(&active_text), "{all}");
+    assert!(all.contains(&inactive_text), "{all}");
+
+    let downloading = session.render_sources(0, true);
+    assert!(downloading.contains(&active_text), "{downloading}");
+    assert!(!downloading.contains(&inactive_text), "{downloading}");
+    assert_eq!(downloading.lines().count(), 1, "{downloading}");
+
+    assert!(session.ed2k.as_ref().unwrap().cancel_transfer(&hash));
+    drop(session);
+    let _ = std::fs::remove_file(&path);
+    peer.join().unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn shared_threads_memory_and_status_are_real() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    assert_eq!(
+        session.handle(Command::Shared),
+        "There is no shared files yet.\n"
+    );
+    assert!(session
+        .handle(Command::Threads)
+        .contains("threads: available="));
+    assert!(session.handle(Command::Memory).starts_with("mem usage: "));
+
+    session.add_link(&sample_link("counted.bin", 0x33, 10));
+    let status = session.handle(Command::Status);
+    assert!(status.contains("(Files: 1 Users: 0)"), "{status}");
+    assert!(status.contains("(EDK: 0)(BT: 0)"), "{status}");
+
+    session.downloads.get_mut(0).unwrap().receive(0, 10);
+    let shared = session.handle(Command::Shared);
+    assert!(shared.contains("counted.bin"), "{shared}");
+    assert!(shared.contains("priority=Normal"), "{shared}");
+}
+
+#[test]
+fn displaysearch_sorts_size_and_availability() {
+    fn item(name: &str, size: u32, sources: u32) -> SearchResultItem {
+        SearchResultItem {
+            hash: [name.len() as u8; 16],
+            ip: 0,
+            port: 0,
+            tags: vec![
+                Tag::new(
+                    TagId::Id(FileTag::Name as u8),
+                    TagValue::String(name.to_string()),
+                ),
+                Tag::new(TagId::Id(FileTag::Size as u8), TagValue::Uint32(size)),
+                Tag::new(TagId::Id(FileTag::Sources as u8), TagValue::Uint32(sources)),
+            ],
+        }
+    }
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.search_results = vec![item("small.bin", 10, 2), item("big.bin", 500, 9)];
+
+    let by_size = session.display_search(Some(1), Some(SearchSort::Size), true);
+    assert!(by_size.contains("big.bin"), "{by_size}");
+    let by_availability = session.display_search(None, Some(SearchSort::Availability), false);
+    assert!(
+        by_availability.find("small.bin").unwrap() < by_availability.find("big.bin").unwrap(),
+        "{by_availability}"
+    );
+}
+
+#[test]
+fn persists_and_restores_download_queue() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "lphant-session-queue-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+
+    let mut download = Download::new([0xAB; 16], 1_000, vec![[0xCD; 16]]);
+    download.name = "saved.bin".to_string();
+    download.receive(100, 200);
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.downloads.add(download);
+    session.persist_downloads().unwrap();
+
+    assert!(dir.join(".tmp/001.part").exists());
+    assert!(dir.join(".tmp/001.part.met").exists());
+
+    // A fresh session loading the same directory falls back to
+    // `<download-dir>/.tmp` when `TempFolders` is not configured.
+    let config_path = dir.join("config.xml");
+    Config::new("0.02").write_file(&config_path).unwrap();
+    let mut restored = Session::load_with_download_dir(Some(&config_path), None, Some(&dir));
+    assert_eq!(restored.config_error, None);
+    assert_eq!(restored.download_dir.as_deref(), Some(dir.as_path()));
+    assert_eq!(restored.downloads.len(), 1);
+    let restored_download = restored.downloads.get(0).unwrap();
+    assert_eq!(restored_download.name, "saved.bin");
+    assert_eq!(restored_download.chunk_hashes, vec![[0xCD; 16]]);
+    assert_eq!(restored_download.gaps.ranges(), &[(0, 100), (200, 1_000)]);
+    assert!(restored
+        .render_files(FilesFilter::default())
+        .contains("saved.bin"));
+    assert!(restored.pending_transfers.contains_key(&[0xAB; 16]));
+    restored.stop_downloads(Some(0), false);
+    assert!(!restored.pending_transfers.contains_key(&[0xAB; 16]));
+
+    // Without a download directory, persisting is a no-op.
+    let ephemeral = Session::new(Config::new("0.02"), Vec::new());
+    assert!(ephemeral.persist_downloads().is_ok());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn retry_starts_at_most_one_pending_transfer_per_tick() {
+    let dir = unique_path("retry-one-per-tick");
+    std::fs::create_dir_all(&dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server_addr = listener.local_addr().unwrap();
+    let requested = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server_requested = Arc::clone(&requested);
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _login = Packet::read(&mut stream).unwrap();
+        let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, payload)
+            .write(&mut stream)
+            .unwrap();
+        while let Ok(packet) = Packet::read(&mut stream) {
+            if packet.command != ServerCommand::GetSourcesObfu as u8 {
+                continue;
+            }
+            let mut hash = [0u8; 16];
+            hash.copy_from_slice(&packet.payload);
+            server_requested.lock().unwrap().push(hash);
+            let mut reply = hash.to_vec();
+            reply.push(1);
+            reply.extend_from_slice(&u32::from_le_bytes([127, 0, 0, 1]).to_le_bytes());
+            reply.extend_from_slice(&9u16.to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, reply)
+                .write(&mut stream)
+                .unwrap();
+        }
+    });
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    let mut session = Session::new(config, Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some(server_addr),
+        ..ServiceConfig::default()
+    });
+    for _ in 0..250 {
+        if session
+            .ed2k
+            .as_ref()
+            .is_some_and(|service| service.status().connected)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let hash_a = [0xAA; 16];
+    let hash_b = [0xBB; 16];
+    session
+        .downloads
+        .add(Download::new(hash_a, 100, Vec::new()));
+    session
+        .downloads
+        .add(Download::new(hash_b, 100, Vec::new()));
+    let due = Instant::now() - Duration::from_secs(1);
+    session.pending_transfers.insert(hash_a, due);
+    session.pending_transfers.insert(hash_b, due);
+
+    session.retry_pending_transfers();
+    assert_eq!(session.pending_transfers.len(), 1);
+    assert_eq!(requested.lock().unwrap().len(), 1);
+    session.retry_pending_transfers();
+    assert!(session.pending_transfers.is_empty());
+    assert_eq!(requested.lock().unwrap().len(), 2);
+
+    drop(session);
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn restored_download_resumes_and_failed_transfer_is_retried() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "lphant-session-resume-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let hash = [0xAB; 16];
+    let mut download = Download::new(hash, 1_000, vec![[0xCD; 16]]);
+    download.name = "restored.bin".into();
+    download.receive(100, 200);
+    let mut saved = Session::new(Config::new("0.02"), Vec::new());
+    saved.download_dir = Some(dir.clone());
+    saved.downloads.add(download);
+    saved.persist_downloads().unwrap();
+    drop(saved);
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.write_file(dir.join("config.xml")).unwrap();
+
+    let requested = Arc::new(AtomicBool::new(false));
+    let server_requested = Arc::clone(&requested);
+    let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server_addr = server_listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = server_listener.accept().unwrap();
+        let _login = Packet::read(&mut stream).unwrap();
+        let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, payload)
+            .write(&mut stream)
+            .unwrap();
+        loop {
+            let packet = match Packet::read(&mut stream) {
+                Ok(packet) => packet,
+                Err(_) => break,
+            };
+            if packet.command != ServerCommand::GetSourcesObfu as u8 {
+                continue;
+            }
+            assert_eq!(packet.payload, hash);
+            let mut reply = hash.to_vec();
+            reply.push(1);
+            reply.extend_from_slice(&u32::from_le_bytes([127, 0, 0, 1]).to_le_bytes());
+            reply.extend_from_slice(&9u16.to_le_bytes());
+            Packet::new(ServerCommand::FoundSources as u8, reply)
+                .write(&mut stream)
+                .unwrap();
+            server_requested.store(true, Ordering::Relaxed);
+        }
+    });
+
+    let mut session = Session::load_with_services(
+        Some(&dir.join("config.xml")),
+        None,
+        Some(&dir),
+        &ServiceConfig {
+            ed2k_server: Some(server_addr),
+            ..ServiceConfig::default()
+        },
+    );
+    assert!(session.pending_transfers.contains_key(&hash));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !requested.load(Ordering::Relaxed) {
+        session.tick();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        requested.load(Ordering::Relaxed),
+        "restored download never started"
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline
+        && !session.pending_transfers.contains_key(&hash)
+        && !session.transfer_errors.contains_key(&hash)
+    {
+        session.tick();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        session.transfer_errors.contains_key(&hash),
+        "failed worker error was not recorded"
+    );
+    assert!(
+        session.pending_transfers.contains_key(&hash),
+        "failed transfer was not scheduled for retry"
+    );
+    drop(session);
+    server.join().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn shared_rate_limits_apply_from_config_and_update_live() {
+    let mut session = Session::new(Config::lphant_defaults(), Vec::new());
+    // Defaults: 55 KB/s down, 10 KB/s up; idle engines split 50/50.
+    assert_eq!(session.rate.total_download_bps, Some(55 * 1024));
+    assert_eq!(session.rate.total_upload_bps, Some(10 * 1024));
+    assert_eq!(
+        session.rate.edk_download_limiter.limit_bps(),
+        Some(55 * 512)
+    );
+    assert_eq!(session.rate.edk_upload_limiter.limit_bps(), Some(10 * 512));
+
+    let output = session.set_config_value("MaxDownloadRate", "100");
+    assert!(output.starts_with("MaxDownloadRate = "), "{output}");
+    assert_eq!(session.rate.total_download_bps, Some(100 * 1024));
+    assert_eq!(
+        session.rate.edk_download_limiter.limit_bps(),
+        Some(100 * 512)
+    );
+
+    // 0 means unlimited in both directions.
+    session.set_config_value("MaxDownloadRate", "0");
+    session.set_config_value("MaxUploadRate", "0");
+    assert_eq!(session.rate.total_download_bps, None);
+    assert_eq!(session.rate.total_upload_bps, None);
+    assert_eq!(session.rate.edk_download_limiter.limit_bps(), None);
+    assert_eq!(session.rate.edk_upload_limiter.limit_bps(), None);
+}

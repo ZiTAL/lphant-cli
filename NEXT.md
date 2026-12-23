@@ -577,5 +577,9 @@ disponible o hace falta una acción manual, detenerse con
 - Siguiente trabajo solicitado: **refactor técnico** del código y de la web
   para reutilizar elementos comunes existentes sin crear componentes nuevos ni
   cambiar comportamiento/rutas/API/UI. Plan y hallazgos detallados en
-  `REFACTOR.md`; sección N en `ROADMAP-REMAINING.md`. Pendiente de confirmar
-  alcance y decisiones abiertas antes de tocar código; sin bump/tag/release.
+  `REFACTOR.md`; sección N en `ROADMAP-REMAINING.md`.
+- Refactor ejecutado el 2026-12-23 (sin bump/tag/release): helpers comunes de
+  documento/JS/tablas en `lphant-web`, Config usa `#app-toast` (sin
+  `#config-toast`), tests de `server.rs`/`session.rs` movidos a
+  `server/tests.rs`/`session/tests.rs`; 376 tests, fmt/clippy/`tests/all.sh` y
+  regresión visual Playwright OK.

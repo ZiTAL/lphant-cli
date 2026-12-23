@@ -1,9 +1,46 @@
 # Refactor técnico — contexto y plan (2026-12-23)
 
-Estado: **planificado, no implementado**. Base: `main` en `788bb92` tras
-`git pull --ff-only` (`bb9cca5..788bb92`), 376 tests, `cargo fmt --all --check`
-y suite completa en verde; release `v0.5.9` publicada y fixes posteriores en
-`main` bajo `Unreleased`.
+Estado: **completado** (2026-12-23) sobre `main` en `788bb92` tras
+`git pull --ff-only` (`bb9cca5..788bb92`), sin bump de versión/tag/release.
+Base validada con 376 tests; tras el refactor siguen siendo 376 tests, con
+`cargo fmt --all --check`, `cargo test --workspace`,
+`cargo clippy --workspace --all-targets -- -D warnings` y `./tests/all.sh` en
+verde.
+
+## Decisiones confirmadas
+
+- Alcance completo: web (`lphant-web`) y limpieza estructural de
+  `cli/session.rs`.
+- Unificar `#config-toast` en el `#app-toast` común.
+- Mover los módulos de tests de `server.rs` y `session.rs` a archivos
+  separados.
+- Refactor puro, sin cambios de comportamiento.
+- Regresión visual con Chromium/Playwright en escritorio y móvil.
+- Sin bump de versión, tag ni publicación.
+
+## Implementación
+
+- `engine/crates/web/src/server.rs`:
+  - `page_start`/`page_end` centralizan `<head>`, title/refresh, favicon,
+    `PAGE_STYLE`, `#app-toast`, modal y scripts; los usan `page_shell` y
+    `render_login`.
+  - `FORM_HELPERS_SCRIPT` (en `<head>`) define una sola vez
+    `window.enhanceForm` y `window.enhancePrioritySelect`; Home, Search,
+    Status, Servers y Files los consumen en vez de duplicar `fetch`/toasts.
+  - Config usa `window.showToast` sobre `#app-toast`; se eliminó
+    `#config-toast` y su temporizador propio.
+  - `data_table_class` y `table_wrap` generan los envoltorios comunes de tablas
+    en Home, Search, Servers, Status y Files.
+  - Tests movidos a `engine/crates/web/src/server/tests.rs` (misma cobertura y
+    expectativas actualizadas a los helpers compartidos).
+- `engine/crates/cli/src/session.rs`: tests movidos a
+  `engine/crates/cli/src/session/tests.rs`; producción sin cambios de lógica.
+- Verificación visual: Playwright/Chromium sobre daemon aislado, escritorio
+  `1366×768` y móvil `390×844`; sin overflow horizontal, un solo
+  `#app-toast`/0 `#config-toast`, hamburguesa OK, `addlink` inválido/válido,
+  Config guardada con toast común, `server.met` por fichero, prioridad de
+  servidor y username de Status. Evidencia temporal en
+  `/tmp/opencode/refactor-audit`.
 
 ## Objetivo
 
@@ -79,15 +116,11 @@ variantes o componentes nuevos.
   hamburguesa, Home, Search, Files, Servers, Config, Status, toasts y
   prioridades), sin errores de consola/red ni overflow horizontal.
 
-## Decisiones abiertas
+## Decisiones originales (confirmadas)
 
-- Alcance solo `lphant-web` o también limpieza estructural de
-  `cli/src/session.rs`.
-- Confirmar si se permite unificar `#config-toast` en `#app-toast` y mover los
-  módulos de tests a archivos separados.
-- Refactor puro sin cambios de comportamiento, o corregir también detalles
-  visuales menores detectados (p. ej. tabla de conexión vacía en Status
-  desconectado).
-
-No requiere bump de versión, tag ni publicación; los cambios quedarían en
-`main` bajo `Unreleased` hasta decisión de release.
+- Alcance: web + limpieza estructural de `cli/session.rs`.
+- Unificar `#config-toast` en `#app-toast`.
+- Mover los módulos de tests a archivos separados.
+- Refactor puro, sin cambios de comportamiento.
+- Regresión visual con Chromium/Playwright.
+- Sin bump de versión, tag ni publicación.

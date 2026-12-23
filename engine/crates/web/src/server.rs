@@ -1794,6 +1794,115 @@ tr:last-child td{border-bottom:0}
 @media(max-width:640px){.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:1fr}.empty-table{display:block;min-width:0;width:100%}.empty-table thead{display:none}.empty-table tbody,.empty-table tr{display:block}.empty-table td.empty{display:block;width:100%;text-align:left;overflow-wrap:anywhere}}
 </style>"#;
 
+const FORM_HELPERS_SCRIPT: &str = r#"<script>
+(function () {
+  window.enhanceForm = function (form, options) {
+    if (!form) return;
+    options = options || {};
+    var input = options.input || null;
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (options.requireInput && !input) return;
+      var button = form.querySelector('button[type="submit"]');
+      if (button && button.disabled) return;
+      if (button) {
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+      }
+      if (input) input.removeAttribute('aria-invalid');
+      window.showToast(options.saving || 'Saving…', 'saving');
+      var bodyPromise;
+      try {
+        bodyPromise = Promise.resolve(
+          options.body
+            ? options.body(form)
+            : new URLSearchParams(new FormData(form)).toString()
+        );
+      } catch (error) {
+        bodyPromise = Promise.reject(error);
+      }
+      bodyPromise.then(function (body) {
+        return fetch(options.endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': options.contentType || 'application/x-www-form-urlencoded' },
+          body: body
+        });
+      }).then(function (response) {
+        if (!response.ok) {
+          if (response.status === 400 && options.invalidMessage) {
+            throw new Error(options.invalidMessage);
+          }
+          return response.text().then(function (text) {
+            throw new Error(text.trim() || response.statusText);
+          });
+        }
+        return response.text();
+      }).then(function (text) {
+        var message = options.successFromResponse
+          ? (text.trim() || 'Done')
+          : (options.successMessage || 'Added');
+        window.showToast(message, 'saved');
+        if (options.flash !== false) window.flashToast(message, 'saved');
+        if (options.reload) {
+          setTimeout(function () { window.location.reload(); }, 500);
+        } else if (options.successUrl) {
+          setTimeout(function () { window.location.href = options.successUrl; }, 500);
+        } else if (options.reenableOnSuccess && button) {
+          button.disabled = false;
+          button.removeAttribute('aria-busy');
+        }
+      }).catch(function (error) {
+        if (button) {
+          button.disabled = false;
+          button.removeAttribute('aria-busy');
+        }
+        if (input) input.setAttribute('aria-invalid', 'true');
+        window.showToast('Error: ' + error.message, 'error-text');
+      });
+    });
+  };
+  window.enhancePrioritySelect = function (select, action, extraName, extraValue) {
+    if (!select) return;
+    var last = select.getAttribute('data-current') || select.value;
+    var cell = select.closest('.priority-cell');
+    var status = cell ? cell.querySelector('.config-status') : null;
+    function setStatus(text, kind) {
+      if (!status) return;
+      status.textContent = text;
+      status.className = 'config-status' + (kind ? ' ' + kind : '');
+    }
+    select.addEventListener('change', function () {
+      var value = select.value;
+      setStatus('Saving…', 'saving');
+      var body = new URLSearchParams();
+      body.set('action', action);
+      if (extraName) body.set(extraName, extraValue);
+      body.set('value', value);
+      fetch('/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.text().then(function (text) {
+            throw new Error(text.trim() || response.statusText);
+          });
+        }
+        last = value;
+        select.setAttribute('data-current', value);
+        setStatus('Saved', 'saved');
+        setTimeout(function () {
+          if (status && status.textContent === 'Saved') setStatus('', '');
+        }, 1500);
+      }).catch(function (error) {
+        setStatus('Error: ' + error.message, 'error-text');
+        select.value = last;
+      });
+    });
+  };
+})();
+</script>"#;
+
 const FORM_BUSY_SCRIPT: &str = r#"<script>
 (function () {
   var toolbar = document.querySelector('.toolbar');
@@ -2005,6 +2114,35 @@ fn nav_icon(name: &str) -> &'static str {
     }
 }
 
+fn page_start(title: &str, refresh: Option<(u32, &str)>) -> String {
+    let refresh_meta = match refresh {
+        Some((seconds, url)) => {
+            format!(
+                "<meta http-equiv=\"Refresh\" content=\"{seconds};URL={}\">",
+                escape(url)
+            )
+        }
+        None => String::new(),
+    };
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>{}</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/lphant-logo.svg\">{refresh_meta}{PAGE_STYLE}{FORM_HELPERS_SCRIPT}</head>",
+        escape(title)
+    )
+}
+
+fn page_end(include_modal: bool) -> String {
+    let modal = if include_modal {
+        "<div id=\"confirm-modal\" class=\"modal-backdrop\" hidden><div class=\"modal\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"confirm-title\"><h2 id=\"confirm-title\">Confirm action</h2><div class=\"modal-actions\"><button type=\"button\" id=\"confirm-keep\" class=\"secondary\">Keep</button><button type=\"button\" id=\"confirm-ok\" class=\"danger\">Confirm</button></div></div></div>"
+    } else {
+        ""
+    };
+    format!(
+        "<div id=\"app-toast\" class=\"toast\" role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></div>{modal}{FORM_BUSY_SCRIPT}</body></html>"
+    )
+}
+
 fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: &str) -> String {
     let links = [
         ("/", "Home", "home"),
@@ -2030,25 +2168,14 @@ fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: 
         })
         .collect::<Vec<_>>()
         .join("");
-    let refresh_meta = match refresh {
-        Some((seconds, url)) => {
-            format!(
-                "<meta http-equiv=\"Refresh\" content=\"{seconds};URL={}\">",
-                escape(url)
-            )
-        }
-        None => String::new(),
-    };
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{}</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/lphant-logo.svg\">{refresh_meta}{PAGE_STYLE}</head>\
-         <body><header class=\"toolbar\"><a class=\"brand\" href=\"/\" aria-label=\"lphant home\">\
+        "{}<body><header class=\"toolbar\"><a class=\"brand\" href=\"/\" aria-label=\"lphant home\">\
          <img class=\"brand-logo\" src=\"/assets/lphant-logo.svg\" alt=\"lphant\"></a>\
          <button type=\"button\" class=\"nav-toggle\" aria-controls=\"primary-nav\" aria-expanded=\"false\" aria-label=\"Open navigation\"><svg class=\"nav-toggle-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M4 7h16M4 12h16M4 17h16\"/></svg></button>\
          <nav id=\"primary-nav\" aria-label=\"Primary\">{nav}</nav></header>\
-         <main class=\"shell\">{content}</main><div id=\"app-toast\" class=\"toast\" role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></div><div id=\"confirm-modal\" class=\"modal-backdrop\" hidden><div class=\"modal\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"confirm-title\"><h2 id=\"confirm-title\">Confirm action</h2><div class=\"modal-actions\"><button type=\"button\" id=\"confirm-keep\" class=\"secondary\">Keep</button><button type=\"button\" id=\"confirm-ok\" class=\"danger\">Confirm</button></div></div></div>{FORM_BUSY_SCRIPT}</body></html>",
-        escape(title)
+         <main class=\"shell\">{content}</main>{}",
+        page_start(title, refresh),
+        page_end(true)
     )
 }
 
@@ -2061,17 +2188,16 @@ fn render_login(error: bool) -> String {
         ""
     };
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>Login</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/lphant-logo.svg\">{PAGE_STYLE}</head>\
-         <body><main class=\"login-wrap\"><section class=\"login-card\">\
+        "{}<body><main class=\"login-wrap\"><section class=\"login-card\">\
          <img class=\"login-logo\" src=\"/assets/lphant-logo.svg\" alt=\"lphant\">\
          <p class=\"lead\">Sign in to manage your downloads.</p>{message}\
          <form method=\"post\" action=\"/login\" autocomplete=\"on\">\
          <input id=\"username\" class=\"sr-only\" type=\"text\" name=\"username\" value=\"lphant\" autocomplete=\"username\" tabindex=\"-1\" aria-hidden=\"true\" readonly>\
          <div class=\"field\"><label for=\"password\">Password</label>\
          <input id=\"password\" type=\"password\" name=\"Password\" autocomplete=\"current-password\" autofocus></div>\
-         <button type=\"submit\">Sign in</button></form></section></main><div id=\"app-toast\" class=\"toast\" role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></div>{FORM_BUSY_SCRIPT}</body></html>"
+         <button type=\"submit\">Sign in</button></form></section></main>{}",
+        page_start("Login", None),
+        page_end(false)
     )
 }
 
@@ -2249,6 +2375,22 @@ fn stat(label: &str, value: &str) -> String {
     )
 }
 
+fn data_table_class(is_empty: bool, extra: &str) -> String {
+    let mut classes = String::from("data-table");
+    if is_empty {
+        classes.push_str(" empty-table");
+    }
+    if !extra.is_empty() {
+        classes.push(' ');
+        classes.push_str(extra);
+    }
+    classes
+}
+
+fn table_wrap(class: &str, inner: &str) -> String {
+    format!("<div class=\"table-wrap\"><table class=\"{class}\">{inner}</table></div>")
+}
+
 fn network_badge(network: Network) -> String {
     format!("<span class=\"badge\">{}</span>", escape(network.label()))
 }
@@ -2339,11 +2481,7 @@ fn render_home(state: &WebState) -> String {
             "<tr><td class=\"empty\" colspan=\"{download_colspan}\">Empty</td></tr>"
         ));
     }
-    let downloads_class = if downloads_empty {
-        "data-table empty-table downloads-table"
-    } else {
-        "data-table downloads-table"
-    };
+    let downloads_class = data_table_class(downloads_empty, "downloads-table");
     let download_header = if controls {
         "<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th></tr>"
     } else {
@@ -2354,6 +2492,10 @@ fn render_home(state: &WebState) -> String {
     } else {
         "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"></colgroup>"
     };
+    let downloads_table = table_wrap(
+        &downloads_class,
+        &format!("{downloads_colgroup}<thead>{download_header}</thead><tbody>{downloads}</tbody>"),
+    );
 
     let mut uploads = String::new();
     for upload in &state.uploads {
@@ -2388,11 +2530,13 @@ fn render_home(state: &WebState) -> String {
     if uploads_empty {
         uploads.push_str("<tr><td class=\"empty\" colspan=\"5\">Empty</td></tr>");
     }
-    let uploads_class = if uploads_empty {
-        "data-table empty-table"
-    } else {
-        "data-table"
-    };
+    let uploads_class = data_table_class(uploads_empty, "");
+    let uploads_table = table_wrap(
+        &uploads_class,
+        &format!(
+            "<thead><tr><th>Peer / Torrent</th><th>Network</th><th class=\"num\">Uploaded</th><th class=\"num\">Requested</th><th>Status</th></tr></thead><tbody>{uploads}</tbody>"
+        ),
+    );
 
     let forms = format!(
         "<div class=\"forms-grid\">\
@@ -2404,79 +2548,37 @@ fn render_home(state: &WebState) -> String {
 
     let content = format!(
         "<h1>Home</h1>{forms}\
-         <section class=\"card\"><h2>Downloads</h2>\
-         <div class=\"table-wrap\"><table class=\"{downloads_class}\">{downloads_colgroup}\
-         <thead>{download_header}</thead><tbody>{downloads}</tbody></table></div></section>\
-         <section class=\"card\"><h2>Uploads</h2>\
-         <div class=\"table-wrap\"><table class=\"{uploads_class}\">\
-         <thead><tr><th>Peer / Torrent</th><th>Network</th><th class=\"num\">Uploaded</th><th class=\"num\">Requested</th><th>Status</th></tr></thead>\
-         <tbody>{uploads}</tbody></table></div></section>{HOME_SCRIPT}"
+         <section class=\"card\"><h2>Downloads</h2>{downloads_table}</section>\
+         <section class=\"card\"><h2>Uploads</h2>{uploads_table}</section>{HOME_SCRIPT}"
     );
     page_shell("Home", "Home", None, &content)
 }
 
 const HOME_SCRIPT: &str = r#"<script>
 (function () {
-  function enhance(form, endpoint, input, invalidMessage, successUrl) {
-    if (!form) return;
-    form.addEventListener('submit', function (event) {
-      event.preventDefault();
-      if (!input) return;
-      var button = form.querySelector('button[type="submit"]');
-      if (button && button.disabled) return;
-      if (button) {
-        button.disabled = true;
-        button.setAttribute('aria-busy', 'true');
-      }
-      input.removeAttribute('aria-invalid');
-      window.showToast('Sending…', 'saving');
-      var body = new URLSearchParams();
-      new FormData(form).forEach(function (value, key) { body.set(key, value); });
-      fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
-      }).then(function (response) {
-        if (!response.ok) {
-          if (response.status === 400) throw new Error(invalidMessage);
-          return response.text().then(function (text) {
-            throw new Error(text.trim() || response.statusText);
-          });
-        }
-        return response.text();
-      }).then(function () {
-        window.showToast('Added', 'saved');
-        window.flashToast('Added', 'saved');
-        setTimeout(function () { window.location.href = successUrl; }, 500);
-      }).catch(function (error) {
-        if (button) {
-          button.disabled = false;
-          button.removeAttribute('aria-busy');
-        }
-        input.setAttribute('aria-invalid', 'true');
-        window.showToast('Error: ' + error.message, 'error-text');
-      });
-    });
-  }
   var addlinkForm = document.querySelector('form[action="/addlink"]');
   if (addlinkForm) {
-    enhance(
-      addlinkForm,
-      '/addlink',
-      addlinkForm.querySelector('input[name="elink"]'),
-      'Use an eDonkey link like ed2k://|file|<name>|<size>|<32-character hash>|/.',
-      '/downloads'
-    );
+    window.enhanceForm(addlinkForm, {
+      endpoint: '/addlink',
+      input: addlinkForm.querySelector('input[name="elink"]'),
+      requireInput: true,
+      saving: 'Sending…',
+      invalidMessage: 'Use an eDonkey link like ed2k://|file|<name>|<size>|<32-character hash>|/.',
+      successMessage: 'Added',
+      successUrl: '/downloads'
+    });
   }
   var btForm = document.getElementById('bt-add-form');
   if (btForm) {
-    enhance(
-      btForm,
-      '/control',
-      btForm.querySelector('input[name="target"]'),
-      'Enter a magnet link, a .torrent URL or a local .torrent path.',
-      '/'
-    );
+    window.enhanceForm(btForm, {
+      endpoint: '/control',
+      input: btForm.querySelector('input[name="target"]'),
+      requireInput: true,
+      saving: 'Sending…',
+      invalidMessage: 'Enter a magnet link, a .torrent URL or a local .torrent path.',
+      successMessage: 'Added',
+      successUrl: '/'
+    });
   }
 
   function formatSize(bytes) {
@@ -2852,11 +2954,13 @@ fn render_search_results(state: &WebState, order: SearchOrder) -> String {
         ));
     }
     let pagination = render_search_pagination(total, SearchOrder { page, ..order }, start, end);
-    format!(
-        "<div class=\"table-wrap\"><table class=\"data-table\">\
-         <thead><tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th class=\"num\">Sources</th><th>Hash</th><th>Action</th></tr></thead>\
-         <tbody>{rows}</tbody></table></div>{pagination}"
-    )
+    let results_table = table_wrap(
+        "data-table",
+        &format!(
+            "<thead><tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th class=\"num\">Sources</th><th>Hash</th><th>Action</th></tr></thead><tbody>{rows}</tbody>"
+        ),
+    );
+    format!("{results_table}{pagination}")
 }
 
 fn render_search(state: &WebState, order: SearchOrder) -> String {
@@ -2894,35 +2998,12 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
 const SEARCH_SCRIPT: &str = r#"<script>
 (function () {
   document.querySelectorAll('form[action="/search-download"]').forEach(function (form) {
-    form.addEventListener('submit', function (event) {
-      event.preventDefault();
-      var button = form.querySelector('button[type="submit"]');
-      if (!button || button.disabled) return;
-      button.disabled = true;
-      button.setAttribute('aria-busy', 'true');
-      window.showToast('Downloading…', 'saving');
-      var body = new URLSearchParams();
-      new FormData(form).forEach(function (value, key) { body.set(key, value); });
-      fetch('/search-download', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
-      }).then(function (response) {
-        if (!response.ok) {
-          return response.text().then(function (text) {
-            throw new Error(text.trim() || response.statusText);
-          });
-        }
-        return response.text();
-      }).then(function () {
-        window.showToast('Added', 'saved');
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
-      }).catch(function (error) {
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
-        window.showToast('Error: ' + error.message, 'error-text');
-      });
+    window.enhanceForm(form, {
+      endpoint: '/search-download',
+      saving: 'Downloading…',
+      successMessage: 'Added',
+      flash: false,
+      reenableOnSuccess: true
     });
   });
 })();
@@ -3077,15 +3158,17 @@ fn render_server(state: &WebState) -> String {
             "<tr><td class=\"empty\" colspan=\"10\">No servers loaded yet. Load a server.met from URL or file above, or start with <code>--server-met PATH</code>.</td></tr>",
         );
     }
-    let server_rows_class = if server_rows_empty {
-        "data-table empty-table"
-    } else {
-        "data-table"
-    };
+    let server_rows_class = data_table_class(server_rows_empty, "");
+    let details_table = table_wrap("status-table", &format!("<tbody>{details}</tbody>"));
+    let servers_table = table_wrap(
+        &server_rows_class,
+        &format!(
+            "<thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Ping</th><th>Description</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody>{server_rows}</tbody>"
+        ),
+    );
     let content = format!(
         "<h1>Servers</h1>\
-         <section class=\"card\"><h2>eDonkey / Kad</h2>\
-         <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div>\
+         <section class=\"card\"><h2>eDonkey / Kad</h2>{details_table}\
          <div class=\"controls server-actions\">{actions}\
          <span id=\"server-action-status\" class=\"config-status\" role=\"status\" aria-live=\"polite\"></span></div></section>\
          <section class=\"card\"><h2>Load server list</h2>\
@@ -3098,10 +3181,7 @@ fn render_server(state: &WebState) -> String {
          <input id=\"server-met-file\" name=\"file\" type=\"file\" accept=\".met,application/octet-stream\" required></div>\
          <button type=\"submit\">Load from File</button></form>\
          <p id=\"server-load-status\" class=\"config-status\" role=\"status\" aria-live=\"polite\"></p></section>\
-         <section class=\"card\"><h2>eDonkey servers</h2>\
-         <div class=\"table-wrap\"><table class=\"{server_rows_class}\">\
-         <thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Ping</th><th>Description</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>\
-         <tbody>{server_rows}</tbody></table></div>\
+         <section class=\"card\"><h2>eDonkey servers</h2>{servers_table}\
          <div class=\"controls server-actions\"><a class=\"button-link\" href=\"/servers/export\" download=\"server.met\">Export server.met</a></div></section>{SERVER_SCRIPT}"
     );
     page_shell("Servers", "Servers", Some((20, "/servers")), &content)
@@ -3110,92 +3190,42 @@ fn render_server(state: &WebState) -> String {
 const SERVER_SCRIPT: &str = r#"<script>
 (function () {
   document.querySelectorAll('[data-server-priority]').forEach(function (select) {
-    var last = select.getAttribute('data-current') || select.value;
-    var cell = select.closest('.priority-cell');
-    var status = cell ? cell.querySelector('.config-status') : null;
-    function setStatus(text, kind) {
-      if (!status) return;
-      status.textContent = text;
-      status.className = 'config-status' + (kind ? ' ' + kind : '');
-    }
-    select.addEventListener('change', function () {
-      var value = select.value;
-      setStatus('Saving…', 'saving');
-      var body = new URLSearchParams();
-      body.set('action', 'server-priority');
-      body.set('index', select.getAttribute('data-index'));
-      body.set('value', value);
-      fetch('/control', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
-      }).then(function (response) {
-        if (!response.ok) {
-          return response.text().then(function (text) {
-            throw new Error(text.trim() || response.statusText);
-          });
-        }
-        last = value;
-        select.setAttribute('data-current', value);
-        setStatus('Saved', 'saved');
-        setTimeout(function () { if (status && status.textContent === 'Saved') setStatus('', ''); }, 1500);
-      }).catch(function (error) {
-        setStatus('Error: ' + error.message, 'error-text');
-        select.value = last;
-      });
-    });
+    window.enhancePrioritySelect(
+      select,
+      'server-priority',
+      'index',
+      select.getAttribute('data-index')
+    );
   });
-  function loadServerMet(form, submit) {
-    form.addEventListener('submit', function (event) {
-      event.preventDefault();
-      var button = form.querySelector('button[type="submit"]');
-      if (!button || button.disabled) return;
-      button.disabled = true;
-      button.setAttribute('aria-busy', 'true');
-      window.showToast('Working…', 'saving');
-      submit().then(function (response) {
-        if (!response.ok) {
-          return response.text().then(function (text) {
-            throw new Error(text.trim() || response.statusText);
-          });
-        }
-        return response.text().then(function (text) {
-          var message = text.trim() || 'Done';
-          window.showToast(message, 'saved');
-          window.flashToast(message, 'saved');
-          setTimeout(function () { window.location.reload(); }, 500);
-        });
-      }).catch(function (error) {
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
-        window.showToast('Error: ' + error.message, 'error-text');
-      });
-    });
-  }
   var loadUrlForm = document.getElementById('server-load-url-form');
   if (loadUrlForm) {
-    loadServerMet(loadUrlForm, function () {
-      var body = new URLSearchParams();
-      var input = loadUrlForm.querySelector('input[name="url"]');
-      body.set('url', input ? input.value : '');
-      return fetch('/servers/load-url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
-      });
+    window.enhanceForm(loadUrlForm, {
+      endpoint: '/servers/load-url',
+      saving: 'Working…',
+      successFromResponse: true,
+      reload: true,
+      body: function (form) {
+        var body = new URLSearchParams();
+        var input = form.querySelector('input[name="url"]');
+        body.set('url', input ? input.value : '');
+        return body.toString();
+      }
     });
   }
   var loadFileForm = document.getElementById('server-load-file-form');
   if (loadFileForm) {
-    loadServerMet(loadFileForm, function () {
-      var input = loadFileForm.querySelector('input[type="file"]');
-      var file = input && input.files ? input.files[0] : null;
-      if (!file) return Promise.reject(new Error('Choose a server.met file'));
-      return fetch('/servers/load-file', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: file
-      });
+    window.enhanceForm(loadFileForm, {
+      endpoint: '/servers/load-file',
+      saving: 'Working…',
+      successFromResponse: true,
+      reload: true,
+      contentType: 'application/octet-stream',
+      body: function (form) {
+        var input = form.querySelector('input[type="file"]');
+        var file = input && input.files ? input.files[0] : null;
+        if (!file) throw new Error('Choose a server.met file');
+        return file;
+      }
     });
   }
 })();
@@ -3252,15 +3282,16 @@ fn render_status(state: &WebState) -> String {
     } else {
         ("Not Connected", "status-title disconnected")
     };
+    let details_table = table_wrap("status-table", &format!("<tbody>{details}</tbody>"));
+    let runtime_table = table_wrap("status-table", &format!("<tbody>{runtime}</tbody>"));
     let content = format!(
         "<h1>Status</h1>\
          <section class=\"card\"><div class=\"status-head\"><div>\
          <p class=\"muted status-kicker\">Server connection</p>\
          <h2 class=\"{status_class}\">{status_title}</h2></div>\
          <span class=\"badge\">v{}</span></div>\
-         <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{details}</tbody></table></div></section>\
-         <section class=\"card\"><h2>Runtime</h2>\
-         <div class=\"table-wrap\"><table class=\"status-table\"><tbody>{runtime}</tbody></table></div></section>{STATUS_SCRIPT}",
+         {details_table}</section>\
+         <section class=\"card\"><h2>Runtime</h2>{runtime_table}</section>{STATUS_SCRIPT}",
         escape(&state.version)
     );
     page_shell("Status", "Status", Some((20, "/status")), &content)
@@ -3270,46 +3301,13 @@ const STATUS_SCRIPT: &str = r#"<script>
 (function () {
   var form = document.querySelector('form[action="/status/username"]');
   if (!form) return;
-  var input = form.querySelector('input[name="username"]');
-  form.addEventListener('submit', function (event) {
-    event.preventDefault();
-    if (!input) return;
-    var button = form.querySelector('button[type="submit"]');
-    if (button && button.disabled) return;
-    if (button) {
-      button.disabled = true;
-      button.setAttribute('aria-busy', 'true');
-    }
-    input.removeAttribute('aria-invalid');
-    window.showToast('Saving…', 'saving');
-    var body = new URLSearchParams();
-    new FormData(form).forEach(function (value, key) { body.set(key, value); });
-    fetch('/status/username', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString()
-    }).then(function (response) {
-      if (!response.ok) {
-        if (response.status === 400) {
-          throw new Error('Enter a username between 1 and 256 characters.');
-        }
-        return response.text().then(function (text) {
-          throw new Error(text.trim() || response.statusText);
-        });
-      }
-      return response.text();
-    }).then(function () {
-      window.showToast('Saved', 'saved');
-      window.flashToast('Saved', 'saved');
-      setTimeout(function () { window.location.href = '/status'; }, 500);
-    }).catch(function (error) {
-      if (button) {
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
-      }
-      input.setAttribute('aria-invalid', 'true');
-      window.showToast('Error: ' + error.message, 'error-text');
-    });
+  window.enhanceForm(form, {
+    endpoint: '/status/username',
+    input: form.querySelector('input[name="username"]'),
+    requireInput: true,
+    invalidMessage: 'Enter a username between 1 and 256 characters.',
+    successMessage: 'Saved',
+    successUrl: '/status'
   });
 })();
 </script>"#;
@@ -3389,11 +3387,13 @@ fn render_files(state: &WebState) -> String {
             "<tr><td class=\"empty\" colspan=\"7\">No shared files yet. Completed downloads are shared automatically when an eDonkey service is running.</td></tr>",
         );
     }
-    let rows_class = if rows_empty {
-        "data-table empty-table"
-    } else {
-        "data-table"
-    };
+    let rows_class = data_table_class(rows_empty, "");
+    let rows_table = table_wrap(
+        &rows_class,
+        &format!(
+            "<thead><tr><th>#</th><th>Name</th><th class=\"num\">Size</th><th>Hash</th><th>Priority</th><th class=\"num\">Uploaded</th><th>Path</th></tr></thead><tbody>{rows}</tbody>"
+        ),
+    );
     let total_size_stat = format!(
         "<div class=\"stat\"><span class=\"stat-label\">Total size</span><strong title=\"{total_size} bytes\">{}</strong></div>",
         format_size(total_size)
@@ -3402,10 +3402,7 @@ fn render_files(state: &WebState) -> String {
         "<h1>Files</h1>\
          <div class=\"grid\">{}{}</div>\
          <section class=\"card\"><h2>Shared folders</h2><p>{folders_html}</p></section>\
-         <section class=\"card\"><h2>Shared files</h2>\
-         <div class=\"table-wrap\"><table class=\"{rows_class}\">\
-         <thead><tr><th>#</th><th>Name</th><th class=\"num\">Size</th><th>Hash</th><th>Priority</th><th class=\"num\">Uploaded</th><th>Path</th></tr></thead>\
-         <tbody>{rows}</tbody></table></div></section>{FILES_SCRIPT}",
+         <section class=\"card\"><h2>Shared files</h2>{rows_table}</section>{FILES_SCRIPT}",
         stat("Shared files", &state.shared_files.len().to_string()),
         total_size_stat
     );
@@ -3415,40 +3412,12 @@ fn render_files(state: &WebState) -> String {
 const FILES_SCRIPT: &str = r#"<script>
 (function () {
   document.querySelectorAll('[data-shared-priority]').forEach(function (select) {
-    var last = select.getAttribute('data-current') || select.value;
-    var cell = select.closest('.priority-cell');
-    var status = cell ? cell.querySelector('.config-status') : null;
-    function setStatus(text, kind) {
-      if (!status) return;
-      status.textContent = text;
-      status.className = 'config-status' + (kind ? ' ' + kind : '');
-    }
-    select.addEventListener('change', function () {
-      var value = select.value;
-      setStatus('Saving…', 'saving');
-      var body = new URLSearchParams();
-      body.set('action', 'shared-priority');
-      body.set('hash', select.getAttribute('data-hash'));
-      body.set('value', value);
-      fetch('/control', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
-      }).then(function (response) {
-        if (!response.ok) {
-          return response.text().then(function (text) {
-            throw new Error(text.trim() || response.statusText);
-          });
-        }
-        last = value;
-        select.setAttribute('data-current', value);
-        setStatus('Saved', 'saved');
-        setTimeout(function () { if (status && status.textContent === 'Saved') setStatus('', ''); }, 1500);
-      }).catch(function (error) {
-        setStatus('Error: ' + error.message, 'error-text');
-        select.value = last;
-      });
-    });
+    window.enhancePrioritySelect(
+      select,
+      'shared-priority',
+      'hash',
+      select.getAttribute('data-hash')
+    );
   });
 })();
 </script>"#;
@@ -3787,9 +3756,6 @@ fn render_config(state: &WebState) -> String {
             "<nav class=\"tabs\" role=\"tablist\" aria-label=\"Configuration sections\">{tabs}</nav>{panels}"
         ));
     }
-    content.push_str(
-        "<div id=\"config-toast\" class=\"toast\" role=\"status\" aria-live=\"polite\"></div>",
-    );
     content.push_str(CONFIG_SCRIPT);
     page_shell("Configuration", "Config", None, &content)
 }
@@ -3798,21 +3764,8 @@ const CONFIG_SCRIPT: &str = r#"<script>
 (function () {
   var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
   var panels = Array.prototype.slice.call(document.querySelectorAll('[role="tabpanel"]'));
-  var status = document.getElementById('config-toast');
-  var hideTimer = null;
   function setStatus(text, kind) {
-    if (!status) return;
-    if (hideTimer) {
-      clearTimeout(hideTimer);
-      hideTimer = null;
-    }
-    status.textContent = text;
-    status.className = 'toast' + (kind ? ' ' + kind : '');
-  }
-  function scheduleHideSaved() {
-    hideTimer = setTimeout(function () {
-      if (status && status.textContent === 'Saved') setStatus('', '');
-    }, 1500);
+    window.showToast(text, kind || '', kind === 'saved' ? 1500 : undefined);
   }
   function selectTab(tab) {
     tabs.forEach(function (candidate) {
@@ -3866,7 +3819,6 @@ const CONFIG_SCRIPT: &str = r#"<script>
         }
         lastSaved = value;
         setStatus('Saved', 'saved');
-        scheduleHideSaved();
       }).catch(function (error) {
         setStatus('Error: ' + error.message, 'error-text');
         control.value = lastSaved;
@@ -4113,3618 +4065,4 @@ fn escape_json(value: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn http_request(
-        address: SocketAddr,
-        method: &str,
-        path: &str,
-        cookie: Option<&str>,
-        body: &str,
-    ) -> String {
-        let mut stream = TcpStream::connect(address).unwrap();
-        let mut request =
-            format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
-        if let Some(cookie) = cookie {
-            request.push_str(&format!("Cookie: {cookie}\r\n"));
-        }
-        if !body.is_empty() {
-            request.push_str("Content-Type: application/x-www-form-urlencoded\r\n");
-            request.push_str(&format!("Content-Length: {}\r\n", body.len()));
-        }
-        request.push_str("\r\n");
-        request.push_str(body);
-
-        stream.write_all(request.as_bytes()).unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        response
-    }
-
-    /// Like [`http_request`], but sends arbitrary raw bytes (server.met uploads).
-    fn http_raw_request(
-        address: SocketAddr,
-        method: &str,
-        path: &str,
-        cookie: Option<&str>,
-        content_type: &str,
-        body: &[u8],
-    ) -> String {
-        let mut stream = TcpStream::connect(address).unwrap();
-        let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n",
-            body.len()
-        );
-        if let Some(cookie) = cookie {
-            request.push_str(&format!("Cookie: {cookie}\r\n"));
-        }
-        request.push_str("\r\n");
-        let mut bytes = request.into_bytes();
-        bytes.extend_from_slice(body);
-        stream.write_all(&bytes).unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        response
-    }
-
-    fn sample_server_met(name: &str, port: u16) -> Vec<u8> {
-        let entry = lphant_ed2k::servermet::ServerMetEntry {
-            ip: u32::from_le_bytes([127, 0, 0, 1]),
-            port,
-            tags: vec![lphant_ed2k::tags::Tag::new(
-                lphant_ed2k::tags::TagId::Id(1),
-                lphant_ed2k::tags::TagValue::String(name.to_string()),
-            )],
-        };
-        lphant_ed2k::servermet::serialize_server_met(&[entry])
-    }
-
-    fn assert_nav(html: &str, href: &str, class: &str, label: &str) {
-        let prefix = format!("<a href=\"{href}\" class=\"{class}\">");
-        let start = html
-            .find(&prefix)
-            .unwrap_or_else(|| panic!("missing nav link {href} ({label})"));
-        let rest = &html[start..];
-        let end = rest.find("</a>").expect("closed nav link");
-        let link = &rest[..end];
-        assert!(link.contains("class=\"nav-icon\""), "{link}");
-        assert!(link.contains("aria-hidden=\"true\""), "{link}");
-        assert!(link.contains(&format!("<span>{label}</span>")), "{link}");
-    }
-
-    /// Extracts the `name=value` pair from the first `Set-Cookie` header.
-    fn session_cookie(response: &str) -> String {
-        response
-            .lines()
-            .find_map(|line| line.strip_prefix("Set-Cookie: "))
-            .and_then(|value| value.split(';').next())
-            .expect("Set-Cookie header")
-            .trim()
-            .to_string()
-    }
-
-    #[test]
-    fn serves_status_json_and_pages() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        {
-            let state = server.state();
-            let mut state = state.write().unwrap();
-            state.downloads.push(DownloadRow {
-                name: "file.bin".into(),
-                size: 100,
-                progress: 50,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-            state.servers.push(ServerRow {
-                name: "Razorback 2.0".into(),
-                address: "195.245.244.243:4661".into(),
-                users: 1000,
-                files: 2000,
-                priority: 1,
-                connected: false,
-                ping: None,
-                description: String::new(),
-            });
-        }
-
-        let worker = std::thread::spawn(move || server.serve_once());
-        let response = http_request(address, "GET", "/api/status", None, "");
-        worker.join().unwrap().unwrap();
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("\"downloads\":[{\"name\":\"file.bin\""));
-        assert!(response.contains("\"servers\":[{\"name\":\"Razorback 2.0\""));
-    }
-
-    #[test]
-    fn status_json_includes_network_config_and_search_state() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        {
-            let state = server.state();
-            let mut state = state.write().unwrap();
-            state.downloads.push(DownloadRow {
-                name: "download.bin".into(),
-                size: 100,
-                progress: 50,
-                speed: 7,
-                network: Network::Kad,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-            state.uploads.push(UploadRow {
-                peer_name: "peer-1".into(),
-                requested: 1_000,
-                granted: 250,
-                status: "uploading".into(),
-                network: Network::Kad,
-            });
-            state.config = vec![
-                ("Language".into(), "en-US".into()),
-                ("Weird".into(), "a\"b\\c\n\t\u{1}".into()),
-            ];
-            state.ed2k_search_query = "ubuntu \"pro\"\n".into();
-            state.ed2k_search_results = vec![SearchRow {
-                name: "found\\file".into(),
-                size: 123,
-                hash: "aa\"bb".into(),
-                sources: 4,
-            }];
-            state.ed2k_search_error = Some("err\t\u{1}".into());
-            state.kad_search_query = "kad q".into();
-            state.kad_search_results = vec![SearchRow {
-                name: "kad-file".into(),
-                size: 456,
-                hash: "ccdd".into(),
-                sources: 0,
-            }];
-        }
-
-        let worker = std::thread::spawn(move || server.serve_once());
-        let response = http_request(address, "GET", "/api/status", None, "");
-        worker.join().unwrap().unwrap();
-
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        // Existing fields keep their names and values.
-        assert!(response.contains("\"version\":\""));
-        assert!(response.contains(
-            "\"downloads\":[{\"name\":\"download.bin\",\"size\":100,\"progress\":50,\"speed\":7,\"network\":\"kad\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0,\"known_sources\":0,\"retry_pending\":false,\"error\":null}]"
-        ));
-        assert!(response.contains("\"servers\":[]"));
-        assert!(response.contains(
-            "\"uploads\":[{\"peer_name\":\"peer-1\",\"requested\":1000,\"granted\":250,\"status\":\"uploading\",\"network\":\"kad\"}]"
-        ));
-        assert!(response.contains("\"kad\":null"));
-        assert!(response.contains("\"bittorrent\":[]"));
-        // Config keys/values and search state are JSON-escaped.
-        assert!(response.contains(r#""config":{"Language":"en-US","Weird":"a\"b\\c\n\t\u0001"}"#));
-        assert!(response.contains(
-            r#""ed2k_search":{"query":"ubuntu \"pro\"\n","results":[{"name":"found\\file","size":123,"hash":"aa\"bb","sources":4}],"error":"err\t\u0001"}"#
-        ));
-        assert!(response.contains(
-            r#""kad_search":{"query":"kad q","results":[{"name":"kad-file","size":456,"hash":"ccdd","sources":0}],"error":null}"#
-        ));
-    }
-
-    #[test]
-    fn requires_login_and_accepts_addlink() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        state.write().unwrap().password = Some(lphant_core::md5::md5_hex(b"secret"));
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..5 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let response = http_request(address, "GET", "/", None, "");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /login"));
-
-        let response = http_request(address, "POST", "/login", None, "password=secret");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        let cookie = session_cookie(&response);
-        assert!(cookie.starts_with("lphant_session="));
-        assert_ne!(cookie, "lphant_session=ok");
-        assert!(response.contains("HttpOnly"));
-        assert!(response.contains("SameSite=Strict"));
-
-        let response = http_request(address, "GET", "/", Some(&cookie), "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-
-        let response = http_request(
-            address,
-            "POST",
-            "/addlink",
-            Some(&cookie),
-            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7C0123456789abcdef0123456789abcdef%7C%2F",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-
-        let response = http_request(address, "GET", "/downloads", Some(&cookie), "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-
-        worker.join().unwrap();
-        assert_eq!(
-            state.read().unwrap().pending_commands,
-            vec!["ed2k://|file|a|1|0123456789abcdef0123456789abcdef|/".to_string()]
-        );
-    }
-
-    #[test]
-    fn downloads_page_shows_table_and_addlink_form() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        {
-            let state = server.state();
-            let mut state = state.write().unwrap();
-            state.downloads.push(DownloadRow {
-                name: "file.bin".into(),
-                size: 200,
-                progress: 50,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-            state.downloads.push(DownloadRow {
-                name: "a<b>.iso".into(),
-                size: 0,
-                progress: 0,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-        }
-
-        let worker = std::thread::spawn(move || server.serve_once());
-        let response = http_request(address, "GET", "/downloads", None, "");
-        worker.join().unwrap().unwrap();
-
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        // Integrated addlink form posting to /addlink with the elink field.
-        assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
-        assert!(response.contains("name=\"elink\""));
-        assert!(response.contains(">Add</button>"));
-        assert!(!response.contains("Add link"));
-        assert!(!response.contains("Add torrent"));
-        // Listing table: name / network / size / progress columns.
-        assert!(response.contains("<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th></tr>"));
-        assert!(!response.contains("<th>Speed</th><th>Uploaded</th>"));
-        assert!(response.contains("<td>file.bin</td>"));
-        assert!(response.contains("<td class=\"num\" title=\"200 bytes\">200 B</td>"));
-        assert!(
-            response.contains("<td class=\"num download-speed\" title=\"0 bytes/s\">0 B/s</td>")
-        );
-        assert!(response.contains(
-            "aria-valuenow=\"25.0\" aria-valuetext=\"25.0% (50 B / 200 B)\"><span class=\"progress-fill\" style=\"width:25.0%\"></span>"
-        ));
-        assert!(response.contains(
-            "<span class=\"progress-percent\">25.0%</span><span class=\"progress-bytes\" title=\"50 / 200 bytes\">50 B / 200 B</span>"
-        ));
-        // Zero-size download renders 100% and the name is HTML-escaped.
-        assert!(response.contains("<td>a&lt;b&gt;.iso</td>"));
-        assert!(response.contains(
-            "aria-valuenow=\"100.0\" aria-valuetext=\"100% (0 B / 0 B)\"><span class=\"progress-fill\" style=\"width:100.0%\"></span>"
-        ));
-    }
-
-    #[test]
-    fn download_controls_reflect_state_without_state_column() {
-        let state = WebState {
-            downloads: vec![
-                DownloadRow {
-                    name: "stopped.bin".into(),
-                    size: 100,
-                    progress: 25,
-                    speed: 0,
-                    network: Network::Ed2k,
-                    stopped: true,
-                    peers_downloading: 0,
-                    peers_connected: 0,
-                    error: None,
-                    known_sources: 0,
-                    retry_pending: false,
-                },
-                DownloadRow {
-                    name: "active.bin".into(),
-                    size: 100,
-                    progress: 25,
-                    speed: 10,
-                    network: Network::Kad,
-                    stopped: false,
-                    peers_downloading: 0,
-                    peers_connected: 0,
-                    error: None,
-                    known_sources: 0,
-                    retry_pending: false,
-                },
-                DownloadRow {
-                    name: "complete.bin".into(),
-                    size: 100,
-                    progress: 100,
-                    speed: 0,
-                    network: Network::Ed2k,
-                    stopped: false,
-                    peers_downloading: 0,
-                    peers_connected: 0,
-                    error: None,
-                    known_sources: 0,
-                    retry_pending: false,
-                },
-            ],
-            ..WebState::default()
-        };
-        let html = render_home(&state);
-        assert!(!html.contains("<th>State</th>"));
-        assert!(!html.contains("state-badge"));
-        let row_for = |name: &str| {
-            html.split("<tr>")
-                .find(|row| row.contains(name))
-                .unwrap_or_else(|| panic!("missing row {name}"))
-        };
-        let stopped = row_for("stopped.bin");
-        assert!(stopped.contains("aria-label=\"Resume\" title=\"Resume — stopped\">"));
-        assert!(stopped.contains("aria-label=\"Stop\" title=\"Stop — already stopped\" disabled>"));
-        assert!(stopped.contains("aria-label=\"Cancel\" title=\"Cancel download\">"));
-        let active = row_for("active.bin");
-        assert!(
-            active.contains("aria-label=\"Resume\" title=\"Resume — already active\" disabled>")
-        );
-        assert!(active.contains("aria-label=\"Stop\" title=\"Stop — active\">"));
-        let complete = row_for("complete.bin");
-        assert!(complete.contains("aria-label=\"Resume\" title=\"Resume — completed\" disabled>"));
-        assert!(complete.contains("aria-label=\"Stop\" title=\"Stop — completed\" disabled>"));
-        assert!(complete.contains("aria-label=\"Cancel\" title=\"Cancel download\">"));
-        let json = render_json(&state);
-        assert!(json.contains("\"name\":\"stopped.bin\",\"size\":100,\"progress\":25,\"speed\":0,\"network\":\"ed2k\",\"stopped\":true,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0,\"known_sources\":0,\"retry_pending\":false,\"error\":null"));
-        assert!(json.contains("\"name\":\"active.bin\",\"size\":100,\"progress\":25,\"speed\":10,\"network\":\"kad\",\"stopped\":false,\"peers_downloading\":0,\"peers_connected\":0,\"peers\":0,\"known_sources\":0,\"retry_pending\":false,\"error\":null"));
-    }
-
-    #[test]
-    fn download_ui_shows_downloading_over_connected_peers() {
-        let state = WebState {
-            downloads: vec![DownloadRow {
-                name: "queued.bin".into(),
-                size: 100,
-                progress: 10,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 2,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            }],
-            ..WebState::default()
-        };
-        let html = render_home(&state);
-        assert!(html.contains(
-            "<span class=\"peer-count\" title=\"0 downloading / 2 connected\">0/2</span>"
-        ));
-        assert!(!html.contains("progress-peers"));
-        assert!(html.contains("<th class=\"num\">Peers</th>"));
-        let json = render_json(&state);
-        assert!(json.contains("\"peers_downloading\":0,\"peers_connected\":2,\"peers\":2"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn control_socket_timeout_allows_slow_replies() {
-        use std::os::unix::net::UnixListener;
-        assert_eq!(CONTROL_SOCKET_TIMEOUT, Duration::from_secs(30));
-        let dir = std::env::temp_dir().join(format!(
-            "lphant-web-control-timeout-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let socket_path = dir.join("control.sock");
-        let listener = UnixListener::bind(&socket_path).unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut line = String::new();
-            let _ =
-                std::io::BufRead::read_line(&mut std::io::BufReader::new(&mut stream), &mut line);
-            std::thread::sleep(Duration::from_millis(150));
-            let _ = stream.write_all(b"queued\n");
-        });
-        let reply = forward_control_command_with_timeout(
-            &socket_path,
-            "download 0",
-            Duration::from_secs(1),
-        )
-        .unwrap();
-        assert_eq!(reply, "queued\n");
-        server.join().unwrap();
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn download_error_and_source_diagnostics_are_visible() {
-        let state = WebState {
-            downloads: vec![DownloadRow {
-                name: "stalled.bin".into(),
-                size: 100,
-                progress: 0,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: Some("no <sources> yet".into()),
-                known_sources: 3,
-                retry_pending: true,
-            }],
-            ..WebState::default()
-        };
-        let html = render_home(&state);
-        assert!(html.contains("class=\"download-error\""));
-        assert!(html.contains("no &lt;sources&gt; yet"));
-        assert!(html.contains("download.error"));
-        assert!(html.contains(".download-error{margin-top:4px;color:var(--danger)"));
-        let json = render_json(&state);
-        assert!(json
-            .contains("\"known_sources\":3,\"retry_pending\":true,\"error\":\"no <sources> yet\""));
-    }
-
-    #[test]
-    fn kad_and_bittorrent_pages_and_json() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        {
-            let state = server.state();
-            let mut state = state.write().unwrap();
-            state.kad = Some(KadRow {
-                addr: "0.0.0.0:4672".into(),
-                id: "00112233445566778899aabbccddeeff".into(),
-                nodes: 7,
-                value_keys: 3,
-                error: None,
-            });
-            state.bittorrent.push(BtRow {
-                id: 0,
-                name: "payload.bin".into(),
-                state: "live".into(),
-                progress_bytes: 6,
-                total_bytes: 12,
-                uploaded_bytes: 2048,
-                info_hash: "ffeeddccbbaa99887766554433221100ffeeddcc".into(),
-                download_bytes_per_sec: 1024,
-                upload_bytes_per_sec: 8,
-                finished: false,
-            });
-        }
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..3 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let response = http_request(address, "GET", "/KadPage.asp", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Home</title>"));
-        assert!(response.contains("<h2>eDonkey / Kad</h2>"));
-        assert!(response.contains("<h2>Torrent</h2>"));
-        assert!(!response.contains("Kad network"));
-
-        let response = http_request(address, "GET", "/bittorrent", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<td>payload.bin</td>"));
-        assert!(response.contains(
-            "aria-valuenow=\"50.0\" aria-valuetext=\"50.0% (6 B / 12 B)\"><span class=\"progress-fill\" style=\"width:50.0%\"></span>"
-        ));
-        assert!(response.contains(
-            "<span class=\"progress-percent\">50.0%</span><span class=\"progress-bytes\" title=\"6 / 12 bytes\">6 B / 12 B</span>"
-        ));
-        assert!(response.contains("<td class=\"num\" title=\"2048 bytes\">2.00 KB</td>"));
-        assert!(response.contains("<td>live</td>"));
-
-        let response = http_request(address, "GET", "/api/status", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("\"kad\":{\"addr\":\"0.0.0.0:4672\""));
-        assert!(response.contains("\"bittorrent\":[{\"id\":0,\"name\":\"payload.bin\""));
-        assert!(response.contains(
-            "\"uploaded_bytes\":2048,\"info_hash\":\"ffeeddccbbaa99887766554433221100ffeeddcc\",\"download_bytes_per_sec\":1024,\"upload_bytes_per_sec\":8"
-        ));
-        assert!(response.contains("\"nodes\":7"));
-
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn downloads_page_empty_still_shows_form() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let worker = std::thread::spawn(move || server.serve_once());
-        let response = http_request(address, "GET", "/downloads", None, "");
-        worker.join().unwrap().unwrap();
-
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
-        assert!(response.contains("name=\"elink\""));
-        assert!(response.contains("<tr><td class=\"empty\" colspan=\"7\">Empty</td></tr>"));
-    }
-
-    #[test]
-    fn files_page_renders_shared_files_and_priority_controls() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        {
-            let mut state = state.write().unwrap();
-            state.config = vec![(
-                "SharedFolders".into(),
-                "/tmp/Lphant/Downloads, /srv/share".into(),
-            )];
-            state.shared_files = vec![SharedRow {
-                name: "shared<&>.bin".into(),
-                size: 123,
-                hash: "4152056eb61a3333d54aeb51bc442b8d".into(),
-                priority: 2,
-                path: "/tmp/Lphant/Downloads/shared.bin".into(),
-                uploading: 1,
-                waiting: 2,
-                uploaded: 1536,
-            }];
-            state.uploads.push(UploadRow {
-                peer_name: "peer-1".into(),
-                requested: 100,
-                granted: 50,
-                status: "uploading".into(),
-                network: Network::Ed2k,
-            });
-        }
-        let worker = std::thread::spawn(move || {
-            for _ in 0..2 {
-                let _ = server.serve_once();
-            }
-        });
-        let response = http_request(address, "GET", "/files", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Files</title>"));
-        assert_nav(&response, "/files", "normal active", "Files");
-        assert!(
-            response.contains("<span class=\"stat-label\">Shared files</span><strong>1</strong>")
-        );
-        assert!(response.contains("<code>/tmp/Lphant/Downloads</code>"));
-        assert!(response.contains("<code>/srv/share</code>"));
-        assert!(response.contains("shared&lt;&amp;&gt;.bin"));
-        assert!(response.contains("4152056eb61a3333d54aeb51bc442b8d"));
-        assert!(response.contains("data-shared-priority"));
-        assert!(response.contains("<option value=\"2\" selected>High</option>"));
-        assert!(response.contains("shared-priority"));
-        assert!(response.contains(
-            "<thead><tr><th>#</th><th>Name</th><th class=\"num\">Size</th><th>Hash</th><th>Priority</th><th class=\"num\">Uploaded</th><th>Path</th></tr></thead>"
-        ));
-        assert!(!response.contains("<th>Uploading</th>"));
-        assert!(!response.contains("<th>Waiting</th>"));
-        assert!(!response.contains("Uploading peers"));
-        assert!(response.contains("<td>shared&lt;&amp;&gt;.bin</td>"));
-        assert!(response.contains("<td class=\"num\" title=\"123 bytes\">123 B</td>"));
-        assert!(response.contains("title=\"1536 bytes\">1.50 KB</td>"));
-        assert!(response.contains(
-            "<span class=\"stat-label\">Total size</span><strong title=\"123 bytes\">123 B</strong>"
-        ));
-
-        let response = http_request(address, "GET", "/api/status", None, "");
-        assert!(response.contains(
-            "\"shared\":[{\"name\":\"shared<&>.bin\",\"size\":123,\"hash\":\"4152056eb61a3333d54aeb51bc442b8d\",\"priority\":2,\"path\":\"/tmp/Lphant/Downloads/shared.bin\",\"uploading\":1,\"waiting\":2,\"uploaded\":1536}]"
-        ));
-        worker.join().unwrap();
-
-        let empty = render_files(&WebState::default());
-        assert!(empty.contains("No shared files yet."));
-        assert!(empty.contains("Not configured"));
-    }
-
-    #[test]
-    fn files_controls_queue_priority_commands_for_the_repl() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        let worker = std::thread::spawn(move || {
-            let _ = server.serve_once();
-        });
-        let response = http_request(
-            address,
-            "POST",
-            "/control",
-            None,
-            "action=shared-priority&hash=4152056EB61A3333D54AEB51BC442B8D&value=2",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /files"), "{response}");
-        worker.join().unwrap();
-        assert_eq!(
-            state.write().unwrap().take_commands(),
-            vec!["sharedpriority 4152056eb61a3333d54aeb51bc442b8d 2".to_string()]
-        );
-    }
-
-    #[test]
-    fn status_page_shows_only_version_and_connection_details() {
-        let mut state = WebState {
-            version: "0.5.8".into(),
-            ed2k_connection: Ed2kConnectionRow {
-                active: true,
-                connected: true,
-                server_name: Some("MockServer".into()),
-                server_address: Some("127.0.0.1:4661".into()),
-                high_id: true,
-                client_id: Some(12345),
-                reconnects: 1,
-                last_error: None,
-            },
-            config: vec![
-                ("ID".into(), "777".into()),
-                ("UserName".into(), "alice".into()),
-                ("KadID".into(), "config-kad-id".into()),
-                ("KadIP".into(), "10.0.0.5".into()),
-            ],
-            ..WebState::default()
-        };
-        state.servers.push(ServerRow {
-            name: "MockServer".into(),
-            address: "127.0.0.1:4661".into(),
-            users: 10,
-            files: 20,
-            priority: 1,
-            connected: true,
-            ping: Some(5),
-            description: String::new(),
-        });
-        state.kad = Some(KadRow {
-            id: "kad-node-id".into(),
-            ..KadRow::default()
-        });
-        state.bittorrent.push(BtRow::default());
-        let html = render_status(&state);
-        assert!(html.contains("<title>Status</title>"));
-        assert!(html.contains("<span class=\"badge\">v0.5.8</span>"));
-        assert!(html.contains("<h2 class=\"status-title connected\">Connected</h2>"));
-        assert!(!html.contains("<span class=\"badge\">Connected</span>"));
-        assert!(html.contains("MockServer"));
-        assert!(html.contains("127.0.0.1:4661"));
-        assert!(html.contains("HighID"));
-        assert!(html.contains("12345"));
-        assert!(html.contains("Reconnects"));
-        assert!(html.contains("<h2>Runtime</h2>"));
-        assert!(html.contains("<tr><th>eDonkey ID</th><td>12345</td></tr>"));
-        assert!(html.contains(
-            "<tr><th>eDonkey Username</th><td><form method=\"post\" action=\"/status/username\" class=\"inline-form\">"
-        ));
-        assert!(html.contains("name=\"username\" type=\"text\" value=\"alice\""));
-        assert!(html.contains("<button type=\"submit\" class=\"secondary\">Save</button>"));
-        assert!(html.contains("id=\"status-username-status\""));
-        assert!(html.contains("fetch('/status/username'"));
-        assert!(html.contains("window.showToast('Saving…', 'saving')"));
-        assert!(html.contains("window.showToast('Saved', 'saved')"));
-        assert!(html.contains("window.flashToast('Saved', 'saved')"));
-        assert!(!html.contains("button.textContent"));
-        assert!(html.contains("window.location.href = '/status'"));
-        assert!(html.contains("name=\"username\" type=\"text\" value=\"alice\""));
-        assert!(html.contains("<tr><th>Kad ID</th><td>kad-node-id</td></tr>"));
-        assert!(html.contains("<tr><th>Kad IP</th><td>10.0.0.5</td></tr>"));
-        assert!(!html.contains("<h2>Servers</h2>"));
-        assert!(!html.contains("data-server-priority"));
-        assert!(!html.contains("<span class=\"stat-label\">Downloads</span>"));
-        assert!(!html.contains("<span class=\"stat-label\">Kad</span>"));
-        assert!(!html.contains("<span class=\"stat-label\">BitTorrent</span>"));
-    }
-
-    #[test]
-    fn status_runtime_falls_back_to_configured_values() {
-        let state = WebState {
-            config: vec![
-                ("ID".into(), "777".into()),
-                ("UserName".into(), String::new()),
-                ("KadID".into(), "config-kad-id".into()),
-                ("KadIP".into(), "10.0.0.5".into()),
-            ],
-            ..WebState::default()
-        };
-        let html = render_status(&state);
-        assert!(html.contains("<h2>Runtime</h2>"));
-        assert!(html.contains("<tr><th>eDonkey ID</th><td>777</td></tr>"));
-        assert!(html.contains("name=\"username\" type=\"text\" value=\"\""));
-        assert!(html.contains("<tr><th>Kad ID</th><td>config-kad-id</td></tr>"));
-        assert!(html.contains("<tr><th>Kad IP</th><td>10.0.0.5</td></tr>"));
-    }
-
-    #[test]
-    fn status_username_updates_via_control_command() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        {
-            let mut guard = state.write().unwrap();
-            guard.password = Some(lphant_core::md5::md5_hex(b"secret"));
-            guard.sessions.push("test-token".into());
-        }
-        let worker = std::thread::spawn(move || {
-            for _ in 0..6 {
-                let _ = server.serve_once();
-            }
-        });
-        let cookie = Some("lphant_session=test-token");
-
-        // Requires login.
-        let response = http_request(address, "POST", "/status/username", None, "username=other");
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /login"), "{response}");
-
-        let response = http_request(
-            address,
-            "POST",
-            "/status/username",
-            cookie,
-            "username=new%20name",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /status"), "{response}");
-
-        for bad in ["username=", "username=a%0Ab", "username=bad%0Dname"] {
-            let response = http_request(address, "POST", "/status/username", cookie, bad);
-            assert!(
-                response.starts_with("HTTP/1.1 400 Bad Request"),
-                "{bad}: {response}"
-            );
-        }
-        let too_long = format!("username={}", "a".repeat(257));
-        let response = http_request(address, "POST", "/status/username", cookie, &too_long);
-        assert!(
-            response.starts_with("HTTP/1.1 400 Bad Request"),
-            "{response}"
-        );
-
-        worker.join().unwrap();
-        assert_eq!(
-            state.write().unwrap().take_commands(),
-            vec!["setconfig UserName new name".to_string()]
-        );
-    }
-
-    #[test]
-    fn server_page_renders_connection_and_priority_controls() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        {
-            let mut state = state.write().unwrap();
-            state.ed2k_connection = Ed2kConnectionRow {
-                active: true,
-                connected: true,
-                server_name: Some("MockServer".into()),
-                server_address: Some("127.0.0.1:4661".into()),
-                high_id: true,
-                client_id: Some(12345),
-                reconnects: 2,
-                last_error: None,
-            };
-            state.servers = vec![
-                ServerRow {
-                    name: "MockServer".into(),
-                    address: "127.0.0.1:4661".into(),
-                    users: 10,
-                    files: 20,
-                    priority: 2,
-                    connected: true,
-                    ping: Some(42),
-                    description: "test server".into(),
-                },
-                ServerRow {
-                    name: "Other".into(),
-                    address: "10.0.0.2:4661".into(),
-                    users: 0,
-                    files: 0,
-                    priority: 0,
-                    connected: false,
-                    ping: None,
-                    description: String::new(),
-                },
-            ];
-        }
-        let worker = std::thread::spawn(move || {
-            for _ in 0..2 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let response = http_request(address, "GET", "/server", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Servers</title>"));
-        assert!(response.contains("<h1>Servers</h1>"));
-        assert_nav(&response, "/servers", "normal active", "Servers");
-        let files_nav = response.find("href=\"/files\"").unwrap();
-        let servers_nav = response.find("href=\"/servers\"").unwrap();
-        assert!(files_nav < servers_nav, "Files tab must precede Servers");
-        assert!(response.contains("<span class=\"badge ok\">Connected</span>"));
-        assert!(response.contains("MockServer"));
-        assert!(response.contains("HighID"));
-        assert!(response.contains("12345"));
-        assert!(response.contains("Disconnect"));
-        assert!(response.contains("Refresh list"));
-        assert!(response.contains("data-server-priority"));
-        assert!(response.contains("<option value=\"2\" selected>High</option>"));
-        assert!(response.contains("<option value=\"0\" selected>Low</option>"));
-        assert!(response.contains("42 ms"));
-        assert!(response.contains("test server"));
-        assert!(response.contains(">Connect</button>"));
-
-        let response = http_request(address, "GET", "/api/status", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains(
-            "\"name\":\"MockServer\",\"address\":\"127.0.0.1:4661\",\"users\":10,\"files\":20,\"priority\":2,\"connected\":true,\"ping\":42,\"description\":\"test server\""
-        ));
-        assert!(response.contains(
-            "\"ed2k_connection\":{\"active\":true,\"connected\":true,\"server_name\":\"MockServer\",\"server_address\":\"127.0.0.1:4661\",\"high_id\":true,\"client_id\":12345,\"reconnects\":2,\"last_error\":null}"
-        ));
-
-        worker.join().unwrap();
-
-        let offline = render_server(&WebState::default());
-        assert!(offline.contains("Not Connected"));
-        assert!(!offline.contains("<th>Target</th>"));
-        assert!(!offline.contains("eDonkey service is not active"));
-        assert!(offline.contains("disabled"));
-        assert!(!offline.contains(">Disconnect</button>"));
-        assert!(offline.contains("No servers loaded yet."));
-    }
-
-    #[test]
-    fn server_controls_queue_commands_for_the_repl() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        let worker = std::thread::spawn(move || {
-            for _ in 0..4 {
-                let _ = server.serve_once();
-            }
-        });
-        for body in [
-            "action=connect&index=2",
-            "action=disconnect",
-            "action=servers-refresh",
-            "action=server-priority&index=1&value=2",
-        ] {
-            let response = http_request(address, "POST", "/control", None, body);
-            assert!(
-                response.starts_with("HTTP/1.1 302 Found"),
-                "{body}: {response}"
-            );
-            assert!(response.contains("Location: /server"), "{body}: {response}");
-        }
-        worker.join().unwrap();
-        assert_eq!(
-            state.write().unwrap().take_commands(),
-            vec![
-                "connect 2".to_string(),
-                "disconnect".to_string(),
-                "servers refresh".to_string(),
-                "priority servers 2 1".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn servers_export_downloads_current_server_met() {
-        let source = sample_server_met("ExportedServer", 4661);
-        let entries = lphant_ed2k::servermet::parse_server_met(&source).unwrap();
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state_ref = server.state();
-        {
-            let mut state = state_ref.write().unwrap();
-            state.server_entries = entries;
-            state.servers.push(ServerRow {
-                name: "ExportedServer".into(),
-                address: "127.0.0.1:4661".into(),
-                ..ServerRow::default()
-            });
-        }
-        let page = {
-            let state = state_ref.read().unwrap();
-            render_server(&state)
-        };
-        assert!(page.contains("href=\"/servers/export\""));
-        assert!(page.contains("Export server.met"));
-        assert!(
-            page.find("<h2>eDonkey servers</h2>").unwrap()
-                < page.find("href=\"/servers/export\"").unwrap()
-        );
-        assert!(page.contains(
-            ".button-link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--accent);color:var(--surface)"
-        ));
-
-        let worker = std::thread::spawn(move || server.serve_once());
-        let mut stream = TcpStream::connect(address).unwrap();
-        stream
-            .write_all(
-                b"GET /servers/export HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-            )
-            .unwrap();
-        let mut response = Vec::new();
-        stream.read_to_end(&mut response).unwrap();
-        worker.join().unwrap().unwrap();
-        let split = response
-            .windows(4)
-            .position(|window| window == b"\r\n\r\n")
-            .unwrap();
-        let headers = String::from_utf8_lossy(&response[..split]);
-        let body = &response[split + 4..];
-        assert!(headers.contains("HTTP/1.1 200 OK"), "{headers}");
-        assert!(headers.contains("Content-Type: application/octet-stream"));
-        assert!(headers.contains("Content-Disposition: attachment; filename=\"server.met\""));
-        let exported = lphant_ed2k::servermet::parse_server_met(body).unwrap();
-        assert_eq!(exported.len(), 1);
-        assert_eq!(exported[0].name(), Some("ExportedServer"));
-    }
-
-    #[test]
-    fn servers_page_loads_server_met_from_file_and_url() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let met_url_addr = listener.local_addr().unwrap();
-        let met = sample_server_met("LoadedServer", 4661);
-        let served_met = met.clone();
-        let met_server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0u8; 1024];
-            let _ = stream.read(&mut request);
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                served_met.len()
-            );
-            stream.write_all(response.as_bytes()).unwrap();
-            stream.write_all(&served_met).unwrap();
-            stream.flush().unwrap();
-        });
-
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        state.write().unwrap().config = vec![(
-            "ServerMetUri".into(),
-            "https://example.test/server.met".into(),
-        )];
-        let worker = std::thread::spawn(move || {
-            for _ in 0..6 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let page = http_request(address, "GET", "/server", None, "");
-        assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
-        assert!(page.contains("id=\"server-load-url-form\""), "{page}");
-        assert!(page.contains("action=\"/servers/load-url\""), "{page}");
-        assert!(page.contains("id=\"server-met-uri\""), "{page}");
-        assert!(
-            page.contains("value=\"https://example.test/server.met\""),
-            "{page}"
-        );
-        assert!(page.contains("id=\"server-load-file-form\""), "{page}");
-        assert!(page.contains("action=\"/servers/load-file\""), "{page}");
-        assert!(page.contains("type=\"file\""), "{page}");
-        assert!(
-            page.contains("<button type=\"submit\">Load from URL</button>"),
-            "{page}"
-        );
-        assert!(
-            page.contains("<button type=\"submit\">Load from File</button>"),
-            "{page}"
-        );
-        assert!(
-            !page.contains("class=\"secondary\">Load from File"),
-            "{page}"
-        );
-        assert!(page.contains("fetch('/servers/load-url'"), "{page}");
-        assert!(page.contains("fetch('/servers/load-file'"), "{page}");
-
-        let config = http_request(address, "GET", "/config", None, "");
-        assert!(config.starts_with("HTTP/1.1 200 OK"), "{config}");
-        assert!(
-            !config.contains("data-config-key=\"ServerMetUri\""),
-            "{config}"
-        );
-
-        let bad_url = http_request(
-            address,
-            "POST",
-            "/servers/load-url",
-            None,
-            "url=file:///etc/passwd",
-        );
-        assert!(bad_url.starts_with("HTTP/1.1 400 Bad Request"), "{bad_url}");
-        assert!(state.read().unwrap().pending_commands.is_empty());
-
-        let bad_file = http_raw_request(
-            address,
-            "POST",
-            "/servers/load-file",
-            None,
-            "application/octet-stream",
-            b"not a server.met",
-        );
-        assert!(
-            bad_file.starts_with("HTTP/1.1 400 Bad Request"),
-            "{bad_file}"
-        );
-        assert!(state.read().unwrap().pending_commands.is_empty());
-
-        let file_response = http_raw_request(
-            address,
-            "POST",
-            "/servers/load-file",
-            None,
-            "application/octet-stream",
-            &met,
-        );
-        assert!(
-            file_response.starts_with("HTTP/1.1 200 OK"),
-            "{file_response}"
-        );
-        assert!(
-            file_response.contains("servers loaded: 1 server(s)"),
-            "{file_response}"
-        );
-        let commands = state.write().unwrap().take_commands();
-        assert_eq!(commands.len(), 1, "{commands:?}");
-        let upload_path = commands[0]
-            .strip_prefix("servers import ")
-            .expect("import command")
-            .to_string();
-        assert_eq!(std::fs::read(&upload_path).unwrap(), met);
-        let _ = std::fs::remove_file(&upload_path);
-
-        let url = format!("http://{met_url_addr}/server.met");
-        let url_response = http_request(
-            address,
-            "POST",
-            "/servers/load-url",
-            None,
-            &format!("url={url}"),
-        );
-        assert!(
-            url_response.starts_with("HTTP/1.1 200 OK"),
-            "{url_response}"
-        );
-        assert!(
-            url_response.contains("servers loaded: 1 server(s)"),
-            "{url_response}"
-        );
-        let commands = state.write().unwrap().take_commands();
-        assert_eq!(commands.len(), 2, "{commands:?}");
-        assert_eq!(commands[0], format!("setconfig ServerMetUri {url}"));
-        let upload_path = commands[1]
-            .strip_prefix("servers import ")
-            .expect("import command")
-            .to_string();
-        assert_eq!(std::fs::read(&upload_path).unwrap(), met);
-        let _ = std::fs::remove_file(&upload_path);
-
-        worker.join().unwrap();
-        met_server.join().unwrap();
-    }
-
-    #[test]
-    fn config_post_queues_setconfig_commands() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        {
-            let mut state = state.write().unwrap();
-            state.config = vec![
-                ("MaxConnections".into(), "140".into()),
-                ("Language".into(), "en-US".into()),
-            ];
-            state.config_types = vec![
-                ("MaxConnections".into(), "int".into()),
-                ("Language".into(), "string".into()),
-            ];
-        }
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..7 {
-                let _ = server.serve_once();
-            }
-        });
-
-        // The config page renders tabbed, auto-saving rows and current values.
-        let response = http_request(address, "GET", "/config", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("role=\"tablist\""));
-        assert!(response.contains("<h2>eDonkey / Kad</h2>"));
-        assert!(response.contains("<h2>Advanced</h2>"));
-        assert!(response.contains("<code>MaxConnections</code>"));
-        assert!(response.contains("data-config-key=\"MaxConnections\""));
-        assert!(response
-            .contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"140\""));
-        assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
-        assert!(!response.contains("Add custom setting"));
-
-        // Changing an existing key redirects back to /config and queues the
-        // real typed update for the session.
-        let response = http_request(
-            address,
-            "POST",
-            "/config",
-            None,
-            "key=MaxConnections&value=200",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /config"));
-
-        // A new key is appended.
-        let response = http_request(
-            address,
-            "POST",
-            "/config",
-            None,
-            "key=WebInterfacePort&value=4711",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /config"));
-
-        // An empty key changes nothing.
-        let response = http_request(address, "POST", "/config", None, "key=&value=nope");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-
-        // Missing or malformed values are rejected outright.
-        let response = http_request(address, "POST", "/config", None, "key=Language&value=");
-        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
-        let response = http_request(address, "POST", "/config", None, "key=Language&value=a%0Ab");
-        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
-
-        let response = http_request(address, "GET", "/config", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("value=\"140\""));
-        assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
-
-        worker.join().unwrap();
-        assert_eq!(
-            state.read().unwrap().pending_commands,
-            vec![
-                "setconfig MaxConnections 200".to_string(),
-                "setconfig WebInterfacePort 4711".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn config_page_groups_keys_and_uses_typed_controls() {
-        let state = WebState {
-            config: vec![
-                ("MaxConnections".into(), "140".into()),
-                ("MaxDownloadRate".into(), "55".into()),
-                ("CompressionMethod".into(), "Zip".into()),
-                ("TCPPort".into(), "4662".into()),
-                ("UDPPort".into(), "4672".into()),
-                ("MaxServerFails".into(), "2".into()),
-                ("UpdateServerListFromServer".into(), "True".into()),
-                (
-                    "ServerMetUri".into(),
-                    "https://example.test/server.met".into(),
-                ),
-                ("AllowViewShared".into(), "Nobody".into()),
-                ("TempFolders".into(), "/tmp/Lphant/Temp".into()),
-                ("AutoReconnectKad".into(), "False".into()),
-                ("KadID".into(), String::new()),
-                ("WebInterfacePort".into(), "0".into()),
-                ("ClientObfuscationEnabled".into(), "True".into()),
-                ("BTListenPort".into(), "51413".into()),
-                ("BTSeedRatio".into(), "130".into()),
-                ("Language".into(), "en-US".into()),
-                ("ID".into(), "0".into()),
-                ("CustomThing".into(), "x".into()),
-            ],
-            config_types: vec![
-                ("MaxConnections".into(), "int".into()),
-                ("MaxDownloadRate".into(), "float".into()),
-                ("CompressionMethod".into(), "enum".into()),
-                ("TCPPort".into(), "ushort".into()),
-                ("UDPPort".into(), "ushort".into()),
-                ("MaxServerFails".into(), "short".into()),
-                ("UpdateServerListFromServer".into(), "bool".into()),
-                ("ServerMetUri".into(), "string".into()),
-                ("AllowViewShared".into(), "enum".into()),
-                ("TempFolders".into(), "string[]".into()),
-                ("AutoReconnectKad".into(), "bool".into()),
-                ("KadID".into(), "string".into()),
-                ("WebInterfacePort".into(), "ushort".into()),
-                ("ClientObfuscationEnabled".into(), "bool".into()),
-                ("BTListenPort".into(), "ushort".into()),
-                ("BTSeedRatio".into(), "int".into()),
-                ("Language".into(), "string".into()),
-                ("ID".into(), "uint".into()),
-                ("CustomThing".into(), "string".into()),
-            ],
-            ..WebState::default()
-        };
-
-        let html = render_config(&state);
-        for heading in [
-            "<h2>eDonkey / Kad</h2>",
-            "<h2>BitTorrent</h2>",
-            "<h2>Network</h2>",
-            "<h2>Files / Sharing</h2>",
-            "<h2>Advanced</h2>",
-            "<h2>Other</h2>",
-        ] {
-            assert!(html.contains(heading), "missing {heading}");
-        }
-        for removed in [
-            "<h2>Kad</h2>",
-            "<h2>Runtime</h2>",
-            "<h2>Web / Remote / Interfaces</h2>",
-            "<h2>Web Cache / Proxy</h2>",
-            "<h2>Privacy / Obfuscation</h2>",
-            "<h2>Advanced / Runtime</h2>",
-        ] {
-            assert!(!html.contains(removed), "unexpected heading {removed}");
-        }
-        // Groups are presented as tabs/panels; only the Save of the custom
-        // setting form remains (no per-row Save button).
-        assert!(html.contains("role=\"tablist\""));
-        for tab in [
-            "ed2k",
-            "bittorrent",
-            "network",
-            "files",
-            "advanced",
-            "other",
-        ] {
-            assert!(
-                html.contains(&format!("role=\"tab\" id=\"tab-{tab}\"")),
-                "{tab}"
-            );
-            assert!(
-                html.contains(&format!("id=\"panel-{tab}\" role=\"tabpanel\"")),
-                "{tab}"
-            );
-        }
-        for removed in ["kad", "web", "webcache", "privacy", "runtime"] {
-            assert!(
-                !html.contains(&format!("id=\"tab-{removed}\"")),
-                "unexpected tab {removed}"
-            );
-        }
-        assert_eq!(html.matches(">Save</button>").count(), 0);
-        assert!(!html.contains("Add custom setting"));
-        assert!(!html.contains("ServerMetUri"));
-        assert!(html.contains("<code>TCPPort</code>"));
-        // Numeric controls carry readable unit suffixes.
-        assert!(html.contains("<div class=\"input-with-unit\">"), "{html}");
-        assert!(html.contains("<span class=\"unit\">KB/s</span>"), "{html}");
-        assert!(
-            html.contains("<span class=\"unit\">connections</span>"),
-            "{html}"
-        );
-        assert!(html.contains("<span class=\"unit\">%</span>"), "{html}");
-        assert!(!html.contains("BTSeedTime"), "{html}");
-        assert!(!html.contains("WebCacheEnabled"), "{html}");
-        assert!(!html.contains("BTUpSpeedBalance"), "{html}");
-        assert!(html.contains("min-height:44px"));
-        assert!(html.contains("data-config-control"));
-        assert!(html.contains("Saving…"));
-        // Tabs follow the declared group order.
-        let mut previous = 0;
-        for tab in [
-            "ed2k",
-            "bittorrent",
-            "network",
-            "files",
-            "advanced",
-            "other",
-        ] {
-            let position = html.find(&format!("id=\"tab-{tab}\"")).unwrap();
-            assert!(position >= previous, "unexpected tab order at {tab}");
-            previous = position;
-        }
-        // eDonkey group: number, two enum selects and comma-separated list.
-        assert!(
-            html.contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"140\"")
-        );
-        assert!(html.contains("<option value=\"Zip\" selected>Zip</option>"));
-        assert!(html.contains("<option value=\"GZip\">GZip</option>"));
-        assert!(html.contains("<option value=\"Friends\">Friends</option>"));
-        assert!(html.contains("<option value=\"All\">All</option>"));
-        assert!(html.contains("placeholder=\"comma-separated list\""));
-        assert!(html.contains("data-config-key=\"BTListenPort\""), "{html}");
-        assert!(
-            html.contains(
-                "type=\"number\" step=\"1\" min=\"0\" max=\"65535\" data-config-control value=\"51413\""
-            ),
-            "{html}"
-        );
-        // Kad bool select; Web port bounds; BT decimal bounds; Language select.
-        assert!(html.contains("<option value=\"False\" selected>False</option>"));
-        assert!(html.contains("<option value=\"True\">True</option>"));
-        assert!(html.contains(
-            "type=\"number\" step=\"1\" min=\"0\" max=\"65535\" data-config-control value=\"0\""
-        ));
-        assert!(html.contains("<option value=\"en-US\" selected>en-US</option>"));
-        // Runtime keys are not part of Config at all.
-        assert!(!html.contains("<span class=\"badge\">Read-only</span>"));
-        assert!(!html.contains("<span class=\"config-status\">Read-only</span>"));
-        assert!(!html.contains("data-config-key=\"KadID\""));
-        assert!(!html.contains("data-config-key=\"ID\""));
-        assert!(!html.contains("<code>KadID</code>"));
-        assert!(!html.contains("<code>ID</code>"));
-        assert!(!html.contains(">eDonkey ID</label>"));
-        assert!(!html.contains(">eDonkey Username</label>"));
-        assert!(!html.contains("<span class=\"config-status\" aria-live=\"polite\"></span>"));
-        assert!(html.contains(
-            "<div id=\"config-toast\" class=\"toast\" role=\"status\" aria-live=\"polite\"></div>"
-        ));
-        assert!(html.contains("position:fixed;right:24px;bottom:24px"));
-        // Keys inside each panel are sorted alphabetically by visible label.
-        let ordered_keys = ["AutoReconnectKad", "CompressionMethod", "MaxConnections"];
-        let mut previous_key = 0;
-        for key in ordered_keys {
-            let position = html.find(&format!("<code>{key}</code>")).unwrap();
-            assert!(position >= previous_key, "unexpected key order at {key}");
-            previous_key = position;
-        }
-        // eDonkey ports moved to eDonkey / Kad while shared rate limits stay in Network.
-        let ed2k_panel = html.find("id=\"panel-ed2k\"").unwrap();
-        let bt_panel = html.find("id=\"panel-bittorrent\"").unwrap();
-        let network_panel = html.find("id=\"panel-network\"").unwrap();
-        let files_panel = html.find("id=\"panel-files\"").unwrap();
-        let tcp_port = html.find("<code>TCPPort</code>").unwrap();
-        let udp_port = html.find("<code>UDPPort</code>").unwrap();
-        let max_server_fails = html.find("<code>MaxServerFails</code>").unwrap();
-        let update_server_list = html
-            .find("<code>UpdateServerListFromServer</code>")
-            .unwrap();
-        let max_download = html.find("<code>MaxDownloadRate</code>").unwrap();
-        assert!(ed2k_panel < tcp_port && tcp_port < bt_panel);
-        assert!(ed2k_panel < udp_port && udp_port < bt_panel);
-        assert!(ed2k_panel < max_server_fails && max_server_fails < bt_panel);
-        assert!(ed2k_panel < update_server_list && update_server_list < bt_panel);
-        assert!(network_panel < max_download && max_download < files_panel);
-        for key in [
-            "TCPPort",
-            "UDPPort",
-            "MaxServerFails",
-            "UpdateServerListFromServer",
-        ] {
-            assert!(!html[network_panel..files_panel].contains(&format!("<code>{key}</code>")));
-        }
-        assert!(html.contains("<span class=\"unit\">KB/s</span>"));
-        // Unknown keys land in Other and remain editable.
-        assert!(html.contains("data-config-key=\"CustomThing\""));
-    }
-
-    #[test]
-    fn config_catalog_covers_all_41_default_keys() {
-        let config = lphant_core::config::Config::lphant_defaults();
-        assert_eq!(config.properties.len(), 41);
-        assert!(config.get("StartNextStoppedFile").is_none());
-        for property in &config.properties {
-            assert_ne!(
-                config_group(&property.key),
-                ConfigGroup::Other,
-                "default key {} is not grouped",
-                property.key
-            );
-        }
-        assert_eq!(config_group("BTListenPort"), ConfigGroup::BitTorrent);
-        assert_eq!(config_unit("BTListenPort"), None);
-        assert_eq!(config_label("BTListenPort"), "BitTorrent Listen Port");
-        assert_eq!(config_group("MaxConnections"), ConfigGroup::Ed2k);
-        assert_eq!(config_group("AutoReconnectKad"), ConfigGroup::Ed2k);
-        assert_eq!(config_group("AutoReconnect"), ConfigGroup::Ed2k);
-        assert_eq!(config_unit("AutoReconnect"), None);
-        assert_eq!(config_group("KadID"), ConfigGroup::Runtime);
-        assert_eq!(config_group("KadIP"), ConfigGroup::Runtime);
-        assert_eq!(config_group("TCPPort"), ConfigGroup::Ed2k);
-        assert_eq!(config_group("UDPPort"), ConfigGroup::Ed2k);
-        assert_eq!(config_group("MaxServerFails"), ConfigGroup::Ed2k);
-        assert_eq!(
-            config_group("UpdateServerListFromServer"),
-            ConfigGroup::Ed2k
-        );
-        assert_eq!(config_group("UPNPEnabled"), ConfigGroup::Network);
-        assert_eq!(config_group("IPFilterEnabled"), ConfigGroup::Network);
-        assert_eq!(config_group("MaxDownloadRate"), ConfigGroup::Network);
-        assert_eq!(config_group("MaxUploadRate"), ConfigGroup::Network);
-        assert_eq!(config_group("ServerMetUri"), ConfigGroup::Advanced);
-        assert_eq!(config_group("DownloadServerMet"), ConfigGroup::Advanced);
-        assert_eq!(config_group("BTSeedRatio"), ConfigGroup::BitTorrent);
-        assert_eq!(config_group("Language"), ConfigGroup::Advanced);
-        assert_eq!(config_group("MessageFilter"), ConfigGroup::Advanced);
-        assert_eq!(config_group("TempFolders"), ConfigGroup::Files);
-        assert_eq!(config_group("ID"), ConfigGroup::Runtime);
-        assert_eq!(config_group("UserName"), ConfigGroup::Runtime);
-        assert_eq!(config_unit("MaxDownloadRate"), Some("KB/s"));
-        assert_eq!(config_unit("MaxUploadRate"), Some("KB/s"));
-        assert_eq!(config_unit("BTSeedRatio"), Some("%"));
-        assert_eq!(config_unit("BTSeedTime"), None);
-        assert!(config.get("BTSeedTime").is_none());
-        assert_eq!(config_unit("TCPPort"), None);
-        assert!(config_is_readonly("KadID"));
-        assert!(config_is_readonly("KadIP"));
-        assert!(config_is_readonly("ID"));
-        assert_eq!(config_label("MaxConnections"), "Max Connections");
-        assert_eq!(config_label("TCPPort"), "TCP Port");
-        assert_eq!(config_label("ID"), "eDonkey ID");
-        assert_eq!(config_label("UserName"), "eDonkey Username");
-    }
-
-    #[test]
-    fn config_post_requires_login() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        {
-            let mut state = state.write().unwrap();
-            state.password = Some(lphant_core::md5::md5_hex(b"secret"));
-            state.sessions.push("test-token".into());
-            state.config = vec![("Language".into(), "en-US".into())];
-        }
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..2 {
-                let _ = server.serve_once();
-            }
-        });
-
-        // Without the session cookie the POST never reaches the handler.
-        let response = http_request(address, "POST", "/config", None, "key=Language&value=es");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /login"));
-        assert!(state.read().unwrap().pending_commands.is_empty());
-
-        let response = http_request(
-            address,
-            "POST",
-            "/config",
-            Some("lphant_session=test-token"),
-            "key=Language&value=es-ES",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /config"));
-
-        worker.join().unwrap();
-        assert_eq!(
-            state.read().unwrap().pending_commands,
-            vec!["setconfig Language es-ES".to_string()]
-        );
-    }
-
-    #[test]
-    fn invalid_addlink_is_rejected() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        let worker = std::thread::spawn(move || {
-            for _ in 0..6 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let response = http_request(
-            address,
-            "POST",
-            "/addlink",
-            None,
-            "elink=http%3A%2F%2Fexample",
-        );
-        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
-        let response = http_request(
-            address,
-            "POST",
-            "/addlink",
-            None,
-            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%0Ab%7C1%7CH%7C%2F",
-        );
-        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
-        // Missing `file` marker.
-        let response = http_request(
-            address,
-            "POST",
-            "/addlink",
-            None,
-            "elink=ed2k%3A%2F%2F%7Cc%7C1%7C0123456789abcdef0123456789abcdef%7C%2F",
-        );
-        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
-        // Non-numeric size.
-        let response = http_request(
-            address,
-            "POST",
-            "/addlink",
-            None,
-            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7Cbig%7C0123456789abcdef0123456789abcdef%7C%2F",
-        );
-        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
-        // Short hash.
-        let response = http_request(
-            address,
-            "POST",
-            "/addlink",
-            None,
-            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7C0123%7C%2F",
-        );
-        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
-        let response = http_request(address, "POST", "/addlink", None, "elink=");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-
-        worker.join().unwrap();
-        assert!(state.read().unwrap().pending_commands.is_empty());
-    }
-
-    #[test]
-    fn uploads_page_renders_queue_state() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        {
-            let state = server.state();
-            let mut state = state.write().unwrap();
-            state.uploads.push(UploadRow {
-                peer_name: "peer-1".into(),
-                requested: 1_000,
-                granted: 0,
-                status: "waiting".into(),
-                network: Network::Ed2k,
-            });
-            state.uploads.push(UploadRow {
-                peer_name: "a<b>".into(),
-                requested: 5_000,
-                granted: 250,
-                status: "uploading".into(),
-                network: Network::Ed2k,
-            });
-            state.bittorrent.push(BtRow {
-                id: 1,
-                name: "idle-seed.bin".into(),
-                state: "live".into(),
-                uploaded_bytes: 9000,
-                upload_bytes_per_sec: 0,
-                ..BtRow::default()
-            });
-            state.bittorrent.push(BtRow {
-                id: 2,
-                name: "active-seed.bin".into(),
-                state: "live".into(),
-                uploaded_bytes: 2048,
-                upload_bytes_per_sec: 512,
-                ..BtRow::default()
-            });
-        }
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..3 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let response = http_request(address, "GET", "/uploads", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains(
-            "<th>Peer / Torrent</th><th>Network</th><th class=\"num\">Uploaded</th><th class=\"num\">Requested</th><th>Status</th>"
-        ));
-        let uploads_html = response
-            .split("<h2>Uploads</h2>")
-            .nth(1)
-            .expect("uploads section");
-        assert!(!uploads_html.contains("<td>peer-1</td>"));
-        assert!(!uploads_html.contains("<td>waiting</td>"));
-        assert!(uploads_html.contains(
-            "<td>a&lt;b&gt;</td><td><span class=\"badge\">eDonkey</span></td><td class=\"num\" title=\"250 bytes\">250 B</td><td class=\"num\" title=\"5000 bytes\">4.88 KB</td><td>uploading</td>"
-        ));
-        assert!(uploads_html.contains(
-            "<td>active-seed.bin</td><td><span class=\"badge\">Torrent</span></td><td class=\"num\" title=\"2048 bytes\">2.00 KB</td><td class=\"num\">—</td><td>live</td>"
-        ));
-        assert!(!uploads_html.contains("idle-seed.bin"));
-
-        let response = http_request(address, "GET", "/api/status", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains(
-            "\"uploads\":[{\"peer_name\":\"peer-1\",\"requested\":1000,\"granted\":0,\"status\":\"waiting\",\"network\":\"ed2k\"}"
-        ));
-
-        let response = http_request(address, "GET", "/status", None, "");
-        assert!(response.contains("status-title disconnected\">Not Connected"));
-        assert!(response.contains("<span class=\"badge\">v"));
-        assert!(!response.contains("<span class=\"stat-label\">Uploads</span>"));
-
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn uploads_page_empty_renders_none_row() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let worker = std::thread::spawn(move || server.serve_once());
-        let response = http_request(address, "GET", "/uploads", None, "");
-        worker.join().unwrap().unwrap();
-
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<tr><td class=\"empty\" colspan=\"5\">Empty</td></tr>"));
-    }
-
-    #[test]
-    fn amuleweb_login_and_welcome_parity() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        {
-            let state = server.state();
-            let mut state = state.write().unwrap();
-            state.password = Some(lphant_core::md5::md5_hex(b"secret"));
-            state.downloads.push(DownloadRow {
-                name: "file.bin".into(),
-                size: 200,
-                progress: 50,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-            state.servers.push(ServerRow {
-                name: "Razorback 2.0".into(),
-                address: "195.245.244.243:4661".into(),
-                users: 1000,
-                files: 2000,
-                priority: 1,
-                connected: false,
-                ping: None,
-                description: String::new(),
-            });
-        }
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..9 {
-                let _ = server.serve_once();
-            }
-        });
-
-        // `/login` is canonical and posts back to `/login`.
-        let response = http_request(address, "GET", "/login", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-        assert!(response.contains("<title>Login</title>"), "{response}");
-        assert!(
-            response.contains("<form method=\"post\" action=\"/login\" autocomplete=\"on\">"),
-            "{response}"
-        );
-        assert!(response.contains("name=\"Password\""), "{response}");
-        assert!(response.contains("autocomplete=\"current-password\""));
-        assert!(response.contains("autocomplete=\"username\""));
-        assert!(response.contains("name=\"username\""));
-        assert!(response.contains("autocomplete=\"on\""));
-        assert!(response
-            .contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"));
-        assert!(response.contains("<label for=\"password\">Password</label>"));
-
-        // Legacy .asp routes redirect to clean canonical paths.
-        let response = http_request(address, "GET", "/LoginPage.asp", None, "");
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /login"), "{response}");
-        let response = http_request(address, "GET", "/logon.asp?psw=secret", None, "");
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(
-            response.contains("Location: /login?psw=secret"),
-            "{response}"
-        );
-
-        // Wrong password re-renders the form with an alert, without a cookie.
-        let response = http_request(address, "POST", "/login", None, "Password=wrong");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("Incorrect password. Try again."));
-        assert!(response.contains("role=\"alert\""));
-        assert!(!response.contains("Set-Cookie: lphant_session="));
-
-        // Correct password (3.51 field name) -> 302 to home (`/`).
-        let response = http_request(address, "POST", "/login", None, "Password=secret");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /\r\n"));
-        let cookie = session_cookie(&response);
-        assert_ne!(cookie, "lphant_session=ok");
-        assert!(cookie.starts_with("lphant_session="));
-
-        // Home: `<title>Home</title>`, amuleweb nav, real counts.
-        let response = http_request(address, "GET", "/", Some(&cookie), "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-        assert!(response.contains("<title>Home</title>"), "{response}");
-        assert_nav(&response, "/", "normal active", "Home");
-        assert_nav(&response, "/search", "normal", "Search");
-        assert_nav(&response, "/config", "normal", "Config");
-        assert_nav(&response, "/status", "normal", "Status");
-        assert_nav(&response, "/logout", "normal", "Logout");
-        assert!(!response.contains("aria-label=\"Network filter\""));
-        assert!(!response.contains("?network="));
-        assert!(response.contains("<h2>eDonkey / Kad</h2>"));
-        assert!(response.contains("<h2>Torrent</h2>"));
-        assert!(response.contains("<td>file.bin</td>"), "{response}");
-
-        // Legacy welcome routes redirect to `/`.
-        let response = http_request(address, "GET", "/WelcomePage.asp", Some(&cookie), "");
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /\r\n"), "{response}");
-
-        // Unauthenticated .asp pages bounce to the login form, like `/`.
-        let response = http_request(address, "GET", "/DownloadsPage.asp", None, "");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /login"));
-
-        // An already validated session is taken straight home.
-        let response = http_request(address, "GET", "/login", Some(&cookie), "");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /\r\n"));
-
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn forged_cookies_are_rejected_and_logout_revokes_sessions() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        state.write().unwrap().password = Some(lphant_core::md5::md5_hex(b"secret"));
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..6 {
-                let _ = server.serve_once();
-            }
-        });
-
-        // The old static cookie and a made-up token both fail.
-        for forged in ["lphant_session=ok", "lphant_session=deadbeef"] {
-            let response = http_request(address, "GET", "/", Some(forged), "");
-            assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-            assert!(response.contains("Location: /login"), "{response}");
-        }
-
-        let response = http_request(address, "POST", "/login", None, "password=secret");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        let cookie = session_cookie(&response);
-        assert_ne!(cookie, "lphant_session=ok");
-
-        let response = http_request(address, "GET", "/", Some(&cookie), "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-
-        let response = http_request(address, "GET", "/logout", Some(&cookie), "");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /login"));
-        assert!(response.contains("lphant_session=;"));
-        assert!(response.contains("Max-Age=0"));
-
-        // The revoked token no longer grants access.
-        let response = http_request(address, "GET", "/", Some(&cookie), "");
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /login"), "{response}");
-
-        worker.join().unwrap();
-        assert!(state.read().unwrap().sessions.is_empty());
-    }
-
-    #[test]
-    fn amuleweb_pages_render_real_state() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        {
-            let state = server.state();
-            let mut state = state.write().unwrap();
-            state.downloads.push(DownloadRow {
-                name: "file.bin".into(),
-                size: 200,
-                progress: 50,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-            state.servers.push(ServerRow {
-                name: "Razorback 2.0".into(),
-                address: "195.245.244.243:4661".into(),
-                users: 1000,
-                files: 2000,
-                priority: 1,
-                connected: false,
-                ping: None,
-                description: String::new(),
-            });
-            state.uploads.push(UploadRow {
-                peer_name: "peer-1".into(),
-                requested: 1_000,
-                granted: 250,
-                status: "uploading".into(),
-                network: Network::Ed2k,
-            });
-            state.config = vec![("Language".into(), "en-US".into())];
-        }
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..7 {
-                let _ = server.serve_once();
-            }
-        });
-
-        // DownloadsPage.asp: Home alias with nav, addlink form (3.51
-        // `op=addelink`) and the seeded download row.
-        let response = http_request(address, "GET", "/DownloadsPage.asp", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Home</title>"));
-        assert_nav(&response, "/", "normal active", "Home");
-        assert!(response.contains("<input type=\"hidden\" name=\"op\" value=\"addelink\">"));
-        assert!(response.contains("<td>file.bin</td>"));
-        assert!(response.contains("aria-valuetext=\"25.0% (50 B / 200 B)\""));
-
-        // ServersPage.asp renders the dedicated Server tab with the table.
-        let response = http_request(address, "GET", "/ServersPage.asp", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Servers</title>"));
-        assert!(response.contains(
-            "<td>Razorback 2.0</td><td>195.245.244.243:4661</td><td>1000</td><td>2000</td>"
-        ));
-
-        // UploadsPage.asp is a Home alias with the upload queue row.
-        let response = http_request(address, "GET", "/UploadsPage.asp", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Home</title>"));
-        assert!(response.contains("<td>peer-1</td>"));
-        assert!(response.contains(
-            "<td class=\"num\" title=\"250 bytes\">250 B</td><td class=\"num\" title=\"1000 bytes\">1000 B</td><td>uploading</td>"
-        ));
-
-        // ConfigurationPage.asp renders the editable config state.
-        let response = http_request(address, "GET", "/ConfigurationPage.asp", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Configuration</title>"));
-        assert!(response.contains("role=\"tablist\""));
-        assert!(response.contains("<code>Language</code>"));
-        assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
-
-        // StatusPage.asp auto-refreshes every 20 s and shows only the
-        // version + server connection summary (no server table).
-        let response = http_request(address, "GET", "/StatusPage.asp", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<title>Status</title>"));
-        assert!(response.contains("<meta http-equiv=\"Refresh\" content=\"20;URL=/status\">"));
-        assert!(response.contains("<span class=\"badge\">v"));
-        assert!(response.contains("Server connection"));
-        assert!(response.contains("status-title disconnected\">Not Connected"));
-        assert!(!response.contains("Razorback 2.0"));
-        assert!(!response.contains("<span class=\"stat-label\">Downloads</span>"));
-
-        // The clean names keep rendering the same templates.
-        let response = http_request(address, "GET", "/servers", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<td>Razorback 2.0</td>"));
-
-        let response = http_request(address, "GET", "/config", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<code>Language</code>"));
-        assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
-
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn amuleweb_addlink_via_downloadspage_op() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..3 {
-                let _ = server.serve_once();
-            }
-        });
-
-        // 3.51: `POST /DownloadsPage.asp` with `op=addelink&elink=...`.
-        let response = http_request(
-            address,
-            "POST",
-            "/DownloadsPage.asp",
-            None,
-            "op=addelink&elink=ed2k%3A%2F%2F%7Cfile%7Ctest.txt%7C100%7C0123456789abcdef0123456789abcdef%7C%2F",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /downloads"));
-
-        // 1.09 style: the same variables as a GET query string.
-        let response = http_request(
-            address,
-            "GET",
-            "/DownloadsPage.asp?op=addelink&elink=ed2k%3A%2F%2F%7Cfile%7Cb.txt%7C5%7Cffffffffffffffffffffffffffffffff%7C%2F",
-            None,
-            "",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-
-        // The clean form keeps working; malformed links are rejected.
-        let response = http_request(
-            address,
-            "POST",
-            "/addlink",
-            None,
-            "op=addelink&elink=ed2k%3A%2F%2F%7Cc%7C1%7C%2F",
-        );
-        assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
-
-        worker.join().unwrap();
-        assert_eq!(
-            state.read().unwrap().pending_commands,
-            vec![
-                "ed2k://|file|test.txt|100|0123456789abcdef0123456789abcdef|/".to_string(),
-                "ed2k://|file|b.txt|5|ffffffffffffffffffffffffffffffff|/".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn control_command_allowlist() {
-        assert_eq!(
-            validate_control_command("stop 1"),
-            Some("stop 1".to_string())
-        );
-        assert_eq!(
-            validate_control_command("resume /all"),
-            Some("resume /all".to_string())
-        );
-        assert_eq!(
-            validate_control_command("cancel 0"),
-            Some("cancel 0".to_string())
-        );
-        assert_eq!(
-            validate_control_command("bt add magnet:?xt=urn:btih:abc"),
-            Some("bt add magnet:?xt=urn:btih:abc".to_string())
-        );
-        assert_eq!(
-            validate_control_command("bt pause 3"),
-            Some("bt pause 3".to_string())
-        );
-        assert_eq!(
-            validate_control_command("bt remove 3 /delete"),
-            Some("bt remove 3 /delete".to_string())
-        );
-        assert_eq!(
-            validate_control_command("connect 2"),
-            Some("connect 2".to_string())
-        );
-        assert_eq!(
-            validate_control_command("disconnect"),
-            Some("disconnect".to_string())
-        );
-        assert_eq!(
-            validate_control_command("servers refresh"),
-            Some("servers refresh".to_string())
-        );
-        assert_eq!(
-            validate_control_command("servers load /tmp/server.met"),
-            Some("servers load /tmp/server.met".to_string())
-        );
-        assert_eq!(
-            validate_control_command("servers import /tmp/upload.met"),
-            Some("servers import /tmp/upload.met".to_string())
-        );
-        assert_eq!(
-            validate_control_command("priority servers 3 1"),
-            Some("priority servers 3 1".to_string())
-        );
-        assert_eq!(
-            validate_control_command("sharedpriority 4152056EB61A3333D54AEB51BC442B8D 2"),
-            Some("sharedpriority 4152056eb61a3333d54aeb51bc442b8d 2".to_string())
-        );
-        for bad in [
-            "",
-            "setpass secret",
-            "setconfig Evil 1",
-            "shutdown",
-            "exit",
-            "download 1",
-            "cancel",
-            "cancel x",
-            "connect",
-            "connect x",
-            "disconnect now",
-            "servers",
-            "servers list",
-            "priority servers 4 0",
-            "priority servers 2 x",
-            "priority files 1 0",
-            "sharedpriority",
-            "sharedpriority 1234 2",
-            "sharedpriority 4152056eb61a3333d54aeb51bc442b8d 4",
-            "sharedpriority 4152056eb61a3333d54aeb51bc442b8d x",
-            "bt pause",
-            "bt add",
-            "kad refresh",
-            "stop 1\nresume 2",
-        ] {
-            assert_eq!(validate_control_command(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn foreground_control_queues_commands_for_the_repl() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let shared = server.state();
-        {
-            let mut state = shared.write().unwrap();
-            state.downloads.push(DownloadRow {
-                name: "file.bin".into(),
-                size: 100,
-                progress: 10,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-            state.bittorrent.push(BtRow {
-                id: 0,
-                name: "payload.bin".into(),
-                state: "live".into(),
-                progress_bytes: 0,
-                total_bytes: 12,
-                uploaded_bytes: 0,
-                info_hash: String::new(),
-                download_bytes_per_sec: 0,
-                upload_bytes_per_sec: 0,
-                finished: false,
-            });
-        }
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..3 {
-                let _ = server.serve_once();
-            }
-        });
-
-        // Foreground (no control socket): the pages still carry the
-        // control buttons and POSTs are queued for the REPL loop.
-        let response = http_request(address, "GET", "/downloads", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(!response.contains("only available in daemon mode"));
-        assert!(response.contains("action=\"/control\""));
-
-        let response = http_request(address, "GET", "/bittorrent", None, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(!response.contains("only available in daemon mode"));
-        assert!(response.contains("action=\"/control\""));
-        assert!(response.contains("name=\"target\""));
-
-        // Foreground POST is queued and redirected back.
-        let response = http_request(
-            address,
-            "POST",
-            "/control",
-            None,
-            "action=stop&index=0&return_to=%2Fdownloads",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /downloads"));
-        assert_eq!(
-            shared.write().unwrap().take_commands(),
-            vec!["stop 0".to_string()]
-        );
-
-        worker.join().unwrap();
-    }
-
-    #[cfg(unix)]
-    fn spawn_mock_control_socket(
-        expected: usize,
-    ) -> (
-        PathBuf,
-        Arc<std::sync::Mutex<Vec<String>>>,
-        std::thread::JoinHandle<()>,
-    ) {
-        use std::os::unix::net::UnixListener;
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "lphant-web-control-{}-{n}.sock",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).unwrap();
-        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let recorded = Arc::clone(&received);
-        let handle = std::thread::spawn(move || {
-            for _ in 0..expected {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                recorded.lock().unwrap().push(line.trim().to_string());
-                stream.write_all(b"ok\n").unwrap();
-                stream.flush().unwrap();
-            }
-        });
-        (path, received, handle)
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn control_post_forwards_commands_to_daemon_socket() {
-        let (socket_path, received, mock) = spawn_mock_control_socket(4);
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        {
-            let mut state = state.write().unwrap();
-            state.password = Some(lphant_core::md5::md5_hex(b"secret"));
-            state.sessions.push("test-token".into());
-            state.control_socket = Some(socket_path.clone());
-            state.downloads.push(DownloadRow {
-                name: "file.bin".into(),
-                size: 100,
-                progress: 10,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-            state.bittorrent.push(BtRow {
-                id: 3,
-                name: "payload.bin".into(),
-                state: "live".into(),
-                progress_bytes: 6,
-                total_bytes: 12,
-                uploaded_bytes: 0,
-                info_hash: String::new(),
-                download_bytes_per_sec: 0,
-                upload_bytes_per_sec: 0,
-                finished: false,
-            });
-        }
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..9 {
-                let _ = server.serve_once();
-            }
-        });
-        let cookie = Some("lphant_session=test-token");
-
-        // Unauthenticated POSTs never reach the daemon socket.
-        let response = http_request(address, "POST", "/control", None, "action=stop&index=0");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /login"));
-
-        // Daemon mode: Downloads and BitTorrent render the control buttons.
-        let response = http_request(address, "GET", "/downloads", cookie, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("<form method=\"post\" action=\"/control\""));
-        assert!(response.contains("name=\"action\" value=\"stop\""));
-        assert!(response.contains("name=\"action\" value=\"resume\""));
-        assert!(response.contains("name=\"action\" value=\"cancel\""));
-        assert!(response.contains("name=\"index\" value=\"0\""));
-        assert!(!response.contains("only available in daemon mode"));
-
-        let response = http_request(address, "GET", "/bittorrent", cookie, "");
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("name=\"action\" value=\"bt-pause\""));
-        assert!(response.contains("name=\"action\" value=\"bt-resume\""));
-        assert!(response.contains("name=\"action\" value=\"bt-remove\""));
-        assert!(response.contains("name=\"action\" value=\"bt-add\""));
-        assert!(response.contains("name=\"target\""));
-        assert!(!response.contains("only available in daemon mode"));
-
-        // Structured button POST: forwarded verbatim, redirects back.
-        let response = http_request(
-            address,
-            "POST",
-            "/control",
-            cookie,
-            "action=stop&index=0&return_to=%2Fdownloads",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /downloads"));
-
-        let response = http_request(
-            address,
-            "POST",
-            "/control",
-            cookie,
-            "action=bt-pause&index=3&return_to=%2Fbittorrent",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /bittorrent"));
-
-        // Raw command POSTs go through the same allow-list.
-        let response = http_request(
-            address,
-            "POST",
-            "/control",
-            cookie,
-            "command=bt+remove+3+%2Fdelete",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /bittorrent"));
-
-        let response = http_request(
-            address,
-            "POST",
-            "/control",
-            cookie,
-            "action=bt-add&target=magnet%3A%3Fxt%3Durn%3Abtih%3Aabc&return_to=%2Fbittorrent",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-
-        // Anything outside the allow-list is refused before forwarding.
-        let response = http_request(
-            address,
-            "POST",
-            "/control",
-            cookie,
-            "command=setconfig+Evil+1",
-        );
-        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
-
-        let response = http_request(address, "GET", "/control", cookie, "");
-        assert!(response.starts_with("HTTP/1.1 405"), "{response}");
-
-        worker.join().unwrap();
-        mock.join().unwrap();
-        assert_eq!(
-            received.lock().unwrap().as_slice(),
-            [
-                "stop 0",
-                "bt pause 3",
-                "bt remove 3 /delete",
-                "bt add magnet:?xt=urn:btih:abc",
-            ]
-        );
-        let _ = std::fs::remove_file(&socket_path);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn config_and_addlink_forward_to_daemon_socket() {
-        let (socket_path, received, mock) = spawn_mock_control_socket(2);
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        server.state().write().unwrap().control_socket = Some(socket_path.clone());
-
-        let worker = std::thread::spawn(move || {
-            for _ in 0..5 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let response = http_request(address, "POST", "/config", None, "key=Language&value=es-ES");
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /config"), "{response}");
-
-        // Invalid links never reach the daemon socket.
-        for body in [
-            "elink=ed2k%3A%2F%2F%7Cc%7C1%7C0123456789abcdef0123456789abcdef%7C%2F",
-            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7Cbig%7C0123456789abcdef0123456789abcdef%7C%2F",
-            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7C0123%7C%2F",
-        ] {
-            let response = http_request(address, "POST", "/addlink", None, body);
-            assert!(
-                response.starts_with("HTTP/1.1 400 Bad Request"),
-                "{response}"
-            );
-        }
-
-        let response = http_request(
-            address,
-            "POST",
-            "/addlink",
-            None,
-            "elink=ed2k%3A%2F%2F%7Cfile%7Ca%7C1%7C0123456789abcdef0123456789abcdef%7C%2F",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /downloads"), "{response}");
-
-        worker.join().unwrap();
-        mock.join().unwrap();
-        assert_eq!(
-            received.lock().unwrap().as_slice(),
-            [
-                "setconfig Language es-ES",
-                "ed2k://|file|a|1|0123456789abcdef0123456789abcdef|/",
-            ]
-        );
-        let _ = std::fs::remove_file(&socket_path);
-    }
-
-    #[test]
-    fn home_filters_and_search_workflows() {
-        assert_eq!(
-            kad_keyword_key("ubuntu"),
-            "2a85d7a56b404d264a2a682dd1b68fa8"
-        );
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        {
-            let mut state = state.write().unwrap();
-            state.downloads.push(DownloadRow {
-                name: "ed2k.bin".into(),
-                size: 100,
-                progress: 25,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-            state.downloads.push(DownloadRow {
-                name: "kad.bin".into(),
-                size: 200,
-                progress: 50,
-                speed: 0,
-                network: Network::Kad,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-            state.uploads.push(UploadRow {
-                peer_name: "peer-ed2k".into(),
-                requested: 10,
-                granted: 5,
-                status: "uploading".into(),
-                network: Network::Ed2k,
-            });
-            state.uploads.push(UploadRow {
-                peer_name: "peer-kad".into(),
-                requested: 20,
-                granted: 15,
-                status: "uploading".into(),
-                network: Network::Kad,
-            });
-            state.bittorrent.push(BtRow {
-                id: 2,
-                name: "torrent.bin".into(),
-                state: "live".into(),
-                progress_bytes: 6,
-                total_bytes: 12,
-                uploaded_bytes: 2048,
-                info_hash: "aa".into(),
-                download_bytes_per_sec: 1024,
-                upload_bytes_per_sec: 8,
-                finished: false,
-            });
-        }
-        let worker = std::thread::spawn(move || {
-            for _ in 0..13 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let home = http_request(address, "GET", "/", None, "");
-        assert_nav(&home, "/", "normal active", "Home");
-        assert_nav(&home, "/search", "normal", "Search");
-        assert_nav(&home, "/config", "normal", "Config");
-        assert_nav(&home, "/status", "normal", "Status");
-        assert_nav(&home, "/logout", "normal", "Logout");
-        assert!(!home.contains("aria-label=\"Network filter\""));
-        assert!(!home.contains("?network="));
-        assert!(!home.contains("Kad network"));
-        assert!(home.contains("<h2>eDonkey / Kad</h2>"));
-        assert!(home.contains("<h2>Torrent</h2>"));
-        assert!(!home.contains("Add link"));
-        assert!(!home.contains("Add torrent"));
-        assert_eq!(
-            home.matches("<button type=\"submit\">Add</button>").count(),
-            2
-        );
-        assert!(home.contains("ed2k.bin"));
-        assert!(home.contains("kad.bin"));
-        assert!(home.contains("torrent.bin"));
-        assert!(home.contains("peer-ed2k"));
-        assert!(home.contains("peer-kad"));
-        assert!(home.contains("<span class=\"badge\">eDonkey</span>"));
-        assert!(home.contains("<span class=\"badge\">Kad</span>"));
-        assert!(home.contains("<span class=\"badge\">Torrent</span>"));
-
-        // All legacy home aliases and network query filters render the same unfiltered home.
-        for path in [
-            "/?network=edk",
-            "/?network=torrent",
-            "/downloads",
-            "/kad",
-            "/bittorrent",
-        ] {
-            let page = http_request(address, "GET", path, None, "");
-            assert!(page.contains("ed2k.bin"), "{path}: {page}");
-            assert!(page.contains("kad.bin"), "{path}: {page}");
-            assert!(page.contains("torrent.bin"), "{path}: {page}");
-            assert!(page.contains("peer-ed2k"), "{path}: {page}");
-            assert!(page.contains("peer-kad"), "{path}: {page}");
-            assert!(page.contains("<h2>eDonkey / Kad</h2>"), "{path}: {page}");
-            assert!(page.contains("<h2>Torrent</h2>"), "{path}: {page}");
-            assert!(
-                !page.contains("aria-label=\"Network filter\""),
-                "{path}: {page}"
-            );
-            assert!(!page.contains("Kad network"), "{path}: {page}");
-        }
-
-        let search = http_request(address, "GET", "/search", None, "");
-        assert!(search.contains("<title>Search</title>"));
-        assert_nav(&search, "/search", "normal active", "Search");
-        assert!(search.contains("<h2>Search eDonkey + Kad</h2>"));
-        assert!(search.contains("<label for=\"search-query\">File name or keyword</label>"));
-        assert!(search.contains("<button type=\"submit\">Search</button>"));
-        assert!(!search.contains("name=\"engine\" value=\"ed2k\""));
-        assert!(!search.contains("name=\"engine\" value=\"kad\""));
-
-        let response = http_request(address, "POST", "/search", None, "query=ubuntu");
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /search"));
-        {
-            let mut guard = state.write().unwrap();
-            assert_eq!(
-                guard.pending_commands,
-                vec![
-                    "search ubuntu".to_string(),
-                    "kad searchkey 2a85d7a56b404d264a2a682dd1b68fa8".to_string()
-                ]
-            );
-            assert_eq!(guard.ed2k_search_query, "ubuntu");
-            assert_eq!(guard.kad_search_query, "ubuntu");
-            assert!(guard.search_pending);
-            guard.pending_commands.clear();
-            guard.search_pending = false;
-            guard.ed2k_search_results = vec![SearchRow {
-                name: "found<1>".into(),
-                size: 123,
-                hash: "aa".into(),
-                sources: 4,
-            }];
-            guard.kad_search_results = vec![SearchRow {
-                name: "kad-file".into(),
-                size: 456,
-                hash: "bb".into(),
-                sources: 0,
-            }];
-        }
-        let results = http_request(address, "GET", "/search", None, "");
-        assert!(results.contains("<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th class=\"num\">Sources</th><th>Hash</th><th>Action</th></tr>"));
-        assert!(results.contains("found&lt;1&gt;"));
-        assert!(results.contains("kad-file"));
-        assert!(results.contains("<span class=\"badge\">eDonkey</span>"));
-        assert!(results.contains("<span class=\"badge\">Kad</span>"));
-        assert!(results.contains("<td class=\"num\">4</td>"));
-        assert!(results.contains("<td class=\"num\">—</td>"));
-        assert!(results.contains("action=\"/search-download\""));
-        assert!(results.contains("name=\"engine\" value=\"ed2k\""));
-        assert!(results.contains("name=\"engine\" value=\"kad\""));
-        assert!(results.contains("name=\"index\" value=\"0\""));
-        assert!(results.contains("<div class=\"search-results\">"));
-        assert!(results.contains(".search-results{margin-top:24px}"));
-        assert!(results.contains("form[action=\"/search-download\"]"));
-        assert!(results.contains("window.showToast('Downloading…', 'saving')"));
-        assert!(results.contains("window.showToast('Added', 'saved')"));
-        assert!(results.contains("button.disabled = false"));
-        let response = http_request(
-            address,
-            "POST",
-            "/search-download",
-            None,
-            "engine=ed2k&index=0",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /search\r\n"));
-        let response = http_request(
-            address,
-            "POST",
-            "/search-download",
-            None,
-            "engine=kad&index=0",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"));
-        assert!(response.contains("Location: /search\r\n"));
-        {
-            let guard = state.read().unwrap();
-            assert_eq!(
-                guard.pending_commands,
-                vec!["download 0".to_string(), "kad download 0".to_string()]
-            );
-        }
-        let bad = http_request(address, "POST", "/search", None, "query=");
-        assert!(bad.starts_with("HTTP/1.1 400"));
-        let bad = http_request(
-            address,
-            "POST",
-            "/search-download",
-            None,
-            "engine=ed2k&index=no",
-        );
-        assert!(bad.starts_with("HTTP/1.1 400"));
-
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn search_results_sort_by_size_and_availability() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        {
-            let state = server.state();
-            let mut state = state.write().unwrap();
-            state.ed2k_search_query = "ubuntu".into();
-            state.kad_search_query = "kad q".into();
-            state.ed2k_search_results = vec![
-                SearchRow {
-                    name: "alpha".into(),
-                    size: 300,
-                    hash: "h1".into(),
-                    sources: 1,
-                },
-                SearchRow {
-                    name: "beta<&>".into(),
-                    size: 100,
-                    hash: "h2".into(),
-                    sources: 5,
-                },
-                SearchRow {
-                    name: "gamma".into(),
-                    size: 200,
-                    hash: "h3".into(),
-                    sources: 3,
-                },
-            ];
-            state.kad_search_results = vec![
-                SearchRow {
-                    name: "kad-small".into(),
-                    size: 10,
-                    hash: "k1".into(),
-                    sources: 0,
-                },
-                SearchRow {
-                    name: "kad-big".into(),
-                    size: 20,
-                    hash: "k2".into(),
-                    sources: 0,
-                },
-            ];
-        }
-        let worker = std::thread::spawn(move || {
-            for _ in 0..6 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let assert_order = |body: &str, expected: [&str; 3]| {
-            let positions = expected
-                .iter()
-                .map(|name| body.find(name).unwrap_or_else(|| panic!("missing {name}")))
-                .collect::<Vec<_>>();
-            assert!(
-                positions.windows(2).all(|pair| pair[0] < pair[1]),
-                "unexpected order {expected:?} at {positions:?}"
-            );
-        };
-
-        let default = http_request(address, "GET", "/search", None, "");
-        assert_order(&default, ["alpha", "beta&lt;&amp;&gt;", "gamma"]);
-        assert!(default.contains("aria-label=\"Sort search results\""));
-        assert!(default.contains("href=\"/search?sort=size&amp;dir=asc\""));
-        assert!(default.contains("href=\"/search?sort=size&amp;dir=desc\""));
-        assert!(default.contains("href=\"/search?sort=availability&amp;dir=asc\""));
-        assert!(default.contains("href=\"/search?sort=availability&amp;dir=desc\""));
-        assert!(default.contains("value=\"ubuntu\""));
-        assert!(!default.contains("value=\"kad q\""));
-        assert!(default.contains("<span class=\"badge\">eDonkey</span>"));
-        assert!(default.contains("<span class=\"badge\">Kad</span>"));
-        assert!(default.contains("kad-small"));
-        assert!(default.contains("kad-big"));
-
-        let asc = http_request(address, "GET", "/search?sort=size&dir=asc", None, "");
-        assert_order(&asc, ["beta&lt;&amp;&gt;", "gamma", "alpha"]);
-        assert!(asc.contains("class=\"filter active\">Size ascending</a>"));
-        let beta_row = asc
-            .split("<tr>")
-            .find(|row| row.contains("beta&lt;&amp;&gt;"))
-            .expect("beta row");
-        assert!(
-            beta_row.contains("name=\"index\" value=\"1\""),
-            "{beta_row}"
-        );
-        assert!(!asc.contains("beta<&>"));
-        assert!(asc.contains("value=\"ubuntu\""));
-
-        let desc = http_request(address, "GET", "/search?sort=size&dir=desc", None, "");
-        assert_order(&desc, ["alpha", "gamma", "beta&lt;&amp;&gt;"]);
-        assert!(
-            desc.find("kad-big").unwrap() < desc.find("kad-small").unwrap(),
-            "Kad results should follow the same ordering"
-        );
-        assert!(desc.contains("class=\"filter active\">Size descending</a>"));
-
-        let avail_asc = http_request(
-            address,
-            "GET",
-            "/search?sort=availability&dir=asc",
-            None,
-            "",
-        );
-        assert_order(&avail_asc, ["alpha", "gamma", "beta&lt;&amp;&gt;"]);
-
-        let avail_desc = http_request(
-            address,
-            "GET",
-            "/search?sort=availability&dir=desc",
-            None,
-            "",
-        );
-        assert_order(&avail_desc, ["beta&lt;&amp;&gt;", "gamma", "alpha"]);
-
-        let invalid = http_request(address, "GET", "/search?sort=bogus&dir=desc", None, "");
-        assert_order(&invalid, ["alpha", "beta&lt;&amp;&gt;", "gamma"]);
-
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn speeds_are_human_readable_with_exact_title() {
-        assert_eq!(speed_label(0), "0 B/s");
-        assert_eq!(speed_label(500), "500 B/s");
-        assert_eq!(speed_label(1024), "1.00 KB/s");
-        assert_eq!(speed_label(3_374_387), "3.22 MB/s");
-        assert_eq!(speed_label(2_224_007_168), "2.07 GB/s");
-
-        let state = WebState {
-            downloads: vec![DownloadRow {
-                name: "fast.bin".into(),
-                size: 1_000_000,
-                progress: 100_000,
-                speed: 1_572_864,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            }],
-            ..WebState::default()
-        };
-        let html = render_home(&state);
-        assert!(html
-            .contains("<td class=\"num download-speed\" title=\"1572864 bytes/s\">1.50 MB/s</td>"));
-    }
-
-    #[test]
-    fn search_sizes_are_human_readable_with_exact_title() {
-        assert_eq!(format_size(0), "0 B");
-        assert_eq!(format_size(512), "512 B");
-        assert_eq!(format_size(1024), "1.00 KB");
-        assert_eq!(format_size(3_374_387), "3.22 MB");
-        assert_eq!(format_size(2_224_007_168), "2.07 GB");
-
-        let state = WebState {
-            ed2k_search_results: vec![SearchRow {
-                name: "ubuntu.iso".into(),
-                size: 2_224_007_168,
-                hash: "aa".into(),
-                sources: 6,
-            }],
-            ..WebState::default()
-        };
-        let html = render_search(&state, SearchOrder::default());
-        assert!(html.contains("title=\"2224007168 bytes\">2.07 GB</td>"));
-        assert!(html.contains("<td class=\"num\">6</td>"));
-    }
-
-    #[test]
-    fn search_pagination_keeps_order_and_original_download_index() {
-        let mut state = WebState {
-            ed2k_search_query: "ubuntu".into(),
-            kad_search_query: "ubuntu".into(),
-            ..WebState::default()
-        };
-        state.ed2k_search_results = (0..60)
-            .map(|index| SearchRow {
-                name: format!("file-{index:02}"),
-                size: 100 + index as u64,
-                hash: format!("hash-{index:02}"),
-                sources: index as u32,
-            })
-            .collect();
-        let order = SearchOrder {
-            sort: Some(SearchSort::Size),
-            dir: SortDir::Desc,
-            page: 2,
-            per_page: 25,
-        };
-        let html = render_search(&state, order);
-        assert!(html.contains("Showing 26–50 of 60"));
-        assert!(html.contains("file-34"));
-        assert!(html.contains("name=\"index\" value=\"34\""));
-        assert!(!html.contains(">file-59<"));
-        assert!(!html.contains(">file-09<"));
-        assert!(html.contains("href=\"/search?sort=size&amp;dir=desc\" rel=\"prev\""));
-        assert!(html.contains("href=\"/search?sort=size&amp;dir=desc&amp;page=3\" rel=\"next\""));
-        assert!(html.contains("aria-current=\"page\">2</span>"));
-        assert!(html.contains("id=\"search-per-page\""));
-        assert!(html.contains("<option value=\"25\" selected>25</option>"));
-        assert!(html.contains("href=\"/search?sort=size&amp;dir=asc\""));
-        assert!(html.contains("href=\"/search?sort=size&amp;dir=desc\""));
-
-        let custom = render_search(
-            &state,
-            SearchOrder {
-                sort: Some(SearchSort::Size),
-                dir: SortDir::Asc,
-                page: 3,
-                per_page: 50,
-            },
-        );
-        assert!(custom.contains("<option value=\"50\" selected>50</option>"));
-        assert!(custom.contains("href=\"/search?sort=size&amp;dir=desc&amp;per_page=50\""));
-        assert!(!custom.contains("page=3&amp;sort="));
-
-        let clamped = render_search(
-            &state,
-            SearchOrder {
-                page: 999,
-                ..SearchOrder::default()
-            },
-        );
-        assert!(clamped.contains("Showing 51–60 of 60"));
-        assert!(clamped.contains("aria-current=\"page\">3</span>"));
-        assert!(clamped.contains("aria-disabled=\"true\">Next</span>"));
-    }
-
-    #[test]
-    fn search_page_items_collapse_long_ranges() {
-        let items = search_page_items(13, 26)
-            .into_iter()
-            .map(|item| match item {
-                SearchPageItem::Page(page) => page.to_string(),
-                SearchPageItem::Ellipsis => "…".to_string(),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            items,
-            vec!["1", "2", "…", "12", "13", "14", "…", "25", "26"]
-        );
-    }
-
-    #[test]
-    fn search_order_parses_and_serializes_pagination() {
-        let request = Request {
-            method: "GET".into(),
-            path: "/search".into(),
-            query: "page=2&per_page=50&sort=size&dir=desc".into(),
-            cookie: String::new(),
-            body: Vec::new(),
-        };
-        let order = SearchOrder::from_request(&request);
-        assert_eq!(
-            order,
-            SearchOrder {
-                sort: Some(SearchSort::Size),
-                dir: SortDir::Desc,
-                page: 2,
-                per_page: 50,
-            }
-        );
-        assert_eq!(
-            order.query_string(),
-            "?sort=size&dir=desc&per_page=50&page=2"
-        );
-
-        let invalid = Request {
-            query: "page=0&per_page=33".into(),
-            ..request
-        };
-        assert_eq!(SearchOrder::from_request(&invalid), SearchOrder::default());
-    }
-
-    #[test]
-    fn logo_asset_is_served_without_login_and_used_in_pages() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        server.state().write().unwrap().password = Some(lphant_core::md5::md5_hex(b"secret"));
-        let worker = std::thread::spawn(move || {
-            for _ in 0..2 {
-                let _ = server.serve_once();
-            }
-        });
-        let logo = http_request(address, "GET", "/assets/lphant-logo.svg", None, "");
-        assert!(logo.starts_with("HTTP/1.1 200 OK"), "{logo}");
-        assert!(
-            logo.contains("Content-Type: image/svg+xml; charset=utf-8"),
-            "{logo}"
-        );
-        assert!(logo.contains("<svg"), "{logo}");
-        assert!(logo.contains("viewBox=\"0 0 500 497.99999\""), "{logo}");
-        let login = http_request(address, "GET", "/login", None, "");
-        assert!(login.contains("class=\"login-logo\""), "{login}");
-        assert!(login.contains("src=\"/assets/lphant-logo.svg\""), "{login}");
-        assert!(login.contains("rel=\"icon\""), "{login}");
-        assert!(
-            login.contains("button.setAttribute('aria-busy', 'true')"),
-            "{login}"
-        );
-        assert!(!login.contains("button.textContent"), "{login}");
-        worker.join().unwrap();
-
-        let page = page_shell("Home", "Home", None, "<p>content</p>");
-        assert!(page.contains("class=\"brand-logo\""), "{page}");
-        assert!(page.contains("src=\"/assets/lphant-logo.svg\""), "{page}");
-        assert!(page.contains("aria-label=\"lphant home\""), "{page}");
-    }
-
-    #[test]
-    fn navigation_has_an_icon_for_each_section() {
-        let page = page_shell("Home", "Home", None, "<p>content</p>");
-        assert_eq!(page.matches("class=\"nav-icon\"").count(), 7);
-        assert_eq!(
-            page.matches("aria-hidden=\"true\" focusable=\"false\"")
-                .count(),
-            8
-        );
-        assert!(page.contains("<path d=\"M4 7h16M4 12h16M4 17h16\"/>"));
-        assert!(page.contains("<path d=\"M3 10.5 12 3l9 7.5\"/>"));
-        assert!(page.contains("<circle cx=\"11\" cy=\"11\" r=\"7\"/>"));
-        assert!(page.contains("<path d=\"M3 12h4l2.5-7 5 14 2.5-7h4\"/>"));
-        assert!(page.contains(".toolbar a[href='/logout']{margin-left:auto;color:var(--danger)}"));
-        assert!(page.contains(
-            ".toolbar a[href='/logout']:hover{background:var(--danger-soft);border-color:var(--danger-line);color:var(--danger)}"
-        ));
-        for (href, label, class) in [
-            ("/", "Home", "normal active"),
-            ("/search", "Search", "normal"),
-            ("/files", "Files", "normal"),
-            ("/servers", "Servers", "normal"),
-            ("/config", "Config", "normal"),
-            ("/status", "Status", "normal"),
-            ("/logout", "Logout", "normal"),
-        ] {
-            assert_nav(&page, href, class, label);
-        }
-    }
-
-    #[test]
-    fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
-        let active = download_controls(3, "file.bin", false, false);
-        for (action, label, tone) in [
-            ("resume", "Resume", "success"),
-            ("stop", "Stop", "accent"),
-            ("cancel", "Cancel", "danger"),
-        ] {
-            assert!(active.contains(&format!("name=\"action\" value=\"{action}\"")));
-            assert!(active.contains(&format!(
-                "class=\"icon-button {tone}\" aria-label=\"{label}\""
-            )));
-            assert!(active.contains("class=\"control-icon\""));
-            assert!(!active.contains(&format!(">{label}</button>")));
-        }
-        let positions = ["value=\"resume\"", "value=\"stop\"", "value=\"cancel\""]
-            .map(|needle| active.find(needle).unwrap());
-        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(active.contains(
-            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — already active\" disabled>"
-        ));
-        assert!(active
-            .contains("class=\"icon-button accent\" aria-label=\"Stop\" title=\"Stop — active\">"));
-        assert!(active.contains(
-            "class=\"icon-button danger\" aria-label=\"Cancel\" title=\"Cancel download\">"
-        ));
-        assert!(active.contains("data-confirm=\"Cancel download &quot;file.bin&quot;?\""));
-
-        let stopped = download_controls(4, "paused file.bin", true, false);
-        assert!(stopped.contains(
-            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — stopped\">"
-        ));
-        assert!(stopped.contains(
-            "class=\"icon-button accent\" aria-label=\"Stop\" title=\"Stop — already stopped\" disabled>"
-        ));
-        assert!(stopped.contains("data-confirm=\"Cancel download &quot;paused file.bin&quot;?\""));
-
-        let complete = download_controls(5, "done.bin", false, true);
-        assert!(complete.contains(
-            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — completed\" disabled>"
-        ));
-        assert!(complete.contains(
-            "class=\"icon-button accent\" aria-label=\"Stop\" title=\"Stop — completed\" disabled>"
-        ));
-        assert!(complete.contains(
-            "class=\"icon-button danger\" aria-label=\"Cancel\" title=\"Cancel download\">"
-        ));
-
-        let live = bt_controls(2, "torrent.bin", false);
-        for (action, label, tone) in [
-            ("bt-resume", "Resume", "success"),
-            ("bt-pause", "Pause", "accent"),
-            ("bt-remove", "Remove", "danger"),
-        ] {
-            assert!(live.contains(&format!("name=\"action\" value=\"{action}\"")));
-            assert!(live.contains(&format!(
-                "class=\"icon-button {tone}\" aria-label=\"{label}\""
-            )));
-            assert!(live.contains("class=\"control-icon\""));
-            assert!(!live.contains(&format!(">{label}</button>")));
-        }
-        let positions = [
-            "value=\"bt-resume\"",
-            "value=\"bt-pause\"",
-            "value=\"bt-remove\"",
-        ]
-        .map(|needle| live.find(needle).unwrap());
-        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(live.contains(
-            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — already active\" disabled>"
-        ));
-        assert!(live.contains(
-            "class=\"icon-button accent\" aria-label=\"Pause\" title=\"Pause — active\">"
-        ));
-        assert!(live.contains(
-            "class=\"icon-button danger\" aria-label=\"Remove\" title=\"Remove torrent\">"
-        ));
-        assert!(live.contains("data-confirm=\"Remove torrent &quot;torrent.bin&quot;?\""));
-
-        let paused = bt_controls(3, "torrent.bin", true);
-        assert!(paused.contains(
-            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — paused\">"
-        ));
-        assert!(paused.contains(
-            "class=\"icon-button accent\" aria-label=\"Pause\" title=\"Pause — already paused\" disabled>"
-        ));
-        assert!(active.contains("<path d=\"M8 5.5v13l10.5-6.5z\"/>"));
-        assert!(active.contains("<path d=\"M6 6l12 12M18 6 6 18\"/>"));
-        assert!(live.contains("<rect x=\"7\" y=\"5\" width=\"3.5\" height=\"14\" rx=\"1\"/>"));
-        assert!(live.contains("<path d=\"M4 7h16\"/>"));
-    }
-
-    #[test]
-    fn pages_share_accessible_responsive_shell() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        {
-            let state = server.state();
-            let mut state = state.write().unwrap();
-            state.downloads.push(DownloadRow {
-                name: "file.bin".into(),
-                size: 100,
-                progress: 50,
-                speed: 0,
-                network: Network::Ed2k,
-                stopped: false,
-                peers_downloading: 0,
-                peers_connected: 0,
-                error: None,
-                known_sources: 0,
-                retry_pending: false,
-            });
-            state.config = vec![("MaxConnections".into(), "140".into())];
-            state.config_types = vec![("MaxConnections".into(), "int".into())];
-        }
-        let worker = std::thread::spawn(move || {
-            for _ in 0..4 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let downloads = http_request(address, "GET", "/downloads", None, "");
-        assert!(downloads
-            .contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"));
-        assert!(downloads.contains("@media(max-width:640px)"));
-        assert!(downloads.contains("@media(max-width:720px)"));
-        assert!(downloads.contains("class=\"nav-toggle\" aria-controls=\"primary-nav\" aria-expanded=\"false\" aria-label=\"Open navigation\""));
-        assert!(downloads.contains("<nav id=\"primary-nav\" aria-label=\"Primary\">"));
-        assert!(downloads
-            .contains(".toolbar nav{display:none;position:absolute;left:0;right:0;top:100%"));
-        assert!(downloads.contains(".toolbar.nav-open nav{display:flex}"));
-        assert!(downloads.contains(".toolbar nav .normal{width:100%;justify-content:flex-start"));
-        assert!(downloads.contains("navToggle.setAttribute('aria-expanded'"));
-        assert!(downloads.contains("setNavOpen(!toolbar.classList.contains('nav-open'))"));
-        assert!(downloads.contains("min-height:44px"));
-        assert!(downloads
-            .contains(".controls{display:flex;flex-wrap:nowrap;gap:8px;width:max-content}"));
-        assert!(downloads
-            .contains(".data-table tbody tr:nth-child(even){background:var(--surface-subtle)}"));
-        assert!(downloads.contains("--row-hover:#eef3f8"));
-        assert!(
-            downloads.find("tr:nth-child(even)").unwrap() < downloads.find("tr:hover").unwrap()
-        );
-        assert!(downloads.contains(".downloads-table{table-layout:fixed;min-width:1040px}"));
-        assert!(downloads.contains(".downloads-table .col-speed{width:124px}"));
-        assert!(downloads.contains(
-            "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
-        ));
-        assert!(downloads.contains(
-            ".controls .icon-button:disabled,.controls .icon-button:disabled:hover{opacity:.25;filter:grayscale(1)"
-        ));
-        assert!(downloads.contains("button.icon-button.success{border-color:var(--ok-line)"));
-        assert!(downloads.contains("button.icon-button.accent{border-color:var(--accent)"));
-        assert!(downloads.contains("role=\"progressbar\""));
-        assert!(downloads.contains("<label for=\"elink\">eDonkey link</label>"));
-        assert!(downloads
-            .contains("class=\"icon-button accent\" aria-label=\"Stop\" title=\"Stop — active\""));
-        assert!(downloads.contains(
-            "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — already active\" disabled"
-        ));
-        assert!(downloads.contains(
-            "class=\"icon-button danger\" aria-label=\"Cancel\" title=\"Cancel download\""
-        ));
-        assert!(downloads.contains("class=\"control-icon\""));
-        assert!(downloads.contains("data-confirm=\"Cancel download &quot;file.bin&quot;?\""));
-        assert!(!downloads.contains("<th>State</th>"));
-        assert!(!downloads.contains(">Stop</button>"));
-        assert!(!downloads.contains(">Resume</button>"));
-        assert!(!downloads.contains(">Cancel</button>"));
-
-        let config = http_request(address, "GET", "/config", None, "");
-        assert!(config.contains("<h2>eDonkey / Kad</h2>"));
-        assert!(config.contains("data-config-control"));
-
-        let bittorrent = http_request(address, "GET", "/bittorrent", None, "");
-        assert!(bittorrent
-            .contains("<label for=\"bt-target\">Magnet link, .torrent URL or path</label>"));
-        assert!(bittorrent.contains("<h2>Torrent</h2>"));
-        assert!(bittorrent.contains(">Add</button>"));
-        assert!(!bittorrent.contains("Add torrent"));
-
-        let servers = http_request(address, "GET", "/servers", None, "");
-        assert!(servers.contains("No servers loaded yet."));
-
-        worker.join().unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn search_handlers_forward_to_daemon_socket() {
-        let (socket_path, received, mock) = spawn_mock_control_socket(4);
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        state.write().unwrap().control_socket = Some(socket_path.clone());
-        let worker = std::thread::spawn(move || {
-            for _ in 0..3 {
-                let _ = server.serve_once();
-            }
-        });
-        let cookie = None;
-
-        // One submission always queries both engines.
-        let response = http_request(address, "POST", "/search", cookie, "query=ubuntu");
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /search"), "{response}");
-        assert!(!state.read().unwrap().search_pending);
-        let response = http_request(
-            address,
-            "POST",
-            "/search-download",
-            cookie,
-            "engine=ed2k&index=0",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /search\r\n"), "{response}");
-        let response = http_request(
-            address,
-            "POST",
-            "/search-download",
-            cookie,
-            "engine=kad&index=0",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /search\r\n"), "{response}");
-
-        worker.join().unwrap();
-        mock.join().unwrap();
-        assert_eq!(
-            received.lock().unwrap().as_slice(),
-            [
-                "search ubuntu",
-                "kad searchkey 2a85d7a56b404d264a2a682dd1b68fa8",
-                "download 0",
-                "kad download 0",
-            ]
-        );
-        let _ = std::fs::remove_file(&socket_path);
-    }
-
-    #[test]
-    fn search_page_combines_results_and_shows_partial_errors() {
-        let mut state = WebState {
-            ed2k_search_query: "ubuntu".into(),
-            kad_search_query: "ubuntu".into(),
-            search_pending: true,
-            ed2k_search_results: vec![SearchRow {
-                name: "ed2k<file>".into(),
-                size: 10,
-                hash: "aa".into(),
-                sources: 3,
-            }],
-            kad_search_results: vec![SearchRow {
-                name: "kad-file".into(),
-                size: 20,
-                hash: "bb".into(),
-                sources: 0,
-            }],
-            kad_search_error: Some("Kad is disabled".into()),
-            ..WebState::default()
-        };
-        let html = render_search(&state, SearchOrder::default());
-        assert!(html.contains("Searching eDonkey + Kad…"));
-        assert!(html.contains("Kad search error: Kad is disabled"));
-        assert!(html.contains("<meta http-equiv=\"Refresh\" content=\"2;URL=/search\">"));
-        assert!(html.contains("<span class=\"badge\">eDonkey</span>"));
-        assert!(html.contains("<span class=\"badge\">Kad</span>"));
-        assert!(html.contains("ed2k&lt;file&gt;"));
-        assert!(html.contains("kad-file"));
-        assert!(html.contains("<td class=\"num\">3</td>"));
-        assert!(html.contains("<td class=\"num\">—</td>"));
-        assert!(html.contains("name=\"engine\" value=\"ed2k\""));
-        assert!(html.contains("name=\"engine\" value=\"kad\""));
-        assert!(!html.contains("No results."));
-
-        state.search_pending = false;
-        state.ed2k_search_results.clear();
-        state.kad_search_results.clear();
-        state.ed2k_search_error = Some("not connected".into());
-        let errors = render_search(&state, SearchOrder::default());
-        assert!(errors.contains("eDonkey search error: not connected"));
-        assert!(errors.contains("Kad search error: Kad is disabled"));
-        assert!(!errors.contains("No results."));
-    }
-
-    #[test]
-    fn search_errors_are_independent_per_engine() {
-        let mut state = WebState {
-            ed2k_search_query: "ubuntu".into(),
-            kad_search_query: "ubuntu".into(),
-            ed2k_search_error: Some("eDonkey <down>".into()),
-            kad_search_results: vec![SearchRow {
-                name: "kad<file>".into(),
-                size: 42,
-                hash: "ab".into(),
-                sources: 0,
-            }],
-            ..WebState::default()
-        };
-        let html = render_search(&state, SearchOrder::default());
-        assert!(html.contains("eDonkey search error: eDonkey &lt;down&gt;"));
-        assert!(!html.contains("Kad search error:"));
-        assert!(html.contains("kad&lt;file&gt;"));
-        assert!(html.contains("<span class=\"badge\">Kad</span>"));
-        assert!(html.contains("name=\"engine\" value=\"kad\""));
-        assert!(html.contains("name=\"index\" value=\"0\""));
-        assert!(!html.contains("No results."));
-
-        state.ed2k_search_error = None;
-        state.ed2k_search_results = vec![SearchRow {
-            name: "ed2k<file>".into(),
-            size: 7,
-            hash: "cd".into(),
-            sources: 2,
-        }];
-        state.kad_search_results.clear();
-        state.kad_search_error = Some("Kad disabled <x>".into());
-        let html = render_search(&state, SearchOrder::default());
-        assert!(!html.contains("eDonkey search error:"));
-        assert!(html.contains("Kad search error: Kad disabled &lt;x&gt;"));
-        assert!(html.contains("ed2k&lt;file&gt;"));
-        assert!(html.contains("<span class=\"badge\">eDonkey</span>"));
-        assert!(html.contains("name=\"engine\" value=\"ed2k\""));
-        assert!(!html.contains("No results."));
-
-        state.ed2k_search_results.clear();
-        state.kad_search_error = None;
-        state.search_pending = true;
-        let pending = render_search(
-            &state,
-            SearchOrder {
-                sort: Some(SearchSort::Size),
-                dir: SortDir::Desc,
-                ..SearchOrder::default()
-            },
-        );
-        assert!(pending.contains("Searching eDonkey + Kad…"));
-        assert!(pending.contains("role=\"status\""));
-        assert!(pending.contains("content=\"2;URL=/search?sort=size&amp;dir=desc\""));
-
-        state.search_pending = false;
-        let empty = render_search(&state, SearchOrder::default());
-        assert!(empty.contains("<p class=\"muted\">No results.</p>"));
-    }
-
-    #[test]
-    fn feedback_scripts_cover_working_done_and_error_states() {
-        let state = WebState {
-            config: vec![("Language".into(), "en-US".into())],
-            config_types: vec![("Language".into(), "string".into())],
-            ed2k_connection: Ed2kConnectionRow {
-                active: true,
-                ..Ed2kConnectionRow::default()
-            },
-            servers: vec![ServerRow {
-                name: "MockServer".into(),
-                address: "127.0.0.1:4661".into(),
-                priority: 1,
-                ..ServerRow::default()
-            }],
-            shared_files: vec![SharedRow {
-                name: "shared.bin".into(),
-                size: 10,
-                hash: "4152056eb61a3333d54aeb51bc442b8d".into(),
-                priority: 1,
-                ..SharedRow::default()
-            }],
-            ..WebState::default()
-        };
-
-        let server = render_server(&state);
-        assert!(server.contains("id=\"server-action-status\""));
-        assert!(server.contains("aria-live=\"polite\""));
-        assert!(server.contains("fetch('/control'"));
-        assert!(!server.contains("button.textContent"));
-        assert!(!server.contains("setActionStatus"));
-        assert!(server.contains("window.showToast('Working…', 'saving')"));
-        assert!(server.contains("window.flashToast(message, 'saved')"));
-        assert!(server.contains("setStatus('Saving…', 'saving')"));
-        assert!(server.contains("setStatus('Saved', 'saved')"));
-        assert!(server.contains("setStatus('Error: ' + error.message, 'error-text')"));
-        assert!(server.contains("select.value = last"));
-
-        let files = render_files(&state);
-        assert!(files.contains("data-shared-priority"));
-        assert!(files.contains("data-current=\"1\""));
-        assert!(files.contains("aria-live=\"polite\""));
-        assert!(files.contains("fetch('/control'"));
-        assert!(files.contains("setStatus('Saving…', 'saving')"));
-        assert!(files.contains("setStatus('Saved', 'saved')"));
-        assert!(files.contains("setStatus('Error: ' + error.message, 'error-text')"));
-        assert!(files.contains("select.value = last"));
-
-        let config = render_config(&state);
-        assert!(config.contains("data-config-key=\"Language\""));
-        assert!(config.contains("fetch('/config'"));
-        assert!(config.contains("getElementById('config-toast')"));
-        assert!(config.contains("setStatus('Saving…', 'saving')"));
-        assert!(config.contains("setStatus('Saved', 'saved')"));
-        assert!(config.contains("setStatus('Error: ' + error.message, 'error-text')"));
-        assert!(config.contains("control.value = lastSaved"));
-        assert!(config.contains("setTimeout(save, 500)"));
-        assert_eq!(config.matches("id=\"config-toast\"").count(), 1);
-
-        let page = page_shell("Home", "Home", None, "<p>content</p>");
-        assert!(page.contains("id=\"app-toast\" class=\"toast\""));
-        assert!(page.contains("window.showToast = function"));
-        assert!(page.contains("window.flashToast = function"));
-        assert!(page.contains("sessionStorage"));
-        assert!(page.contains("button.setAttribute('aria-busy', 'true')"));
-        assert!(!page.contains("button.textContent"));
-        assert!(page.contains("form[action=\"/control\"]"));
-        assert!(page.contains("case 'stop': return ['Stopping…', 'Stopped']"));
-        assert!(page.contains("case 'resume': return ['Resuming…', 'Resumed']"));
-        assert!(page.contains("case 'cancel': return ['Cancelling…', 'Cancelled']"));
-        assert!(page.contains("window.location.reload()"));
-        assert!(page.contains("form.addEventListener('submit'"));
-        assert!(page.contains("id=\"confirm-modal\" class=\"modal-backdrop\" hidden"));
-        assert!(
-            page.contains("role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"confirm-title\"")
-        );
-        assert!(page.contains("id=\"confirm-title\""));
-        assert!(page.contains("id=\"confirm-keep\""));
-        assert!(page.contains("id=\"confirm-ok\""));
-        assert!(page.contains("form.getAttribute('data-confirm')"));
-        assert!(page.contains("confirmKeep.addEventListener('click', closeConfirm)"));
-        assert!(page.contains("confirmOk.addEventListener('click'"));
-        assert!(page.contains("event.key === 'Escape'"));
-        assert!(page.contains("function performControl(form)"));
-    }
-
-    #[test]
-    fn home_forms_report_inline_feedback_and_refresh_state() {
-        let home = render_home(&WebState::default());
-        assert!(home.contains("id=\"addlink-status\""));
-        assert!(home.contains("role=\"status\" aria-live=\"polite\""));
-        assert!(home.contains("id=\"bt-add-status\""));
-        assert!(home.contains("fetch(endpoint"));
-        assert!(!home.contains("button.textContent"));
-        assert!(home.contains("window.showToast('Sending…', 'saving')"));
-        assert!(home.contains("window.showToast('Added', 'saved')"));
-        assert!(home.contains("window.flashToast('Added', 'saved')"));
-        assert!(home.contains("window.showToast('Error: ' + error.message, 'error-text')"));
-        assert!(home.contains("input.setAttribute('aria-invalid', 'true')"));
-        assert!(home.contains("window.location.href = successUrl"));
-        assert!(home.contains("setInterval(refreshStatus, 5000)"));
-        assert!(home.contains("fetch('/api/status'"));
-        assert!(home.contains("download.peers_downloading"));
-        assert!(home.contains("function formatSpeed"));
-        assert!(home.contains("document.hidden"));
-        assert!(!home.contains("progress-peers"));
-        assert!(home.contains("'/downloads'"));
-        assert!(home.contains("32-character hash"));
-        assert!(home.contains("<h2>eDonkey / Kad</h2>"));
-        assert!(home.contains("<h2>Torrent</h2>"));
-        assert_eq!(
-            home.matches("<button type=\"submit\">Add</button>").count(),
-            2
-        );
-        assert!(!home.contains("aria-label=\"Network filter\""));
-        assert!(!home.contains("Kad network"));
-    }
-
-    #[test]
-    fn empty_tables_use_mobile_friendly_layout_class() {
-        let empty_home = render_home(&WebState::default());
-        assert!(empty_home.contains("<table class=\"data-table empty-table downloads-table\">"));
-        assert!(empty_home.contains(
-            "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
-        ));
-        assert!(empty_home.contains("<td class=\"empty\" colspan=\"7\">Empty</td>"));
-        assert!(empty_home.contains("<td class=\"empty\" colspan=\"5\">Empty</td>"));
-        assert!(empty_home.contains(".empty-table thead{display:none}"));
-        let empty_files = render_files(&WebState::default());
-        assert!(empty_files.contains("<table class=\"data-table empty-table\">"));
-        let empty_servers = render_server(&WebState::default());
-        assert!(empty_servers.contains("<table class=\"data-table empty-table\">"));
-
-        let mut populated = WebState::default();
-        populated.downloads.push(DownloadRow {
-            name: "file.bin".into(),
-            size: 10,
-            network: Network::Ed2k,
-            ..DownloadRow::default()
-        });
-        populated.uploads.push(UploadRow {
-            peer_name: "peer".into(),
-            requested: 10,
-            granted: 5,
-            status: "uploading".into(),
-            network: Network::Ed2k,
-        });
-        populated.shared_files.push(SharedRow {
-            name: "shared.bin".into(),
-            size: 10,
-            hash: "aa".repeat(16),
-            priority: 1,
-            ..SharedRow::default()
-        });
-        populated.servers.push(ServerRow {
-            name: "server".into(),
-            address: "127.0.0.1:4661".into(),
-            ..ServerRow::default()
-        });
-        for html in [
-            render_home(&populated),
-            render_files(&populated),
-            render_server(&populated),
-        ] {
-            assert!(html.contains("<table class=\"data-table\">"), "{html}");
-            assert!(!html.contains("data-table empty-table"), "{html}");
-        }
-    }
-
-    #[test]
-    fn server_disconnected_active_page_shows_connect_and_error() {
-        let state = WebState {
-            ed2k_connection: Ed2kConnectionRow {
-                active: true,
-                connected: false,
-                server_name: Some("Old<Server>".into()),
-                server_address: Some("10.0.0.1:4661".into()),
-                last_error: Some("timeout <x>".into()),
-                reconnects: 3,
-                ..Ed2kConnectionRow::default()
-            },
-            servers: vec![ServerRow {
-                name: "Other<&>".into(),
-                address: "10.0.0.2:4661".into(),
-                priority: 5,
-                ..ServerRow::default()
-            }],
-            ..WebState::default()
-        };
-
-        let html = render_server(&state);
-        assert!(html.contains("<span class=\"badge\">Not Connected</span>"));
-        assert!(html.contains("Old&lt;Server&gt;"));
-        assert!(html.contains("timeout &lt;x&gt;"));
-        assert!(html.contains("<tr><th>Reconnects</th><td>3</td></tr>"));
-        assert!(html.contains(">Connect</button>"));
-        assert!(!html.contains(">Disconnect</button>"));
-        assert!(html.contains("disabled title=\"Connect to a server first\""));
-        assert!(html.contains("Other&lt;&amp;&gt;"));
-        assert!(html.contains("data-current=\"5\""));
-        assert!(html.contains("value=\"5\" selected>Auto</option>"));
-        assert!(!html.contains("<span class=\"badge ok\">Connected</span>"));
-    }
-
-    #[test]
-    fn control_actions_validate_priority_and_index_inputs() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        let worker = std::thread::spawn(move || {
-            for _ in 0..6 {
-                let _ = server.serve_once();
-            }
-        });
-
-        for body in [
-            "action=shared-priority&hash=short&value=2",
-            "action=shared-priority&hash=4152056eb61a3333d54aeb51bc442b8d&value=4",
-            "action=server-priority&value=2",
-            "action=connect",
-        ] {
-            let response = http_request(address, "POST", "/control", None, body);
-            assert!(
-                response.starts_with("HTTP/1.1 400 Bad Request"),
-                "{body}: {response}"
-            );
-        }
-
-        let response = http_request(
-            address,
-            "POST",
-            "/control",
-            None,
-            "action=shared-priority&hash=4152056EB61A3333D54AEB51BC442B8D&value=3",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /files"), "{response}");
-        let response = http_request(
-            address,
-            "POST",
-            "/control",
-            None,
-            "action=server-priority&index=1&value=5",
-        );
-        assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
-        assert!(response.contains("Location: /server"), "{response}");
-
-        worker.join().unwrap();
-        let mut guard = state.write().unwrap();
-        assert_eq!(
-            guard.take_commands(),
-            vec![
-                "sharedpriority 4152056eb61a3333d54aeb51bc442b8d 3".to_string(),
-                "priority servers 5 1".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn config_post_rejects_invalid_keys_and_values() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let state = server.state();
-        let worker = std::thread::spawn(move || {
-            for _ in 0..5 {
-                let _ = server.serve_once();
-            }
-        });
-
-        let long_key = "K".repeat(129);
-        let long_value = "v".repeat(4097);
-        for body in [
-            "key=Bad%20Key&value=1".to_string(),
-            "key=Bad%0AKey&value=1".to_string(),
-            "key=Language&value=a%07b".to_string(),
-            format!("key={long_key}&value=1"),
-            format!("key=Language&value={long_value}"),
-        ] {
-            let response = http_request(address, "POST", "/config", None, &body);
-            assert!(
-                response.starts_with("HTTP/1.1 400 Bad Request"),
-                "{response}"
-            );
-        }
-
-        worker.join().unwrap();
-        assert!(state.read().unwrap().pending_commands.is_empty());
-    }
-
-    #[test]
-    fn returns_404() {
-        let server = WebServer::bind("127.0.0.1:0").unwrap();
-        let address = server.local_addr().unwrap();
-        let worker = std::thread::spawn(move || server.serve_once());
-        let response = http_request(address, "GET", "/nope", None, "");
-        worker.join().unwrap().unwrap();
-        assert!(response.starts_with("HTTP/1.1 404"));
-    }
-
-    fn raw_http_response(address: SocketAddr, request: &[u8], shutdown_write: bool) -> String {
-        let mut stream = TcpStream::connect(address).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        stream.write_all(request).unwrap();
-        if shutdown_write {
-            let _ = stream.shutdown(std::net::Shutdown::Write);
-        }
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        response
-    }
-
-    #[test]
-    fn url_decode_handles_non_ascii_and_malformed_percent() {
-        assert_eq!(url_decode("a%20b+c"), "a b c");
-        assert_eq!(url_decode("%aé"), "%aé");
-        assert_eq!(url_decode("%FF"), "\u{FFFD}");
-        assert_eq!(url_decode("%4"), "%4");
-    }
-
-    #[test]
-    fn malformed_and_oversized_http_requests_return_bad_request() {
-        let mut cases: Vec<Vec<u8>> = vec![
-            b"GET / HTTP/1.1\r\nContent-Length: abc\r\n\r\n".to_vec(),
-            b"POST / HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n".to_vec(),
-        ];
-        let mut long_header = b"GET / HTTP/1.1\r\nX: ".to_vec();
-        long_header.extend(std::iter::repeat_n(b'A', MAX_HEADER_LINE + 10));
-        long_header.extend_from_slice(b"\r\n\r\n");
-        cases.push(long_header);
-        let mut long_line = b"GET /".to_vec();
-        long_line.extend(std::iter::repeat_n(b'A', MAX_REQUEST_LINE + 10));
-        long_line.extend_from_slice(b" HTTP/1.1\r\n\r\n");
-        cases.push(long_line);
-        let mut many_headers = b"GET / HTTP/1.1\r\n".to_vec();
-        for index in 0..=MAX_HEADERS {
-            many_headers.extend_from_slice(format!("X-{index}: v\r\n").as_bytes());
-        }
-        many_headers.extend_from_slice(b"\r\n");
-        cases.push(many_headers);
-        cases.push(b"GET / HTTP/1.1\r\nHost: localhost\r\n".to_vec());
-
-        for request in cases {
-            let server = WebServer::bind("127.0.0.1:0").unwrap();
-            let address = server.local_addr().unwrap();
-            let worker = std::thread::spawn(move || server.serve_once());
-            let response = raw_http_response(address, &request, true);
-            worker.join().unwrap().unwrap();
-            assert!(
-                response.starts_with("HTTP/1.1 400 Bad Request"),
-                "request {:?} got {response:?}",
-                String::from_utf8_lossy(&request)
-            );
-        }
-    }
-}
+mod tests;

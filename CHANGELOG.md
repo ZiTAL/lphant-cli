@@ -86,6 +86,14 @@
   explicit values unchanged (no forced migration). No `UseKadProtocol` key is
   added: Lphant 1.01/1.09/3.51 do not define it; Kad is controlled by
   `AutoReconnectKad`, `KadID`, `UDPPort` and `--kad-port`.
+- Refactor interno: `engine/crates/web/src/server.rs` comparte
+  `page_start`/`page_end`, `FORM_HELPERS_SCRIPT` (`enhanceForm`/
+  `enhancePrioritySelect`) y los wrappers de tabla
+  (`data_table_class`/`table_wrap`); Config usa el toast común `#app-toast` y
+  se elimina `#config-toast`; los tests de `server.rs` y `session.rs` se
+  movieron a `server/tests.rs` y `session/tests.rs`. Sin cambios de
+  comportamiento; regresión Playwright/Chromium escritorio/móvil en
+  `/tmp/opencode/refactor-audit`. Detalle en `REFACTOR.md`.
 - Tests: 376 in total; `cargo fmt --all --check`, `cargo test --workspace` y
   `cargo clippy --workspace --all-targets -- -D warnings` en verde. Incluye
   los fixes post-`v0.5.9` de SourceExchange, `RequestPartsI64`/`.part.met`
