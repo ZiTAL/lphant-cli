@@ -569,6 +569,9 @@ verde).
 - **Post-`v0.5.13` (`Unreleased`)**: diagnóstico por peer de BitTorrent
   (`peers` en API y tabla **Torrent peers** en Home con cliente/estado/
   fetched/uploaded); verificado en `opi5` con clientes reales (Zona/μTorrent).
+  Prueba de `BTMaxConnectionsPerFile` en `opi5` (config restaurada a 20): 20 →
+  2 vivos/0 B/s; 50 → 5 vivos, progreso 0; 100 → 6–9 vivos/~190 KB/s sin
+  piezas nuevas en 40 s; cuello aparente: seeders/piezas, no solo el límite.
   Tests 391.
 - **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.13` +
   diagnóstico por peer desplegado el 2026-12-23 23:00 (SHA-256 `3d2633ba...`), con

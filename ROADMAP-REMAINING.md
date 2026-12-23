@@ -414,6 +414,11 @@ paquete `lphant-engine-20261223.tar.gz`. Suite actual: **391 tests**, `fmt`,
   cliente/estado/fetched/uploaded desde `per_peer_stats_snapshot`); feature
   `http-api-client` de librqbit habilitada. Verificado en `opi5` (391 tests;
   SHA-256 `3d2633ba...`; backup `/home/pi/lphant-engine.bak-0.5.13-prev20`).
+  Prueba de `BTMaxConnectionsPerFile` (20 → 50 → 100 → restaurado 20): con 100
+  llega a 6–9 peers vivos y ~190 KB/s, pero sin avanzar piezas en 40 s; con 50
+  progreso 0; el cuello parece ser disponibilidad de seeders/piezas del
+  torrent, no solo el límite de conexiones. Config original restaurada
+  (SHA-256 `2cc432013b032206aee8a5292c9e39e959ae310b7d9215ce7d8e05dc08e16a5f`).
 - **Pendiente**: publicar `v0.5.14` con aprobación explícita si se desea; no
   quedan descargas eDonkey en cola. El torrent de GTA queda persistido en
   `/home/pi/.config/lphant/bittorrent/` y el `.iso` sparse de 206 GB en `opi5`

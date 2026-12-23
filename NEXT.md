@@ -682,6 +682,11 @@ disponible o hace falta una acción manual, detenerse con
   expone `live_peers`/`seeders`/`connecting_peers`/`queued_peers` y `peers`
   (address/state/client/uploaded_bytes/fetched_bytes); Home muestra la tabla
   **Torrent peers** cuando hay peers vivos; `MaxSourcesPerFile` se aplica en
-  eDonkey con pipeline de 4 bloques/3 rangos por `RequestParts`. No quedan descargas eDonkey en cola;
+  eDonkey con pipeline de 4 bloques/3 rangos por `RequestParts`. Prueba
+  controlada de `BTMaxConnectionsPerFile` en `opi5` (config restaurada a 20):
+  con 20 → 2 peers vivos/18 conectando/0 B/s; con 50 → 5 vivos/45 conectando/
+  progreso 0 en 60 s; con 100 → 6–9 vivos/91–94 conectando/~190 KB/s pero sin
+  avanzar piezas en 40 s; el cuello observado parece disponibilidad de
+  seeders/piezas más que solo el límite de conexiones. No quedan descargas eDonkey en cola;
   el torrent de GTA permanece persistido con fastresume en
   `/home/pi/.config/lphant/bittorrent/` en `opi5`.
