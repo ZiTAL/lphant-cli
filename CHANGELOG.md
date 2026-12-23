@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.15 — 2026-12-23
+
+Release correctiva de `v0.5.14`: incluye en el repositorio el pipeline eDonkey
+adaptativo RTT/BDP (`2 * BDP + 3`, 3–24 bloques) que faltaba en el commit/tag
+`v0.5.14` (aunque el paquete y el binario desplegado ya se construyeron con
+él). Sin cambios funcionales adicionales.
+
+### Fixed
+- Source/release integrity: commit `ed2k: adapt block request pipeline depth
+  from min RTT and download rate` añadido al release (`234a96f`); tests **392**
+  (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+- Release: `v0.5.15` publicada en GitHub con paquete
+  `lphant-engine-20261223.tar.gz` (SHA-256
+  `685c5bb93a136d49e2f807e99b14a4ceb822f7184f463f63e5c97df2931ae3af`);
+  desplegada en `opi5` (ARM64).
+
 ## 0.5.14 — 2026-12-23
 
 Release con diagnóstico por peer de BitTorrent y ventana adaptativa RTT/BDP

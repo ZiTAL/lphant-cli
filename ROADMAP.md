@@ -1,8 +1,9 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-23): release `v0.5.14` publicada en GitHub, **392
-> tests** en `main` (fastresume BT, límites, diagnóstico por peer, pipeline
-> eDonkey adaptativo RTT/BDP y fixes de `v0.5.12`/`v0.5.13`);
+> Estado actual (2026-12-23): release `v0.5.15` publicada en GitHub, **392
+> tests** en `main` (corrige el tag `v0.5.14` incluyendo el pipeline eDonkey
+> adaptativo RTT/BDP; fastresume BT, límites, diagnóstico por peer y fixes de
+> `v0.5.12`/`v0.5.13`);
 > T41g completado, Ubuntu 26.04 descargado/verificado y
 > **T41f completada con firma visual del usuario** (2026-12-23, botón Save
 > azul primario verificado en `opi5`); sin tareas gated pendientes. Port R3
@@ -32,7 +33,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.14>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.15>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -525,11 +526,13 @@ verde).
   (`85.17.116.222:6082`, único servidor con fuentes); Kad ~80 nodos;
   BitTorrent `51413` con port-forward `51413 → 192.168.2.25` y T41g validado.
 
-## Handoff post-v0.5.14 — estado para el siguiente agente (2026-12-23)
+## Handoff post-v0.5.15 — estado para el siguiente agente (2026-12-23)
 
-- **Repositorio**: `main` sincronizado con `origin/main`, tag `v0.5.14`
-  publicado; incluye diagnóstico por peer de BitTorrent, pipeline eDonkey
-  adaptativo RTT/BDP, fastresume/persistencia librqbit, límites BT/eDonkey,
+- **Repositorio**: `main` sincronizado con `origin/main`, tag `v0.5.15`
+  publicado (`v0.5.15` corrige `v0.5.14` incluyendo el commit del pipeline
+  adaptativo en el tag); incluye diagnóstico por peer de BitTorrent, pipeline
+  eDonkey adaptativo RTT/BDP, fastresume/persistencia librqbit, límites
+  BT/eDonkey,
   `SharedFolders` en segundo plano/sparse, iconos/Speed `Checking` y Uploads
   normalizado. Único cambio local: `rust/` sin trackear (artefactos antiguos;
   no commitear).
@@ -540,10 +543,10 @@ verde).
   e incluido en `v0.5.10`; `ROADMAP-REMAINING.md` secciones N (refactor) y O
   (post-`v0.5.10`); `CHANGELOG.md` con `0.5.12` (y anteriores); contexto
   detallado en `NEXT.md` → sesión 2026-12-23.
-- **Release**: **`v0.5.14` publicada** en GitHub (2026-12-23) con paquete
-  `lphant-engine-20261223.tar.gz`; incluye diagnóstico por peer y pipeline
-  eDonkey adaptativo RTT/BDP, además de fastresume y fixes anteriores. No hay
-  bump/tag/push de release pendiente.
+- **Release**: **`v0.5.15` publicada** en GitHub (2026-12-23) con paquete
+  `lphant-engine-20261223.tar.gz`; corrige el tag `v0.5.14` para incluir el
+  pipeline eDonkey adaptativo RTT/BDP, además del diagnóstico por peer y los
+  fixes anteriores. No hay bump/tag/push de release pendiente.
 - **Pendientes**: ninguno gated (T41f firmada el 2026-12-23); no quedan
   descargas eDonkey en cola; el torrent de GTA queda persistido con fastresume
   en `/home/pi/.config/lphant/bittorrent/` y el `.iso` sparse de 206 GB en
@@ -573,17 +576,17 @@ verde).
   2 vivos/0 B/s; 50 → 5 vivos, progreso 0; 100 → 6–9 vivos/~190 KB/s sin
   piezas nuevas en 40 s; cuello aparente: seeders/piezas, no solo el límite.
   Tests 391.
-- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.14`
-  desplegado el 2026-12-23 23:15 (SHA-256 `d38ca0f8...`), con
+- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.15`
+  desplegado el 2026-12-23 23:30 (SHA-256 `991f401d...`), con
   Logout/Config → Others/Set-Change password (botón Save azul primario),
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
   Status) y refresco en caliente de `SharedFolders`; login web verificado con
   contraseña configurada (`RemotePassword` presente), Status con badge
-  `v0.5.13` y username `lphant` sin formulario, Config con `UserName` editable
+  `v0.5.15` y username `lphant` sin formulario, Config con `UserName` editable
   y **Others**/**Change web password**, `/api/status` sin el hash; config de
   41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`, `AutoReconnect=True`,
   `AutoReconnectKad=True`, `MaxSourcesPerFile=20`, `MaxConnections=100`, BT
   20/100/200); `/home/pi/lphant/src` sincronizado con `engine/` y recompilado
-  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.13-prev21` (y anteriores) y
+  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.14-prev22` (y anteriores) y
   `/home/pi/lphant/backup-20261222-174740`; red pública `91.116.161.248`,
   LAN `192.168.2.25`, puerto BT `51413` con port-forward.
