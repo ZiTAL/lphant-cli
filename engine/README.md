@@ -139,9 +139,11 @@ además de los campos previos):
   existe se crea con las 41 claves por defecto (claves estándar vigentes +
   `BTListenPort`, puerto BitTorrent por defecto 51413; las opciones obsoletas
   legadas se eliminan al migrar configs existentes). Las
-  claves de runtime (`ID`, `UserName`, `KadID`, `KadIP`) se muestran en la
-  tarjeta **Runtime** de `/status` como `eDonkey ID`, `eDonkey Username`
-  (editable con `POST /status/username`), `Kad ID` y `Kad IP`. `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` =
+  **eDonkey Username** (`UserName`) se edita en **Config → eDonkey / Kad**
+  (auto-save; `POST /status/username` queda como alias legacy). En la tarjeta
+  **Runtime** de `/status` las claves `ID`, `UserName`, `KadID` y `KadIP` se
+  muestran como `eDonkey ID`, `eDonkey Username` (solo lectura), `Kad ID` y
+  `Kad IP`. `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` =
   ilimitado) están en **Network** y limitan el total combinado eDonkey/Kad +
   BitTorrent con reparto justo automático y cambios en caliente.
 - `/search`: una consulta lanza búsqueda eDonkey y Kad a la vez y muestra una

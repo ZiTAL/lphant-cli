@@ -12,6 +12,7 @@ const MAX_REQUEST_BODY: usize = 1024 * 1024;
 const MAX_SERVER_MET_BYTES: usize = MAX_REQUEST_BODY;
 const SESSION_COOKIE: &str = "lphant_session";
 const MAX_SESSIONS: usize = 64;
+const MAX_USERNAME_LEN: usize = 256;
 static SERVER_MET_UPLOAD_COUNTER: AtomicU64 = AtomicU64::new(0);
 const LPHANT_LOGO_SVG: &str = include_str!("../assets/lphant-logo.svg");
 
@@ -622,6 +623,14 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
                     "invalid configuration value\n",
                 );
             }
+            if key == "UserName" && value.chars().count() > MAX_USERNAME_LEN {
+                return respond(
+                    &mut stream,
+                    400,
+                    "text/plain; charset=utf-8",
+                    "invalid eDonkey username\n",
+                );
+            }
             let command = format!("setconfig {key} {value}");
             match dispatch_web_command(state, &command) {
                 Ok(Some(reply)) if reply.starts_with("setconfig:") => {
@@ -947,7 +956,6 @@ fn handle_status_username(
     request: &Request,
     state: &Arc<RwLock<WebState>>,
 ) -> io::Result<()> {
-    const MAX_USERNAME_LEN: usize = 256;
     let username = request_param(request, &["username", "UserName"])
         .unwrap_or_default()
         .trim()
@@ -3356,7 +3364,10 @@ fn render_runtime_details(state: &WebState) -> String {
         .or_else(|| config_state_value(state, "ID").map(str::to_string))
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "—".to_string());
-    let ed2k_username = escape(config_state_value(state, "UserName").unwrap_or(""));
+    let ed2k_username = config_state_value(state, "UserName")
+        .filter(|value| !value.is_empty())
+        .map(escape)
+        .unwrap_or_else(|| "—".to_string());
     let kad_id = state
         .kad
         .as_ref()
@@ -3371,13 +3382,11 @@ fn render_runtime_details(state: &WebState) -> String {
         .unwrap_or_else(|| "—".to_string());
     format!(
         "<tr><th>eDonkey ID</th><td>{}</td></tr>\
-         <tr><th>eDonkey Username</th><td><form method=\"post\" action=\"/status/username\" class=\"inline-form\">\
-         <input id=\"status-username\" name=\"username\" type=\"text\" value=\"{ed2k_username}\" maxlength=\"256\" required autocomplete=\"off\">\
-         <button type=\"submit\" class=\"secondary\">Save</button>\
-         <p id=\"status-username-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form></td></tr>\
+         <tr><th>eDonkey Username</th><td>{}</td></tr>\
          <tr><th>Kad ID</th><td>{}</td></tr>\
          <tr><th>Kad IP</th><td>{}</td></tr>",
         escape(&ed2k_id),
+        ed2k_username,
         escape(&kad_id),
         escape(&kad_ip)
     )
@@ -3404,7 +3413,7 @@ fn render_status(state: &WebState) -> String {
          <h2 class=\"{status_class}\">{status_title}</h2></div>\
          <span class=\"badge\">v{}</span></div>\
          {details_table}</section>\
-         <section class=\"card\"><h2>Runtime</h2>{runtime_table}</section>{STATUS_SCRIPT}",
+         <section class=\"card\"><h2>Runtime</h2>{runtime_table}</section>",
         escape(&state.version)
     );
     page_shell_with_logout(
@@ -3415,22 +3424,6 @@ fn render_status(state: &WebState) -> String {
         &content,
     )
 }
-
-const STATUS_SCRIPT: &str = r#"<script>
-(function () {
-  var usernameForm = document.querySelector('form[action="/status/username"]');
-  if (usernameForm) {
-    window.enhanceForm(usernameForm, {
-      endpoint: '/status/username',
-      input: usernameForm.querySelector('input[name="username"]'),
-      requireInput: true,
-      invalidMessage: 'Enter a username between 1 and 256 characters.',
-      successMessage: 'Saved',
-      successUrl: '/status'
-    });
-  }
-})();
-</script>"#;
 
 fn shared_priority_select(hash: &str, priority: u8, name: &str) -> String {
     const OPTIONS: [(u8, &str); 5] = [
@@ -3614,7 +3607,8 @@ fn config_group(key: &str) -> ConfigGroup {
         | "TCPPort"
         | "UDPPort"
         | "MaxServerFails"
-        | "UpdateServerListFromServer" => ConfigGroup::Ed2k,
+        | "UpdateServerListFromServer"
+        | "UserName" => ConfigGroup::Ed2k,
         "BTListenPort"
         | "BTMaxConnectionsTotal"
         | "BTMaxConnectionsPerFile"
@@ -3637,7 +3631,7 @@ fn config_group(key: &str) -> ConfigGroup {
         | "DownloadServerMet"
         | "ServerMetUri" => ConfigGroup::Others,
         "RemotePassword" => ConfigGroup::Others,
-        "ID" | "UserName" | "KadID" | "KadIP" => ConfigGroup::Runtime,
+        "ID" | "KadID" | "KadIP" => ConfigGroup::Runtime,
         _ => ConfigGroup::Others,
     }
 }

@@ -42,6 +42,10 @@
 > - **CLI relacionado:** `connect`, `disconnect`, `servers refresh` y
 >   `sharedpriority <hash-hex> <priority>`.
 >
+> En `Unreleased`, **eDonkey Username** (`UserName`) se edita en Config →
+> eDonkey / Kad y se muestra solo lectura en Status → Runtime (`POST
+> /status/username` queda como alias legacy).
+>
 > Validación automatizada en `engine/crates/web` y CLI/config; T41f
 > (comprobación visual en navegador real) quedó completada el 2026-12-23 con
 > la firma del usuario (botón Save de Change web password en azul primario) y

@@ -698,19 +698,10 @@ fn status_page_shows_only_version_and_connection_details() {
     assert!(html.contains("Reconnects"));
     assert!(html.contains("<h2>Runtime</h2>"));
     assert!(html.contains("<tr><th>eDonkey ID</th><td>12345</td></tr>"));
-    assert!(html.contains(
-            "<tr><th>eDonkey Username</th><td><form method=\"post\" action=\"/status/username\" class=\"inline-form\">"
-        ));
-    assert!(html.contains("name=\"username\" type=\"text\" value=\"alice\""));
-    assert!(html.contains("<button type=\"submit\" class=\"secondary\">Save</button>"));
-    assert!(html.contains("id=\"status-username-status\""));
-    assert!(html.contains("window.enhanceForm"));
-    assert!(html.contains("endpoint: '/status/username'"));
-    assert!(html.contains("invalidMessage: 'Enter a username between 1 and 256 characters.'"));
-    assert!(html.contains("successMessage: 'Saved'"));
-    assert!(html.contains("successUrl: '/status'"));
-    assert!(!html.contains("button.textContent"));
-    assert!(html.contains("name=\"username\" type=\"text\" value=\"alice\""));
+    assert!(html.contains("<tr><th>eDonkey Username</th><td>alice</td></tr>"));
+    assert!(!html.contains("action=\"/status/username\""));
+    assert!(!html.contains("id=\"status-username\""));
+    assert!(!html.contains("endpoint: '/status/username'"));
     assert!(html.contains("<tr><th>Kad ID</th><td>kad-node-id</td></tr>"));
     assert!(html.contains("<tr><th>Kad IP</th><td>10.0.0.5</td></tr>"));
     assert!(!html.contains("<h2>Servers</h2>"));
@@ -734,7 +725,8 @@ fn status_runtime_falls_back_to_configured_values() {
     let html = render_status(&state);
     assert!(html.contains("<h2>Runtime</h2>"));
     assert!(html.contains("<tr><th>eDonkey ID</th><td>777</td></tr>"));
-    assert!(html.contains("name=\"username\" type=\"text\" value=\"\""));
+    assert!(html.contains("<tr><th>eDonkey Username</th><td>—</td></tr>"));
+    assert!(!html.contains("action=\"/status/username\""));
     assert!(html.contains("<tr><th>Kad ID</th><td>config-kad-id</td></tr>"));
     assert!(html.contains("<tr><th>Kad IP</th><td>10.0.0.5</td></tr>"));
 }
@@ -746,6 +738,55 @@ fn disconnected_status_omits_empty_connection_table() {
     assert!(html.contains("<h2>Runtime</h2>"));
     assert!(!html.contains("<table class=\"status-table\"><tbody></tbody></table>"));
     assert!(!html.contains("<tbody></tbody>"));
+}
+
+#[test]
+fn config_post_updates_ed2k_username() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    {
+        let mut guard = state.write().unwrap();
+        guard.config = vec![("UserName".into(), "alice".into())];
+        guard.config_types = vec![("UserName".into(), "string".into())];
+    }
+    let worker = std::thread::spawn(move || {
+        for _ in 0..5 {
+            let _ = server.serve_once();
+        }
+    });
+
+    let page = http_request(address, "GET", "/config", None, "");
+    assert!(page.contains("data-config-key=\"UserName\""), "{page}");
+    assert!(page.contains("value=\"alice\""), "{page}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/config",
+        None,
+        "key=UserName&value=new%20name",
+    );
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /config"), "{response}");
+
+    for bad in [
+        "key=UserName&value=".to_string(),
+        "key=UserName&value=bad%0Aname".to_string(),
+        format!("key=UserName&value={}", "a".repeat(257)),
+    ] {
+        let response = http_request(address, "POST", "/config", None, &bad);
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{bad}: {response}"
+        );
+    }
+
+    worker.join().unwrap();
+    assert_eq!(
+        state.write().unwrap().take_commands(),
+        vec!["setconfig UserName new name".to_string()]
+    );
 }
 
 #[test]
@@ -1386,6 +1427,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
             ("TempFolders".into(), "/tmp/Lphant/Temp".into()),
             ("AutoReconnectKad".into(), "False".into()),
             ("KadID".into(), String::new()),
+            ("UserName".into(), "alice".into()),
             ("WebInterfacePort".into(), "0".into()),
             ("ClientObfuscationEnabled".into(), "True".into()),
             ("BTListenPort".into(), "51413".into()),
@@ -1412,6 +1454,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
             ("TempFolders".into(), "string[]".into()),
             ("AutoReconnectKad".into(), "bool".into()),
             ("KadID".into(), "string".into()),
+            ("UserName".into(), "string".into()),
             ("WebInterfacePort".into(), "ushort".into()),
             ("ClientObfuscationEnabled".into(), "bool".into()),
             ("BTListenPort".into(), "ushort".into()),
@@ -1522,7 +1565,13 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     assert!(!html.contains("<code>KadID</code>"));
     assert!(!html.contains("<code>ID</code>"));
     assert!(!html.contains(">eDonkey ID</label>"));
-    assert!(!html.contains(">eDonkey Username</label>"));
+    // eDonkey Username is editable from the eDonkey / Kad panel.
+    assert!(html.contains(">eDonkey Username</label>"));
+    assert!(html.contains("data-config-key=\"UserName\""));
+    assert!(html.contains("value=\"alice\""));
+    let ed2k_panel = html.find("id=\"panel-ed2k\"").unwrap();
+    let bittorrent_panel = html.find("id=\"panel-bittorrent\"").unwrap();
+    assert!(html[ed2k_panel..bittorrent_panel].contains("data-config-key=\"UserName\""));
     assert!(!html.contains("<span class=\"config-status\" aria-live=\"polite\"></span>"));
     assert!(!html.contains("config-toast"));
     assert!(html.contains("window.showToast(text"));
@@ -1619,7 +1668,7 @@ fn config_catalog_covers_all_41_default_keys() {
     assert_eq!(config_group("MessageFilter"), ConfigGroup::Others);
     assert_eq!(config_group("TempFolders"), ConfigGroup::Files);
     assert_eq!(config_group("ID"), ConfigGroup::Runtime);
-    assert_eq!(config_group("UserName"), ConfigGroup::Runtime);
+    assert_eq!(config_group("UserName"), ConfigGroup::Ed2k);
     assert_eq!(config_group("RemotePassword"), ConfigGroup::Others);
     assert_eq!(config_unit("MaxDownloadRate"), Some("KB/s"));
     assert_eq!(config_unit("MaxUploadRate"), Some("KB/s"));
@@ -1630,6 +1679,7 @@ fn config_catalog_covers_all_41_default_keys() {
     assert!(config_is_readonly("KadID"));
     assert!(config_is_readonly("KadIP"));
     assert!(config_is_readonly("ID"));
+    assert!(!config_is_readonly("UserName"));
     assert_eq!(config_label("MaxConnections"), "Max Connections");
     assert_eq!(config_label("TCPPort"), "TCP Port");
     assert_eq!(config_label("ID"), "eDonkey ID");

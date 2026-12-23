@@ -5,7 +5,7 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 386 tests;
+por el usuario el 2026-12-23; 387 tests;
 versión `0.5.10` publicada en GitHub el 2026-12-23, con cambios post-`v0.5.10`
 en `main` bajo `Unreleased` pendientes de `v0.5.11` con aprobación; incluye los fixes
 post-`v0.5.9`, SourceExchange, >4 GiB, refactor web y alineación del toolbar;
@@ -349,7 +349,7 @@ publicación. Detalle y hallazgos en `REFACTOR.md`.
 Commits `75dce63`, `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd` y
 documentación `3249680` (pull `788bb92..3249680` del 2026-12-23); sin bump de
 versión, tag ni release (la última publicada sigue siendo `v0.5.10`). Suite
-actual: **386 tests**, `fmt`, `clippy -D warnings` y `./tests/all.sh` en verde
+actual: **387 tests**, `fmt`, `clippy -D warnings` y `./tests/all.sh` en verde
 y CI de `86240dd` en verde.
 
 - **eDonkey/temporales**: las descargas directas que fallan antes de la cola
@@ -360,21 +360,27 @@ y CI de `86240dd` en verde.
   Advanced+Other fusionadas en **Others**, formulario **Set/Change web
   password** siempre visible en Others (`POST /config/password`, alias
   `/status/password`), hash fuera de filas/API, cierre de sesiones y redirección
-  a `/login`; password, confirmación y Save en una fila en escritorio/móvil
-  (`03fa8da`, `f2a8737`, `86240dd`).
+  a `/login`; password, confirmación y Save en una fila en escritorio/móvil y
+  botón Save azul primario (`03fa8da`, `f2a8737`, `86240dd` + fix posterior).
+  **eDonkey Username** (`UserName`) pasa a **Config → eDonkey / Kad** como
+  campo editable con auto-save (`POST /config`, validación 1–256 sin control)
+  y en **Status → Runtime** queda como texto de solo lectura; `POST
+  /status/username` se mantiene como alias legacy.
 - **SharedFolders**: cambio de config reconcilia `shared` al instante y
   escaneo limitado cada 2 s sigue ficheros añadidos/movidos/renombrados/
   borrados/editados sin reinicio, preservando prioridades y descargas
   completadas fuera de las carpetas (`03fa8da`).
 - **`opi5` verificado (2026-12-23)**: binario ARM64 `0.5.10` actualizado a las
-  19:55 (SHA-256 `4c3a8721...`) con `config/password`, Logout oculto sin
-  contraseña, `Set/Change web password` con botón Save azul primario y
-  refresco en caliente de `SharedFolders`; login web con contraseña configurada
-  verificado (`302 /`), Config solo con **Others**, `/api/status` sin
-  `RemotePassword`, 41 claves, `shared` con 3 ficheros y las 5 descargas
-  antiguas al 0% (`no sources yet`). `/home/pi/lphant/src` sincronizado con
-  `engine/` y recompilado en ARM64; backup
-  `/home/pi/lphant-engine.bak-0.5.10-prev6`.
+  20:02 (SHA-256 `8a90576a...`) con `config/password`, Logout oculto sin
+  contraseña, `Set/Change web password` con botón Save azul primario,
+  **eDonkey Username** editable en Config → eDonkey / Kad y solo lectura en
+  Status, y refresco en caliente de `SharedFolders`; login web con contraseña
+  configurada verificado (`302 /`), Config con **Others** y `UserName`
+  editable, Status con `<th>eDonkey Username</th><td>http://www.lphant.com</td>`
+  sin formulario, `/api/status` sin `RemotePassword`, 41 claves, `shared` con
+  3 ficheros y las 5 descargas antiguas al 0% (`no sources yet`).
+  `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en ARM64;
+  backup `/home/pi/lphant-engine.bak-0.5.10-prev7`.
 - **T41f cerrada (2026-12-23)**: firma visual del usuario; corregido el color
   del botón Save (primario azul), test de regresión, suite/clippy verdes y
   desplegado/verificado en `opi5`. No quedan tareas gated.

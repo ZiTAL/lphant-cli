@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+- eDonkey Username is now edited from **Config → eDonkey / Kad** (`UserName`
+  row, auto-saved through `POST /config` → `setconfig UserName`, validated to
+  1–256 characters without control characters). On **Status → Runtime** the
+  value is shown read-only (escaped, `—` when empty); `POST /status/username`
+  stays as a legacy command endpoint. Tests cover the editable Config row,
+  Status read-only rendering and `/config` validation (`387 tests` total).
+
 ### Fixed
 - Config → Others: the **Save** button of the **Set/Change web password** form
   now uses the primary blue style like the rest of primary buttons (removed
@@ -28,7 +36,7 @@
   there is no readable `.part.met`/`.part.met.backup` (including corrupt
   metadata); valid normal/backup pairs are preserved. Test covers orphan,
   corrupt pair, valid pair and valid backup pair.
-  Tests: 386 total (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+  Tests: 387 total (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
 - Direct eDonkey downloads that fail before entering the queue now remove the
   newly created `.part`/sidecar files instead of leaving orphan `.part` files
   in `TempFolders[0]`; pre-existing queued parts are preserved, and

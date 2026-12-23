@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-23): **386 tests**; todas las tareas autónomas
+Estado actual (2026-12-23): **387 tests**; todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.10`** está publicada en GitHub.
 T42, T41g y **T41f** quedaron completadas: T41f recibió la firma visual del
 usuario el 2026-12-23 tras corregir el color del botón **Save** de **Change web
@@ -17,8 +17,9 @@ además la poda de `.part` huérfanos y limpieza de fallos de descarga directa
 Config → Others con Set/Change, pestañas Advanced/Other fusionadas y controles
 en una fila (`e746962`, `03fa8da`, `f2a8737`, `86240dd`), y refresco en
 caliente de `SharedFolders` para cambios de config y ficheros
-añadidos/movidos/renombrados/borrados sin reinicio (`03fa8da`). Suite actual:
-**386 tests** en verde.
+añadidos/movidos/renombrados/borrados sin reinicio (`03fa8da`), y **eDonkey
+Username** editable desde Config → eDonkey / Kad (Status solo lectura). Suite
+actual: **387 tests** en verde.
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
@@ -28,12 +29,13 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 ### Estado de `pi@opi5` (verificado 2026-12-23)
 - `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
 - Binario ARM64 `/usr/local/bin/lphant-engine` actualizado el 2026-12-23
-  19:55 (`lphant-engine 0.5.10`, SHA-256
-  `4c3a87210285dc6427a5c910b0ff46f21b57f1d6ac7fe3cf58f0cd1a87e0c072`), con
-  los cambios post-release (`config/password`, `Set/Change web password` y
-  botón **Save** azul primario). `/home/pi/lphant/src` está sincronizado con
+  20:02 (`lphant-engine 0.5.10`, SHA-256
+  `8a90576ab1071f2697cc84c19c2ca25ea044036102fbf3e08fdb024106a3f140`), con
+  los cambios post-release (`config/password`, `Set/Change web password`, botón
+  **Save** azul primario y **eDonkey Username** editable en Config → eDonkey /
+  Kad, solo lectura en Status). `/home/pi/lphant/src` está sincronizado con
   `engine/` y recompilado en ARM64; backup previo en
-  `/home/pi/lphant-engine.bak-0.5.10-prev6` (anteriores `prev*`).
+  `/home/pi/lphant-engine.bak-0.5.10-prev7` (anteriores `prev*`).
 - Config `/home/pi/.config/lphant/config.xml`: 41 claves de config + 42
   propiedades con `RemotePassword` (SHA-256 del fichero
   `188a251a08e8ac984ee5cba21120923227f05d1733654b2ca3e67c1bb12f8c83`);
@@ -77,7 +79,7 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
    Logout/Config → Others/Set-Change password azul y refresco de
    `SharedFolders`); servicio activo y web con login funcionando.
 5. `v0.5.10` publicada el 2026-12-23; los cambios actuales de `Unreleased`
-   (386 tests) irían a `v0.5.11` con aprobación explícita.
+   (387 tests) irían a `v0.5.11` con aprobación explícita.
 
 ### Notas de entorno
 - El shim local de Cargo (`~/.cargo/config.toml`, `build.rustc=...shim.sh`)
@@ -647,23 +649,26 @@ disponible o hace falta una acción manual, detenerse con
   `REFACTOR.md`, `ROADMAP.md`, `ROADMAP-REMAINING.md` (secciones N/O),
   `CHANGELOG.md` (`Unreleased` + `0.5.10`), `README.md`, `engine/README.md`,
   `analysis/web-interface.md` y `NEXT.md`.
-- Verificación local tras el pull: `./tests/all.sh` verde (fmt, **386 tests** y
+- Verificación local tras el pull: `./tests/all.sh` verde (fmt, **387 tests** y
   build release) y clippy limpio; `main` sincronizado con `origin/main` tras
   el commit de contexto posterior a `3249680`, árbol limpio salvo `rust/` sin
   trackear (no versionar).
 - Verificación `opi5` (2026-12-23): `lphant.service` activo; binario ARM64
-  `0.5.10` actualizado a las 19:55 (SHA-256 `4c3a8721...`) con cambios
-  post-release y botón **Save** azul primario; login web verificado con
-  contraseña configurada (`302 /`), Home con Logout, Config solo con
-  **Others** y **Change web password** con `<button type="submit">Save</button>`
-  (sin `secondary`), `/api/status` sin `RemotePassword`, 41 claves de config,
-  3 ficheros en `shared` y las 5 descargas antiguas al 0% con `no sources yet`.
+  `0.5.10` actualizado a las 20:02 (SHA-256 `8a90576a...`) con cambios
+  post-release, botón **Save** azul primario y **eDonkey Username** editable
+  en Config → eDonkey / Kad (solo lectura en Status); login web verificado con
+  contraseña configurada (`302 /`), Home con Logout, Config con `UserName`
+  editable (`value="http://www.lphant.com"`), Status muestra
+  `<th>eDonkey Username</th><td>http://www.lphant.com</td>` sin formulario,
+  `/api/status` sin `RemotePassword`, 41 claves de config, 3 ficheros en
+  `shared` y las 5 descargas antiguas al 0% con `no sources yet`.
   `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en ARM64;
-  backup `/home/pi/lphant-engine.bak-0.5.10-prev6`.
+  backup `/home/pi/lphant-engine.bak-0.5.10-prev7`.
 - Estado para el siguiente agente: **T41f cerrada con firma visual del
   usuario (2026-12-23)**; no quedan tareas gated. `v0.5.10` es la última
   release publicada; los cambios `Unreleased` (poda de `.part`
   huérfanos/limpieza de descarga directa, Logout oculto sin contraseña,
-  Config → Others con Set/Change web password azul en una fila y refresco en
-  caliente de `SharedFolders`) irían a `v0.5.11` con aprobación explícita;
-  las 5 descargas antiguas sin fuentes se mantienen sin borrar.
+  Config → Others con Set/Change web password azul en una fila, **eDonkey
+  Username** editable en eDonkey / Kad, y refresco en caliente de
+  `SharedFolders`) irían a `v0.5.11` con aprobación explícita; las 5 descargas
+  antiguas sin fuentes se mantienen sin borrar.
