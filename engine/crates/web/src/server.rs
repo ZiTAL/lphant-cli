@@ -1735,7 +1735,8 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .tab{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:var(--radius-sm) var(--radius-sm) 0 0;background:var(--surface);color:var(--muted);font-size:14px;font-weight:600;cursor:pointer}
 .tab:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .tab[aria-selected="true"]{border-color:var(--accent);background:var(--accent);color:var(--surface)}
-.config-item{display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(200px,1fr);gap:12px;align-items:center;margin:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle)}
+.config-item{display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(200px,1fr);gap:12px;align-items:center;margin:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle);min-width:0}
+.config-item .config-control{min-width:0}
 .config-item .config-info{display:flex;flex-direction:column;gap:4px;min-width:0}
 .config-item .config-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .config-item .config-meta code{overflow-wrap:anywhere}
@@ -1807,6 +1808,9 @@ tr:last-child td{border-bottom:0}
 .status-table td{overflow-wrap:anywhere}
 .inline-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0}
 .inline-form input{flex:1 1 220px;min-width:0;min-height:40px}
+.config-password-form{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin:0;width:100%;max-width:100%;min-width:0}
+.config-password-form input{flex:1 1 0;width:0;min-width:0;min-height:40px}
+.config-password-form button{flex:0 0 auto;white-space:nowrap}
 .empty{padding:24px 16px;color:var(--muted);text-align:center}
 .error{margin:0 0 16px;color:var(--danger);font-weight:600}
 .filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 24px}
@@ -1856,7 +1860,7 @@ tr:last-child td{border-bottom:0}
 .login-card button{width:100%}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:720px){.toolbar{padding:8px 16px;flex-wrap:nowrap}.toolbar .brand{margin-right:0;padding-left:0}.nav-toggle{display:inline-flex}.toolbar nav{display:none;position:absolute;left:0;right:0;top:100%;z-index:900;flex-direction:column;align-items:stretch;gap:4px;padding:8px 16px 12px;background:var(--surface);border-bottom:1px solid var(--line);box-shadow:0 8px 16px rgba(16,24,40,.08)}.toolbar.nav-open nav{display:flex}.toolbar nav .normal{width:100%;justify-content:flex-start;min-height:44px;padding:8px 12px}.toolbar a[href='/logout']{margin-left:0}}
-@media(max-width:640px){.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:1fr}.empty-table{display:block;min-width:0;width:100%}.empty-table thead{display:none}.empty-table tbody,.empty-table tr{display:block}.empty-table td.empty{display:block;width:100%;text-align:left;overflow-wrap:anywhere}}
+@media(max-width:640px){.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:minmax(0,1fr)}.empty-table{display:block;min-width:0;width:100%}.empty-table thead{display:none}.empty-table tbody,.empty-table tr{display:block}.empty-table td.empty{display:block;width:100%;text-align:left;overflow-wrap:anywhere}}
 </style>"#;
 
 const FORM_HELPERS_SCRIPT: &str = r#"<script>
@@ -3818,11 +3822,10 @@ fn render_web_password_item(configured: bool) -> String {
         "<div class=\"config-item\">\
          <div class=\"config-info\"><label for=\"config-password\">{label}</label>\
          <div class=\"config-meta\"><span class=\"muted\">{description}</span></div></div>\
-         <div class=\"config-control\"><form method=\"post\" action=\"/config/password\" class=\"inline-form\">\
+         <div class=\"config-control\"><form method=\"post\" action=\"/config/password\" class=\"config-password-form\">\
          <input id=\"config-password\" name=\"password\" type=\"password\" placeholder=\"New password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"New web password\">\
          <input id=\"config-password-confirm\" name=\"confirm\" type=\"password\" placeholder=\"Confirm password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"Confirm web password\">\
-         <button type=\"submit\" class=\"secondary\">Save</button>\
-         <p id=\"config-password-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form></div></div>"
+         <button type=\"submit\" class=\"secondary\">Save</button></form></div></div>"
     )
 }
 

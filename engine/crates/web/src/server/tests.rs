@@ -825,6 +825,14 @@ fn config_password_form_renders_set_or_change_copy_depending_on_configuration() 
     assert!(with.contains("Change the password used to sign in to the web interface."));
     assert!(with.contains("endpoint: '/config/password'"));
     assert!(with.contains("Passwords do not match."));
+    assert!(with.contains("class=\"config-password-form\""));
+    assert!(with.contains(
+        ".config-password-form{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin:0;width:100%;max-width:100%;min-width:0}"
+    ));
+    assert!(with
+        .contains(".config-password-form input{flex:1 1 0;width:0;min-width:0;min-height:40px}"));
+    assert!(with.contains(".config-password-form button{flex:0 0 auto;white-space:nowrap}"));
+    assert!(!with.contains("id=\"config-password-status\""));
     assert!(!with.contains("5EBE2294ECD0E0F08EAB7690D2A6EE69"));
 
     let status = render_status(&WebState {

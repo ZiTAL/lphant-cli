@@ -13,7 +13,8 @@
   to `/login`. `RemotePassword` stays out of config rows and `/api/status`.
 - Config tabs: **Advanced** and **Other** are merged into a single final
   **Others** tab containing the advanced keys, custom/unknown keys and the
-  Web password form (removed from Status → Runtime).
+  Web password form (removed from Status → Runtime); the password,
+  confirmation and Save controls stay on a single row on desktop and mobile.
 - Shared folders refresh without restart: changing `SharedFolders` in the
   running daemon now reconciles the eDonkey shared list immediately, and a
   throttled directory scan (every 2 s) follows added, moved, renamed or
