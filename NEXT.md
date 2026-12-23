@@ -4,22 +4,19 @@ Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-23): **387 tests**; todas las tareas autónomas
-(T20–T44) están completas y la release **`v0.5.10`** está publicada en GitHub.
+(T20–T44) están completas y la release **`v0.5.11`** está publicada en GitHub.
 T42, T41g y **T41f** quedaron completadas: T41f recibió la firma visual del
 usuario el 2026-12-23 tras corregir el color del botón **Save** de **Change web
 password** al azul primario (sin `secondary`). No queda ninguna tarea gated.
-`v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la alineación del
-toolbar y la limpieza de `shared` fantasma. En `main` (últimos commits de
-código `86240dd` y de documentación `3249680`, bajo `Unreleased`, pendiente de
-`v0.5.11` con aprobación) están
-además la poda de `.part` huérfanos y limpieza de fallos de descarga directa
-(`75dce63`, `8821647`), Logout oculto sin contraseña y contraseña web en
-Config → Others con Set/Change, pestañas Advanced/Other fusionadas y controles
-en una fila (`e746962`, `03fa8da`, `f2a8737`, `86240dd`), y refresco en
-caliente de `SharedFolders` para cambios de config y ficheros
-añadidos/movidos/renombrados/borrados sin reinicio (`03fa8da`), y **eDonkey
-Username** editable desde Config → eDonkey / Kad (Status solo lectura). Suite
-actual: **387 tests** en verde.
+`v0.5.11` incluye los fixes post-`v0.5.10`: poda de `.part` huérfanos y
+limpieza de fallos de descarga directa (`75dce63`, `8821647`), Logout oculto
+sin contraseña y contraseña web en Config → Others con Set/Change, pestañas
+Advanced/Other fusionadas y controles en una fila (`e746962`, `03fa8da`,
+`f2a8737`, `86240dd`), refresco en caliente de `SharedFolders` (`03fa8da`) y
+**eDonkey Username** editable desde Config → eDonkey / Kad (Status solo
+lectura). `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la
+alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
+**387 tests** en verde.
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
@@ -29,16 +26,16 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 ### Estado de `pi@opi5` (verificado 2026-12-23)
 - `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
 - Binario ARM64 `/usr/local/bin/lphant-engine` actualizado el 2026-12-23
-  20:02 (`lphant-engine 0.5.10`, SHA-256
-  `8a90576ab1071f2697cc84c19c2ca25ea044036102fbf3e08fdb024106a3f140`), con
-  los cambios post-release (`config/password`, `Set/Change web password`, botón
-  **Save** azul primario y **eDonkey Username** editable en Config → eDonkey /
-  Kad, solo lectura en Status). `/home/pi/lphant/src` está sincronizado con
-  `engine/` y recompilado en ARM64; backup previo en
-  `/home/pi/lphant-engine.bak-0.5.10-prev7` (anteriores `prev*`).
+  20:09 (`lphant-engine 0.5.11`, SHA-256
+  `fc4c799bc8db990b025d1e3996530b8a25f48924ed2438b342fdc6640650a1aa`), con
+  `config/password`, `Set/Change web password`, botón **Save** azul primario
+  y **eDonkey Username** editable en Config → eDonkey / Kad, solo lectura en
+  Status. `/home/pi/lphant/src` está sincronizado con `engine/` y recompilado
+  en ARM64; backup previo en `/home/pi/lphant-engine.bak-0.5.10-prev8`
+  (anteriores `prev*`).
 - Config `/home/pi/.config/lphant/config.xml`: 41 claves de config + 42
-  propiedades con `RemotePassword` (SHA-256 del fichero
-  `188a251a08e8ac984ee5cba21120923227f05d1733654b2ca3e67c1bb12f8c83`);
+  propiedades con `RemotePassword` y `UserName=lphant` (SHA-256 del fichero
+  `2cc432013b032206aee8a5292c9e39e959ae310b7d9215ce7d8e05dc08e16a5f`);
   `MaxDownloadRate=5120`, `MaxUploadRate=10` (restaurado),
   `MaxSourcesPerFile=20`, `MaxConnections=100`, `AutoReconnect=True`,
   `AutoReconnectKad=True`, `BTMaxConnectionsPerFile=20`,
@@ -78,8 +75,8 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 4. `opi5` actualizado y verificado el 2026-12-23 (binario `0.5.10` con
    Logout/Config → Others/Set-Change password azul y refresco de
    `SharedFolders`); servicio activo y web con login funcionando.
-5. `v0.5.10` publicada el 2026-12-23; los cambios actuales de `Unreleased`
-   (387 tests) irían a `v0.5.11` con aprobación explícita.
+5. `v0.5.11` publicada el 2026-12-23 con los cambios acumulados (387 tests);
+   no quedan releases pendientes de publicación.
 
 ### Notas de entorno
 - El shim local de Cargo (`~/.cargo/config.toml`, `build.rustc=...shim.sh`)
@@ -654,21 +651,19 @@ disponible o hace falta una acción manual, detenerse con
   el commit de contexto posterior a `3249680`, árbol limpio salvo `rust/` sin
   trackear (no versionar).
 - Verificación `opi5` (2026-12-23): `lphant.service` activo; binario ARM64
-  `0.5.10` actualizado a las 20:02 (SHA-256 `8a90576a...`) con cambios
-  post-release, botón **Save** azul primario y **eDonkey Username** editable
-  en Config → eDonkey / Kad (solo lectura en Status); login web verificado con
-  contraseña configurada (`302 /`), Home con Logout, Config con `UserName`
-  editable (`value="http://www.lphant.com"`), Status muestra
-  `<th>eDonkey Username</th><td>http://www.lphant.com</td>` sin formulario,
-  `/api/status` sin `RemotePassword`, 41 claves de config, 3 ficheros en
-  `shared` y las 5 descargas antiguas al 0% con `no sources yet`.
-  `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en ARM64;
-  backup `/home/pi/lphant-engine.bak-0.5.10-prev7`.
+  `0.5.11` desplegado a las 20:09 (SHA-256 `fc4c799b...`); login web
+  verificado con contraseña configurada (`302 /`), Status muestra badge
+  `v0.5.11` y `<th>eDonkey Username</th><td>lphant</td>` sin formulario,
+  Config sirve `data-config-key="UserName"` editable; `/api/status` sin
+  `RemotePassword`, 41 claves de config, 3 ficheros en `shared` y las 5
+  descargas antiguas al 0% con `no sources yet`. `/home/pi/lphant/src`
+  sincronizado con `engine/` y recompilado en ARM64; backup
+  `/home/pi/lphant-engine.bak-0.5.10-prev8`.
 - Estado para el siguiente agente: **T41f cerrada con firma visual del
-  usuario (2026-12-23)**; no quedan tareas gated. `v0.5.10` es la última
-  release publicada; los cambios `Unreleased` (poda de `.part`
-  huérfanos/limpieza de descarga directa, Logout oculto sin contraseña,
-  Config → Others con Set/Change web password azul en una fila, **eDonkey
-  Username** editable en eDonkey / Kad, y refresco en caliente de
-  `SharedFolders`) irían a `v0.5.11` con aprobación explícita; las 5 descargas
-  antiguas sin fuentes se mantienen sin borrar.
+  usuario (2026-12-23)**; no quedan tareas gated. **`v0.5.11` es la última
+  release publicada** (2026-12-23) e incluye la poda de `.part` huérfanos,
+  limpieza de descarga directa, Logout oculto sin contraseña, Config → Others
+  con Set/Change web password azul en una fila, **eDonkey Username** editable
+  en eDonkey / Kad (solo lectura en Status) y refresco en caliente de
+  `SharedFolders`; las 5 descargas antiguas sin fuentes se mantienen sin
+  borrar.

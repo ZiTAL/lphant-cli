@@ -1,11 +1,10 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-23): release `v0.5.10` publicada en GitHub, **387
-> tests** en `main` (cambios bajo `Unreleased` pendientes de `v0.5.11` con
-> aprobación); T41g completado,
-> Ubuntu 26.04 descargado/verificado y **T41f completada con firma visual del
-> usuario** (2026-12-23, botón Save azul primario verificado en `opi5`); sin
-> tareas gated pendientes. Port R3 completado.
+> Estado actual (2026-12-23): release `v0.5.11` publicada en GitHub, **387
+> tests** en `main`; T41g completado, Ubuntu 26.04 descargado/verificado y
+> **T41f completada con firma visual del usuario** (2026-12-23, botón Save
+> azul primario verificado en `opi5`); sin tareas gated pendientes. Port R3
+> completado.
 > Host Mono/C# retirado en 0.5.0
 > y producto único el workspace Rust `engine/` con eDonkey, Kad, BitTorrent,
 > CLI, web, empaquetado y CI; G4 y la validación en red real completas
@@ -31,21 +30,20 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.10>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.11>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
   quedan tareas gated pendientes.
-- Post-`v0.5.10` (**Unreleased**, `75dce63..3249680`, código hasta `86240dd`
-  + fix del botón Save azul y **eDonkey Username** editable en Config →
-  eDonkey / Kad, 387 tests): limpieza de fallos de descarga directa/`.part`
-  huérfanos, Logout oculto sin contraseña, Config → **Others**
+- Post-`v0.5.10` (**incluidos en `v0.5.11`**, `75dce63..3249680`, código hasta
+  `86240dd` + fix del botón Save azul y **eDonkey Username** editable en
+  Config → eDonkey / Kad, 387 tests): limpieza de fallos de descarga
+  directa/`.part` huérfanos, Logout oculto sin contraseña, Config → **Others**
   (Advanced+Other fusionadas) con **Set/Change web password** en una fila y
   botón Save primario azul, `RemotePassword` fuera de Config/API, eDonkey
   Username editable en Config → eDonkey / Kad (solo lectura en Status) y
   refresco en caliente de `SharedFolders` (config y cambios en disco sin
-  reinicio). Próximo paso: decidir publicación de `v0.5.11` con aprobación
-  explícita.
+  reinicio). Publicado como **`v0.5.11`** el 2026-12-23.
 - Historial: refactor técnico y alineación del toolbar **completados** e
   incluidos en `v0.5.10`. Detalle en `REFACTOR.md` y secciones N/O de
   `ROADMAP-REMAINING.md`.
@@ -525,12 +523,12 @@ verde).
   (`85.17.116.222:6082`, único servidor con fuentes); Kad ~80 nodos;
   BitTorrent `51413` con port-forward `51413 → 192.168.2.25` y T41g validado.
 
-## Handoff post-v0.5.10 — estado para el siguiente agente (2026-12-23)
+## Handoff post-v0.5.11 — estado para el siguiente agente (2026-12-23)
 
-- **Repositorio**: `main` sincronizado con `origin/main` tras
-  `git pull --ff-only` (`788bb92..3249680`, 10 commits, tag `v0.5.10`) y el
-  commit de contexto/docs posterior; último commit de código `86240dd`. Único
-  cambio local: `rust/` sin trackear (artefactos antiguos; no commitear).
+- **Repositorio**: `main` sincronizado con `origin/main`, tag `v0.5.11`
+  publicado; último commit de código previo `86240dd` + fixes web (botón Save
+  azul, eDonkey Username en Config) y commit de release. Único cambio local:
+  `rust/` sin trackear (artefactos antiguos; no commitear).
 - **Tests**: **387** en `main`; `./tests/all.sh` verde (fmt, tests y release
   build). Clippy con `--config 'build.rustc="/usr/bin/rustc"'` verde. Nota:
   `./tests/all.sh` no ejecuta clippy.
@@ -538,26 +536,25 @@ verde).
   e incluido en `v0.5.10`; `ROADMAP-REMAINING.md` secciones N (refactor) y O
   (post-`v0.5.10`); `CHANGELOG.md` con `0.5.10` y `Unreleased`; contexto
   detallado en `NEXT.md` → sesión 2026-12-23.
-- **Release**: última publicada `v0.5.10` (2026-12-23). Cambios actuales de
-  `Unreleased` (limpieza de `.part` directos/huérfanos, Logout oculto sin
-  contraseña, Config → Others con Set/Change web password, **eDonkey
-  Username** editable en Config → eDonkey / Kad y solo lectura en Status,
-  refresco en caliente de `SharedFolders`) irían a `v0.5.11` con aprobación
-  explícita; no hay bump/tag/push de release pendiente.
+- **Release**: **`v0.5.11` publicada** en GitHub (2026-12-23) con paquete
+  `lphant-engine-20261223.tar.gz`; incluye limpieza de `.part`
+  directos/huérfanos, Logout oculto sin contraseña, Config → Others con
+  Set/Change web password, **eDonkey Username** editable en Config → eDonkey /
+  Kad y solo lectura en Status, y refresco en caliente de `SharedFolders`. No
+  hay bump/tag/push de release pendiente.
 - **Pendientes**: ninguno gated (T41f firmada el 2026-12-23); decidir sobre
-  las 5 descargas antiguas sin fuentes (no borrar sin confirmación); valorar
-  `v0.5.11` con aprobación explícita.
-- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 actualizado
-  el 2026-12-23 20:02 (`0.5.10`, SHA-256 `8a90576a...`), con Logout/Config →
-  Others/Set-Change password (botón Save azul primario), **eDonkey Username**
-  editable en Config → eDonkey / Kad (solo lectura en Status) y refresco en
-  caliente de `SharedFolders`; login web verificado con contraseña configurada
-  (`RemotePassword` presente), Home con Logout, Config con `UserName` editable
-  y **Others**/**Change web password**, Status sin formulario de username y
-  `/api/status` sin el hash; config de 41 claves (`MaxDownloadRate=5120`,
-  `MaxUploadRate=10`, `AutoReconnect=True`, `AutoReconnectKad=True`,
-  `MaxSourcesPerFile=20`, `MaxConnections=100`, BT 20/100/200);
-  `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en ARM64;
-  backup `/home/pi/lphant-engine.bak-0.5.10-prev7` (y anteriores) y
+  las 5 descargas antiguas sin fuentes (no borrar sin confirmación).
+- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.11`
+  desplegado el 2026-12-23 20:09 (SHA-256 `fc4c799b...`), con
+  Logout/Config → Others/Set-Change password (botón Save azul primario),
+  **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
+  Status) y refresco en caliente de `SharedFolders`; login web verificado con
+  contraseña configurada (`RemotePassword` presente), Status con badge
+  `v0.5.11` y username `lphant` sin formulario, Config con `UserName` editable
+  y **Others**/**Change web password**, `/api/status` sin el hash; config de
+  41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`, `AutoReconnect=True`,
+  `AutoReconnectKad=True`, `MaxSourcesPerFile=20`, `MaxConnections=100`, BT
+  20/100/200); `/home/pi/lphant/src` sincronizado con `engine/` y recompilado
+  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.10-prev8` (y anteriores) y
   `/home/pi/lphant/backup-20261222-174740`; red pública `91.116.161.248`,
   LAN `192.168.2.25`, puerto BT `51413` con port-forward.

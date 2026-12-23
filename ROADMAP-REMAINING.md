@@ -6,9 +6,9 @@ build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
 por el usuario el 2026-12-23; 387 tests;
-versión `0.5.10` publicada en GitHub el 2026-12-23, con cambios post-`v0.5.10`
-en `main` bajo `Unreleased` pendientes de `v0.5.11` con aprobación; incluye los fixes
-post-`v0.5.9`, SourceExchange, >4 GiB, refactor web y alineación del toolbar;
+versión `0.5.11` publicada en GitHub el 2026-12-23, que incluye los fixes
+post-`v0.5.10`, los fixes post-`v0.5.9`, SourceExchange, >4 GiB, refactor web
+y alineación del toolbar;
 con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas,
 límites de memoria/tiempo, CI con `clippy -D warnings`, fallback Kad corregido,
 cierre de pulido web/CLI, validación T41a–T41e en
@@ -344,13 +344,13 @@ publicación. Detalle y hallazgos en `REFACTOR.md`.
   flujos de login, hamburguesa, `addlink` inválido/válido, Config auto-save,
   carga de `server.met`, prioridad y username de Status.
 
-## O. Post-v0.5.10 — cambios en `main` (`Unreleased`, 2026-12-23)
+## O. Post-v0.5.10 — cambios incluidos en `v0.5.11` (2026-12-23)
 
-Commits `75dce63`, `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd` y
-documentación `3249680` (pull `788bb92..3249680` del 2026-12-23); sin bump de
-versión, tag ni release (la última publicada sigue siendo `v0.5.10`). Suite
-actual: **387 tests**, `fmt`, `clippy -D warnings` y `./tests/all.sh` en verde
-y CI de `86240dd` en verde.
+Commits `75dce63`, `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd`,
+documentación `3249680` y fixes web posteriores; publicados como **`v0.5.11`**
+el 2026-12-23 con tag y release en GitHub + paquete
+`lphant-engine-20261223.tar.gz`. Suite actual: **387 tests**, `fmt`,
+`clippy -D warnings` y `./tests/all.sh` en verde y CI en verde.
 
 - **eDonkey/temporales**: las descargas directas que fallan antes de la cola
   eliminan `.part`/sidecars recién creados (`75dce63`); al cargar la cola se
@@ -370,22 +370,22 @@ y CI de `86240dd` en verde.
   escaneo limitado cada 2 s sigue ficheros añadidos/movidos/renombrados/
   borrados/editados sin reinicio, preservando prioridades y descargas
   completadas fuera de las carpetas (`03fa8da`).
-- **`opi5` verificado (2026-12-23)**: binario ARM64 `0.5.10` actualizado a las
-  20:02 (SHA-256 `8a90576a...`) con `config/password`, Logout oculto sin
+- **`opi5` verificado (2026-12-23)**: binario ARM64 `0.5.11` desplegado a las
+  20:09 (SHA-256 `fc4c799b...`) con `config/password`, Logout oculto sin
   contraseña, `Set/Change web password` con botón Save azul primario,
   **eDonkey Username** editable en Config → eDonkey / Kad y solo lectura en
   Status, y refresco en caliente de `SharedFolders`; login web con contraseña
-  configurada verificado (`302 /`), Config con **Others** y `UserName`
-  editable, Status con `<th>eDonkey Username</th><td>http://www.lphant.com</td>`
-  sin formulario, `/api/status` sin `RemotePassword`, 41 claves, `shared` con
-  3 ficheros y las 5 descargas antiguas al 0% (`no sources yet`).
+  configurada verificado (`302 /`), Status con badge `v0.5.11` y
+  `<th>eDonkey Username</th><td>lphant</td>` sin formulario, Config con
+  `UserName` editable, `/api/status` sin `RemotePassword`, 41 claves, `shared`
+  con 3 ficheros y las 5 descargas antiguas al 0% (`no sources yet`).
   `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en ARM64;
-  backup `/home/pi/lphant-engine.bak-0.5.10-prev7`.
+  backup `/home/pi/lphant-engine.bak-0.5.10-prev8`.
 - **T41f cerrada (2026-12-23)**: firma visual del usuario; corregido el color
   del botón Save (primario azul), test de regresión, suite/clippy verdes y
   desplegado/verificado en `opi5`. No quedan tareas gated.
-- **Pendiente**: valorar publicación de `v0.5.11` con aprobación explícita.
-  Las 5 descargas antiguas sin fuentes en `opi5` siguen sin borrar.
+- **Pendiente**: decidir sobre las 5 descargas antiguas sin fuentes en `opi5`
+  (no borrar sin confirmación). `v0.5.11` ya está publicada.
 
 ## Criterio de terminación del bucle
 

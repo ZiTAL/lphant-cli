@@ -13,17 +13,18 @@ con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
 en `0.5.5`, se auditó la robustez de red en `0.5.6`, se corrigió el fallback
 de búsqueda Kad en `0.5.7`, se cerró el pulido web/CLI en `0.5.8`, se publicó
-en `0.5.9` la release con la nueva web/Config y en `0.5.10` se consolidan los
-fixes de eDonkey/BitTorrent, el refactor web y la alineación del menú.
+en `0.5.9` la release con la nueva web/Config, en `0.5.10` se consolidan los
+fixes de eDonkey/BitTorrent, el refactor web y la alineación del menú, y en
+`0.5.11` llegan los fixes y mejoras web/Config/eDonkey acumulados.
 
-En `main` bajo `Unreleased` (pendiente de `v0.5.11` con aprobación) se añaden
-la limpieza de fallos de descarga directa y la poda de `.part` huérfanos al
-arrancar, Logout oculto sin contraseña, formulario **Set/Change web password**
-en **Config → Others** (pestañas Advanced/Other fusionadas, controles en una
-fila y botón Save azul primario), **eDonkey Username** editable desde
-**Config → eDonkey / Kad** y en **Status** como solo lectura, y refresco en
-caliente de `SharedFolders` (cambios de config y movimientos/renombrados en
-disco sin reinicio).
+En `0.5.11` (release publicada en GitHub el 2026-12-23) se añaden la limpieza
+de fallos de descarga directa y la poda de `.part` huérfanos al arrancar,
+Logout oculto sin contraseña, formulario **Set/Change web password** en
+**Config → Others** (pestañas Advanced/Other fusionadas, controles en una fila
+y botón Save azul primario), **eDonkey Username** editable desde **Config →
+eDonkey / Kad** y en **Status** como solo lectura, y refresco en caliente de
+`SharedFolders` (cambios de config y movimientos/renombrados en disco sin
+reinicio).
 
 En `0.5.10` (release publicada en GitHub el 2026-12-23) se añaden
 SourceExchange eMule, descargas eDonkey >4 GiB (`RequestPartsI64` y `.part.met`
@@ -125,6 +126,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.11`:** publicada en GitHub el 2026-12-23 con la limpieza de
+  `.part`, Logout/Config web, **eDonkey Username** editable en Config y solo
+  lectura en Status, y refresco en caliente de `SharedFolders`.
 - **Release `v0.5.10`:** publicada en GitHub el 2026-12-23 con los fixes
   post-`0.5.9`, SourceExchange, >4 GiB, refactor web y alineación del menú.
 - **Release `v0.5.9`:** publicada en GitHub el 2026-12-22 con los cambios

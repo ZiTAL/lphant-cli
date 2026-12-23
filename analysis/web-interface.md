@@ -1,10 +1,10 @@
 # Web interface (amuleweb style)
 
-> **Estado actual del port Rust (`main`, release `0.5.10`):**
+> **Estado actual del port Rust (`main`, release `0.5.11`):**
 > el front-end web de `lphant-engine` conserva la inspiración amuleweb y los
 > alias `.asp`, pero sirve una shell propia con navegación **Home**, **Search**,
 > **Files**, **Servers**, **Config**, **Status** y **Logout**. La versión
-> publicada es `v0.5.10` (release en GitHub del 2026-12-23). Capacidades
+> publicada es `v0.5.11` (release en GitHub del 2026-12-23). Capacidades
 > presentes:
 >
 > - **Login/sesión:** password con hash, token de sesión aleatorio por login
@@ -42,7 +42,7 @@
 > - **CLI relacionado:** `connect`, `disconnect`, `servers refresh` y
 >   `sharedpriority <hash-hex> <priority>`.
 >
-> En `Unreleased`, **eDonkey Username** (`UserName`) se edita en Config →
+> Desde `0.5.11`, **eDonkey Username** (`UserName`) se edita en Config →
 > eDonkey / Kad y se muestra solo lectura en Status → Runtime (`POST
 > /status/username` queda como alias legacy).
 >

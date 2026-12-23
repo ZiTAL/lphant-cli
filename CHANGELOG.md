@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.11 — 2026-12-23
+
+Release con los cambios acumulados posteriores a `v0.5.10` (publicada en
+GitHub el 2026-12-23).
 
 ### Changed
 - eDonkey Username is now edited from **Config → eDonkey / Kad** (`UserName`
@@ -41,6 +44,11 @@
   newly created `.part`/sidecar files instead of leaving orphan `.part` files
   in `TempFolders[0]`; pre-existing queued parts are preserved, and
   `cancel_download` reuses the same cleanup helper.
+- Release: `v0.5.11` publicada en GitHub con paquete
+  `lphant-engine-20261223.tar.gz` (SHA-256
+  `15d7a6da2f89e3888c23ce58e36a3a9e7a2aaa8209825333507eebbdef3c798e`); T41f
+  firmada por el usuario el 2026-12-23. Desplegada en `opi5` (ARM64) y
+  verificada.
 
 ## 0.5.10 — 2026-12-23
 

@@ -3,10 +3,13 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2026-12-23): port completado en la versión `0.5.10` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.10`
-consolida SourceExchange, >4 GiB, fixes eDonkey/BitTorrent, refactor web,
-hamburguesa responsive y alineación del menú desktop; `0.5.9` incluyó las
+(2026-12-23): port completado en la versión `0.5.11` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.11`
+incluye la limpieza de `.part`, Logout/Config web, **eDonkey Username**
+editable en Config y solo lectura en Status, y refresco en caliente de
+`SharedFolders`; `0.5.10` consolidó SourceExchange, >4 GiB, fixes
+eDonkey/BitTorrent, refactor web, hamburguesa responsive y alineación del menú
+desktop; `0.5.9` incluyó las
 pestañas Servers/Files, Config agrupada con controles tipados y auto-save,
 búsqueda unificada eDonkey+Kad, temporales `.part`/`.part.met` en
 `TempFolders[0]` con finalización al nombre real y migración legacy,
@@ -218,8 +221,9 @@ en `0.5.1`–`0.5.7` y regresada el 2026-12-18 (eDonkey con descarga pública
 real y fallback de fuentes, Kad, BitTorrent/magnet, seeding local y seeding
 entrante público con port-forward TCP `51500`); `0.5.8` cerró el pulido
 web/CLI como release local, `0.5.9` publicó en GitHub los cambios acumulados
-(validación T41a–T41e en `../analysis/t41-release-validation.md`) y `0.5.10`
-consolida fixes de eDonkey/BitTorrent, refactor web y alineación del toolbar.
+(validación T41a–T41e en `../analysis/t41-release-validation.md`), `0.5.10`
+consolidó fixes de eDonkey/BitTorrent, refactor web y alineación del toolbar,
+y `0.5.11` añade los fixes web/Config/eDonkey acumulados.
 T41f (firma visual en navegador real) quedó completada el 2026-12-23 con el
 visto bueno del usuario (botón Save de Change web password en azul primario);
 T41g (seeding entrante público en `51413`) se completó el 2026-12-22. Ver
