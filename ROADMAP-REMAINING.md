@@ -6,9 +6,10 @@ build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
 por el usuario el 2026-12-23; 390 tests;
-versión `0.5.11` publicada en GitHub el 2026-12-23, que incluye los fixes
-post-`v0.5.10`, los fixes post-`v0.5.9`, SourceExchange, >4 GiB, refactor web
-y alineación del toolbar;
+versión `0.5.12` publicada en GitHub el 2026-12-23, que incluye los fixes
+post-`v0.5.11` (`SharedFolders`, persistencia BT y normalización web), los
+fixes post-`v0.5.10`, los fixes post-`v0.5.9`, SourceExchange, >4 GiB,
+refactor web y alineación del toolbar;
 con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas,
 límites de memoria/tiempo, CI con `clippy -D warnings`, fallback Kad corregido,
 cierre de pulido web/CLI, validación T41a–T41e en
@@ -344,12 +345,13 @@ publicación. Detalle y hallazgos en `REFACTOR.md`.
   flujos de login, hamburguesa, `addlink` inválido/válido, Config auto-save,
   carga de `server.met`, prioridad y username de Status.
 
-## O. Post-v0.5.10 — cambios incluidos en `v0.5.11` (2026-12-23)
+## O. Post-v0.5.10 — cambios incluidos en `v0.5.11` y `v0.5.12` (2026-12-23)
 
 Commits `75dce63`, `8821647`, `e746962`, `03fa8da`, `f2a8737`, `86240dd`,
-documentación `3249680` y fixes web posteriores; publicados como **`v0.5.11`**
-el 2026-12-23 con tag y release en GitHub + paquete
-`lphant-engine-20261223.tar.gz`. Suite actual: **390 tests**, `fmt`,
+documentación `3249680`, fixes web posteriores y los fixes post-`v0.5.11`
+(`8c95a5b`, `df9c6ac`, `cd1d00b`, `48e9cb5`, `af5c35a`); publicados en
+**`v0.5.11`** y **`v0.5.12`** el 2026-12-23 con tag y release en GitHub +
+paquete `lphant-engine-20261223.tar.gz`. Suite actual: **390 tests**, `fmt`,
 `clippy -D warnings` y `./tests/all.sh` en verde y CI en verde.
 
 - **eDonkey/temporales**: las descargas directas que fallan antes de la cola
@@ -370,21 +372,19 @@ el 2026-12-23 con tag y release en GitHub + paquete
   escaneo limitado cada 2 s sigue ficheros añadidos/movidos/renombrados/
   borrados/editados sin reinicio, preservando prioridades y descargas
   completadas fuera de las carpetas (`03fa8da`).
-- **`opi5` verificado (2026-12-23)**: binario ARM64 `0.5.11` desplegado a las
-  20:09 (SHA-256 `fc4c799b...`) con `config/password`, Logout oculto sin
+- **`opi5` verificado (2026-12-23)**: binario ARM64 `0.5.12` desplegado a las
+  22:10 (SHA-256 `c9cfc6f6...`) con `config/password`, Logout oculto sin
   contraseña, `Set/Change web password` con botón Save azul primario,
   **eDonkey Username** editable en Config → eDonkey / Kad y solo lectura en
-  Status, y refresco en caliente de `SharedFolders`; login web con contraseña
-  configurada verificado (`302 /`), Status con badge `v0.5.11` y
-  `<th>eDonkey Username</th><td>lphant</td>` sin formulario, Config con
-  `UserName` editable, `/api/status` sin `RemotePassword`, 41 claves, `shared`
-  con 3 ficheros y las 5 descargas antiguas al 0% (`no sources yet`).
+  Status, `SharedFolders` no bloqueante, torrents persistentes e iconos/Uploads
+  normalizados; `/status` muestra `v0.5.12`; el torrent de GTA se restauró
+  desde `bittorrent.state` (initializing); 0 descargas eDonkey en cola.
   `/home/pi/lphant/src` sincronizado con `engine/` y recompilado en ARM64;
-  backup `/home/pi/lphant-engine.bak-0.5.10-prev8`.
+  backup `/home/pi/lphant-engine.bak-0.5.11-prev15`.
 - **T41f cerrada (2026-12-23)**: firma visual del usuario; corregido el color
   del botón Save (primario azul), test de regresión, suite/clippy verdes y
   desplegado/verificado en `opi5`. No quedan tareas gated.
-- **Post-`v0.5.11` (`Unreleased`)**: `SharedFolders` se escanea/hashea en
+- **Post-`v0.5.11` (incluidos en `v0.5.12`)**: `SharedFolders` se escanea/hashea en
   hilo de fondo con caché por ruta+metadata, defer de ficheros grandes en
   crecimiento y skip de sparse/incompletos; evita el bloqueo del socket de
   control mientras un torrent grande descarga en `SharedFolders`. Se añade
@@ -395,13 +395,14 @@ el 2026-12-23 con tag y release en GitHub + paquete
   está `initializing` (polling JS incluido) y tabla Uploads normalizada
   (`Uploaded` / `File size` / `Status` con `Uploading`/`Waiting`/`Seeding`/
   `Checking`/`Paused`/`Error`, mostrando peers `waiting` y todos los torrents).
-  Tests de regresión, **390 tests**. Desplegado en `opi5` el 2026-12-23 22:02
-  (SHA-256 `46ab4e3f...`; backup `/home/pi/lphant-engine.bak-0.5.11-prev14`);
-  tras reiniciar, el torrent de GTA se restauró solo desde `bittorrent.state` y
-  está verificando el `.iso` parcial.
-- **Pendiente**: decidir publicación de `v0.5.12` con aprobación explícita y
-  qué hacer con las 2 descargas antiguas sin fuentes + `Grand Theft Auto
-  VI.iso` sparse de 206 GB en `opi5` (no borrar sin confirmación).
+  Tests de regresión, **390 tests**. Publicado como `v0.5.12` y desplegado en
+  `opi5` el 2026-12-23 22:10 (SHA-256 `c9cfc6f6...`; backup
+  `/home/pi/lphant-engine.bak-0.5.11-prev15`); tras reiniciar, el torrent de
+  GTA se restauró solo desde `bittorrent.state` y está verificando el `.iso`
+  parcial.
+- **Pendiente**: `v0.5.12` publicada; no quedan descargas eDonkey en cola. El
+  torrent de GTA queda persistido en `bittorrent.state` y el `.iso` sparse de
+  206 GB en `opi5` (no borrar sin confirmación).
 
 ## Criterio de terminación del bucle
 

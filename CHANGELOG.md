@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.12 — 2026-12-23
+
+Release con los fixes post-`v0.5.11` para `SharedFolders`, persistencia de
+BitTorrent y normalización de la web (publicada en GitHub el 2026-12-23).
 
 ### Added
 - BitTorrent persistence across restarts: added torrents are saved in
@@ -25,6 +28,10 @@
   uses shared labels (`Uploading`, `Waiting`, `Seeding`, `Checking`, `Paused`,
   `Error`, `Idle`) and rows include eDonkey waiting peers and all torrents
   (with headers tooltips for Uploaded / File size / Status).
+- Release: `v0.5.12` publicada en GitHub con paquete
+  `lphant-engine-20261223.tar.gz` (SHA-256
+  `8c8976eb7aa24cd7ce808fbd5eca4df6b5519b6f5a931bc81dd99f603c0fa8a7`);
+  desplegada y verificada en `opi5` (ARM64). Tests: 390.
 - Web UI controls: unified torrent and eDonkey/Kad icons to the same SVG set
   (Resume ▶, Stop/Pause ■, Cancel/Remove ✕), keeping per-network labels and
   tones. While a torrent is `initializing`, the Speed column now shows

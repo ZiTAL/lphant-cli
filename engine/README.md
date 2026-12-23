@@ -3,11 +3,13 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2026-12-23): port completado en la versión `0.5.11` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.11`
-incluye la limpieza de `.part`, Logout/Config web, **eDonkey Username**
-editable en Config y solo lectura en Status, y refresco en caliente de
-`SharedFolders`; `0.5.10` consolidó SourceExchange, >4 GiB, fixes
+(2026-12-23): port completado en la versión `0.5.12` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.12` incluye
+`SharedFolders` en segundo plano/sparse, persistencia de torrents, iconos y
+Uploads normalizados; `0.5.11` incluyó la limpieza de `.part`,
+Logout/Config web, **eDonkey Username** editable en Config y solo lectura en
+Status, y refresco en caliente de `SharedFolders`; `0.5.10` consolidó
+SourceExchange, >4 GiB, fixes
 eDonkey/BitTorrent, refactor web, hamburguesa responsive y alineación del menú
 desktop; `0.5.9` incluyó las
 pestañas Servers/Files, Config agrupada con controles tipados y auto-save,
@@ -223,7 +225,8 @@ entrante público con port-forward TCP `51500`); `0.5.8` cerró el pulido
 web/CLI como release local, `0.5.9` publicó en GitHub los cambios acumulados
 (validación T41a–T41e en `../analysis/t41-release-validation.md`), `0.5.10`
 consolidó fixes de eDonkey/BitTorrent, refactor web y alineación del toolbar,
-y `0.5.11` añade los fixes web/Config/eDonkey acumulados.
+y `0.5.11` añadió los fixes web/Config/eDonkey acumulados; `0.5.12` añade
+`SharedFolders` no bloqueante, persistencia BT y normalización web.
 T41f (firma visual en navegador real) quedó completada el 2026-12-23 con el
 visto bueno del usuario (botón Save de Change web password en azul primario);
 T41g (seeding entrante público en `51413`) se completó el 2026-12-22. Ver

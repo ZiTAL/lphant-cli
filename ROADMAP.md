@@ -1,8 +1,8 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-23): release `v0.5.11` publicada en GitHub, **390
-> tests** en `main` (fixes post-`v0.5.11` de `SharedFolders`, persistencia BT
-> e iconos/Speed bajo `Unreleased`);
+> Estado actual (2026-12-23): release `v0.5.12` publicada en GitHub, **390
+> tests** en `main` (`SharedFolders` en segundo plano/sparse, persistencia BT,
+> iconos/Speed y Uploads normalizados);
 > T41g completado, Ubuntu 26.04 descargado/verificado y
 > **T41f completada con firma visual del usuario** (2026-12-23, botón Save
 > azul primario verificado en `opi5`); sin tareas gated pendientes. Port R3
@@ -32,7 +32,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.11>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.12>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -525,30 +525,29 @@ verde).
   (`85.17.116.222:6082`, único servidor con fuentes); Kad ~80 nodos;
   BitTorrent `51413` con port-forward `51413 → 192.168.2.25` y T41g validado.
 
-## Handoff post-v0.5.11 — estado para el siguiente agente (2026-12-23)
+## Handoff post-v0.5.12 — estado para el siguiente agente (2026-12-23)
 
-- **Repositorio**: `main` sincronizado con `origin/main`, tag `v0.5.11`
-  publicado; último commit de código previo `86240dd` + fixes web (botón Save
-  azul, eDonkey Username en Config) y commit de release. Único cambio local:
-  `rust/` sin trackear (artefactos antiguos; no commitear).
+- **Repositorio**: `main` sincronizado con `origin/main`, tag `v0.5.12`
+  publicado; incluye `SharedFolders` en segundo plano/sparse, persistencia BT
+  en `bittorrent.state`, iconos unificados, Speed/progreso `Checking` y
+  Uploads normalizado. Único cambio local: `rust/` sin trackear (artefactos
+  antiguos; no commitear).
 - **Tests**: **390** en `main`; `./tests/all.sh` verde (fmt, tests y release
   build). Clippy con `--config 'build.rustc="/usr/bin/rustc"'` verde. Nota:
   `./tests/all.sh` no ejecuta clippy.
 - **Documentación**: `REFACTOR.md` documenta el refactor web/tests completado
   e incluido en `v0.5.10`; `ROADMAP-REMAINING.md` secciones N (refactor) y O
-  (post-`v0.5.10`); `CHANGELOG.md` con `0.5.10` y `Unreleased`; contexto
+  (post-`v0.5.10`); `CHANGELOG.md` con `0.5.12` (y anteriores); contexto
   detallado en `NEXT.md` → sesión 2026-12-23.
-- **Release**: **`v0.5.11` publicada** en GitHub (2026-12-23) con paquete
-  `lphant-engine-20261223.tar.gz`; incluye limpieza de `.part`
-  directos/huérfanos, Logout oculto sin contraseña, Config → Others con
-  Set/Change web password, **eDonkey Username** editable en Config → eDonkey /
-  Kad y solo lectura en Status, y refresco en caliente de `SharedFolders`. No
-  hay bump/tag/push de release pendiente.
-- **Pendientes**: ninguno gated (T41f firmada el 2026-12-23); decidir sobre
-  `v0.5.12` con aprobación explícita y sobre las 2 descargas antiguas sin
-  fuentes + `Grand Theft Auto VI.iso` sparse de 206 GB en `opi5` (no borrar
-  sin confirmación).
-- **Post-`v0.5.11` (`Unreleased`)**: refresco de `SharedFolders` en hilo de
+- **Release**: **`v0.5.12` publicada** en GitHub (2026-12-23) con paquete
+  `lphant-engine-20261223.tar.gz`; incluye `SharedFolders` no bloqueante,
+  persistencia de torrents, iconos unificados, `Checking` y Uploads
+  normalizado. No hay bump/tag/push de release pendiente.
+- **Pendientes**: ninguno gated (T41f firmada el 2026-12-23); no quedan
+  descargas eDonkey en cola; el torrent de GTA queda persistido en
+  `bittorrent.state` y el `.iso` sparse de 206 GB en `opi5` (no borrar sin
+  confirmación).
+- **Post-`v0.5.11` (incluidos en `v0.5.12`)**: refresco de `SharedFolders` en hilo de
   fondo con caché por metadata, defer de ficheros grandes en crecimiento y
   skip de sparse/incompletos (evita bloquear el socket de control y permite
   cancelar descargas mientras un torrent grande escribe en la carpeta);
@@ -559,17 +558,17 @@ verde).
   descargados) y tabla Uploads normalizada (`Uploaded`, `File size`,
   `Status` con `Uploading`/`Waiting`/`Seeding`/`Checking`/`Paused`/`Error`)
   en web. Tests de regresión; 390 tests.
-- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.11` +
-  fixes post-release desplegado el 2026-12-23 22:02 (SHA-256 `46ab4e3f...`), con
+- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 `0.5.12`
+  desplegado el 2026-12-23 22:10 (SHA-256 `c9cfc6f6...`), con
   Logout/Config → Others/Set-Change password (botón Save azul primario),
   **eDonkey Username** editable en Config → eDonkey / Kad (solo lectura en
   Status) y refresco en caliente de `SharedFolders`; login web verificado con
   contraseña configurada (`RemotePassword` presente), Status con badge
-  `v0.5.11` y username `lphant` sin formulario, Config con `UserName` editable
+  `v0.5.12` y username `lphant` sin formulario, Config con `UserName` editable
   y **Others**/**Change web password**, `/api/status` sin el hash; config de
   41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`, `AutoReconnect=True`,
   `AutoReconnectKad=True`, `MaxSourcesPerFile=20`, `MaxConnections=100`, BT
   20/100/200); `/home/pi/lphant/src` sincronizado con `engine/` y recompilado
-  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev14` (y anteriores) y
+  en ARM64; backup `/home/pi/lphant-engine.bak-0.5.11-prev15` (y anteriores) y
   `/home/pi/lphant/backup-20261222-174740`; red pública `91.116.161.248`,
   LAN `192.168.2.25`, puerto BT `51413` con port-forward.
