@@ -523,8 +523,9 @@ verde).
 
 ## Handoff post-v0.5.10 — estado para el siguiente agente (2026-12-23)
 
-- **Repositorio**: `main` sincronizado con `origin/main` en `3249680` tras
-  `git pull --ff-only` (`788bb92..3249680`, 10 commits, tag `v0.5.10`). Único
+- **Repositorio**: `main` sincronizado con `origin/main` tras
+  `git pull --ff-only` (`788bb92..3249680`, 10 commits, tag `v0.5.10`) y el
+  commit de contexto/docs posterior; último commit de código `86240dd`. Único
   cambio local: `rust/` sin trackear (artefactos antiguos; no commitear).
 - **Tests**: **386** en `main`; `./tests/all.sh` verde (fmt, tests y release
   build). Clippy con `--config 'build.rustc="/usr/bin/rustc"'` verde. Nota:
@@ -538,13 +539,18 @@ verde).
   contraseña, Config → Others con Set/Change web password, refresco en
   caliente de `SharedFolders`) irían a `v0.5.11` con aprobación explícita; no
   hay bump/tag/push de release pendiente.
-- **Pendientes**: T41f (firma visual del usuario; único gated); actualizar
-  `opi5` con el binario post-`v0.5.10`; decidir sobre las 5 descargas antiguas
-  sin fuentes (no borrar sin confirmación).
-- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 actualmente
-  desplegado `0.5.9` + fixes (pendiente recompilar/desplegar `0.5.10` y
-  `Unreleased`); config de 41 claves (`MaxDownloadRate=5120`,
-  `MaxUploadRate=10`, `AutoReconnect=True`, `AutoReconnectKad=True`,
-  `MaxSourcesPerFile=20`, `MaxConnections=100`, BT 20/100/200); backup
-  `/home/pi/lphant/backup-20261222-174740`; red pública
-  `91.116.161.248`, LAN `192.168.2.25`, puerto BT `51413` con port-forward.
+- **Pendientes**: T41f (firma visual del usuario; único gated); decidir sobre
+  las 5 descargas antiguas sin fuentes (no borrar sin confirmación); valorar
+  `v0.5.11` con aprobación explícita.
+- **`opi5`**: `lphant.service` activo/habilitado; binario ARM64 ya desplegado
+  el 2026-12-23 16:11 (`0.5.10`, SHA-256 `6fe50977...`), con Logout/Config →
+  Others/Set-Change password y refresco en caliente de `SharedFolders`; login
+  web verificado con contraseña configurada (`RemotePassword` presente), Home
+  con Logout, Config con **Others**/**Change web password** y `/api/status` sin
+  el hash; config de 41 claves (`MaxDownloadRate=5120`, `MaxUploadRate=10`,
+  `AutoReconnect=True`, `AutoReconnectKad=True`, `MaxSourcesPerFile=20`,
+  `MaxConnections=100`, BT 20/100/200); `/home/pi/lphant/src` sigue en `0.5.9`
+  (resincronizar antes de recompilar); backups
+  `/home/pi/lphant-engine.bak-0.5.10-prev*` y
+  `/home/pi/lphant/backup-20261222-174740`; red pública `91.116.161.248`,
+  LAN `192.168.2.25`, puerto BT `51413` con port-forward.

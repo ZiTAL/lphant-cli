@@ -24,16 +24,28 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 
 ## Handoff para el siguiente agente (2026-12-22)
 
-### Estado de `pi@opi5`
+### Estado de `pi@opi5` (verificado 2026-12-23)
 - `lphant.service` activo/habilitado; `amule.service` detenido/deshabilitado.
-- Binario ARM64 `/usr/local/bin/lphant-engine` compilado desde
-  `/home/pi/lphant/src` (sincronizado con `main`, `0.5.9` + fixes post-release).
-- Config `/home/pi/.config/lphant/config.xml`: 41 claves, `MaxDownloadRate=5120`,
-  `MaxUploadRate=10` (restaurado), `MaxSourcesPerFile=20`,
-  `MaxConnections=100`, `AutoReconnect=True`, `AutoReconnectKad=True`,
-  `BTMaxConnectionsPerFile=20`, `BTMaxConnectionsTotal=100`, `BTSeedRatio=200`,
-  sin `StartNextStoppedFile`/`BTSeedTime`. `server.met` con 24 servidores.
-- Web `http://opi5:4711` / `http://192.168.2.25:4711`, sin password.
+- Binario ARM64 `/usr/local/bin/lphant-engine` ya actualizado el 2026-12-23
+  16:11 (`lphant-engine 0.5.10`, SHA-256
+  `6fe509772542d3e9defb4c98ed6bd9f578f3c8a280beb19822e07736e59328d0`), con
+  los cambios post-release (`config/password`, `Set/Change web password`).
+  Ojo: `/home/pi/lphant/src` está desactualizado (`0.5.9`); no es la fuente
+  del binario actual, resincronizar antes de recompilar en `opi5`.
+  Backups previos en `/home/pi/lphant-engine.bak-0.5.10-prev*`.
+- Config `/home/pi/.config/lphant/config.xml`: 41 claves de config + 42
+  propiedades con `RemotePassword` (SHA-256 del fichero
+  `188a251a08e8ac984ee5cba21120923227f05d1733654b2ca3e67c1bb12f8c83`);
+  `MaxDownloadRate=5120`, `MaxUploadRate=10` (restaurado),
+  `MaxSourcesPerFile=20`, `MaxConnections=100`, `AutoReconnect=True`,
+  `AutoReconnectKad=True`, `BTMaxConnectionsPerFile=20`,
+  `BTMaxConnectionsTotal=100`, `BTSeedRatio=200`, sin
+  `StartNextStoppedFile`/`BTSeedTime`. `server.met` con 24 servidores
+  (SHA-256 `57bd4df375c1f37eae65626ea8da46256fdeed07015755bbe63178c8a5a6ec26`).
+- Web `http://opi5:4711` / `http://192.168.2.25:4711`, ahora con contraseña
+  web configurada (`RemotePassword` presente; login con la contraseña actual
+  devuelve `302 /`, incorrecta `200`, Logout visible y Config → Others muestra
+  **Change web password**). `RemotePassword` no aparece en `/api/status`.
 - `shared`: `GTA 6 Grand Theft Auto VI-The Album 2026.zip` (`143,010,883` B),
   `Ultimate Impact Reborn 03 (Panini) [Tildoras, CRG].cbr` (`65,817,139` B) y
   `ubuntu-26.04-desktop-amd64.iso` (`6,518,974,464` B, SHA-256
@@ -57,10 +69,10 @@ verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 2. Decidir si insistir en las 5 descargas sin fuentes (no hay peer inicial
    alcanzable en `ed2k-rust`; 1984/SAP tienen resultados pero peers muertos;
    Lords/lphant sin resultados). No borrar sin confirmación.
-3. Comprobar CI de GitHub en verde tras el último push (`86240dd` y anteriores).
-4. Actualizar `opi5` con el binario nuevo para ver en la web el Logout oculto
-   sin contraseña y el formulario Set/Change web password en Config → Others
-   (además del refresco en caliente de `SharedFolders`).
+3. Comprobar CI de GitHub en verde tras el último push (`86240dd` y posteriores).
+4. `opi5` ya actualizado y verificado el 2026-12-23: binario `0.5.10` con
+   Logout/Config → Others/Set-Change password y refresco de `SharedFolders`;
+   servicio activo y web con login funcionando (ver estado arriba).
 5. `v0.5.10` publicada el 2026-12-23; los cambios actuales de `Unreleased`
    (386 tests) irían a `v0.5.11` con aprobación explícita.
 
@@ -630,13 +642,21 @@ disponible o hace falta una acción manual, detenerse con
   `CHANGELOG.md` (`Unreleased` + `0.5.10`), `README.md`, `engine/README.md`,
   `analysis/web-interface.md` y `NEXT.md`.
 - Verificación local tras el pull: `./tests/all.sh` verde (fmt, **386 tests** y
-  build release); `main` en `3249680`, árbol limpio salvo `rust/` sin
+  build release) y clippy limpio; `main` sincronizado con `origin/main` tras
+  el commit de contexto posterior a `3249680`, árbol limpio salvo `rust/` sin
   trackear (no versionar).
+- Verificación `opi5` (2026-12-23): `lphant.service` activo desde las 16:11;
+  binario ARM64 `0.5.10` (SHA-256 `6fe50977...`) con cambios post-release;
+  login web verificado con contraseña configurada (`302 /`), Home con Logout,
+  Config solo con **Others** y **Change web password**, `/api/status` sin
+  `RemotePassword`, 41 claves de config, 3 ficheros en `shared` y las 5
+  descargas antiguas al 0% con `no sources yet`. `/home/pi/lphant/src` sigue
+  en `0.5.9` (desactualizado respecto al binario); backups previos en
+  `/home/pi/lphant-engine.bak-0.5.10-prev*`.
 - Estado para el siguiente agente: `v0.5.10` es la última release publicada;
   los cambios `Unreleased` (poda de `.part` huérfanos/limpieza de descarga
   directa, Logout oculto sin contraseña, Config → Others con Set/Change web
   password en una fila y refresco en caliente de `SharedFolders`) irían a
   `v0.5.11` con aprobación explícita; T41f sigue siendo el único pendiente
-  gated (firma visual del usuario); `opi5` aún no se ha actualizado con el
-  binario post-`v0.5.10`; las 5 descargas antiguas sin fuentes se mantienen sin
-  borrar.
+  gated (firma visual del usuario); `opi5` ya está actualizado y verificado;
+  las 5 descargas antiguas sin fuentes se mantienen sin borrar.

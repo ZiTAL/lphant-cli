@@ -364,9 +364,16 @@ y CI de `86240dd` en verde.
   escaneo limitado cada 2 s sigue ficheros añadidos/movidos/renombrados/
   borrados/editados sin reinicio, preservando prioridades y descargas
   completadas fuera de las carpetas (`03fa8da`).
-- **Pendiente**: firma visual T41f del usuario; decidir/actualizar `opi5` con
-  el binario nuevo; valorar publicación de `v0.5.11` con aprobación explícita.
-  Las 5 descargas antiguas sin fuentes en `opi5` siguen sin borrar.
+- **`opi5` verificado (2026-12-23)**: binario ARM64 `0.5.10` ya desplegado a
+  las 16:11 (SHA-256 `6fe50977...`) con `config/password`, Logout oculto sin
+  contraseña, `Set/Change web password` y refresco en caliente de
+  `SharedFolders`; login web con contraseña configurada verificado (`302 /`),
+  Config solo con **Others**, `/api/status` sin `RemotePassword`, 41 claves,
+  `shared` con 3 ficheros y las 5 descargas antiguas al 0% (`no sources yet`).
+  `/home/pi/lphant/src` sigue en `0.5.9` (desactualizado respecto al binario).
+- **Pendiente**: firma visual T41f del usuario; valorar publicación de
+  `v0.5.11` con aprobación explícita. Las 5 descargas antiguas sin fuentes en
+  `opi5` siguen sin borrar.
 
 ## Criterio de terminación del bucle
 
