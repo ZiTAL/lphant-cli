@@ -477,7 +477,10 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         let state = state
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let stored_password = state.password.clone();
+        let stored_password = state
+            .password
+            .clone()
+            .filter(|password| !password.is_empty());
         let authenticated = stored_password.is_none()
             || session_token(&request.cookie)
                 .is_some_and(|token| state.sessions.iter().any(|known| known == token));
@@ -547,6 +550,9 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     }
     if request.path == "/status/username" && request.method == "POST" {
         return handle_status_username(&mut stream, &request, state);
+    }
+    if request.path == "/status/password" && request.method == "POST" {
+        return handle_status_password(&mut stream, &request, state);
     }
 
     // Add link: `POST /addlink` (clean form), `POST /DownloadsPage.asp`
@@ -969,6 +975,75 @@ fn handle_status_username(
         }
     }
     redirect(stream, "/status", None)
+}
+
+fn handle_status_password(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    const MAX_PASSWORD_LEN: usize = 256;
+    let configured = state
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .password
+        .as_deref()
+        .is_some_and(|password| !password.is_empty());
+    if !configured {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "web password is not configured\n",
+        );
+    }
+    let password = request_param(request, &["password", "new_password"])
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let confirm = request_param(request, &["confirm", "confirm_password"])
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if password.is_empty()
+        || password.chars().count() > MAX_PASSWORD_LEN
+        || password.chars().any(char::is_control)
+    {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "Enter a web password between 1 and 256 characters.\n",
+        );
+    }
+    if password != confirm {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "Passwords do not match.\n",
+        );
+    }
+    let command = format!("setconfig RemotePassword {password}");
+    match dispatch_web_command(state, &command) {
+        Ok(Some(reply)) if reply.starts_with("setconfig:") => {
+            return respond(stream, 400, "text/plain; charset=utf-8", &reply);
+        }
+        Ok(_) => {}
+        Err(error) => {
+            return respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("setconfig failed: {error}\n"),
+            );
+        }
+    }
+    redirect(
+        stream,
+        "/login",
+        Some("lphant_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"),
+    )
 }
 
 /// Handles `POST /search`: validates the query and always forwards both an
@@ -1803,6 +1878,13 @@ const FORM_HELPERS_SCRIPT: &str = r#"<script>
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       if (options.requireInput && !input) return;
+      if (options.validate) {
+        var validation = options.validate(form);
+        if (validation) {
+          window.showToast('Error: ' + validation, 'error-text');
+          return;
+        }
+      }
       var button = form.querySelector('button[type="submit"]');
       if (button && button.disabled) return;
       if (button) {
@@ -2143,16 +2225,31 @@ fn page_end(include_modal: bool) -> String {
     )
 }
 
-fn page_shell(title: &str, active: &str, refresh: Option<(u32, &str)>, content: &str) -> String {
-    let links = [
+fn web_password_configured(state: &WebState) -> bool {
+    state
+        .password
+        .as_deref()
+        .is_some_and(|password| !password.is_empty())
+}
+
+fn page_shell_with_logout(
+    title: &str,
+    active: &str,
+    refresh: Option<(u32, &str)>,
+    show_logout: bool,
+    content: &str,
+) -> String {
+    let mut links = vec![
         ("/", "Home", "home"),
         ("/search", "Search", "search"),
         ("/files", "Files", "files"),
         ("/servers", "Servers", "servers"),
         ("/config", "Config", "config"),
         ("/status", "Status", "status"),
-        ("/logout", "Logout", "logout"),
     ];
+    if show_logout {
+        links.push(("/logout", "Logout", "logout"));
+    }
     let nav = links
         .iter()
         .map(|(href, label, icon)| {
@@ -2551,7 +2648,13 @@ fn render_home(state: &WebState) -> String {
          <section class=\"card\"><h2>Downloads</h2>{downloads_table}</section>\
          <section class=\"card\"><h2>Uploads</h2>{uploads_table}</section>{HOME_SCRIPT}"
     );
-    page_shell("Home", "Home", None, &content)
+    page_shell_with_logout(
+        "Home",
+        "Home",
+        None,
+        web_password_configured(state),
+        &content,
+    )
 }
 
 const HOME_SCRIPT: &str = r#"<script>
@@ -2992,7 +3095,13 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
          {results_block}</section>{SEARCH_SCRIPT}",
         escape(query)
     );
-    page_shell("Search", "Search", refresh, &content)
+    page_shell_with_logout(
+        "Search",
+        "Search",
+        refresh,
+        web_password_configured(state),
+        &content,
+    )
 }
 
 const SEARCH_SCRIPT: &str = r#"<script>
@@ -3184,7 +3293,13 @@ fn render_server(state: &WebState) -> String {
          <section class=\"card\"><h2>eDonkey servers</h2>{servers_table}\
          <div class=\"controls server-actions\"><a class=\"button-link\" href=\"/servers/export\" download=\"server.met\">Export server.met</a></div></section>{SERVER_SCRIPT}"
     );
-    page_shell("Servers", "Servers", Some((20, "/servers")), &content)
+    page_shell_with_logout(
+        "Servers",
+        "Servers",
+        Some((20, "/servers")),
+        web_password_configured(state),
+        &content,
+    )
 }
 
 const SERVER_SCRIPT: &str = r#"<script>
@@ -3260,12 +3375,22 @@ fn render_runtime_details(state: &WebState) -> String {
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| "—".to_string());
+    let password_row = if web_password_configured(state) {
+        "<tr><th>Web password</th><td><form method=\"post\" action=\"/status/password\" class=\"inline-form\">\
+         <input id=\"status-password\" name=\"password\" type=\"password\" placeholder=\"New password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"New web password\">\
+         <input id=\"status-password-confirm\" name=\"confirm\" type=\"password\" placeholder=\"Confirm password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"Confirm web password\">\
+         <button type=\"submit\" class=\"secondary\">Save</button>\
+         <p id=\"status-password-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form></td></tr>"
+    } else {
+        ""
+    };
     format!(
         "<tr><th>eDonkey ID</th><td>{}</td></tr>\
          <tr><th>eDonkey Username</th><td><form method=\"post\" action=\"/status/username\" class=\"inline-form\">\
          <input id=\"status-username\" name=\"username\" type=\"text\" value=\"{ed2k_username}\" maxlength=\"256\" required autocomplete=\"off\">\
          <button type=\"submit\" class=\"secondary\">Save</button>\
          <p id=\"status-username-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form></td></tr>\
+         {password_row}\
          <tr><th>Kad ID</th><td>{}</td></tr>\
          <tr><th>Kad IP</th><td>{}</td></tr>",
         escape(&ed2k_id),
@@ -3298,21 +3423,47 @@ fn render_status(state: &WebState) -> String {
          <section class=\"card\"><h2>Runtime</h2>{runtime_table}</section>{STATUS_SCRIPT}",
         escape(&state.version)
     );
-    page_shell("Status", "Status", Some((20, "/status")), &content)
+    page_shell_with_logout(
+        "Status",
+        "Status",
+        Some((20, "/status")),
+        web_password_configured(state),
+        &content,
+    )
 }
 
 const STATUS_SCRIPT: &str = r#"<script>
 (function () {
-  var form = document.querySelector('form[action="/status/username"]');
-  if (!form) return;
-  window.enhanceForm(form, {
-    endpoint: '/status/username',
-    input: form.querySelector('input[name="username"]'),
-    requireInput: true,
-    invalidMessage: 'Enter a username between 1 and 256 characters.',
-    successMessage: 'Saved',
-    successUrl: '/status'
-  });
+  var usernameForm = document.querySelector('form[action="/status/username"]');
+  if (usernameForm) {
+    window.enhanceForm(usernameForm, {
+      endpoint: '/status/username',
+      input: usernameForm.querySelector('input[name="username"]'),
+      requireInput: true,
+      invalidMessage: 'Enter a username between 1 and 256 characters.',
+      successMessage: 'Saved',
+      successUrl: '/status'
+    });
+  }
+  var passwordForm = document.querySelector('form[action="/status/password"]');
+  if (passwordForm) {
+    window.enhanceForm(passwordForm, {
+      endpoint: '/status/password',
+      input: passwordForm.querySelector('input[name="password"]'),
+      requireInput: true,
+      validate: function (form) {
+        var password = form.querySelector('input[name="password"]');
+        var confirm = form.querySelector('input[name="confirm"]');
+        if (!password || !confirm || password.value !== confirm.value) {
+          return 'Passwords do not match.';
+        }
+        return '';
+      },
+      invalidMessage: 'Enter a web password between 1 and 256 characters.',
+      successMessage: 'Saved',
+      successUrl: '/login'
+    });
+  }
 })();
 </script>"#;
 
@@ -3410,7 +3561,13 @@ fn render_files(state: &WebState) -> String {
         stat("Shared files", &state.shared_files.len().to_string()),
         total_size_stat
     );
-    page_shell("Files", "Files", Some((20, "/files")), &content)
+    page_shell_with_logout(
+        "Files",
+        "Files",
+        Some((20, "/files")),
+        web_password_configured(state),
+        &content,
+    )
 }
 
 const FILES_SCRIPT: &str = r#"<script>
@@ -3518,7 +3675,7 @@ fn config_group(key: &str) -> ConfigGroup {
         | "MessageFilter"
         | "DownloadServerMet"
         | "ServerMetUri" => ConfigGroup::Advanced,
-        "ID" | "UserName" | "KadID" | "KadIP" => ConfigGroup::Runtime,
+        "ID" | "UserName" | "KadID" | "KadIP" | "RemotePassword" => ConfigGroup::Runtime,
         _ => ConfigGroup::Other,
     }
 }
@@ -3761,7 +3918,13 @@ fn render_config(state: &WebState) -> String {
         ));
     }
     content.push_str(CONFIG_SCRIPT);
-    page_shell("Configuration", "Config", None, &content)
+    page_shell_with_logout(
+        "Configuration",
+        "Config",
+        None,
+        web_password_configured(state),
+        &content,
+    )
 }
 
 const CONFIG_SCRIPT: &str = r#"<script>
@@ -3903,6 +4066,7 @@ fn render_json(state: &WebState) -> String {
     let config: Vec<String> = state
         .config
         .iter()
+        .filter(|(key, _)| key != "RemotePassword")
         .map(|(key, value)| format!("\"{}\":\"{}\"", escape_json(key), escape_json(value)))
         .collect();
 

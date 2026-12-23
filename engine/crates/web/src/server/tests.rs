@@ -157,6 +157,10 @@ fn status_json_includes_network_config_and_search_state() {
         });
         state.config = vec![
             ("Language".into(), "en-US".into()),
+            (
+                "RemotePassword".into(),
+                "5EBE2294ECD0E0F08EAB7690D2A6EE69".into(),
+            ),
             ("Weird".into(), "a\"b\\c\n\t\u{1}".into()),
         ];
         state.ed2k_search_query = "ubuntu \"pro\"\n".into();
@@ -194,6 +198,7 @@ fn status_json_includes_network_config_and_search_state() {
     assert!(response.contains("\"bittorrent\":[]"));
     // Config keys/values and search state are JSON-escaped.
     assert!(response.contains(r#""config":{"Language":"en-US","Weird":"a\"b\\c\n\t\u0001"}"#));
+    assert!(!response.contains("5EBE2294ECD0E0F08EAB7690D2A6EE69"));
     assert!(response.contains(
             r#""ed2k_search":{"query":"ubuntu \"pro\"\n","results":[{"name":"found\\file","size":123,"hash":"aa\"bb","sources":4}],"error":"err\t\u0001"}"#
         ));
@@ -797,6 +802,141 @@ fn status_username_updates_via_control_command() {
 }
 
 #[test]
+fn status_password_form_only_renders_when_a_password_is_configured() {
+    let without = render_status(&WebState::default());
+    assert!(!without.contains("<form method=\"post\" action=\"/status/password\""));
+    assert!(!without.contains("id=\"status-password\""));
+    assert!(!without.contains("Web password"));
+
+    let with = render_status(&WebState {
+        password: Some(lphant_core::md5::md5_hex(b"secret")),
+        ..WebState::default()
+    });
+    assert!(with.contains("<form method=\"post\" action=\"/status/password\""));
+    assert!(with.contains("id=\"status-password\""));
+    assert!(with.contains("id=\"status-password-confirm\""));
+    assert!(with.contains("<tr><th>Web password</th>"));
+    assert!(with.contains("endpoint: '/status/password'"));
+    assert!(with.contains("Passwords do not match."));
+    assert!(!with.contains("5EBE2294ECD0E0F08EAB7690D2A6EE69"));
+}
+
+#[test]
+fn logout_link_is_hidden_without_a_configured_password() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let worker = std::thread::spawn(move || {
+        for _ in 0..4 {
+            let _ = server.serve_once();
+        }
+    });
+
+    let home = http_request(address, "GET", "/", None, "");
+    assert!(home.starts_with("HTTP/1.1 200 OK"), "{home}");
+    assert!(!home.contains("href=\"/logout\""));
+    assert_nav(&home, "/status", "normal", "Status");
+    let status = http_request(address, "GET", "/status", None, "");
+    assert!(status.starts_with("HTTP/1.1 200 OK"), "{status}");
+    assert!(!status.contains("<form method=\"post\" action=\"/status/password\""));
+    let config = http_request(address, "GET", "/config", None, "");
+    assert!(config.starts_with("HTTP/1.1 200 OK"), "{config}");
+    assert!(!config.contains("href=\"/logout\""));
+    let login = http_request(address, "GET", "/login", None, "");
+    assert!(login.starts_with("HTTP/1.1 302 Found"), "{login}");
+    assert!(login.contains("Location: /\r\n"), "{login}");
+
+    worker.join().unwrap();
+}
+
+#[test]
+fn password_change_requires_login_matches_confirmation_and_sends_setconfig() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    {
+        let mut guard = state.write().unwrap();
+        guard.password = Some(lphant_core::md5::md5_hex(b"secret"));
+        guard.sessions.push("test-token".into());
+    }
+    let worker = std::thread::spawn(move || {
+        for _ in 0..6 {
+            let _ = server.serve_once();
+        }
+    });
+    let cookie = Some("lphant_session=test-token");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/status/password",
+        None,
+        "password=newpass&confirm=newpass",
+    );
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /login"), "{response}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/status/password",
+        cookie,
+        "password=newpass&confirm=newpass",
+    );
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /login"), "{response}");
+    assert!(response.contains("lphant_session=;"), "{response}");
+    assert!(response.contains("Max-Age=0"), "{response}");
+
+    for bad in [
+        "password=newpass&confirm=other",
+        "password=&confirm=",
+        "password=a%0Ab&confirm=a%0Ab",
+    ] {
+        let response = http_request(address, "POST", "/status/password", cookie, bad);
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{bad}: {response}"
+        );
+    }
+    let too_long = format!("password={0}&confirm={0}", "a".repeat(257));
+    let response = http_request(address, "POST", "/status/password", cookie, &too_long);
+    assert!(
+        response.starts_with("HTTP/1.1 400 Bad Request"),
+        "{response}"
+    );
+
+    worker.join().unwrap();
+    assert_eq!(
+        state.write().unwrap().take_commands(),
+        vec!["setconfig RemotePassword newpass".to_string()]
+    );
+}
+
+#[test]
+fn password_change_is_rejected_when_no_password_is_configured() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    let worker = std::thread::spawn(move || {
+        let _ = server.serve_once();
+    });
+    let response = http_request(
+        address,
+        "POST",
+        "/status/password",
+        None,
+        "password=newpass&confirm=newpass",
+    );
+    assert!(
+        response.starts_with("HTTP/1.1 400 Bad Request"),
+        "{response}"
+    );
+    assert!(response.contains("web password is not configured"));
+    worker.join().unwrap();
+    assert!(state.read().unwrap().pending_commands.is_empty());
+}
+
+#[test]
 fn server_page_renders_connection_and_priority_controls() {
     let server = WebServer::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();
@@ -1225,6 +1365,10 @@ fn config_page_groups_keys_and_uses_typed_controls() {
             ("BTSeedRatio".into(), "130".into()),
             ("Language".into(), "en-US".into()),
             ("ID".into(), "0".into()),
+            (
+                "RemotePassword".into(),
+                "5EBE2294ECD0E0F08EAB7690D2A6EE69".into(),
+            ),
             ("CustomThing".into(), "x".into()),
         ],
         config_types: vec![
@@ -1246,6 +1390,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
             ("BTSeedRatio".into(), "int".into()),
             ("Language".into(), "string".into()),
             ("ID".into(), "uint".into()),
+            ("RemotePassword".into(), "string".into()),
             ("CustomThing".into(), "string".into()),
         ],
         ..WebState::default()
@@ -1400,6 +1545,9 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     assert!(html.contains("<span class=\"unit\">KB/s</span>"));
     // Unknown keys land in Other and remain editable.
     assert!(html.contains("data-config-key=\"CustomThing\""));
+    // The web password hash is managed from Status, never rendered in Config.
+    assert!(!html.contains("RemotePassword"));
+    assert!(!html.contains("5EBE2294ECD0E0F08EAB7690D2A6EE69"));
 }
 
 #[test]
@@ -1443,6 +1591,7 @@ fn config_catalog_covers_all_41_default_keys() {
     assert_eq!(config_group("TempFolders"), ConfigGroup::Files);
     assert_eq!(config_group("ID"), ConfigGroup::Runtime);
     assert_eq!(config_group("UserName"), ConfigGroup::Runtime);
+    assert_eq!(config_group("RemotePassword"), ConfigGroup::Runtime);
     assert_eq!(config_unit("MaxDownloadRate"), Some("KB/s"));
     assert_eq!(config_unit("MaxUploadRate"), Some("KB/s"));
     assert_eq!(config_unit("BTSeedRatio"), Some("%"));
@@ -2421,7 +2570,8 @@ fn home_filters_and_search_workflows() {
     assert_nav(&home, "/search", "normal", "Search");
     assert_nav(&home, "/config", "normal", "Config");
     assert_nav(&home, "/status", "normal", "Status");
-    assert_nav(&home, "/logout", "normal", "Logout");
+    assert!(!home.contains("href=\"/logout\""));
+    assert!(!home.contains("action=\"/status/password\""));
     assert!(!home.contains("aria-label=\"Network filter\""));
     assert!(!home.contains("?network="));
     assert!(!home.contains("Kad network"));
@@ -2871,7 +3021,7 @@ fn logo_asset_is_served_without_login_and_used_in_pages() {
     assert!(!login.contains("button.textContent"), "{login}");
     worker.join().unwrap();
 
-    let page = page_shell("Home", "Home", None, "<p>content</p>");
+    let page = page_shell_with_logout("Home", "Home", None, true, "<p>content</p>");
     assert!(page.contains("class=\"brand-logo\""), "{page}");
     assert!(page.contains("src=\"/assets/lphant-logo.svg\""), "{page}");
     assert!(page.contains("aria-label=\"lphant home\""), "{page}");
@@ -2879,7 +3029,7 @@ fn logo_asset_is_served_without_login_and_used_in_pages() {
 
 #[test]
 fn navigation_has_an_icon_for_each_section() {
-    let page = page_shell("Home", "Home", None, "<p>content</p>");
+    let page = page_shell_with_logout("Home", "Home", None, true, "<p>content</p>");
     assert_eq!(page.matches("class=\"nav-icon\"").count(), 7);
     assert_eq!(
         page.matches("aria-hidden=\"true\" focusable=\"false\"")
@@ -2905,6 +3055,10 @@ fn navigation_has_an_icon_for_each_section() {
     ] {
         assert_nav(&page, href, class, label);
     }
+    let no_password = page_shell_with_logout("Home", "Home", None, false, "<p>content</p>");
+    assert_eq!(no_password.matches("class=\"nav-icon\"").count(), 6);
+    assert!(!no_password.contains("href=\"/logout\""));
+    assert!(no_password.contains("href=\"/status\""));
 }
 
 #[test]
@@ -3311,7 +3465,7 @@ fn feedback_scripts_cover_working_done_and_error_states() {
     assert!(config.contains("control.value = lastSaved"));
     assert!(config.contains("setTimeout(save, 500)"));
 
-    let page = page_shell("Home", "Home", None, "<p>content</p>");
+    let page = page_shell_with_logout("Home", "Home", None, true, "<p>content</p>");
     assert!(page.contains("id=\"app-toast\" class=\"toast\""));
     assert_eq!(page.matches("class=\"toast\" role=\"status\"").count(), 1);
     assert!(page.contains("window.showToast = function"));
@@ -3348,7 +3502,7 @@ fn feedback_scripts_cover_working_done_and_error_states() {
 #[test]
 fn home_forms_report_inline_feedback_and_refresh_state() {
     let home = render_home(&WebState::default());
-    let page = page_shell("Home", "Home", None, &home);
+    let page = page_shell_with_logout("Home", "Home", None, true, &home);
     assert!(home.contains("id=\"addlink-status\""));
     assert!(home.contains("role=\"status\" aria-live=\"polite\""));
     assert!(home.contains("id=\"bt-add-status\""));

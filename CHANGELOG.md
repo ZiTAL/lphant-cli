@@ -3,11 +3,18 @@
 ## Unreleased
 
 ### Fixed
+- Web auth/UI: with no `RemotePassword` configured, the Logout link is hidden
+  (and empty-password state behaves as no auth); `/logout` keeps revoking the
+  session when a password is set. With a password configured, Status → Runtime
+  now exposes a Web password form (`POST /status/password`, new password +
+  confirmation, 1–256 chars) that hashes and saves `RemotePassword` through
+  `setconfig`, clears all web sessions and redirects to `/login`.
+  `RemotePassword` stays out of the Config page and `/api/status`.
 - Startup queue loading prunes orphan `.part` files in `TempFolders[0]` when
   there is no readable `.part.met`/`.part.met.backup` (including corrupt
   metadata); valid normal/backup pairs are preserved. Test covers orphan,
   corrupt pair, valid pair and valid backup pair.
-  Tests: 379 total (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+  Tests: 384 total (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
 - Direct eDonkey downloads that fail before entering the queue now remove the
   newly created `.part`/sidecar files instead of leaving orphan `.part` files
   in `TempFolders[0]`; pre-existing queued parts are preserved, and

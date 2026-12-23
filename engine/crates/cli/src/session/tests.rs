@@ -2473,6 +2473,36 @@ fn setpass_stores_the_md5_hash_and_updates_the_web_state() {
 }
 
 #[test]
+fn setconfig_remote_password_hashes_and_revokes_web_sessions() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.start_web(0, None).unwrap();
+    session
+        .web_state
+        .as_ref()
+        .unwrap()
+        .write()
+        .unwrap()
+        .sessions
+        .push("old-session".into());
+    let output = session.handle(Command::SetConfig {
+        key: "RemotePassword".into(),
+        value: "newpass".into(),
+    });
+    assert!(
+        output.starts_with("RemotePassword = "),
+        "unexpected output: {output}"
+    );
+    let expected = lphant_core::md5::md5_hex(b"newpass");
+    assert_eq!(
+        session.config.get_string("RemotePassword"),
+        Some(expected.as_str())
+    );
+    let state = session.web_state.as_ref().unwrap().read().unwrap();
+    assert_eq!(state.password.as_deref(), Some(expected.as_str()));
+    assert!(state.sessions.is_empty());
+}
+
+#[test]
 fn tick_preserves_web_login_sessions() {
     let mut session = Session::new(Config::new("0.02"), Vec::new());
     session
