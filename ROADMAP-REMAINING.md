@@ -321,6 +321,27 @@ Cambios posteriores a `v0.5.9` en `main` (376 tests; detalle en `CHANGELOG.md`
   sin fuentes; comprobar CI en GitHub; opcional fix de `shared` fantasma al
   borrar torrents en `SharedFolders`; valorar `v0.5.10` con aprobación.
 
+## N. Refactor técnico planificado (2026-12-23)
+
+Tarea solicitada por el usuario, aún no implementada. Base: `main` en
+`788bb92` tras `git pull --ff-only`, 376 tests y documentación de handoff
+incorporada. Plan completo, hallazgos y decisiones abiertas en `REFACTOR.md`.
+
+- **Web (`engine/crates/web/src/server.rs`)**: reutilizar una única base de
+  documento para `page_shell`/`render_login`; unificar `#config-toast` en el
+  `#app-toast`/`showToast`/`flashToast` existentes; compartir en
+  `FORM_BUSY_SCRIPT` el guardado de prioridades y el envío de formularios con
+  feedback; centralizar envoltorios de tabla/estado vacío sin cambiar clases
+  CSS, ids funcionales, rutas, API ni aspecto visual.
+- **Limpieza estructural opcional**: extraer los módulos `#[cfg(test)]` de
+  `server.rs` y `session.rs` a submódulos, y valorar separar helpers internos.
+- **Validación**: `fmt`, `clippy -D warnings`, `./tests/all.sh` y regresión
+  Playwright/Chromium escritorio/móvil.
+- **Decisiones abiertas**: alcance solo web o también `cli/session.rs`,
+  permiso para unificar `config-toast` y dividir tests, y si el refactor es
+  puro o incluye pequeños fixes visuales. Sin bump de versión, tag ni
+  publicación hasta nueva aprobación.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

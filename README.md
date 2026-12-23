@@ -86,6 +86,8 @@ tests/all.sh              validación completa del motor (sin Mono)
 CHANGELOG.md              historial de versiones
 ROADMAP.md                hoja de ruta e historial del port
 ROADMAP-REMAINING.md      tareas restantes/bloqueadas
+REFACTOR.md               plan de refactor técnico y unificación web
+NEXT.md                   handoff y contexto de continuación
 analysis/                 evidencias de ingeniería inversa y notas de hitos
 reference/                fuentes históricas de Lphant 1.01/1.09 (referencia)
 decompiled/               decompilaciones históricas de kernels 1.08/3.51

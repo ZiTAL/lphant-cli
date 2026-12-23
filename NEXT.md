@@ -565,3 +565,17 @@ disponible o hace falta una acción manual, detenerse con
   `kad` con ~80 nodos y eDonkey conectado (HighID) a `85.17.116.222:6082`.
 - Roadmap: no hay cola automática; T42 y T41g completadas; pendiente gated
   solo T41f (firma visual del usuario en navegador real).
+
+## Contexto de continuación (sesión 2026-12-23)
+
+- `git pull --ff-only` incorporó `bb9cca5..788bb92` (18 commits: fixes
+  post-`v0.5.9` de eDonkey/Kad/BitTorrent, hamburguesa web, validación T41f
+  live y T41g, Ubuntu verificado y handoff). `main` queda en `788bb92`, 376
+  tests y `cargo fmt --all --check` / suite completa en verde.
+- Estado del roadmap: `v0.5.9` publicada en GitHub; T42/T41g completadas; T41f
+  pendiente solo de firma visual del usuario; sin cola automática.
+- Siguiente trabajo solicitado: **refactor técnico** del código y de la web
+  para reutilizar elementos comunes existentes sin crear componentes nuevos ni
+  cambiar comportamiento/rutas/API/UI. Plan y hallazgos detallados en
+  `REFACTOR.md`; sección N en `ROADMAP-REMAINING.md`. Pendiente de confirmar
+  alcance y decisiones abiertas antes de tocar código; sin bump/tag/release.
