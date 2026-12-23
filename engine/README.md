@@ -130,8 +130,9 @@ además de los campos previos):
   controles tipados (selectores, números
   acotados con unidad visible como `KB/s`, `%`, `ratio (0–1)` o
   `connections`, listas separadas por comas) y auto-save al cambiar. `Others`
-  agrupa las claves avanzadas, las personalizadas y el cambio de contraseña
-  web (`POST /config/password`, visible solo si hay contraseña configurada).
+  agrupa las claves avanzadas, las personalizadas y la contraseña web
+  (`POST /config/password`: **Set web password** si está vacía o **Change web
+  password** si ya hay una configurada).
   El CLI
   usa siempre un `config.xml`: `--config PATH` o por defecto
   `$XDG_CONFIG_HOME/lphant/config.xml` (`~/.config/lphant/config.xml`); si no

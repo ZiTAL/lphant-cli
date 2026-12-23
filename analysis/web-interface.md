@@ -23,8 +23,8 @@
 >   (`eDonkey / Kad`, `BitTorrent`, `Network`, `Files / Sharing`, `Others`)
 >   con controles tipados por tipo (selectores para bool/enum/idioma, números
 >   acotados, listas separadas por comas), auto-save al cambiar cada campo
->   editable y formulario de contraseña web en `Others` cuando hay contraseña
->   configurada.
+>   editable y formulario de contraseña web en `Others` (**Set** si está vacía
+>   o **Change** si ya existe).
 > - **Search (`/search`):** una sola consulta ejecuta búsqueda eDonkey y Kad a
 >   la vez y pinta una tabla combinada con badge de red, ordenación
 >   `size`/`availability` (`asc`/`desc`), acciones de descarga y errores

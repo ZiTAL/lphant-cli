@@ -10,9 +10,9 @@ visual del usuario), donde el bucle debe detenerse con `SUPERVISION_NEEDED`.
 `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la alineación del
 toolbar y la limpieza de `shared` fantasma. En `main` (bajo `Unreleased`) están
 además la poda de `.part` huérfanos, la limpieza de fallos de descarga directa
-y el fix web de Logout sin contraseña + cambio de contraseña en Config → Others
-(pestañas Advanced/Other fusionadas), además del refresco en caliente de
-`SharedFolders` (config y cambios en disco sin reinicio).
+y el fix web de Logout sin contraseña + contraseña web en Config → Others
+(Set/Change, pestañas Advanced/Other fusionadas), además del refresco en
+caliente de `SharedFolders` (config y cambios en disco sin reinicio).
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.

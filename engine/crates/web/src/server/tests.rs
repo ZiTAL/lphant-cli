@@ -802,11 +802,16 @@ fn status_username_updates_via_control_command() {
 }
 
 #[test]
-fn config_password_form_only_renders_when_a_password_is_configured() {
+fn config_password_form_renders_set_or_change_copy_depending_on_configuration() {
     let without = render_config(&WebState::default());
-    assert!(!without.contains("<form method=\"post\" action=\"/config/password\""));
-    assert!(!without.contains("id=\"config-password\""));
-    assert!(!without.contains("Web password"));
+    assert!(without.contains("<h2>Others</h2>"));
+    assert!(without.contains("<form method=\"post\" action=\"/config/password\""));
+    assert!(without.contains("id=\"config-password\""));
+    assert!(without.contains("id=\"config-password-confirm\""));
+    assert!(without.contains("<label for=\"config-password\">Set web password</label>"));
+    assert!(without.contains("Set a password to protect access to the web interface."));
+    assert!(without.contains("endpoint: '/config/password'"));
+    assert!(!without.contains("Change web password"));
 
     let with = render_config(&WebState {
         password: Some(lphant_core::md5::md5_hex(b"secret")),
@@ -816,7 +821,8 @@ fn config_password_form_only_renders_when_a_password_is_configured() {
     assert!(with.contains("<form method=\"post\" action=\"/config/password\""));
     assert!(with.contains("id=\"config-password\""));
     assert!(with.contains("id=\"config-password-confirm\""));
-    assert!(with.contains("<label for=\"config-password\">Web password</label>"));
+    assert!(with.contains("<label for=\"config-password\">Change web password</label>"));
+    assert!(with.contains("Change the password used to sign in to the web interface."));
     assert!(with.contains("endpoint: '/config/password'"));
     assert!(with.contains("Passwords do not match."));
     assert!(!with.contains("5EBE2294ECD0E0F08EAB7690D2A6EE69"));
@@ -826,7 +832,6 @@ fn config_password_form_only_renders_when_a_password_is_configured() {
         ..WebState::default()
     });
     assert!(!status.contains("Web password"));
-    assert!(!status.contains("/config/password"));
     assert!(!status.contains("/config/password"));
 }
 
@@ -850,6 +855,8 @@ fn logout_link_is_hidden_without_a_configured_password() {
     let config = http_request(address, "GET", "/config", None, "");
     assert!(config.starts_with("HTTP/1.1 200 OK"), "{config}");
     assert!(!config.contains("href=\"/logout\""));
+    assert!(config.contains("Set web password"));
+    assert!(config.contains("action=\"/config/password\""));
     let login = http_request(address, "GET", "/login", None, "");
     assert!(login.starts_with("HTTP/1.1 302 Found"), "{login}");
     assert!(login.contains("Location: /\r\n"), "{login}");
@@ -922,7 +929,7 @@ fn config_password_change_requires_login_matches_confirmation_and_sends_setconfi
 }
 
 #[test]
-fn password_change_is_rejected_when_no_password_is_configured() {
+fn password_can_be_set_when_no_password_is_configured() {
     let server = WebServer::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();
     let state = server.state();
@@ -936,13 +943,14 @@ fn password_change_is_rejected_when_no_password_is_configured() {
         None,
         "password=newpass&confirm=newpass",
     );
-    assert!(
-        response.starts_with("HTTP/1.1 400 Bad Request"),
-        "{response}"
-    );
-    assert!(response.contains("web password is not configured"));
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /login"), "{response}");
+    assert!(response.contains("lphant_session=;"), "{response}");
     worker.join().unwrap();
-    assert!(state.read().unwrap().pending_commands.is_empty());
+    assert_eq!(
+        state.write().unwrap().take_commands(),
+        vec!["setconfig RemotePassword newpass".to_string()]
+    );
 }
 
 #[test]

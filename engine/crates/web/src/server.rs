@@ -987,20 +987,6 @@ fn handle_status_password(
     state: &Arc<RwLock<WebState>>,
 ) -> io::Result<()> {
     const MAX_PASSWORD_LEN: usize = 256;
-    let configured = state
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .password
-        .as_deref()
-        .is_some_and(|password| !password.is_empty());
-    if !configured {
-        return respond(
-            stream,
-            400,
-            "text/plain; charset=utf-8",
-            "web password is not configured\n",
-        );
-    }
     let password = request_param(request, &["password", "new_password"])
         .unwrap_or_default()
         .trim()
@@ -3817,15 +3803,27 @@ fn config_control(id: &str, key: &str, ty: &str, value: &str, readonly: bool) ->
     }
 }
 
-fn render_web_password_item() -> &'static str {
-    "<div class=\"config-item\">\
-     <div class=\"config-info\"><label for=\"config-password\">Web password</label>\
-     <div class=\"config-meta\"><span class=\"muted\">Change the password used to sign in to the web interface.</span></div></div>\
-     <div class=\"config-control\"><form method=\"post\" action=\"/config/password\" class=\"inline-form\">\
-     <input id=\"config-password\" name=\"password\" type=\"password\" placeholder=\"New password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"New web password\">\
-     <input id=\"config-password-confirm\" name=\"confirm\" type=\"password\" placeholder=\"Confirm password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"Confirm web password\">\
-     <button type=\"submit\" class=\"secondary\">Save</button>\
-     <p id=\"config-password-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form></div></div>"
+fn render_web_password_item(configured: bool) -> String {
+    let label = if configured {
+        "Change web password"
+    } else {
+        "Set web password"
+    };
+    let description = if configured {
+        "Change the password used to sign in to the web interface."
+    } else {
+        "Set a password to protect access to the web interface."
+    };
+    format!(
+        "<div class=\"config-item\">\
+         <div class=\"config-info\"><label for=\"config-password\">{label}</label>\
+         <div class=\"config-meta\"><span class=\"muted\">{description}</span></div></div>\
+         <div class=\"config-control\"><form method=\"post\" action=\"/config/password\" class=\"inline-form\">\
+         <input id=\"config-password\" name=\"password\" type=\"password\" placeholder=\"New password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"New web password\">\
+         <input id=\"config-password-confirm\" name=\"confirm\" type=\"password\" placeholder=\"Confirm password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"Confirm web password\">\
+         <button type=\"submit\" class=\"secondary\">Save</button>\
+         <p id=\"config-password-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form></div></div>"
+    )
 }
 
 fn render_config(state: &WebState) -> String {
@@ -3878,8 +3876,8 @@ fn render_config(state: &WebState) -> String {
                 ));
             }
         }
-        if group == ConfigGroup::Others && web_password_configured(state) {
-            items.push_str(render_web_password_item());
+        if group == ConfigGroup::Others {
+            items.push_str(&render_web_password_item(web_password_configured(state)));
         }
         if items.is_empty() {
             continue;
