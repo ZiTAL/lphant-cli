@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.16 — 2026-12-23
+
+Release con la caché persistente de hashes de `SharedFolders` (publicada en
+GitHub el 2026-12-23).
 
 ### Fixed
 - `SharedFolders` hash cache persisted to `shared_hashes.state` next to
@@ -9,8 +12,12 @@
   shared files reuse hashes instead of rehashing (e.g. the 6.5 GB Ubuntu ISO)
   after every restart; deferred large files keep their valid cache entries.
   Test covers round-trip, corrupt state rejection, reload across sessions and
-  preserving cached hashes for deferred large files (`393 tests` total;
-  `./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+  preserving cached hashes for deferred large files.
+- Release: `v0.5.16` publicada en GitHub con paquete
+  `lphant-engine-20261223.tar.gz` (SHA-256
+  `b5a125f1bef63b53ff4f90e20ffde4ce8460c5555bd4cb814442bf40dc5f449d`);
+  desplegada en `opi5` (ARM64). Tests: **393** (`./tests/all.sh`, `fmt` y
+  `clippy -D warnings` verdes).
 
 ## 0.5.15 — 2026-12-23
 

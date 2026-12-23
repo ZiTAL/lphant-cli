@@ -1,10 +1,10 @@
 # Web interface (amuleweb style)
 
-> **Estado actual del port Rust (`main`, release `0.5.15`):**
+> **Estado actual del port Rust (`main`, release `0.5.16`):**
 > el front-end web de `lphant-engine` conserva la inspiración amuleweb y los
 > alias `.asp`, pero sirve una shell propia con navegación **Home**, **Search**,
 > **Files**, **Servers**, **Config**, **Status** y **Logout**. La versión
-> publicada es `v0.5.15` (release en GitHub del 2026-12-23). Capacidades
+> publicada es `v0.5.16` (release en GitHub del 2026-12-23). Capacidades
 > presentes:
 >
 > - **Login/sesión:** password con hash, token de sesión aleatorio por login

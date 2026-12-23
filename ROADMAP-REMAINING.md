@@ -6,8 +6,8 @@ build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
 por el usuario el 2026-12-23; 392 tests;
-versión `0.5.15` publicada en GitHub el 2026-12-23 (corrección del tag
-`0.5.14` para incluir el pipeline adaptativo), que incluye diagnóstico
+versión `0.5.16` publicada en GitHub el 2026-12-23, que incluye caché
+persistente de hashes de `SharedFolders`, diagnóstico
 por peer y pipeline eDonkey adaptativo RTT/BDP, fastresume, límites y pipeline
 eDonkey, los fixes post-`v0.5.11` (`SharedFolders`,
 persistencia BT y normalización web), los fixes post-`v0.5.10`, los fixes
@@ -424,15 +424,14 @@ paquete `lphant-engine-20261223.tar.gz`. Suite actual: **392 tests**, `fmt`,
   progreso 0; el cuello parece ser disponibilidad de seeders/piezas del
   torrent, no solo el límite de conexiones. Config original restaurada
   (SHA-256 `2cc432013b032206aee8a5292c9e39e959ae310b7d9215ce7d8e05dc08e16a5f`).
-- **Post-`v0.5.15` (`Unreleased`)**: caché persistente de hashes de
+- **Post-`v0.5.15` (incluidos en `v0.5.16`)**: caché persistente de hashes de
   `SharedFolders` en `shared_hashes.state` (LPHFSH1) junto a `config.xml`;
   conserva hashes válidos de ficheros grandes diferidos y evita rehashear en
-  cada arranque. Verificado en `opi5` (393 tests; SHA-256 `d9549108...`;
-  backup `/home/pi/lphant-engine.bak-0.5.15-prev24`).
-- **Pendiente**: publicar `v0.5.16` con aprobación explícita si se desea; no
-  quedan descargas eDonkey en cola. El torrent de GTA queda persistido en
-  `/home/pi/.config/lphant/bittorrent/` y el `.iso` sparse de 206 GB en `opi5`
-  (no borrar sin confirmación).
+  cada arranque. Publicado como `v0.5.16` y desplegado en `opi5` (393 tests;
+  SHA-256 `2f8c4c44...`; backup `/home/pi/lphant-engine.bak-0.5.15-prev25`).
+- **Pendiente**: `v0.5.16` publicada; no quedan descargas eDonkey en cola. El
+  torrent de GTA queda persistido en `/home/pi/.config/lphant/bittorrent/` y
+  el `.iso` sparse de 206 GB en `opi5` (no borrar sin confirmación).
 
 ## Criterio de terminación del bucle
 

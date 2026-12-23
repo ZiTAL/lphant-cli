@@ -20,7 +20,8 @@ fixes de eDonkey/BitTorrent, el refactor web y la alineación del menú, en
 normalización de la web, y en `0.5.13` el fastresume de BitTorrent, límites y
 pipeline eDonkey, en `0.5.14` el diagnóstico por peer y en `0.5.15` la
 corrección del release para incluir también el pipeline adaptativo RTT/BDP de
-eDonkey en el tag.
+eDonkey en el tag, y en `0.5.16` la caché persistente de hashes de
+`SharedFolders`.
 
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por
@@ -46,9 +47,9 @@ en API/Home (lista con cliente, estado y bytes recibidos/enviados) y las
 descargas eDonkey hacen pipeline de bloques (hasta 4 en vuelo y 3 rangos por
 `RequestParts`).
 
-En `main` (`Unreleased`) la caché de hashes de `SharedFolders` se persiste en
-`shared_hashes.state` junto a `config.xml` para no rehashear ficheros sin
-cambios en cada arranque.
+En `0.5.16` (release publicada en GitHub el 2026-12-23) la caché de hashes de
+`SharedFolders` se persiste en `shared_hashes.state` junto a `config.xml` para
+no rehashear ficheros sin cambios en cada arranque.
 
 En `0.5.11` (release publicada en GitHub el 2026-12-23) se añaden la limpieza
 de fallos de descarga directa y la poda de `.part` huérfanos al arrancar,
@@ -159,6 +160,8 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.16`:** publicada en GitHub el 2026-12-23 con la caché
+  persistente de hashes de `SharedFolders` (`shared_hashes.state`).
 - **Release `v0.5.15`:** publicada en GitHub el 2026-12-23; corrige el release
   `v0.5.14` para incluir en el tag el pipeline eDonkey adaptativo RTT/BDP.
 - **Release `v0.5.14`:** publicada en GitHub el 2026-12-23 con diagnóstico
