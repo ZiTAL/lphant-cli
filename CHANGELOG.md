@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Web UI/UX audit of the remaining pages: semantic neutral badges for
+  disconnected/version/metadata and config type labels, clearer empty states
+  for downloads, uploads, search results, shared files and configuration,
+  mobile-safe wrapping for shared folders, file hashes/paths and server
+  tables, wrapping server action rows, and login error association via
+  `aria-invalid`/`aria-describedby`. Search result empty states now include a
+  concrete next step.
+
 ## 0.5.20 — 2026-12-24
 
 Release de pulido UI/UX de la web para los flujos nuevos de BitTorrent y el

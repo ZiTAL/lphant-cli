@@ -562,7 +562,7 @@ fn downloads_page_empty_still_shows_form() {
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
     assert!(response.contains("name=\"elink\""));
-    assert!(response.contains("<tr><td class=\"empty\" colspan=\"7\">Empty</td></tr>"));
+    assert!(response.contains("<tr><td class=\"empty\" colspan=\"7\">Empty — add an eDonkey link or a torrent above.</td></tr>"));
 }
 
 #[test]
@@ -604,8 +604,10 @@ fn files_page_renders_shared_files_and_priority_controls() {
     assert!(response.contains("<title>Files</title>"));
     assert_nav(&response, "/files", "normal active", "Files");
     assert!(response.contains("<span class=\"stat-label\">Shared files</span><strong>1</strong>"));
-    assert!(response.contains("<code>/tmp/Lphant/Downloads</code>"));
-    assert!(response.contains("<code>/srv/share</code>"));
+    assert!(response.contains("<div class=\"shared-folders\"><code>/tmp/Lphant/Downloads</code><code>/srv/share</code></div>"));
+    assert!(response.contains("<table class=\"data-table files-table\">"));
+    assert!(response.contains("class=\"file-hash\""));
+    assert!(response.contains("class=\"file-path\""));
     assert!(response.contains("shared&lt;&amp;&gt;.bin"));
     assert!(response.contains("4152056eb61a3333d54aeb51bc442b8d"));
     assert!(response.contains("data-shared-priority"));
@@ -617,7 +619,7 @@ fn files_page_renders_shared_files_and_priority_controls() {
     assert!(!response.contains("<th>Uploading</th>"));
     assert!(!response.contains("<th>Waiting</th>"));
     assert!(!response.contains("Uploading peers"));
-    assert!(response.contains("<td>shared&lt;&amp;&gt;.bin</td>"));
+    assert!(response.contains("<td class=\"file-name\">shared&lt;&amp;&gt;.bin</td>"));
     assert!(response.contains("<td class=\"num\" title=\"123 bytes\">123 B</td>"));
     assert!(response.contains("title=\"1536 bytes\">1.50 KB</td>"));
     assert!(response.contains(
@@ -698,7 +700,7 @@ fn status_page_shows_only_version_and_connection_details() {
     state.bittorrent.push(BtRow::default());
     let html = render_status(&state);
     assert!(html.contains("<title>Status</title>"));
-    assert!(html.contains("<span class=\"badge\">v0.5.8</span>"));
+    assert!(html.contains("<span class=\"badge neutral\">v0.5.8</span>"));
     assert!(html.contains("<h2 class=\"status-title connected\">Connected</h2>"));
     assert!(!html.contains("<span class=\"badge\">Connected</span>"));
     assert!(html.contains("MockServer"));
@@ -1539,6 +1541,9 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     assert!(html.contains("min-height:44px"));
     assert!(html.contains("data-config-control"));
     assert!(html.contains("Saving…"));
+    assert!(html.contains("class=\"badge neutral\""));
+    assert!(html.contains(".files-table .file-hash{"));
+    assert!(html.contains(".servers-table .server-address{white-space:nowrap}"));
     // Tabs follow the declared group order.
     let mut previous = 0;
     for tab in ["ed2k", "bittorrent", "network", "files", "others"] {
@@ -1886,7 +1891,7 @@ fn uploads_page_renders_queue_state() {
 
     let response = http_request(address, "GET", "/status", None, "");
     assert!(response.contains("status-title disconnected\">Not Connected"));
-    assert!(response.contains("<span class=\"badge\">v"));
+    assert!(response.contains("<span class=\"badge neutral\">v"));
     assert!(!response.contains("<span class=\"stat-label\">Uploads</span>"));
 
     worker.join().unwrap();
@@ -1901,7 +1906,7 @@ fn uploads_page_empty_renders_none_row() {
     worker.join().unwrap().unwrap();
 
     assert!(response.starts_with("HTTP/1.1 200 OK"));
-    assert!(response.contains("<tr><td class=\"empty\" colspan=\"5\">Empty</td></tr>"));
+    assert!(response.contains("<tr><td class=\"empty\" colspan=\"5\">Empty — uploads appear here when peers request shared files.</td></tr>"));
 }
 
 #[test]
@@ -1976,6 +1981,8 @@ fn amuleweb_login_and_welcome_parity() {
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("Incorrect password. Try again."));
     assert!(response.contains("role=\"alert\""));
+    assert!(response.contains("id=\"login-error\""));
+    assert!(response.contains("aria-invalid=\"true\" aria-describedby=\"login-error\""));
     assert!(!response.contains("Set-Cookie: lphant_session="));
 
     // Correct password (3.51 field name) -> 302 to home (`/`).
@@ -2122,8 +2129,9 @@ fn amuleweb_pages_render_real_state() {
     let response = http_request(address, "GET", "/ServersPage.asp", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Servers</title>"));
-    assert!(response
-        .contains("<td>Razorback 2.0</td><td>195.245.244.243:4661</td><td>1000</td><td>2000</td>"));
+    assert!(response.contains(
+        "<td class=\"server-name\">Razorback 2.0</td><td class=\"server-address\">195.245.244.243:4661</td><td class=\"num\">1000</td><td class=\"num\">2000</td>"
+    ));
 
     // UploadsPage.asp is a Home alias with the upload queue row.
     let response = http_request(address, "GET", "/UploadsPage.asp", None, "");
@@ -2148,7 +2156,7 @@ fn amuleweb_pages_render_real_state() {
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Status</title>"));
     assert!(response.contains("<meta http-equiv=\"Refresh\" content=\"20;URL=/status\">"));
-    assert!(response.contains("<span class=\"badge\">v"));
+    assert!(response.contains("<span class=\"badge neutral\">v"));
     assert!(response.contains("Server connection"));
     assert!(response.contains("status-title disconnected\">Not Connected"));
     assert!(!response.contains("Razorback 2.0"));
@@ -2157,7 +2165,7 @@ fn amuleweb_pages_render_real_state() {
     // The clean names keep rendering the same templates.
     let response = http_request(address, "GET", "/servers", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
-    assert!(response.contains("<td>Razorback 2.0</td>"));
+    assert!(response.contains("<td class=\"server-name\">Razorback 2.0</td>"));
 
     let response = http_request(address, "GET", "/config", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
@@ -3603,6 +3611,7 @@ fn search_errors_are_independent_per_engine() {
     state.search_pending = false;
     let empty = render_search(&state, SearchOrder::default());
     assert!(empty.contains("<p class=\"muted\">No results.</p>"));
+    assert!(empty.contains("Try a different file name or check that eDonkey/Kad are connected."));
 }
 
 #[test]
@@ -3742,13 +3751,15 @@ fn empty_tables_use_mobile_friendly_layout_class() {
     assert!(empty_home.contains(
             "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
         ));
-    assert!(empty_home.contains("<td class=\"empty\" colspan=\"7\">Empty</td>"));
-    assert!(empty_home.contains("<td class=\"empty\" colspan=\"5\">Empty</td>"));
+    assert!(empty_home.contains(
+        "<td class=\"empty\" colspan=\"7\">Empty — add an eDonkey link or a torrent above.</td>"
+    ));
+    assert!(empty_home.contains("<td class=\"empty\" colspan=\"5\">Empty — uploads appear here when peers request shared files.</td>"));
     assert!(empty_home.contains(".empty-table thead{display:none}"));
     let empty_files = render_files(&WebState::default());
-    assert!(empty_files.contains("<table class=\"data-table empty-table\">"));
+    assert!(empty_files.contains("<table class=\"data-table empty-table files-table\">"));
     let empty_servers = render_server(&WebState::default());
-    assert!(empty_servers.contains("<table class=\"data-table empty-table\">"));
+    assert!(empty_servers.contains("<table class=\"data-table empty-table servers-table\">"));
 
     let mut populated = WebState::default();
     populated.downloads.push(DownloadRow {
@@ -3776,12 +3787,22 @@ fn empty_tables_use_mobile_friendly_layout_class() {
         address: "127.0.0.1:4661".into(),
         ..ServerRow::default()
     });
-    for html in [
-        render_home(&populated),
-        render_files(&populated),
-        render_server(&populated),
-    ] {
-        assert!(html.contains("<table class=\"data-table\">"), "{html}");
+    let populated_html = [
+        (
+            render_home(&populated),
+            "<table class=\"data-table downloads-table\">",
+        ),
+        (
+            render_files(&populated),
+            "<table class=\"data-table files-table\">",
+        ),
+        (
+            render_server(&populated),
+            "<table class=\"data-table servers-table\">",
+        ),
+    ];
+    for (html, expected) in populated_html {
+        assert!(html.contains(expected), "{html}");
         assert!(!html.contains("data-table empty-table"), "{html}");
     }
 }
@@ -3808,7 +3829,7 @@ fn server_disconnected_active_page_shows_connect_and_error() {
     };
 
     let html = render_server(&state);
-    assert!(html.contains("<span class=\"badge\">Not Connected</span>"));
+    assert!(html.contains("<span class=\"badge neutral\">Not Connected</span>"));
     assert!(html.contains("Old&lt;Server&gt;"));
     assert!(html.contains("timeout &lt;x&gt;"));
     assert!(html.contains("<tr><th>Reconnects</th><td>3</td></tr>"));

@@ -115,6 +115,16 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   `ipv4_nodes=1194`, `outstanding=183`) y `bt trackers 0` sin trackers
   configurados (usa DHT). Sin cambios en config/torrent/ISO/`opencode.sh`.
 
+### Post-v0.5.20 — pulido del resto de la web (2026-12-24)
+- Auditoría Cimientos UI/UX de Downloads/Home, Search, Files, Servers, Config,
+  Status y Login: badges neutros para metadatos/desconectado, estados vacíos
+  accionables (descargas, uploads, búsqueda, ficheros compartidos, config),
+  tablas de ficheros y servidores con anchos/overflow seguros, filas de
+  acciones de servidor con wrap, carpetas compartidas en flex-wrap y error de
+  login asociado al campo (`aria-invalid`/`aria-describedby`).
+- Mantiene intactas rutas legacy, nombres de campos y flujos existentes; sin
+  nueva release ni despliegue todavía.
+
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,
   paquete `lphant-engine-20261224.tar.gz`, SHA-256

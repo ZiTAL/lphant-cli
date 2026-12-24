@@ -2035,7 +2035,7 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .config-item button{min-width:80px;min-height:40px;padding:0 12px;font-size:14px}
 .priority-cell{display:flex;align-items:center;gap:8px}
 .priority-select{min-width:112px;min-height:36px;padding:0 8px;font-size:14px}
-.server-actions{margin-top:16px;align-items:center}
+.server-actions{margin-top:16px;align-items:center;flex-wrap:wrap;width:auto}
 .status-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px}
 .status-kicker{margin:0 0 4px}
 .status-title{margin:0}
@@ -2125,6 +2125,15 @@ tr:last-child td{border-bottom:0}
 .bt-trackers-table .tracker-url{min-width:220px}
 .bt-trackers-table .tracker-error{min-width:180px}
 .match-table .match-name{min-width:180px;overflow-wrap:anywhere}
+.shared-folders{display:flex;flex-wrap:wrap;gap:8px;margin:0}
+.shared-folders code{overflow-wrap:anywhere}
+.files-table{min-width:920px}
+.files-table .file-name{min-width:180px;overflow-wrap:anywhere}
+.files-table .file-hash{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
+.files-table .file-path{min-width:200px;overflow-wrap:anywhere}
+.servers-table{min-width:960px}
+.servers-table .server-name,.servers-table .server-description{min-width:140px;overflow-wrap:anywhere}
+.servers-table .server-address{white-space:nowrap}
 .search-controls{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin:0 0 24px}
 .search-controls .filters{margin:0}
 .search-results{margin-top:24px}
@@ -2561,10 +2570,13 @@ fn page_shell_with_logout(
 /// 1.09 `logon.asp` / 3.51 `LoginPage.asp`: sign-in form posting `Password`
 /// to `/login`.
 fn render_login(error: bool) -> String {
-    let message = if error {
-        "<p class=\"error\" role=\"alert\">Incorrect password. Try again.</p>"
+    let (message, password_attrs) = if error {
+        (
+            "<p id=\"login-error\" class=\"error\" role=\"alert\">Incorrect password. Try again.</p>",
+            " aria-invalid=\"true\" aria-describedby=\"login-error\"",
+        )
     } else {
-        ""
+        ("", "")
     };
     format!(
         "{}<body><main class=\"login-wrap\"><section class=\"login-card\">\
@@ -2573,7 +2585,7 @@ fn render_login(error: bool) -> String {
          <form method=\"post\" action=\"/login\" autocomplete=\"on\">\
          <input id=\"username\" class=\"sr-only\" type=\"text\" name=\"username\" value=\"lphant\" autocomplete=\"username\" tabindex=\"-1\" aria-hidden=\"true\" readonly>\
          <div class=\"field\"><label for=\"password\">Password</label>\
-         <input id=\"password\" type=\"password\" name=\"Password\" autocomplete=\"current-password\" autofocus></div>\
+         <input id=\"password\" type=\"password\" name=\"Password\" autocomplete=\"current-password\" autofocus{password_attrs}></div>\
          <button type=\"submit\">Sign in</button></form></section></main>{}",
         page_start("Login", None),
         page_end(false)
@@ -2989,7 +3001,7 @@ fn render_home(state: &WebState) -> String {
     let downloads_empty = downloads.is_empty();
     if downloads_empty {
         downloads.push_str(&format!(
-            "<tr><td class=\"empty\" colspan=\"{download_colspan}\">Empty</td></tr>"
+            "<tr><td class=\"empty\" colspan=\"{download_colspan}\">Empty — add an eDonkey link or a torrent above.</td></tr>"
         ));
     }
     let downloads_class = data_table_class(downloads_empty, "downloads-table");
@@ -3035,7 +3047,7 @@ fn render_home(state: &WebState) -> String {
     }
     let uploads_empty = uploads.is_empty();
     if uploads_empty {
-        uploads.push_str("<tr><td class=\"empty\" colspan=\"5\">Empty</td></tr>");
+        uploads.push_str("<tr><td class=\"empty\" colspan=\"5\">Empty — uploads appear here when peers request shared files.</td></tr>");
     }
     let uploads_class = data_table_class(uploads_empty, "");
     let uploads_table = table_wrap(
@@ -3559,7 +3571,7 @@ fn render_search_results(state: &WebState, order: SearchOrder) -> String {
         let query = search_query(state);
         let has_error = state.ed2k_search_error.is_some() || state.kad_search_error.is_some();
         if !state.search_pending && !has_error && !query.is_empty() {
-            return "<p class=\"muted\">No results.</p>".to_string();
+            return "<p class=\"muted\">No results.</p><p class=\"muted\">Try a different file name or check that eDonkey/Kad are connected.</p>".to_string();
         }
         return String::new();
     }
@@ -3702,7 +3714,7 @@ fn render_connection_details(state: &WebState, include_status: bool) -> String {
         let status_badge = if connection.connected {
             "<span class=\"badge ok\">Connected</span>"
         } else {
-            "<span class=\"badge\">Not Connected</span>"
+            "<span class=\"badge neutral\">Not Connected</span>"
         };
         details.push_str(&format!("<tr><th>Status</th><td>{status_badge}</td></tr>"));
     }
@@ -3782,7 +3794,7 @@ fn render_server(state: &WebState) -> String {
             escape(&server.description)
         };
         server_rows.push_str(&format!(
-            "<tr><td>{index}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{ping}</td><td>{description}</td><td>{}</td><td>{status}</td><td>{}</td></tr>",
+            "<tr><td class=\"num\">{index}</td><td class=\"server-name\">{}</td><td class=\"server-address\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{ping}</td><td class=\"server-description\">{description}</td><td>{}</td><td class=\"server-status\">{status}</td><td class=\"server-action\">{}</td></tr>",
             escape(&server.name),
             escape(&server.address),
             server.users,
@@ -3800,7 +3812,7 @@ fn render_server(state: &WebState) -> String {
     let server_rows_class = data_table_class(server_rows_empty, "");
     let details_table = table_wrap("status-table", &format!("<tbody>{details}</tbody>"));
     let servers_table = table_wrap(
-        &server_rows_class,
+        &format!("{server_rows_class} servers-table"),
         &format!(
             "<thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Ping</th><th>Description</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody>{server_rows}</tbody>"
         ),
@@ -3939,7 +3951,7 @@ fn render_status(state: &WebState) -> String {
          <section class=\"card\"><div class=\"status-head\"><div>\
          <p class=\"muted status-kicker\">Server connection</p>\
          <h2 class=\"{status_class}\">{status_title}</h2></div>\
-         <span class=\"badge\">v{}</span></div>\
+         <span class=\"badge neutral\">v{}</span></div>\
          {details_table}</section>\
          <section class=\"card\"><h2>Runtime</h2>{runtime_table}</section>",
         escape(&state.version)
@@ -4026,7 +4038,7 @@ fn render_files(state: &WebState) -> String {
             .filter(|entry| !entry.is_empty())
             .map(|entry| format!("<code>{}</code>", escape(entry)))
             .collect::<Vec<_>>()
-            .join(" ")
+            .join("")
     };
     let mut rows = String::new();
     for (index, file) in state.shared_files.iter().enumerate() {
@@ -4036,7 +4048,7 @@ fn render_files(state: &WebState) -> String {
             escape(&file.path)
         };
         rows.push_str(&format!(
-            "<tr><td>{index}</td><td>{}</td><td class=\"num\" title=\"{size} bytes\">{}</td><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{path}</td></tr>",
+            "<tr><td class=\"num\">{index}</td><td class=\"file-name\">{}</td><td class=\"num\" title=\"{size} bytes\">{}</td><td class=\"file-hash\">{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"file-path\">{path}</td></tr>",
             escape(&file.name),
             format_size(file.size),
             escape(&file.hash),
@@ -4049,12 +4061,12 @@ fn render_files(state: &WebState) -> String {
     let rows_empty = rows.is_empty();
     if rows_empty {
         rows.push_str(
-            "<tr><td class=\"empty\" colspan=\"7\">No shared files yet. Completed downloads are shared automatically when an eDonkey service is running.</td></tr>",
+            "<tr><td class=\"empty\" colspan=\"7\">No shared files yet. Completed downloads are shared automatically when an eDonkey service is running; change folders in Config → Files / Sharing.</td></tr>",
         );
     }
     let rows_class = data_table_class(rows_empty, "");
     let rows_table = table_wrap(
-        &rows_class,
+        &format!("{rows_class} files-table"),
         &format!(
             "<thead><tr><th>#</th><th>Name</th><th class=\"num\">Size</th><th>Hash</th><th>Priority</th><th class=\"num\">Uploaded</th><th>Path</th></tr></thead><tbody>{rows}</tbody>"
         ),
@@ -4066,7 +4078,7 @@ fn render_files(state: &WebState) -> String {
     let content = format!(
         "<h1>Files</h1>\
          <div class=\"grid\">{}{}</div>\
-         <section class=\"card\"><h2>Shared folders</h2><p>{folders_html}</p></section>\
+         <section class=\"card\"><h2>Shared folders</h2><div class=\"shared-folders\">{folders_html}</div></section>\
          <section class=\"card\"><h2>Shared files</h2>{rows_table}</section>{FILES_SCRIPT}",
         stat("Shared files", &state.shared_files.len().to_string()),
         total_size_stat
@@ -4379,7 +4391,7 @@ fn render_config(state: &WebState) -> String {
     let mut content = String::from("<h1>Configuration</h1>");
     if state.config.is_empty() {
         content.push_str(
-            "<section class=\"card\"><p class=\"muted\">No configuration values yet.</p></section>",
+            "<section class=\"card\"><p class=\"muted\">No configuration values yet. Start lphant-engine with a config.xml or reload after saving changes.</p></section>",
         );
     }
     let mut tabs = String::new();
@@ -4413,14 +4425,14 @@ fn render_config(state: &WebState) -> String {
                 items.push_str(&format!(
                     "<div class=\"config-item\">\
                      <div class=\"config-info\"><label for=\"{id}\">{label}</label>\
-                     <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge\">{type_badge}</span><span class=\"badge\">Read-only</span></div></div>\
+                     <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge neutral\">{type_badge}</span><span class=\"badge neutral\">Read-only</span></div></div>\
                      <div class=\"config-control\">{control}</div></div>"
                 ));
             } else {
                 items.push_str(&format!(
                     "<div class=\"config-item\" data-config-key=\"{key_escaped}\">\
                      <div class=\"config-info\"><label for=\"{id}\">{label}</label>\
-                     <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge\">{type_badge}</span></div></div>\
+                     <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge neutral\">{type_badge}</span></div></div>\
                      <div class=\"config-control\">{control}</div></div>"
                 ));
             }
