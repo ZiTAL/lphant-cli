@@ -533,6 +533,32 @@ verde).
   (`85.17.116.222:6082`, único servidor con fuentes); Kad ~80 nodos;
   BitTorrent `51413` con port-forward `51413 → 192.168.2.25` y T41g validado.
 
+## Handoff post-v0.5.21 — estado para el siguiente agente (2026-12-24)
+
+- **Repositorio**: `main` en `9c6d2cb` (release `v0.5.21`, CI verde run
+  `51625888985`) más el cierre documental; tag anotado `v0.5.21` publicado.
+- **Tests**: **455** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.21` publicada en GitHub con paquete
+  `lphant-engine-20261224.tar.gz` (SHA-256
+  `020792fc0bd35a207a5c7250cbabf9fbb44b264ff3c446d6e030972fc46900f7`);
+  incluye el pulido UI/UX del resto de páginas web (estados vacíos
+  accionables, badges neutros, tablas/acciones adaptables y error de login
+  asociado al campo).
+- **`opi5`**: binario ARM64 `0.5.21` desplegado (SHA-256
+  `81bc3a7d54bf90c170f7376d612d88407925a6d1dcca2d945593ac33fdd21a55`,
+  backup `/home/pi/lphant-engine.bak-0.5.20-prev30`), `lphant.service` activo,
+  web HTTP 302 `/login` en el puerto 4711, `/home/pi/lphant/src` sincronizado
+  con `engine/` y recompilado en ARM64; `config.xml` sin cambios (SHA-256
+  `2cc432013b032206aee8a5292c9e39e959ae310b7d9215ce7d8e05dc08e16a5f`).
+  Torrent GTA `live` al `59.4%` (`122,506,379,264 / 206,358,904,832` bytes),
+  DHT habilitado (`[::]:33355`, `ipv4_nodes=1245`, `ipv6_nodes=0`) y sin
+  trackers configurados (usa DHT). No tocar config/`.iso` sparse/estado del
+  torrent sin confirmación.
+- **Siguiente candidato**: seguimiento del torrent GTA y validación real del
+  híbrido/matcher/seeding; opcionalmente revisar las descargas eDonkey sin
+  fuentes con confirmación. `rust/` local sin trackear (no commitear).
+
 ## Handoff post-v0.5.18 — estado para el siguiente agente (2026-12-24)
 
 - **Repositorio**: `main` en `4bb3403` (release `v0.5.18`, CI verde run

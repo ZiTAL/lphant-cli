@@ -206,9 +206,10 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
-- **Release `v0.5.21`:** publicada en GitHub el 2026-12-24 con el pulido
-  UI/UX del resto de páginas web (estados vacíos accionables, badges neutros,
-  tablas y acciones adaptables y error de login asociado al campo).
+- **Release `v0.5.21`:** publicada en GitHub el 2026-12-24 y desplegada en
+  `opi5` (ARM64) con el pulido UI/UX del resto de páginas web (estados vacíos
+  accionables, badges neutros, tablas y acciones adaptables y error de login
+  asociado al campo).
 - **Release `v0.5.20`:** publicada en GitHub el 2026-12-24 y desplegada en
   `opi5` (ARM64) con el pulido UI/UX de Home/BitTorrent y Search (badges
   semánticos, ayuda contextual, tablas adaptables y controles sin recortes).

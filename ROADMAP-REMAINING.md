@@ -11,8 +11,9 @@ BT, el matcher cruzado manual y el diagnóstico de trackers/DHT BitTorrent);
 versión `0.5.19` publicada en GitHub el 2026-12-24 y desplegada en `opi5`
 (ARM64) con el híbrido real, la ampliación BT, el matcher cruzado manual y el
 diagnóstico de trackers/DHT; `v0.5.20` publicada y desplegada en `opi5`
-(ARM64) el 2026-12-24 con el pulido UI/UX web y `v0.5.21` publicada el
-2026-12-24 con el pulido UI/UX del resto de páginas web;
+(ARM64) el 2026-12-24 con el pulido UI/UX web y `v0.5.21` publicada y
+desplegada en `opi5` (ARM64) el 2026-12-24 con el pulido UI/UX del resto de
+páginas web;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -650,9 +651,17 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
   un paso siguiente concreto en el estado vacío.
 - Mantiene intactas rutas legacy, nombres de campos y flujos existentes;
   tests web actualizados (**455** tests en total).
-- Release `v0.5.21` publicada en GitHub (tag anotado `v0.5.21`, paquete
-  `lphant-engine-20261224.tar.gz`, SHA-256
-  `020792fc0bd35a207a5c7250cbabf9fbb44b264ff3c446d6e030972fc46900f7`).
+- Release `v0.5.21` publicada en GitHub (commit `9c6d2cb`, tag anotado
+  `v0.5.21`, paquete `lphant-engine-20261224.tar.gz`, SHA-256
+  `020792fc0bd35a207a5c7250cbabf9fbb44b264ff3c446d6e030972fc46900f7`, CI
+  verde run `51625888985`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `81bc3a7d54bf90c170f7376d612d88407925a6d1dcca2d945593ac33fdd21a55`,
+  backup `/home/pi/lphant-engine.bak-0.5.20-prev30`): `lphant.service` activo,
+  `lphant-engine --version` 0.5.21, web 302 `/login`, `config.xml` intacto
+  (`2cc432...5e16a5f`), torrent GTA `live` al `59.4%`
+  (`122,506,379,264 / 206,358,904,832` bytes), DHT habilitado (`[::]:33355`,
+  `ipv4_nodes=1245`, `ipv6_nodes=0`) y `bt trackers 0` sin trackers
+  configurados (usa DHT). Sin cambios en config/torrent/ISO/`opencode.sh`.
   `cargo fmt --all --check`, `cargo test --workspace`, `./tests/all.sh` y
   `clippy -D warnings` con `/usr/bin/rustc` en verde.
 

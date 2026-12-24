@@ -4,9 +4,8 @@ Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-24): **455 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
-(T20–T44) están completas; **`v0.5.21`** está publicada en GitHub
-(pulido UI/UX del resto de páginas web) y `v0.5.20` desplegada en `opi5`
-(ARM64) con el pulido UI/UX web
+(T20–T44) están completas; **`v0.5.21`** está publicada en GitHub y desplegada
+en `opi5` (ARM64) con el pulido UI/UX del resto de páginas web
 (híbrido real eDonkey + BitTorrent, ampliación BitTorrent con UDP/DHT/seeding,
 matcher cruzado manual CLI+web y diagnóstico de trackers/DHT BitTorrent;
 incluye la cuarentena de fuentes muertas eDonkey/Kad y la cola justa de subida
@@ -123,10 +122,17 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   tablas de ficheros y servidores con anchos/overflow seguros, filas de
   acciones de servidor con wrap, carpetas compartidas en flex-wrap y error de
   login asociado al campo (`aria-invalid`/`aria-describedby`).
-- Release `v0.5.21` publicada en GitHub el 2026-12-24 (tag anotado
-  `v0.5.21`, paquete `lphant-engine-20261224.tar.gz`, SHA-256
-  `020792fc0bd35a207a5c7250cbabf9fbb44b264ff3c446d6e030972fc46900f7`) con el
-  pulido UI/UX del resto de la web; despliegue en `opi5` pendiente.
+- Release `v0.5.21` publicada en GitHub el 2026-12-24 (commit `9c6d2cb`, tag
+  anotado `v0.5.21`, paquete `lphant-engine-20261224.tar.gz`, SHA-256
+  `020792fc0bd35a207a5c7250cbabf9fbb44b264ff3c446d6e030972fc46900f7`, CI
+  verde run `51625888985`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `81bc3a7d54bf90c170f7376d612d88407925a6d1dcca2d945593ac33fdd21a55`,
+  backup `/home/pi/lphant-engine.bak-0.5.20-prev30`): `lphant.service` activo,
+  `lphant-engine --version` 0.5.21, web 302 `/login` en el puerto 4711,
+  `config.xml` intacto (`2cc432...5e16a5f`), torrent GTA `live` al `59.4%`
+  (`122,506,379,264 / 206,358,904,832` bytes), DHT habilitado (`[::]:33355`,
+  `ipv4_nodes=1245`, `ipv6_nodes=0`) y `bt trackers 0` sin trackers
+  configurados (usa DHT). Sin cambios en config/torrent/ISO/`opencode.sh`.
 - Mantiene intactas rutas legacy, nombres de campos y flujos existentes;
   **455 tests** (`./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc`
   verdes).
