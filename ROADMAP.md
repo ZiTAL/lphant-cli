@@ -1,9 +1,9 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-24): release `v0.5.18` publicada en GitHub, **414
-> tests** en `main` y `v0.5.18` (incluye cuarentena de fuentes muertas
-> eDonkey/Kad por fichero y cola justa de subida eDonkey por peer) (subida
-> eDonkey sin bloquear `UploadQueue`/`CreditLedger`
+> Estado actual (2026-12-24): release `v0.5.18` publicada en GitHub y
+> desplegada en `opi5` (ARM64), **414 tests** en `main` y `v0.5.18` (incluye
+> cuarentena de fuentes muertas eDonkey/Kad por fichero y cola justa de subida
+> eDonkey por peer) (subida eDonkey sin bloquear `UploadQueue`/`CreditLedger`
 > durante E/S; incluye caché persistente de hashes de `SharedFolders`, pipeline
 > eDonkey adaptativo RTT/BDP, fastresume BT, límites, diagnóstico por peer y
 > fixes de `v0.5.12`/`v0.5.13`);
@@ -528,6 +528,28 @@ verde).
 - **Red**: IP pública `91.116.161.248`; eDonkey `ed2k-rust`
   (`85.17.116.222:6082`, único servidor con fuentes); Kad ~80 nodos;
   BitTorrent `51413` con port-forward `51413 → 192.168.2.25` y T41g validado.
+
+## Handoff post-v0.5.18 — estado para el siguiente agente (2026-12-24)
+
+- **Repositorio**: `main` en `4bb3403` (release `v0.5.18`, CI verde run
+  `51554850144` tras rerun) más el cierre documental y el fix de aislamiento
+  de directorios temporales en `session/tests.rs` (sin cambio de binario).
+  Tag anotado `v0.5.18` publicado.
+- **Tests**: **414** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.18` publicada en GitHub con paquete
+  `lphant-engine-20261224.tar.gz` (SHA-256
+  `9ecddef0e...f46d49`); incluye cuarentena de fuentes muertas eDonkey/Kad
+  por fichero y cola justa de subida eDonkey por peer (`UploadFairQueue`).
+- **`opi5`**: binario ARM64 `0.5.18` desplegado (SHA-256
+  `f92c38da...203896d`; backup `/home/pi/lphant-engine.bak-0.5.17-prev27`),
+  `lphant.service` activo, web HTTP 302 (login), `/home/pi/lphant/src`
+  sincronizado con `engine/` y recompilado; `config.xml` sin cambios (SHA-256
+  `2cc432013b032206aee8a5292c9e39e959ae310b7d9215ce7d8e05dc08e16a5f`).
+  No tocar config/`.iso` sparse/estado del torrent sin confirmación.
+- **Siguiente candidato**: diagnóstico de trackers/DHT de BitTorrent y
+  seguimiento del torrent GTA; opcionalmente revisar `opi5` sin cambios de
+  config.
 
 ## Handoff post-v0.5.17 — estado para el siguiente agente (2026-12-23)
 

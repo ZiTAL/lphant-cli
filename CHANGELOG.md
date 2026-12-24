@@ -32,8 +32,12 @@ cola justa de subida eDonkey por peer (publicada en GitHub el 2026-12-24).
   >4 GiB requests, and stalled-peer lock availability.
 - Release: `v0.5.18` publicada en GitHub con paquete
   `lphant-engine-20261224.tar.gz` (SHA-256
-  `9ecddef0ee742cccba1270e69b45b1cfc9ac4969586d0cbd0b446a103fa46d49`).
-  Tests: **414** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+  `9ecddef0ee742cccba1270e69b45b1cfc9ac4969586d0cbd0b446a103fa46d49`);
+  desplegada en `opi5` (ARM64, SHA-256
+  `f92c38da9f7a248340f8949ddc38bf4b1c27e4795293aeb5c84eef980203896d`,
+  backup `/home/pi/lphant-engine.bak-0.5.17-prev27`). Tests: **414**
+  (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes). CI del push de
+  release en verde (run `51554850144`).
 
 ## 0.5.17 — 2026-12-23
 

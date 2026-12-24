@@ -28,6 +28,23 @@ lectura). `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la
 alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 **414 tests** en verde.
 
+### Cierre v0.5.18 (2026-12-24)
+- Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,
+  paquete `lphant-engine-20261224.tar.gz`, SHA-256
+  `9ecddef0ee742cccba1270e69b45b1cfc9ac4969586d0cbd0b446a103fa46d49`).
+- `opi5` actualizado a ARM64 `0.5.18` (SHA-256
+  `f92c38da9f7a248340f8949ddc38bf4b1c27e4795293aeb5c84eef980203896d`,
+  backup `/home/pi/lphant-engine.bak-0.5.17-prev27`): `lphant.service`
+  activo, web 302 login, `/home/pi/lphant/src` sincronizado/recompilado y
+  `config.xml` intacto (`2cc432...5e16a5f`).
+- CI del push en verde (run `51554850144`, rerun); se corrigió la colisión de
+  directorios temporales de `session/tests.rs` en `main` (sin cambio de
+  binario). `./tests/all.sh` y clippy con `/usr/bin/rustc` verdes; **414
+  tests**.
+- Siguiente candidato: diagnóstico de trackers/DHT de BitTorrent y
+  seguimiento del torrent GTA; no tocar config/`.iso`/torrent sin
+  confirmación.
+
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
 

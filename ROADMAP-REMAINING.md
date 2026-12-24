@@ -6,10 +6,12 @@ build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
 por el usuario el 2026-12-23; 414 tests en `main` (395 en `v0.5.17`, 414 en
-`v0.5.18`); versión `0.5.18` publicada en GitHub el 2026-12-24, que incluye
-la cuarentena de fuentes muertas eDonkey/Kad por fichero y la cola justa de
-subida eDonkey por peer; `v0.5.17` del 2026-12-23, commit `6600a23`, CI verde
-run `51448717833`) e incluye subida eDonkey sin bloquear los locks globales
+`v0.5.18`); versión `0.5.18` publicada en GitHub el 2026-12-24 (commit
+`4bb3403`, CI verde run `51554850144`) y desplegada en `opi5` (ARM64), que
+incluye la cuarentena de fuentes muertas eDonkey/Kad por fichero y la cola
+justa de subida eDonkey por peer; `v0.5.17` del 2026-12-23, commit `6600a23`,
+CI verde run `51448717833`) e incluye subida eDonkey sin bloquear los locks
+globales
 durante E/S, caché persistente de hashes de `SharedFolders`, diagnóstico
 por peer y pipeline eDonkey adaptativo RTT/BDP, fastresume, límites y pipeline
 eDonkey, los fixes post-`v0.5.11` (`SharedFolders`,
@@ -493,6 +495,26 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.18` solo con aprobación):
   `--config 'build.rustc="/usr/bin/rustc"'`) en verde.
 - Siguiente candidato: diagnóstico de trackers/DHT BitTorrent o publicar
   `v0.5.18` con aprobación explícita.
+
+## R. Release v0.5.18 (2026-12-24) — [x]
+
+- Bump a `0.5.18` (`engine/Cargo.toml`, `Cargo.lock`); **414 tests**;
+  `cargo fmt --all`, `cargo test --workspace`, `./tests/all.sh` y
+  `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- Paquete `lphant-engine-20261224.tar.gz` (SHA-256
+  `9ecddef0ee742cccba1270e69b45b1cfc9ac4969586d0cbd0b446a103fa46d49`);
+  release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado).
+- `opi5` (ARM64): binario `0.5.18` instalado (SHA-256
+  `f92c38da9f7a248340f8949ddc38bf4b1c27e4795293aeb5c84eef980203896d`,
+  backup `/home/pi/lphant-engine.bak-0.5.17-prev27`), `lphant.service`
+  activo, web 302 (login), `/home/pi/lphant/src` sincronizado y recompilado;
+  `config.xml` intacto (SHA-256 `2cc432...`).
+- CI del push de release: run `51554850144` en verde tras rerun; se corrigió
+  el aislamiento de directorios temporales en `session/tests.rs` (colisión
+  entre `unique_path("queue")` y el test de restauración de cola), sin cambio
+  de binario.
+- Siguiente candidato: diagnóstico de trackers/DHT de BitTorrent y
+  seguimiento del torrent GTA.
 
 ## Criterio de terminación del bucle
 
