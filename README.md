@@ -206,9 +206,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
-- **Release `v0.5.20`:** publicada en GitHub el 2026-12-24 con el pulido
-  UI/UX de Home/BitTorrent y Search (badges semánticos, ayuda contextual,
-  tablas adaptables y controles sin recortes).
+- **Release `v0.5.20`:** publicada en GitHub el 2026-12-24 y desplegada en
+  `opi5` (ARM64) con el pulido UI/UX de Home/BitTorrent y Search (badges
+  semánticos, ayuda contextual, tablas adaptables y controles sin recortes).
 - **Release `v0.5.19`:** publicada en GitHub el 2026-12-24 y desplegada en
   `opi5` (ARM64) con el híbrido real eDonkey + BitTorrent, la ampliación
   BitTorrent (UDP, DHT y seeding), el matcher cruzado manual CLI+web y el

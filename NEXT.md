@@ -4,8 +4,8 @@ Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-24): **455 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
-(T20–T44) están completas; **`v0.5.19`** está publicada en GitHub y desplegada
-en `opi5` (ARM64) y **`v0.5.20`** publicada en GitHub con el pulido UI/UX web
+(T20–T44) están completas; **`v0.5.20`** está publicada en GitHub y desplegada
+en `opi5` (ARM64) con el pulido UI/UX web
 (híbrido real eDonkey + BitTorrent, ampliación BitTorrent con UDP/DHT/seeding,
 matcher cruzado manual CLI+web y diagnóstico de trackers/DHT BitTorrent;
 incluye la cuarentena de fuentes muertas eDonkey/Kad y la cola justa de subida
@@ -103,8 +103,17 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - **Check trackers** se omite en torrents sin trackers configurados (solo DHT)
   para no ofrecer una acción sin efecto; los torrents GTA/DHT-only muestran
   solo **Find eDonkey** y el diagnóstico explica que usan DHT.
-- Release `v0.5.20` publicada en GitHub el 2026-12-24 (tag `v0.5.20`) con
-  este pulido UI/UX; despliegue en `opi5` pendiente de la fase de deploy.
+- Release `v0.5.20` publicada en GitHub el 2026-12-24 (commit `dad73c5`, tag
+  `v0.5.20`, paquete `lphant-engine-20261224.tar.gz`, SHA-256
+  `485fce6868f66e68ef6e68787da5eabc44f47c53948fd8be67abfb300c81cee0`, CI
+  verde run `51593393274`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `350e2a085f82eecc4ae6422d5bc04d91c378011990a8f8ca34a3bea7ab55abf1`,
+  backup `/home/pi/lphant-engine.bak-0.5.19-prev29`): `lphant.service` activo,
+  `lphant-engine --version` 0.5.20, web 302 `/login`, `config.xml` intacto
+  (`2cc432...5e16a5f`), torrent GTA `live` al `39.4%`
+  (`81,385,422,848 / 206,358,904,832` bytes), DHT habilitado (`[::]:33355`,
+  `ipv4_nodes=1194`, `outstanding=183`) y `bt trackers 0` sin trackers
+  configurados (usa DHT). Sin cambios en config/torrent/ISO/`opencode.sh`.
 
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,

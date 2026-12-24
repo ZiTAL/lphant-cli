@@ -10,8 +10,8 @@ por el usuario el 2026-12-23; 455 tests en `main` (395 en `v0.5.17`, 414 en
 BT, el matcher cruzado manual y el diagnóstico de trackers/DHT BitTorrent);
 versión `0.5.19` publicada en GitHub el 2026-12-24 y desplegada en `opi5`
 (ARM64) con el híbrido real, la ampliación BT, el matcher cruzado manual y el
-diagnóstico de trackers/DHT; `v0.5.20` publicada el 2026-12-24 con el pulido
-UI/UX web;
+diagnóstico de trackers/DHT; `v0.5.20` publicada y desplegada en `opi5`
+(ARM64) el 2026-12-24 con el pulido UI/UX web;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -625,6 +625,18 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
   reanudada (~32,429 B/s), DHT habilitado (`[::]:33355`, `ipv4_nodes=1194`,
   `ipv6_nodes=0`, `outstanding=174`) y `bt trackers 0` sin trackers
   configurados (usa DHT). Sin cambios en config/torrent/ISO/`opencode.sh`.
+- Release `v0.5.20` publicada en GitHub (commit `dad73c5`, tag anotado
+  `v0.5.20`, paquete `lphant-engine-20261224.tar.gz`, SHA-256
+  `485fce6868f66e68ef6e68787da5eabc44f47c53948fd8be67abfb300c81cee0`) y
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `350e2a085f82eecc4ae6422d5bc04d91c378011990a8f8ca34a3bea7ab55abf1`,
+  backup `/home/pi/lphant-engine.bak-0.5.19-prev29`): `lphant.service` activo,
+  `lphant-engine --version` 0.5.20, web 302 `/login`, `config.xml` intacto
+  (`2cc432...5e16a5f`). Torrent GTA `live` al `39.4%`
+  (`81,385,422,848 / 206,358,904,832` bytes) tras el reinicio; DHT habilitado
+  (`[::]:33355`, `ipv4_nodes=1194`, `ipv6_nodes=0`, `outstanding=183`) y
+  `bt trackers 0` sin trackers configurados (usa DHT). Sin cambios en
+  config/torrent/ISO/`opencode.sh`. CI de release en verde (run `51593393274`).
 
 ## Criterio de terminación del bucle
 
