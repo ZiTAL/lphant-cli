@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.20 — 2026-12-24
+
+Release de pulido UI/UX de la web para los flujos nuevos de BitTorrent y el
+matcher (publicada en GitHub el 2026-12-24).
 
 ### Changed
 - Web UI polish for the new BitTorrent workflows: semantic badges for
@@ -11,6 +14,10 @@
   wrapping BitTorrent controls cell so Resume/Pause/Remove, Find eDonkey and
   Check trackers do not clip. Check trackers is omitted for torrents without
   configured trackers (DHT-only torrents) to avoid a dead action.
+- Release: `v0.5.20` publicada en GitHub con paquete
+  `lphant-engine-20261224.tar.gz` (SHA-256
+  `485fce6868f66e68ef6e68787da5eabc44f47c53948fd8be67abfb300c81cee0`).
+  Tests: **455** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
 
 ## 0.5.19 — 2026-12-24
 
