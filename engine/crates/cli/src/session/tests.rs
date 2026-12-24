@@ -3293,13 +3293,7 @@ fn displaysearch_sorts_size_and_availability() {
 
 #[test]
 fn persists_and_restores_download_queue() {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "lphant-session-queue-{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
+    let dir = unique_path("queue-persist");
 
     let mut download = Download::new([0xAB; 16], 1_000, vec![[0xCD; 16]]);
     download.name = "saved.bin".to_string();
@@ -3415,13 +3409,8 @@ fn retry_starts_at_most_one_pending_transfer_per_tick() {
 
 #[test]
 fn restored_download_resumes_and_failed_transfer_is_retried() {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "lphant-session-resume-{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = unique_path("resume");
     let hash = [0xAB; 16];
     let mut download = Download::new(hash, 1_000, vec![[0xCD; 16]]);
     download.name = "restored.bin".into();
