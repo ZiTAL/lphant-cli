@@ -113,6 +113,18 @@ pub enum Command {
         index: Option<usize>,
         all: bool,
     },
+    /// `sted` / `stbt`: stop one network side of a hybrid download.
+    StopHybrid {
+        index: Option<usize>,
+        all: bool,
+        bt: bool,
+    },
+    /// `resued` / `resubt`: resume one network side of a hybrid download.
+    ResumeHybrid {
+        index: Option<usize>,
+        all: bool,
+        bt: bool,
+    },
     Search {
         query: String,
     },
@@ -254,6 +266,10 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         },
         "stop" => parse_stop_resume(rest, false)?,
         "resume" => parse_stop_resume(rest, true)?,
+        "sted" => parse_hybrid_stop_resume(rest, false, false)?,
+        "stbt" => parse_hybrid_stop_resume(rest, false, true)?,
+        "resued" => parse_hybrid_stop_resume(rest, true, false)?,
+        "resubt" => parse_hybrid_stop_resume(rest, true, true)?,
         "search" => {
             let query = rest.trim();
             if query.is_empty() {
@@ -329,8 +345,6 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         "detachelink" => Command::DetachLink {
             index: parse_usize(rest)?,
         },
-        "resued" | "resubt" => parse_stop_resume(rest, true)?,
-        "sted" | "stbt" => parse_stop_resume(rest, false)?,
         other if other.starts_with("ed2k") => Command::AddLink {
             link: trimmed.to_string(),
         },
@@ -510,6 +524,15 @@ fn parse_stop_resume(rest: &str, resume: bool) -> Result<Command, ParseError> {
             index: Some(index),
             all: false,
         }
+    })
+}
+
+fn parse_hybrid_stop_resume(rest: &str, resume: bool, bt: bool) -> Result<Command, ParseError> {
+    let parsed = parse_stop_resume(rest, resume)?;
+    Ok(match parsed {
+        Command::Stop { index, all } => Command::StopHybrid { index, all, bt },
+        Command::Resume { index, all } => Command::ResumeHybrid { index, all, bt },
+        other => other,
     })
 }
 
@@ -748,23 +771,34 @@ mod tests {
         assert_eq!(parse("detachelink 2"), Ok(Command::DetachLink { index: 2 }));
         assert_eq!(
             parse("sted /all"),
-            Ok(Command::Stop {
+            Ok(Command::StopHybrid {
                 index: None,
-                all: true
+                all: true,
+                bt: false
             })
         );
         assert_eq!(
             parse("resued 3"),
-            Ok(Command::Resume {
+            Ok(Command::ResumeHybrid {
                 index: Some(3),
-                all: false
+                all: false,
+                bt: false
             })
         );
         assert_eq!(
             parse("stbt 1"),
-            Ok(Command::Stop {
+            Ok(Command::StopHybrid {
                 index: Some(1),
-                all: false
+                all: false,
+                bt: true
+            })
+        );
+        assert_eq!(
+            parse("resubt /all"),
+            Ok(Command::ResumeHybrid {
+                index: None,
+                all: true,
+                bt: true
             })
         );
     }

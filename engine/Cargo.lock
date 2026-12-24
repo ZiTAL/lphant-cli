@@ -1748,6 +1748,7 @@ dependencies = [
  "lphant-bittorrent",
  "lphant-core",
  "lphant-ed2k",
+ "lphant-hybrid",
  "lphant-kad",
  "lphant-web",
 ]
@@ -1766,6 +1767,15 @@ version = "0.5.18"
 dependencies = [
  "flate2",
  "lphant-core",
+]
+
+[[package]]
+name = "lphant-hybrid"
+version = "0.5.18"
+dependencies = [
+ "lphant-bittorrent",
+ "lphant-core",
+ "lphant-ed2k",
 ]
 
 [[package]]

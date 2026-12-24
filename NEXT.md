@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-24): **414 tests** en `main` y `v0.5.18` (395 en `v0.5.17`); todas las tareas autónomas
+Estado actual (2026-12-24): **426 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.18`** está publicada en GitHub
 (cuarentena de fuentes muertas eDonkey/Kad por fichero y cola justa de subida
 eDonkey por peer; incluye la subida eDonkey sin locks globales durante E/S de
@@ -26,7 +26,20 @@ Advanced/Other fusionadas y controles en una fila (`e746962`, `03fa8da`,
 **eDonkey Username** editable desde Config → eDonkey / Kad (Status solo
 lectura). `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la
 alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
-**414 tests** en verde.
+**426 tests** en verde.
+
+### Post-v0.5.18 — híbrido real (2026-12-24)
+- Nuevo crate `hybrid` + `SharedDownload` en `ed2k`: `attach` empareja un
+  torrent v1 single-file con un elink de igual tamaño/nombre y descarga ambas
+  redes en un único `.part` con verificación cruzada MD4/SHA-1, aborto por
+  mismatch, persistencia `.hybrid.state` para reinicio, `detachelink`,
+  `stbt`/`resubt`/`sted`/`resued` y progreso en la cola normal.
+- Worker BT híbrido propio sobre `lphant-bittorrent` (HTTP tracker + peers
+  iniciales + upload de piezas verificadas); sin DHT/UDP/magnet en híbrido
+  todavía y sin seeding híbrido completo tras completar.
+- **426 tests** (+12); `cargo test --workspace`, `./tests/all.sh`, `fmt` y
+  `clippy -D warnings` con `/usr/bin/rustc` verdes. Sin tag ni release nueva;
+  `v0.5.19`/despliegue en `opi5` solo con aprobación explícita.
 
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,

@@ -347,6 +347,15 @@ impl BtSession {
         self.list().into_iter().find(|torrent| torrent.id == id)
     }
 
+    /// Resolved `.torrent` metadata bytes for one managed torrent, used when
+    /// moving it into a hybrid eDonkey + BitTorrent transfer.
+    pub fn torrent_bytes(&self, id: usize) -> Option<Vec<u8>> {
+        let handle = self.handle(id).ok()?;
+        handle
+            .with_metadata(|metadata| metadata.torrent_bytes.to_vec())
+            .ok()
+    }
+
     /// Live peers for one torrent (address, client and per-peer counters).
     pub fn peers(&self, id: usize) -> Result<Vec<BtPeer>, BtError> {
         let handle = self.handle(id)?;

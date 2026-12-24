@@ -3,6 +3,7 @@
 use std::fmt;
 
 use crate::bencode::{self, BencodeError, Value};
+use crate::sha1::sha1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TorrentFile {
@@ -13,12 +14,14 @@ pub struct TorrentFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TorrentInfo {
     pub announce: Option<String>,
+    pub info_hash: [u8; 20],
     pub name: String,
     pub piece_length: u64,
     /// 20-byte SHA-1 hash per piece.
     pub pieces: Vec<[u8; 20]>,
     pub total_length: u64,
     pub files: Vec<TorrentFile>,
+    pub single_file: bool,
 }
 
 #[derive(Debug)]
@@ -95,8 +98,10 @@ impl TorrentInfo {
             })
             .collect();
 
+        let mut single_file = false;
         let (total_length, files) = if let Some(length) = info.get("length").and_then(Value::as_int)
         {
+            single_file = true;
             if length < 0 {
                 return Err(TorrentError::Invalid("info.length"));
             }
@@ -146,14 +151,107 @@ impl TorrentInfo {
             return Err(TorrentError::Missing("info.length or info.files"));
         };
 
+        let info_bytes = extract_info_bytes(bytes)?;
         Ok(Self {
             announce,
+            info_hash: sha1(info_bytes),
             name,
             piece_length: piece_length as u64,
             pieces,
             total_length,
             files,
+            single_file,
         })
+    }
+}
+
+/// Returns the exact bencoded `info` dictionary bytes from a `.torrent`.
+fn extract_info_bytes(bytes: &[u8]) -> Result<&[u8], TorrentError> {
+    if bytes.first() != Some(&b'd') {
+        return Err(TorrentError::Invalid("root is not a dictionary"));
+    }
+    let mut pos = 1usize;
+    loop {
+        match bytes.get(pos) {
+            Some(b'e') => break,
+            Some(_) => {}
+            None => return Err(TorrentError::Invalid("unterminated torrent dictionary")),
+        }
+        let key = read_bencode_bytes(bytes, &mut pos)?;
+        if key == b"info" {
+            let start = pos;
+            skip_bencode_value(bytes, &mut pos)?;
+            return Ok(&bytes[start..pos]);
+        }
+        skip_bencode_value(bytes, &mut pos)?;
+    }
+    Err(TorrentError::Missing("info"))
+}
+
+fn read_bencode_bytes<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a [u8], TorrentError> {
+    let start = *pos;
+    let mut colon = None;
+    let mut cursor = start;
+    while let Some(&byte) = bytes.get(cursor) {
+        if byte == b':' {
+            colon = Some(cursor);
+            break;
+        }
+        if !byte.is_ascii_digit() {
+            return Err(TorrentError::Invalid("bencode string length"));
+        }
+        cursor += 1;
+    }
+    let colon = colon.ok_or(TorrentError::Invalid("bencode string length"))?;
+    let len: usize = std::str::from_utf8(&bytes[start..colon])
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .ok_or(TorrentError::Invalid("bencode string length"))?;
+    let data_start = colon + 1;
+    let data_end = data_start
+        .checked_add(len)
+        .ok_or(TorrentError::Invalid("bencode string length"))?;
+    if data_end > bytes.len() {
+        return Err(TorrentError::Invalid("truncated bencode string"));
+    }
+    *pos = data_end;
+    Ok(&bytes[data_start..data_end])
+}
+
+fn skip_bencode_value(bytes: &[u8], pos: &mut usize) -> Result<(), TorrentError> {
+    match bytes.get(*pos).copied() {
+        Some(b'i') => {
+            let end = bytes
+                .get(*pos..)
+                .and_then(|rest| rest.iter().position(|&byte| byte == b'e'))
+                .ok_or(TorrentError::Invalid("unterminated bencode integer"))?;
+            *pos += end + 1;
+            Ok(())
+        }
+        Some(b'l') | Some(b'd') => {
+            let is_dict = bytes[*pos] == b'd';
+            *pos += 1;
+            loop {
+                match bytes.get(*pos) {
+                    Some(b'e') => {
+                        *pos += 1;
+                        return Ok(());
+                    }
+                    Some(_) => {
+                        if is_dict {
+                            read_bencode_bytes(bytes, pos)?;
+                        }
+                        skip_bencode_value(bytes, pos)?;
+                    }
+                    None => return Err(TorrentError::Invalid("unterminated bencode container")),
+                }
+            }
+        }
+        Some(byte) if byte.is_ascii_digit() => {
+            read_bencode_bytes(bytes, pos)?;
+            Ok(())
+        }
+        _ => Err(TorrentError::Invalid("unexpected bencode value")),
     }
 }
 

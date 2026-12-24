@@ -1,7 +1,9 @@
 # Roadmap — lphant-cli
 
 > Estado actual (2026-12-24): release `v0.5.18` publicada en GitHub y
-> desplegada en `opi5` (ARM64), **414 tests** en `main` y `v0.5.18` (incluye
+> desplegada en `opi5` (ARM64), **426 tests** en `main` (414 en `v0.5.18`;
+> `main` añade el híbrido real eDonkey + BitTorrent con `.part` compartido,
+> verificación cruzada MD4/SHA-1 y persistencia) (incluye
 > cuarentena de fuentes muertas eDonkey/Kad por fichero y cola justa de subida
 > eDonkey por peer) (subida eDonkey sin bloquear `UploadQueue`/`CreditLedger`
 > durante E/S; incluye caché persistente de hashes de `SharedFolders`, pipeline

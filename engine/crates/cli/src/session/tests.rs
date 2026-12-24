@@ -1775,6 +1775,435 @@ fn bittorrent_torrents_persist_across_restart_and_removal() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+fn hybrid_torrent_bytes(
+    name: &str,
+    data: &[u8],
+    piece_length: u64,
+    announce: Option<&str>,
+) -> Vec<u8> {
+    use lphant_bittorrent::bencode::{self, Value};
+    use std::collections::BTreeMap;
+
+    let pieces: Vec<u8> = data
+        .chunks(piece_length as usize)
+        .flat_map(lphant_bittorrent::sha1::sha1)
+        .collect();
+    let mut info = BTreeMap::new();
+    info.insert("length".into(), Value::int(data.len() as i64));
+    info.insert("name".into(), Value::text(name));
+    info.insert("piece length".into(), Value::int(piece_length as i64));
+    info.insert("pieces".into(), Value::bytes(pieces));
+    let mut root = BTreeMap::new();
+    if let Some(announce) = announce {
+        root.insert("announce".into(), Value::text(announce));
+    }
+    root.insert("info".into(), Value::dict(info));
+    bencode::encode(&Value::dict(root))
+}
+
+fn spawn_hybrid_bt_tracker(
+    peer: SocketAddr,
+    info_hash: [u8; 20],
+) -> (String, thread::JoinHandle<()>) {
+    use lphant_bittorrent::bencode::{self, Value};
+    use std::collections::BTreeMap;
+    use std::io::{Read, Write};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        let mut byte = [0u8; 1];
+        while stream.read(&mut byte).unwrap_or(0) == 1 {
+            request.push(byte[0]);
+            if request.ends_with(b"\r\n\r\n") {
+                break;
+            }
+        }
+        let request_text = String::from_utf8_lossy(&request);
+        let encoded: String = info_hash
+            .iter()
+            .map(|byte| format!("%{byte:02X}"))
+            .collect();
+        assert!(
+            request_text.contains(&format!("info_hash={encoded}"))
+                || request_text.contains("info_hash="),
+            "bad tracker request: {request_text}"
+        );
+        let SocketAddr::V4(peer_v4) = peer else {
+            panic!("IPv4 peer required");
+        };
+        let mut compact = peer_v4.ip().octets().to_vec();
+        compact.extend_from_slice(&peer_v4.port().to_be_bytes());
+        let mut root = BTreeMap::new();
+        root.insert("interval".into(), Value::int(5));
+        root.insert("peers".into(), Value::bytes(compact));
+        let body = bencode::encode(&Value::dict(root));
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+        stream.write_all(&body).unwrap();
+    });
+    (format!("http://{addr}/announce"), handle)
+}
+
+fn spawn_hybrid_bt_seeder(
+    data: Vec<u8>,
+    piece_length: u64,
+    info_hash: [u8; 20],
+) -> (SocketAddr, thread::JoinHandle<()>) {
+    use lphant_bittorrent::peer::{
+        read_handshake, read_message, write_handshake, write_message, Handshake, Message,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let client = read_handshake(&mut stream).unwrap();
+        assert_eq!(client.info_hash, info_hash);
+        write_handshake(&mut stream, &Handshake::new(info_hash, [0x88; 20])).unwrap();
+        let piece_count = data.len().div_ceil(piece_length as usize);
+        let mut bitfield = vec![0u8; piece_count.div_ceil(8)];
+        for index in 0..piece_count {
+            bitfield[index / 8] |= 0x80 >> (index % 8);
+        }
+        let mut sent_bitfield = false;
+        loop {
+            let message = match read_message(&mut stream) {
+                Ok(message) => message,
+                Err(_) => break,
+            };
+            match message {
+                Message::Interested if !sent_bitfield => {
+                    write_message(&mut stream, &Message::Bitfield(bitfield.clone())).unwrap();
+                    write_message(&mut stream, &Message::Unchoke).unwrap();
+                    sent_bitfield = true;
+                }
+                Message::Request {
+                    index,
+                    begin,
+                    length,
+                } => {
+                    let start = index as usize * piece_length as usize + begin as usize;
+                    let end = start + length as usize;
+                    if end <= data.len() {
+                        write_message(
+                            &mut stream,
+                            &Message::Piece {
+                                index,
+                                begin,
+                                data: data[start..end].to_vec(),
+                            },
+                        )
+                        .unwrap();
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    (addr, handle)
+}
+
+#[test]
+fn attach_hybrid_downloads_via_bittorrent_and_finalizes() {
+    let data: Vec<u8> = (0..64 * 1024).map(|index| (index * 23 + 5) as u8).collect();
+    let name = "hybrid.bin";
+    let hash = md4(&data);
+    let piece_length = 16 * 1024;
+    let placeholder = hybrid_torrent_bytes(name, &data, piece_length, None);
+    let info_hash = lphant_bittorrent::TorrentInfo::parse(&placeholder)
+        .unwrap()
+        .info_hash;
+    let (peer_addr, peer) = spawn_hybrid_bt_seeder(data.clone(), piece_length, info_hash);
+    let (announce, tracker) = spawn_hybrid_bt_tracker(peer_addr, info_hash);
+    let bytes = hybrid_torrent_bytes(name, &data, piece_length, Some(&announce));
+    assert_eq!(
+        lphant_bittorrent::TorrentInfo::parse(&bytes)
+            .unwrap()
+            .info_hash,
+        info_hash
+    );
+
+    let dir = unique_path("hybrid-attach");
+    std::fs::create_dir_all(&dir).unwrap();
+    let torrent_path = dir.join("hybrid.torrent");
+    std::fs::write(&torrent_path, &bytes).unwrap();
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.config.set("TCPPort", "ushort", Value::UShort(0));
+    session.start_services(&ServiceConfig {
+        bt_port: Some(0),
+        bt_dir: Some(dir.clone()),
+        ..ServiceConfig::default()
+    });
+    assert!(
+        session.bittorrent.is_some(),
+        "bt: {}",
+        session.bt_error.clone().unwrap_or_default()
+    );
+    let added = session.handle(Command::BitTorrent(BtAction::Add(
+        torrent_path.to_string_lossy().into_owned(),
+    )));
+    assert!(added.contains("added torrent"), "{added}");
+    let torrent_id = session.bittorrent.as_ref().unwrap().list()[0].id;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline
+        && session
+            .bittorrent
+            .as_ref()
+            .and_then(|bt| bt.torrent_bytes(torrent_id))
+            .is_none()
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let link = format!(
+        "ed2k://|file|{name}|{}|{}|/",
+        data.len(),
+        hex(&hash).to_uppercase()
+    );
+    let output = session.handle(Command::Attach {
+        index: torrent_id,
+        link,
+    });
+    assert!(output.contains("attached"), "{output}");
+    assert!(session.hybrids.contains_key(&hash));
+    assert!(session.bt_hybrids.contains_key(&torrent_id));
+    assert!(session
+        .bittorrent
+        .as_ref()
+        .is_none_or(|bt| bt.get(torrent_id).is_none()));
+
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline && !session.completed_paths.contains_key(&hash) {
+        session.tick();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        session.completed_paths.contains_key(&hash),
+        "hybrid did not finalize: {} errors={:?}",
+        session.render_files(FilesFilter::default()),
+        session.transfer_errors
+    );
+    let final_path = session.completed_paths.get(&hash).unwrap().clone();
+    assert_eq!(std::fs::read(&final_path).unwrap(), data);
+    assert!(session
+        .downloads
+        .get(0)
+        .is_some_and(|download| download.is_complete()));
+    assert!(session.transfer_errors.is_empty());
+    assert!(session.hybrids.is_empty());
+    drop(session);
+    peer.join().unwrap();
+    tracker.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(final_path);
+}
+
+#[test]
+fn attach_hybrid_downloads_via_ed2k_and_shares() {
+    let data: Vec<u8> = (0..64 * 1024).map(|index| (index * 31 + 3) as u8).collect();
+    let name = "hybrid-edk.bin";
+    let hash = md4(&data);
+    let (peer_addr, peer) = spawn_mock_peer(data.clone(), hash);
+    let (server_addr, server) = spawn_source_server(peer_addr, hash, Duration::from_millis(500));
+    let bytes = hybrid_torrent_bytes(name, &data, 16 * 1024, None);
+
+    let dir = unique_path("hybrid-edk");
+    std::fs::create_dir_all(&dir).unwrap();
+    let torrent_path = dir.join("hybrid-edk.torrent");
+    std::fs::write(&torrent_path, &bytes).unwrap();
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.config.set("TCPPort", "ushort", Value::UShort(0));
+    session.start_services(&ServiceConfig {
+        bt_port: Some(0),
+        bt_dir: Some(dir.clone()),
+        ed2k_server: Some(server_addr),
+        ..ServiceConfig::default()
+    });
+    assert!(session.bittorrent.is_some());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline
+        && !session
+            .ed2k
+            .as_ref()
+            .is_some_and(|service| service.status().connected)
+    {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let added = session.handle(Command::BitTorrent(BtAction::Add(
+        torrent_path.to_string_lossy().into_owned(),
+    )));
+    assert!(added.contains("added torrent"), "{added}");
+    let torrent_id = session.bittorrent.as_ref().unwrap().list()[0].id;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline
+        && session
+            .bittorrent
+            .as_ref()
+            .and_then(|bt| bt.torrent_bytes(torrent_id))
+            .is_none()
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let link = format!(
+        "ed2k://|file|{name}|{}|{}|/",
+        data.len(),
+        hex(&hash).to_uppercase()
+    );
+    let output = session.handle(Command::Attach {
+        index: torrent_id,
+        link,
+    });
+    assert!(output.contains("attached"), "{output}");
+
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline && !session.completed_paths.contains_key(&hash) {
+        session.tick();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        session.completed_paths.contains_key(&hash),
+        "hybrid edk did not finalize: {} errors={:?}",
+        session.render_files(FilesFilter::default()),
+        session.transfer_errors
+    );
+    let final_path = session.completed_paths.get(&hash).unwrap().clone();
+    assert_eq!(std::fs::read(&final_path).unwrap(), data);
+    assert!(session
+        .ed2k
+        .as_ref()
+        .unwrap()
+        .shared_files()
+        .iter()
+        .any(|shared| shared.name == name));
+    drop(session);
+    peer.join().unwrap();
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(final_path);
+}
+
+#[test]
+fn detach_hybrid_stops_only_bittorrent_side() {
+    let data: Vec<u8> = (0..64 * 1024).map(|index| (index * 7 + 1) as u8).collect();
+    let name = "detach.bin";
+    let hash = md4(&data);
+    let bytes = hybrid_torrent_bytes(name, &data, 16 * 1024, None);
+    let dir = unique_path("hybrid-detach");
+    std::fs::create_dir_all(&dir).unwrap();
+    let torrent_path = dir.join("detach.torrent");
+    std::fs::write(&torrent_path, &bytes).unwrap();
+
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.start_services(&ServiceConfig {
+        bt_port: Some(0),
+        bt_dir: Some(dir.clone()),
+        ..ServiceConfig::default()
+    });
+    let added = session.handle(Command::BitTorrent(BtAction::Add(
+        torrent_path.to_string_lossy().into_owned(),
+    )));
+    assert!(added.contains("added torrent"), "{added}");
+    let torrent_id = session.bittorrent.as_ref().unwrap().list()[0].id;
+    let link = format!(
+        "ed2k://|file|{name}|{}|{}|/",
+        data.len(),
+        hex(&hash).to_uppercase()
+    );
+    let output = session.handle(Command::Attach {
+        index: torrent_id,
+        link,
+    });
+    assert!(output.contains("attached"), "{output}");
+    assert!(session.hybrids.get(&hash).unwrap().worker.is_some());
+    let detached = session.handle(Command::DetachLink { index: torrent_id });
+    assert!(detached.contains("detached links"), "{detached}");
+    let entry = session.hybrids.get(&hash).unwrap();
+    assert!(entry.worker.is_none());
+    assert!(session.downloads.find_by_hash(&hash).is_some());
+    assert!(!session.downloads.get(0).unwrap().is_stopped());
+    assert!(session.bt_hybrids.is_empty());
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hybrid_state_restores_after_session_restart() {
+    let data: Vec<u8> = (0..64 * 1024).map(|index| (index * 11 + 9) as u8).collect();
+    let name = "restored-hybrid.bin";
+    let hash = md4(&data);
+    let bytes = hybrid_torrent_bytes(name, &data, 16 * 1024, None);
+    let dir = unique_path("hybrid-restart");
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.write_file(&config_path).unwrap();
+    let torrent_path = dir.join("restored-hybrid.torrent");
+    std::fs::write(&torrent_path, &bytes).unwrap();
+
+    let mut first = Session::new(Config::new("0.02"), Vec::new());
+    first.download_dir = Some(dir.clone());
+    first.start_services(&ServiceConfig {
+        bt_port: Some(0),
+        bt_dir: Some(dir.clone()),
+        ..ServiceConfig::default()
+    });
+    let added = first.handle(Command::BitTorrent(BtAction::Add(
+        torrent_path.to_string_lossy().into_owned(),
+    )));
+    assert!(added.contains("added torrent"), "{added}");
+    let torrent_id = first.bittorrent.as_ref().unwrap().list()[0].id;
+    let link = format!(
+        "ed2k://|file|{name}|{}|{}|/",
+        data.len(),
+        hex(&hash).to_uppercase()
+    );
+    let output = first.handle(Command::Attach {
+        index: torrent_id,
+        link,
+    });
+    assert!(output.contains("attached"), "{output}");
+    drop(first);
+
+    let restored = Session::load_with_services(
+        Some(&config_path),
+        None,
+        Some(&dir),
+        &ServiceConfig {
+            bt_port: Some(0),
+            bt_dir: Some(dir.clone()),
+            ..ServiceConfig::default()
+        },
+    );
+    assert!(
+        restored.hybrids.contains_key(&hash),
+        "hybrid metadata was not restored; downloads={:?}",
+        restored.downloads.len()
+    );
+    assert!(restored.hybrids.get(&hash).unwrap().worker.is_some());
+    assert!(restored.downloads.find_by_hash(&hash).is_some());
+    assert!(!restored.pending_transfers.contains_key(&hash));
+    assert_eq!(restored.hybrids.get(&hash).unwrap().spec.name, name);
+    drop(restored);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn attach_requires_bittorrent_and_a_link() {
     let mut session = Session::new(Config::new("0.02"), Vec::new());

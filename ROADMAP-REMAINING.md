@@ -5,8 +5,8 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 414 tests en `main` (395 en `v0.5.17`, 414 en
-`v0.5.18`); versión `0.5.18` publicada en GitHub el 2026-12-24 (commit
+por el usuario el 2026-12-23; 426 tests en `main` (395 en `v0.5.17`, 414 en
+`v0.5.18`; +12 en `main` por el híbrido real eDonkey+BitTorrent); versión `0.5.18` publicada en GitHub el 2026-12-24 (commit
 `4bb3403`, CI verde run `51554850144`) y desplegada en `opi5` (ARM64), que
 incluye la cuarentena de fuentes muertas eDonkey/Kad por fichero y la cola
 justa de subida eDonkey por peer; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -515,6 +515,38 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.18` solo con aprobación):
   de binario.
 - Siguiente candidato: diagnóstico de trackers/DHT de BitTorrent y
   seguimiento del torrent GTA.
+
+## S. Post-v0.5.18 — híbrido real eDonkey + BitTorrent (2026-12-24) — [x]
+
+Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
+
+- Nuevo crate `engine/crates/hybrid`: `HybridSpec` valida torrent v1 de un
+  solo fichero contra elink (tamaño y nombre normalizado); `HybridFile`
+  mantiene un `.part` compartido, rangos recibidos/reclamados y verifica
+  chunks MD4 eDonkey y piezas SHA-1 BitTorrent sobre los mismos bytes, con
+  aborto por mismatch y estado persistente `.hybrid.state`.
+- `engine/crates/ed2k`: trait `SharedDownload`/`SharedBlockStore` y
+  `BlockStore` en `lphant-core`; `Ed2kService::download_hybrid*` permite que
+  el worker eDonkey escriba/verifique a través del fichero híbrido y
+  sincronice gaps desde el progreso BT.
+- Worker BitTorrent propio en `hybrid` (tracker HTTP + peers iniciales +
+  mensajes `peer`/`tracker` de `lphant-bittorrent`); `TorrentInfo` expone
+  `info_hash` y `single_file`; `BtSession::torrent_bytes` permite extraer
+  metadatos antes de retirar el torrent de librqbit.
+- `Session`: `attach <n> <elink>` funcional (saca el torrent de librqbit,
+  crea el híbrido y arranca ambos lados), `detachelink` deja eDonkey,
+  `stbt`/`resubt` y `sted`/`resued` pausan/reanudan por red, finalización y
+  share eDonkey, restauración desde `.hybrid.state` y `.part.met` tras
+  reinicio, y progreso en la cola normal de ficheros.
+- Tests: **426** en total (+12: 8 `hybrid` con spec/cross-verify/mismatch/
+  sidecar/claims/BT worker y 4 CLI con attach BT/eDonkey, detach, restart y
+  parseo de comandos híbridos). `cargo fmt --all`, `cargo test --workspace`,
+  `./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc` en verde.
+- Limitaciones MVP: híbrido manual de un solo fichero v1, tracker HTTP/peers
+  iniciales (sin UDP/DHT/magnet en el worker híbrido), sin seeding híbrido
+  completo tras finalizar; torrents normales siguen en librqbit.
+- Siguiente candidato: validación controlada en `opi5` o ampliar el worker
+  híbrido (UDP tracker/DHT/magnet) con aprobación.
 
 ## Criterio de terminación del bucle
 

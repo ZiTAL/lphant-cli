@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use flate2::read::ZlibDecoder;
 use lphant_core::gaps::GapList;
 use lphant_core::md4::md4;
-use lphant_core::partfile::PartFileStore;
+use lphant_core::partfile::BlockStore;
 
 use crate::client::{
     AcceptUploadRequest, BlockRequest, BlockRequestI64, ClientHello, CompressedPart,
@@ -23,7 +23,7 @@ use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, BLOCK_SIZE}
 pub fn download_from_peer(
     connection: &mut Connection,
     download: &mut Download,
-    store: &mut PartFileStore,
+    store: &mut dyn BlockStore,
 ) -> io::Result<usize> {
     download_from_peer_with_progress(connection, download, store, |_| {})
 }
@@ -33,7 +33,7 @@ pub fn download_from_peer(
 pub fn download_from_peer_with_progress(
     connection: &mut Connection,
     download: &mut Download,
-    store: &mut PartFileStore,
+    store: &mut dyn BlockStore,
     on_chunk: impl FnMut(&Download),
 ) -> io::Result<usize> {
     download_from_peer_cancellable(connection, download, store, on_chunk, || false)
@@ -45,7 +45,7 @@ pub fn download_from_peer_with_progress(
 pub fn download_from_peer_cancellable(
     connection: &mut Connection,
     download: &mut Download,
-    store: &mut PartFileStore,
+    store: &mut dyn BlockStore,
     on_chunk: impl FnMut(&Download),
     should_stop: impl Fn() -> bool,
 ) -> io::Result<usize> {
@@ -144,7 +144,7 @@ pub fn prepare_peer_download_with_sources(
 pub fn download_chunk_from_peer(
     connection: &mut Connection,
     download: &mut Download,
-    store: &mut PartFileStore,
+    store: &mut dyn BlockStore,
     index: usize,
     on_progress: &mut dyn FnMut(&Download),
     should_stop: &dyn Fn() -> bool,
@@ -168,7 +168,7 @@ pub fn download_chunk_from_peer(
 pub fn download_chunk_from_peer_with_sources(
     connection: &mut Connection,
     download: &mut Download,
-    store: &mut PartFileStore,
+    store: &mut dyn BlockStore,
     index: usize,
     on_progress: &mut dyn FnMut(&Download),
     should_stop: &dyn Fn() -> bool,
@@ -192,7 +192,7 @@ pub fn download_chunk_from_peer_with_sources(
 pub fn download_from_peer_cancellable_with_hello(
     connection: &mut Connection,
     download: &mut Download,
-    store: &mut PartFileStore,
+    store: &mut dyn BlockStore,
     hello: ClientHello,
     mut on_chunk: impl FnMut(&Download),
     should_stop: impl Fn() -> bool,
@@ -522,7 +522,7 @@ fn resend_pending_blocks(
 fn download_chunk(
     connection: &mut Connection,
     download: &mut Download,
-    store: &mut PartFileStore,
+    store: &mut dyn BlockStore,
     index: usize,
     on_progress: &mut dyn FnMut(&Download),
     should_stop: &dyn Fn() -> bool,
@@ -788,6 +788,7 @@ mod tests {
     use crate::client::FileStatus;
     use crate::packet::Packet;
     use lphant_core::md4::md4;
+    use lphant_core::partfile::PartFileStore;
     use std::net::TcpListener;
     use std::thread;
     use std::time::Duration;

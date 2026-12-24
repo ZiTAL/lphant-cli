@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use lphant_core::ed2k::PART_SIZE;
 use lphant_core::md4::md4;
-use lphant_core::partfile::PartFileStore;
+use lphant_core::partfile::{BlockStore, PartFileStore};
 use lphant_core::rate_limit::TokenBucket;
 
 use crate::client::{
@@ -39,6 +39,7 @@ use crate::server::{
     is_high_id, parse_server_list, CallbackResponse, IdChange, LoginRequest, LowIdRetryHelper,
     SearchResultItem, ServerIdent, ServerListEntry,
 };
+use crate::shared::{SharedBlockStore, SharedDownload};
 use crate::tags::{TagId, TagValue};
 use crate::upload::{CreditLedger, UploadFairQueue, UploadPeer, UploadQueue, UploadSlot};
 use crate::uploader::upload_block_to_peer_shared;
@@ -187,6 +188,7 @@ enum Command {
         initial_sources: Vec<Source>,
         attempts: usize,
         lookup_server: bool,
+        shared: Option<Arc<dyn SharedDownload>>,
         reply: SyncSender<io::Result<usize>>,
     },
     Shutdown,
@@ -501,7 +503,7 @@ impl Ed2kService {
         initial_sources: Vec<Source>,
         attempts: usize,
     ) -> io::Result<usize> {
-        self.download_with_options(download, part_path, initial_sources, attempts, false)
+        self.download_with_options(download, part_path, initial_sources, attempts, false, None)
     }
 
     /// Starts a download and also asks the connected server for fresh
@@ -513,7 +515,45 @@ impl Ed2kService {
         initial_sources: Vec<Source>,
         attempts: usize,
     ) -> io::Result<usize> {
-        self.download_with_options(download, part_path, initial_sources, attempts, true)
+        self.download_with_options(download, part_path, initial_sources, attempts, true, None)
+    }
+
+    /// Starts an eDonkey transfer writing through a hybrid shared store.
+    pub fn download_hybrid(
+        &self,
+        download: Download,
+        part_path: PathBuf,
+        initial_sources: Vec<Source>,
+        attempts: usize,
+        shared: Arc<dyn SharedDownload>,
+    ) -> io::Result<usize> {
+        self.download_with_options(
+            download,
+            part_path,
+            initial_sources,
+            attempts,
+            false,
+            Some(shared),
+        )
+    }
+
+    /// Hybrid variant that also asks the connected server for fresh sources.
+    pub fn download_hybrid_with_server_sources(
+        &self,
+        download: Download,
+        part_path: PathBuf,
+        initial_sources: Vec<Source>,
+        attempts: usize,
+        shared: Arc<dyn SharedDownload>,
+    ) -> io::Result<usize> {
+        self.download_with_options(
+            download,
+            part_path,
+            initial_sources,
+            attempts,
+            true,
+            Some(shared),
+        )
     }
 
     fn download_with_options(
@@ -523,6 +563,7 @@ impl Ed2kService {
         initial_sources: Vec<Source>,
         attempts: usize,
         lookup_server: bool,
+        shared: Option<Arc<dyn SharedDownload>>,
     ) -> io::Result<usize> {
         let (reply, response) = mpsc::sync_channel(1);
         self.send(Command::Download {
@@ -531,6 +572,7 @@ impl Ed2kService {
             initial_sources,
             attempts,
             lookup_server,
+            shared,
             reply,
         })?;
         match response.recv_timeout(Duration::from_secs(6)) {
@@ -1304,6 +1346,7 @@ fn session_loop(
                     initial_sources,
                     attempts,
                     lookup_server,
+                    shared,
                     reply,
                 } => {
                     let file_hash = download.file_hash;
@@ -1415,6 +1458,7 @@ fn session_loop(
                                     download_limiter,
                                     upload_limiter,
                                     max_sources_per_file,
+                                    shared,
                                 )
                             })
                             .ok();
@@ -1797,6 +1841,7 @@ struct PeerWorkerContext {
     connect_timeout: Duration,
     download_limiter: Option<Arc<TokenBucket>>,
     upload_limiter: Option<Arc<TokenBucket>>,
+    shared: Option<Arc<dyn SharedDownload>>,
     last_error: Arc<Mutex<String>>,
 }
 
@@ -1912,20 +1957,29 @@ fn ingest_known_sources(
 
 fn run_peer_worker(ctx: PeerWorkerContext) {
     let file_hash = ctx.file_hash;
-    let mut store = match PartFileStore::open(&ctx.part_path) {
-        Ok(mut store) => {
-            let expected = lock(&ctx.progress).download.size;
-            let _ = store.set_len(expected);
-            store
-        }
-        Err(error) => {
-            *lock(&ctx.last_error) = format!("{}: {error}", ctx.part_path.display());
-            return;
-        }
+    let mut store: Box<dyn BlockStore> = match &ctx.shared {
+        Some(shared) => Box::new(SharedBlockStore::new(Arc::clone(shared))),
+        None => match PartFileStore::open(&ctx.part_path) {
+            Ok(mut store) => {
+                let expected = lock(&ctx.progress).download.size;
+                let _ = store.set_len(expected);
+                Box::new(store)
+            }
+            Err(error) => {
+                *lock(&ctx.last_error) = format!("{}: {error}", ctx.part_path.display());
+                return;
+            }
+        },
     };
     loop {
         if ctx.cancel.load(Ordering::Relaxed) {
             return;
+        }
+        if let Some(shared) = &ctx.shared {
+            if let Some(error) = shared.error() {
+                *lock(&ctx.last_error) = error;
+                return;
+            }
         }
         let Some(source) = lock(&ctx.sources).pop_front() else {
             return;
@@ -2058,6 +2112,11 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
             if need_hashes {
                 progress.download.chunk_hashes = local_download.chunk_hashes.clone();
             }
+            if let Some(shared) = &ctx.shared {
+                if !progress.download.chunk_hashes.is_empty() {
+                    shared.set_chunk_hashes(&progress.download.chunk_hashes);
+                }
+            }
             local_download.chunk_hashes = progress.download.chunk_hashes.clone();
         }
         mark_active_connected(&ctx.active_sources, file_hash, source, &ctx.cancel);
@@ -2070,6 +2129,13 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
             }
             let claim = {
                 let mut progress = lock(&ctx.progress);
+                if let Some(shared) = &ctx.shared {
+                    if let Some(error) = shared.error() {
+                        *lock(&ctx.last_error) = error;
+                        return;
+                    }
+                    shared.sync_download(&mut progress.download);
+                }
                 if progress.download.is_complete() {
                     progress.completed = true;
                     None
@@ -2081,6 +2147,9 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                     });
                     if let Some(index) = candidate {
                         progress.claimed.insert(index);
+                        if let Some(shared) = &ctx.shared {
+                            shared.claim_edk_chunk(index);
+                        }
                         let (start, end) = progress.download.chunk_range(index);
                         local_download = progress.download.clone();
                         Some((index, start, end))
@@ -2125,7 +2194,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                 download_chunk_from_peer_with_sources(
                     &mut connection,
                     &mut local_download,
-                    &mut store,
+                    store.as_mut(),
                     index,
                     &mut on_progress,
                     &|| ctx.cancel.load(Ordering::Relaxed),
@@ -2133,6 +2202,9 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                     &mut on_sources,
                 )
             };
+            if let Some(shared) = &ctx.shared {
+                shared.release_edk_chunk(index);
+            }
             match result {
                 Ok(()) => {
                     mark_active_downloading(
@@ -2253,9 +2325,10 @@ fn transfer_worker(
     download_limiter: Option<Arc<TokenBucket>>,
     upload_limiter: Option<Arc<TokenBucket>>,
     max_sources_per_file: usize,
+    shared: Option<Arc<dyn SharedDownload>>,
 ) {
     let file_hash = download.file_hash;
-    {
+    if shared.is_none() {
         match PartFileStore::open(&part_path) {
             Ok(mut store) => {
                 let _ = store.set_len(download.size);
@@ -2332,6 +2405,7 @@ fn transfer_worker(
                 connect_timeout,
                 download_limiter: download_limiter.clone(),
                 upload_limiter: upload_limiter.clone(),
+                shared: shared.clone(),
                 last_error: Arc::clone(&last_error),
             };
             if let Ok(handle) = thread::Builder::new()
@@ -2393,6 +2467,15 @@ fn transfer_worker(
                 break;
             }
         }
+    }
+    if let Some(shared) = &shared {
+        if let Some(error) = shared.error() {
+            push_event(&events, TransferEvent::Failed { file_hash, error });
+            finish_transfer(&transfers, file_hash, &cancel);
+            return;
+        }
+        let mut progress = lock(&progress);
+        shared.sync_download(&mut progress.download);
     }
     let (complete, snapshot) = {
         let progress = lock(&progress);

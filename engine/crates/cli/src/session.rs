@@ -15,7 +15,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use lphant_bittorrent::{BtConfig, BtSession, BtTorrent};
+use lphant_bittorrent::{BtConfig, BtSession, BtTorrent, TorrentInfo};
 use lphant_core::config::{Config, Value};
 use lphant_core::partfile::PartFileStore;
 use lphant_core::rate_limit::{allocate_rate_limits, TokenBucket};
@@ -32,6 +32,7 @@ use lphant_ed2k::{
     LoginRequest, SearchResultItem, ServerCommand, ServerConnection, ServerIdent, ServerListEntry,
     UploadQueue,
 };
+use lphant_hybrid::{BtHybridWorker, HybridBtConfig, HybridFile, HybridSpec};
 use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
 use lphant_web::{
     BtPeerRow, BtRow, DownloadRow, Ed2kConnectionRow, KadRow, Network, SearchRow, ServerRow,
@@ -104,9 +105,12 @@ pub struct Session {
     server_met_path: Option<PathBuf>,
     /// Per-server priority (index aligns with `servers`).
     server_priorities: Vec<u8>,
-    /// Hybrid attachments: torrent id -> attached ed2k links (metadata only;
-    /// the transfer loop treats them as independent sources).
+    /// Hybrid attachments: torrent id -> attached ed2k links.
     bt_attachments: HashMap<usize, Vec<String>>,
+    /// Hybrid downloads keyed by the eDonkey file hash.
+    hybrids: HashMap<[u8; 16], HybridDownload>,
+    /// Torrent id -> hybrid eDonkey file hash.
+    bt_hybrids: HashMap<usize, [u8; 16]>,
     pub kad: Option<Arc<KadService>>,
     pub kad_error: Option<String>,
     pub bittorrent: Option<Arc<BtSession>>,
@@ -170,6 +174,15 @@ struct SharedFolderScanResult {
 enum BtSource {
     Url(String),
     File(Vec<u8>),
+}
+
+struct HybridDownload {
+    file: Arc<HybridFile>,
+    spec: HybridSpec,
+    part_path: PathBuf,
+    worker: Option<BtHybridWorker>,
+    edk_active: bool,
+    stopped: bool,
 }
 
 const BT_STATE_MAGIC: &[u8] = b"LPHBT1\n";
@@ -360,6 +373,8 @@ impl Session {
             server_met_path: None,
             server_priorities: Vec::new(),
             bt_attachments: HashMap::new(),
+            hybrids: HashMap::new(),
+            bt_hybrids: HashMap::new(),
             kad: None,
             kad_error: None,
             bittorrent: None,
@@ -586,7 +601,40 @@ impl Session {
                 self.web_error = Some(format!("bind tcp {port}: {error}"));
             }
         }
+        self.start_pending_hybrids();
         self.apply_rate_limits();
+    }
+
+    fn start_pending_hybrids(&mut self) {
+        let hashes: Vec<[u8; 16]> = self
+            .hybrids
+            .iter()
+            .filter(|(_, entry)| entry.worker.is_none() && !entry.stopped)
+            .map(|(hash, _)| *hash)
+            .collect();
+        for hash in hashes {
+            let Some(download) = self
+                .downloads
+                .find_by_hash(&hash)
+                .and_then(|index| self.downloads.get(index))
+                .cloned()
+            else {
+                continue;
+            };
+            let Some(mut entry) = self.hybrids.remove(&hash) else {
+                continue;
+            };
+            let result = self.start_hybrid_transfer(&download, &mut entry);
+            self.hybrids.insert(hash, entry);
+            match result {
+                Ok(_) => {
+                    self.transfer_errors.remove(&hash);
+                }
+                Err(error) => {
+                    self.transfer_errors.insert(hash, error);
+                }
+            }
+        }
     }
 
     /// Binds the web front-end, seeds it with the current state and starts
@@ -958,6 +1006,64 @@ impl Session {
             .filter(|download| !download.is_complete() && !download.is_stopped())
             .map(|download| (download.file_hash, now))
             .collect();
+        self.restore_hybrids();
+        let hybrid_hashes: HashSet<[u8; 16]> = self.hybrids.keys().copied().collect();
+        self.pending_transfers
+            .retain(|hash, _| !hybrid_hashes.contains(hash));
+    }
+
+    fn restore_hybrids(&mut self) {
+        let work_dir = self.temp_download_dir();
+        let Ok(entries) = fs::read_dir(&work_dir) else {
+            return;
+        };
+        let mut states = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = name.strip_suffix(".hybrid.state") else {
+                continue;
+            };
+            let part_path = work_dir.join(stem);
+            if !part_path.exists() {
+                continue;
+            }
+            if let Some(spec) = HybridFile::load_spec(&part_path) {
+                states.push((spec, part_path));
+            }
+        }
+        states.sort_by(|left, right| left.1.cmp(&right.1));
+        for (spec, part_path) in states {
+            let hash = spec.ed2k_hash;
+            if self.downloads.find_by_hash(&hash).is_none() {
+                let chunk_hashes = if spec.size <= lphant_core::ed2k::PART_SIZE {
+                    vec![hash]
+                } else {
+                    Vec::new()
+                };
+                let mut download = Download::new(hash, spec.size, chunk_hashes);
+                download.name = spec.name.clone();
+                self.downloads.add(download);
+                self.download_origins.insert(hash, Network::Torrent);
+            } else {
+                self.download_origins
+                    .entry(hash)
+                    .or_insert(Network::Torrent);
+            }
+            let Ok(file) = HybridFile::open(spec.clone(), &part_path) else {
+                continue;
+            };
+            self.hybrids.insert(
+                hash,
+                HybridDownload {
+                    file,
+                    spec,
+                    part_path,
+                    worker: None,
+                    edk_active: false,
+                    stopped: false,
+                },
+            );
+        }
     }
 
     fn migrate_incomplete_to_temp(
@@ -1176,6 +1282,8 @@ impl Session {
             }
             Command::Stop { index, all } => self.stop_downloads(index, all),
             Command::Resume { index, all } => self.resume_downloads(index, all),
+            Command::StopHybrid { index, all, bt } => self.stop_hybrid(index, all, bt),
+            Command::ResumeHybrid { index, all, bt } => self.resume_hybrid(index, all, bt),
             Command::Cancel { index } => self.cancel_download(index),
             Command::Sources {
                 index,
@@ -1997,6 +2105,104 @@ impl Session {
         }
     }
 
+    pub fn stop_hybrid(&mut self, index: Option<usize>, all: bool, bt: bool) -> String {
+        if !all && index.is_none() {
+            return "stop: specify a file index or /all\n".to_string();
+        }
+        let targets: Vec<[u8; 16]> = self
+            .downloads
+            .iter()
+            .enumerate()
+            .filter(|(position, download)| {
+                (all || index == Some(*position)) && self.hybrids.contains_key(&download.file_hash)
+            })
+            .map(|(_, download)| download.file_hash)
+            .collect();
+        if targets.is_empty() {
+            return "stop: no matching hybrid file\n".to_string();
+        }
+        let count = targets.len();
+        for hash in targets {
+            let Some(entry) = self.hybrids.get_mut(&hash) else {
+                continue;
+            };
+            if bt {
+                if let Some(worker) = &entry.worker {
+                    worker.pause();
+                }
+            } else if entry.edk_active {
+                if let Some(service) = &self.ed2k {
+                    service.cancel_transfer(&hash);
+                }
+                entry.edk_active = false;
+            }
+        }
+        format!(
+            "stopped {} {} source(s)\n",
+            count,
+            if bt { "BitTorrent" } else { "eDonkey" }
+        )
+    }
+
+    pub fn resume_hybrid(&mut self, index: Option<usize>, all: bool, bt: bool) -> String {
+        if !all && index.is_none() {
+            return "resume: specify a file index or /all\n".to_string();
+        }
+        let targets: Vec<[u8; 16]> = self
+            .downloads
+            .iter()
+            .enumerate()
+            .filter(|(position, download)| {
+                (all || index == Some(*position)) && self.hybrids.contains_key(&download.file_hash)
+            })
+            .map(|(_, download)| download.file_hash)
+            .collect();
+        if targets.is_empty() {
+            return "resume: no matching hybrid file\n".to_string();
+        }
+        let count = targets.len();
+        for hash in targets {
+            if bt {
+                if let Some(worker) = self
+                    .hybrids
+                    .get(&hash)
+                    .and_then(|entry| entry.worker.as_ref())
+                {
+                    worker.resume();
+                }
+                continue;
+            }
+            let Some(download) = self
+                .downloads
+                .find_by_hash(&hash)
+                .and_then(|position| self.downloads.get(position))
+                .cloned()
+            else {
+                continue;
+            };
+            let Some(mut entry) = self.hybrids.remove(&hash) else {
+                continue;
+            };
+            if !entry.stopped && !entry.edk_active {
+                let result = self.start_hybrid_edk(&download, &mut entry);
+                match result {
+                    Ok(_) => {
+                        self.transfer_errors.remove(&hash);
+                    }
+                    Err(error) => {
+                        self.transfer_errors.insert(hash, error);
+                    }
+                }
+            }
+            self.hybrids.insert(hash, entry);
+        }
+        format!(
+            "resumed {} {} source(s)\n",
+            count,
+            if bt { "BitTorrent" } else { "eDonkey" }
+        )
+    }
+
     pub fn stop_downloads(&mut self, index: Option<usize>, all: bool) -> String {
         if !all && index.is_none() {
             return "stop: specify a file index or /all\n".to_string();
@@ -2015,6 +2221,14 @@ impl Session {
         }
         for hash in &hashes {
             self.pending_transfers.remove(hash);
+            if let Some(entry) = self.hybrids.get_mut(hash) {
+                entry.stopped = true;
+                entry.edk_active = false;
+                if let Some(worker) = &entry.worker {
+                    worker.cancel();
+                }
+                entry.worker = None;
+            }
         }
         if let Some(service) = &self.ed2k {
             for hash in &hashes {
@@ -2048,6 +2262,21 @@ impl Session {
             self.pending_transfers.remove(&file_hash);
             self.kad_lookup_done.remove(&file_hash);
             self.kad_source_cache.remove(&file_hash);
+            if self.hybrids.contains_key(&file_hash) {
+                let mut entry = self.hybrids.remove(&file_hash).expect("checked");
+                entry.stopped = false;
+                let result = self.start_hybrid_transfer(download, &mut entry);
+                self.hybrids.insert(file_hash, entry);
+                match result {
+                    Ok(_) => {
+                        self.transfer_errors.remove(&file_hash);
+                    }
+                    Err(error) => {
+                        self.transfer_errors.insert(file_hash, error);
+                    }
+                }
+                continue;
+            }
             let attempts = transfer_attempts(download);
             match self.start_transfer(download, Vec::new(), attempts) {
                 Ok(0) => {
@@ -2081,6 +2310,15 @@ impl Session {
             return "cancel: invalid file index\n".to_string();
         };
         let file_hash = download.file_hash;
+        if let Some(mut entry) = self.hybrids.remove(&file_hash) {
+            if let Some(worker) = &entry.worker {
+                worker.cancel();
+            }
+            entry.worker = None;
+            let _ = std::fs::remove_file(entry.file.state_path());
+            remove_part_files(&entry.part_path);
+            self.remove_hybrid_mappings(&file_hash);
+        }
         if let Some(service) = &self.ed2k {
             service.cancel_transfer(&file_hash);
         }
@@ -2297,30 +2535,270 @@ impl Session {
     }
 
     pub fn attach_link(&mut self, torrent_id: usize, link: &str) -> String {
-        let Some(session) = &self.bittorrent else {
+        let Some(session) = self.bittorrent.clone() else {
             return "attach: BitTorrent is disabled\n".to_string();
         };
         if session.get(torrent_id).is_none() {
             return "attach: invalid torrent index\n".to_string();
         }
-        if let Err(error) = lphant_core::ed2k::parse_link(link) {
-            return format!("attach: {error}\n");
-        }
-        let links = self.bt_attachments.entry(torrent_id).or_default();
-        if links.iter().any(|known| known == link) {
+        if self
+            .bt_attachments
+            .get(&torrent_id)
+            .is_some_and(|links| links.iter().any(|known| known == link))
+        {
             return "attach: link already attached\n".to_string();
         }
-        links.push(link.to_string());
-        format!("attached {link} to torrent {torrent_id}\n")
+        if self.bt_hybrids.contains_key(&torrent_id) {
+            return "attach: torrent already attached\n".to_string();
+        }
+        let Some(bytes) = session.torrent_bytes(torrent_id) else {
+            return "attach: torrent metadata is not resolved yet\n".to_string();
+        };
+        let torrent = match TorrentInfo::parse(&bytes) {
+            Ok(torrent) => torrent,
+            Err(error) => return format!("attach: {error}\n"),
+        };
+        let spec = match HybridSpec::from_link_and_torrent(link, &torrent) {
+            Ok(spec) => spec,
+            Err(error) => return format!("attach: {error}\n"),
+        };
+        let hash = spec.ed2k_hash;
+        if self.downloads.find_by_hash(&hash).is_some() {
+            return "attach: file already in download queue\n".to_string();
+        }
+        let chunk_hashes = if spec.size <= lphant_core::ed2k::PART_SIZE {
+            vec![hash]
+        } else {
+            Vec::new()
+        };
+        let mut download = Download::new(hash, spec.size, chunk_hashes);
+        download.name = spec.name.clone();
+        if let Err(error) = session.remove(torrent_id, false) {
+            return format!("attach: remove managed torrent: {error}\n");
+        }
+        self.downloads.add(download.clone());
+        self.download_origins.insert(hash, Network::Torrent);
+        self.pending_transfers.remove(&hash);
+        if let Err(error) = self.persist_downloads() {
+            if let Some(index) = self.downloads.find_by_hash(&hash) {
+                self.downloads.remove(index);
+            }
+            self.download_origins.remove(&hash);
+            return format!("attach: persist download: {error}\n");
+        }
+        let part_path = match self.part_path_for(&download) {
+            Ok(path) => path,
+            Err(error) => {
+                if let Some(index) = self.downloads.find_by_hash(&hash) {
+                    self.downloads.remove(index);
+                }
+                self.download_origins.remove(&hash);
+                return format!("attach: {error}\n");
+            }
+        };
+        let file = match HybridFile::open(spec.clone(), &part_path) {
+            Ok(file) => file,
+            Err(error) => {
+                remove_part_files(&part_path);
+                if let Some(index) = self.downloads.find_by_hash(&hash) {
+                    self.downloads.remove(index);
+                }
+                self.download_origins.remove(&hash);
+                let _ = self.persist_downloads();
+                return format!("attach: create shared part: {error}\n");
+            }
+        };
+        let mut entry = HybridDownload {
+            file,
+            spec,
+            part_path,
+            worker: None,
+            edk_active: false,
+            stopped: false,
+        };
+        match self.start_hybrid_transfer(&download, &mut entry) {
+            Ok(_) => {
+                self.transfer_errors.remove(&hash);
+            }
+            Err(error) => {
+                self.transfer_errors.insert(hash, error);
+            }
+        }
+        self.hybrids.insert(hash, entry);
+        self.bt_attachments
+            .entry(torrent_id)
+            .or_default()
+            .push(link.to_string());
+        self.bt_hybrids.insert(torrent_id, hash);
+        format!("attached {link} to torrent {torrent_id} (hybrid)\n")
     }
 
     pub fn detach_link(&mut self, torrent_id: usize) -> String {
+        if let Some(hash) = self.bt_hybrids.remove(&torrent_id) {
+            let had_links = self
+                .bt_attachments
+                .remove(&torrent_id)
+                .is_some_and(|links| !links.is_empty());
+            if let Some(entry) = self.hybrids.get_mut(&hash) {
+                if let Some(worker) = &entry.worker {
+                    worker.cancel();
+                }
+                entry.worker = None;
+            }
+            return if had_links {
+                format!("detached links from torrent {torrent_id}\n")
+            } else {
+                "detachelink: no links attached to that torrent\n".to_string()
+            };
+        }
         match self.bt_attachments.get_mut(&torrent_id) {
             Some(links) if !links.is_empty() => {
                 links.clear();
                 format!("detached links from torrent {torrent_id}\n")
             }
             _ => "detachelink: no links attached to that torrent\n".to_string(),
+        }
+    }
+
+    fn start_hybrid_transfer(
+        &self,
+        download: &Download,
+        entry: &mut HybridDownload,
+    ) -> Result<usize, String> {
+        let mut config =
+            HybridBtConfig::new(entry.spec.bt_info_hash, hybrid_peer_id(&download.file_hash));
+        config.announce = entry.spec.announce.clone();
+        entry.worker = Some(BtHybridWorker::spawn(Arc::clone(&entry.file), config));
+        self.start_hybrid_edk(download, entry)
+    }
+
+    fn start_hybrid_edk(
+        &self,
+        download: &Download,
+        entry: &mut HybridDownload,
+    ) -> Result<usize, String> {
+        entry.edk_active = false;
+        if let Some(service) = &self.ed2k {
+            let shared: Arc<dyn lphant_ed2k::SharedDownload> = entry.file.clone();
+            let count = service
+                .download_hybrid_with_server_sources(
+                    download.clone(),
+                    entry.part_path.clone(),
+                    Vec::new(),
+                    transfer_attempts(download),
+                    shared,
+                )
+                .map_err(|error| error.to_string())?;
+            entry.edk_active = count > 0;
+            Ok(count)
+        } else {
+            Ok(0)
+        }
+    }
+
+    fn remove_hybrid_mappings(&mut self, hash: &[u8; 16]) {
+        let torrent_ids: Vec<usize> = self
+            .bt_hybrids
+            .iter()
+            .filter(|(_, mapped)| *mapped == hash)
+            .map(|(torrent_id, _)| *torrent_id)
+            .collect();
+        for torrent_id in torrent_ids {
+            self.bt_hybrids.remove(&torrent_id);
+            self.bt_attachments.remove(&torrent_id);
+        }
+    }
+
+    fn abort_hybrid(&mut self, hash: &[u8; 16], error: String) {
+        let Some(mut entry) = self.hybrids.remove(hash) else {
+            return;
+        };
+        if let Some(worker) = &entry.worker {
+            worker.cancel();
+        }
+        entry.worker = None;
+        if let Some(service) = &self.ed2k {
+            service.cancel_transfer(hash);
+        }
+        self.transfer_errors.insert(*hash, error);
+        self.pending_transfers.remove(hash);
+        if let Some(index) = self.downloads.find_by_hash(hash) {
+            if let Some(download) = self.downloads.get_mut(index) {
+                download.stop();
+            }
+        }
+        self.remove_hybrid_mappings(hash);
+    }
+
+    fn finish_hybrid(&mut self, hash: &[u8; 16]) {
+        let Some(mut entry) = self.hybrids.remove(hash) else {
+            return;
+        };
+        if let Some(worker) = &entry.worker {
+            worker.cancel();
+        }
+        entry.worker = None;
+        if let Some(service) = &self.ed2k {
+            service.cancel_transfer(hash);
+        }
+        let Some(mut download) = self
+            .downloads
+            .find_by_hash(hash)
+            .and_then(|index| self.downloads.get(index))
+            .cloned()
+        else {
+            self.remove_hybrid_mappings(hash);
+            return;
+        };
+        entry.file.sync_download_state(&mut download);
+        download.state = STATE_COMPLETE;
+        if let Some(index) = self.downloads.find_by_hash(hash) {
+            if let Some(existing) = self.downloads.get_mut(index) {
+                existing.gaps = download.gaps.clone();
+                existing.chunk_hashes = download.chunk_hashes.clone();
+                existing.state = STATE_COMPLETE;
+            }
+        }
+        if let Ok(final_path) = self.finalize_part_file(&download, &entry.part_path) {
+            self.completed_paths.insert(*hash, final_path.clone());
+            if let Some(service) = &self.ed2k {
+                let _ = service.share_download(&download, final_path);
+            }
+        }
+        let _ = std::fs::remove_file(entry.file.state_path());
+        self.transfer_errors.remove(hash);
+        self.pending_transfers.remove(hash);
+        self.download_speeds.remove(hash);
+        self.remove_hybrid_mappings(hash);
+    }
+
+    fn poll_hybrids(&mut self) {
+        if self.hybrids.is_empty() {
+            return;
+        }
+        let hashes: Vec<[u8; 16]> = self.hybrids.keys().copied().collect();
+        for hash in hashes {
+            let (complete, error) = match self.hybrids.get(&hash) {
+                Some(entry) => (entry.file.is_complete(), entry.file.error()),
+                None => continue,
+            };
+            if let Some(index) = self.downloads.find_by_hash(&hash) {
+                if let Some(entry) = self.hybrids.get(&hash) {
+                    if let Some(download) = self.downloads.get_mut(index) {
+                        entry.file.sync_download_state(download);
+                        if complete {
+                            download.state = STATE_COMPLETE;
+                        }
+                    }
+                }
+            }
+            if let Some(error) = error {
+                self.abort_hybrid(&hash, error);
+                continue;
+            }
+            if complete {
+                self.finish_hybrid(&hash);
+            }
         }
     }
 
@@ -2392,6 +2870,7 @@ impl Session {
     /// web snapshot so pages/API stay live without a CLI command. Called by
     /// the foreground loop and the daemon accept loop while idle.
     pub fn tick(&mut self) {
+        self.poll_hybrids();
         self.drain_transfer_events();
         self.poll_kad_source_queries();
         self.retry_pending_transfers();
@@ -2828,10 +3307,12 @@ impl Session {
                 }
                 TransferEvent::Cancelled { file_hash } => {
                     self.pending_transfers.remove(&file_hash);
-                    if let Some(index) = self.downloads.find_by_hash(&file_hash) {
-                        if let Some(download) = self.downloads.get_mut(index) {
-                            if !download.is_complete() {
-                                download.stop();
+                    if !self.hybrids.contains_key(&file_hash) {
+                        if let Some(index) = self.downloads.find_by_hash(&file_hash) {
+                            if let Some(download) = self.downloads.get_mut(index) {
+                                if !download.is_complete() {
+                                    download.stop();
+                                }
                             }
                         }
                     }
@@ -3242,6 +3723,14 @@ impl Session {
                 match session.remove(id, delete_files) {
                     Ok(()) => {
                         self.bt_attachments.remove(&id);
+                        if let Some(hash) = self.bt_hybrids.remove(&id) {
+                            if let Some(entry) = self.hybrids.get_mut(&hash) {
+                                if let Some(worker) = &entry.worker {
+                                    worker.cancel();
+                                }
+                                entry.worker = None;
+                            }
+                        }
                         if delete_files {
                             if let Some(service) = &self.ed2k {
                                 prune_missing_shared_files(service);
@@ -3437,6 +3926,12 @@ fn state_name(state: u8) -> &'static str {
         lphant_ed2k::download::STATE_COMPLETE => "Complete",
         _ => "Unknown",
     }
+}
+
+fn hybrid_peer_id(file_hash: &[u8; 16]) -> [u8; 20] {
+    let mut id = *b"-LP0001-HYBRID000001";
+    id[8..20].copy_from_slice(&file_hash[..12]);
+    id
 }
 
 fn hex(bytes: &[u8]) -> String {

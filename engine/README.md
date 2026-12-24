@@ -7,7 +7,9 @@ reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
 GitHub), con validación real G4/G5 y suite completa en verde. `0.5.18` añade
 la cuarentena de fuentes muertas eDonkey/Kad por fichero (TTL y reintentos
 diferidos) y la cola justa de subida eDonkey por peer (`UploadFairQueue`,
-tope 256 bloques y round-robin); `0.5.17` libera
+tope 256 bloques y round-robin); en `main` (post-`0.5.18`) se añade el
+híbrido real eDonkey + BitTorrent (`crates/hybrid`) con `attach` funcional,
+`.part` compartido, verificación cruzada MD4/SHA-1 y persistencia; `0.5.17` libera
 los locks globales de subida eDonkey (`UploadQueue`/`CreditLedger`) durante
 lecturas y envíos; `0.5.16` añadió la caché persistente de hashes de
 `SharedFolders` (`shared_hashes.state`);
@@ -59,6 +61,7 @@ logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
 | `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
 | `crates/ed2k` | Servicio persistente (login/search/fuentes/descargas/subidas) | ✅ con tests |
 | `crates/ed2k` | Lista de servidores (`GetServerList`) y merge persistente | ✅ con tests |
+| `crates/hybrid` | Híbrido real eDonkey + BitTorrent (`.part` compartido, MD4/SHA-1, BT worker) | ✅ con tests |
 | `crates/web` | HTTP + login/cookie por sesión, `addlink`, Config agrupada/tipada con auto-save, `/files`, `/servers`, búsqueda unificada, logo/favicon | ✅ con tests |
 | `crates/kad` | `NodeId` 128-bit, routing, mensajes Kad2 y nodo UDP | ✅ con tests |
 | `crates/kad` | `KadService` (hilo receptor, bootstrap/get_peers/publish) | ✅ con tests |

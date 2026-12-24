@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Real eDonkey + BitTorrent hybrid downloads (`engine/crates/hybrid` plus CLI
+  integration): `attach <torrent_id> <elink>` now validates a single-file
+  BitTorrent v1 torrent against the eDonkey link (size and normalized name),
+  moves the torrent out of librqbit to avoid double writers, and downloads
+  both networks into one shared `.part` file. `HybridFile` tracks received
+  ranges and verifies eDonkey MD4 chunks and BitTorrent SHA-1 pieces over the
+  same bytes, propagates verified progress in both directions and aborts on a
+  hash mismatch; state is persisted in a `.hybrid.state` sidecar and restored
+  after a restart. Added a multi-peer BitTorrent worker using the existing
+  `lphant-bittorrent` wire/tracker primitives (HTTP trackers and initial
+  peers for now), per-side `stbt`/`resubt`/`sted`/`resued` pause/resume,
+  `detachelink` (keeps the eDonkey side), synchronous progress in the normal
+  files table, and eDonkey shared-store support via `SharedDownload`.
+  Tests cover spec validation, cross hashing, mismatch aborts, sidecar
+  resume, tracker/peer BT worker, hybrid attach finalization through BT and
+  through eDonkey, detach, restart restore and command parsing.
+- Tests: **426** total (`cargo test --workspace`, `./tests/all.sh`, `fmt` y
+  `clippy -D warnings` verdes).
+
 ## 0.5.18 — 2026-12-24
 
 Release con la cuarentena de fuentes muertas eDonkey/Kad por fichero y la

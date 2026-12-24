@@ -1,0 +1,11 @@
+[package]
+name = "lphant-hybrid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared eDonkey + BitTorrent hybrid downloads for the Lphant Rust engine"
+
+[dependencies]
+lphant-core = { path = "../core" }
+lphant-ed2k = { path = "../ed2k" }
+lphant-bittorrent = { path = "../bittorrent" }
