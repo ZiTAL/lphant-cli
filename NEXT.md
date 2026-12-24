@@ -133,6 +133,13 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   (`122,506,379,264 / 206,358,904,832` bytes), DHT habilitado (`[::]:33355`,
   `ipv4_nodes=1245`, `ipv6_nodes=0`) y `bt trackers 0` sin trackers
   configurados (usa DHT). Sin cambios en config/torrent/ISO/`opencode.sh`.
+- Validación UI posterior con Playwright 1.62.1 + Chromium sobre el binario
+  release `0.5.21` (instancia local temporal): 28/28 checks OK en escritorio
+  `1366×768` y móvil `390×844`, sin errores de consola ni overflow; login con
+  error asociado al campo y búsqueda vacía con guía concreta. Seguimiento de
+  solo lectura en `opi5`: servicio activo `0.5.21`, torrent GTA `live` al
+  `59.7%` (`123,215,216,640 / 206,358,904,832` bytes), DHT con 1.248 nodos
+  IPv4 y web 302 `/login`.
 - Mantiene intactas rutas legacy, nombres de campos y flujos existentes;
   **455 tests** (`./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc`
   verdes).

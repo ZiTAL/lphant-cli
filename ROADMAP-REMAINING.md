@@ -664,6 +664,16 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
   configurados (usa DHT). Sin cambios en config/torrent/ISO/`opencode.sh`.
   `cargo fmt --all --check`, `cargo test --workspace`, `./tests/all.sh` y
   `clippy -D warnings` con `/usr/bin/rustc` en verde.
+- Validación UI posterior con Playwright 1.62.1 + Chromium (`/usr/bin/chromium`)
+  sobre el binario release `0.5.21` en instancia local temporal: 28/28 checks
+  OK en escritorio `1366×768` y móvil `390×844` (login con error asociado por
+  `aria-invalid`/`aria-describedby` y borde `danger`, login válido, Home/Files/
+  Servers/Config/Status sin overflow horizontal, estados vacíos esperados y
+  guía concreta en búsqueda vacía, sin errores de consola). Seguimiento de
+  solo lectura en `opi5`: torrent GTA `live` al `59.7%`
+  (`123,215,216,640 / 206,358,904,832` bytes, `uploaded=46,628,864`), DHT
+  habilitado (`[::]:33355`, `ipv4_nodes=1248`, `outstanding=0`) y web 302
+  `/login`.
 
 ## Criterio de terminación del bucle
 
