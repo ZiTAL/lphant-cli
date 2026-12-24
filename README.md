@@ -21,8 +21,9 @@ normalización de la web, y en `0.5.13` el fastresume de BitTorrent, límites y
 pipeline eDonkey, en `0.5.14` el diagnóstico por peer y en `0.5.15` la
 corrección del release para incluir también el pipeline adaptativo RTT/BDP de
 eDonkey en el tag, en `0.5.16` la caché persistente de hashes de
-`SharedFolders`, y en `0.5.17` la subida eDonkey sin bloquear los locks
-globales durante E/S.
+`SharedFolders`, en `0.5.17` la subida eDonkey sin bloquear los locks
+globales durante E/S, y en `0.5.18` la cuarentena de fuentes muertas
+eDonkey/Kad por fichero y la cola justa de subida eDonkey por peer.
 
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por
@@ -55,6 +56,13 @@ no rehashear ficheros sin cambios en cada arranque.
 En `0.5.17` (release publicada en GitHub el 2026-12-23) el servido de subida
 eDonkey libera los mutex globales de `UploadQueue`/`CreditLedger` durante las
 lecturas de disco y envíos de socket, registrando grants/créditos por bloque.
+
+En `0.5.18` (release publicada en GitHub el 2026-12-24) las fuentes muertas
+eDonkey/Kad se aíslan por fichero con TTL exponencial para fallos transitorios
+(60 s → 1 h) y 30 min para fallos duros, con tope de 1.000 entradas y
+reintentos diferidos; además la subida eDonkey usa una cola justa por peer
+(`UploadFairQueue`, tope 256 bloques, round-robin entre peers y cancelación)
+sin retener `UploadQueue`/`CreditLedger` durante E/S.
 
 En `0.5.11` (release publicada en GitHub el 2026-12-23) se añaden la limpieza
 de fallos de descarga directa y la poda de `.part` huérfanos al arrancar,
@@ -165,6 +173,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.18`:** publicada en GitHub el 2026-12-24 con la cuarentena
+  de fuentes muertas eDonkey/Kad por fichero y la cola justa de subida
+  eDonkey por peer.
 - **Release `v0.5.17`:** publicada en GitHub el 2026-12-23 con la subida
   eDonkey sin bloquear `UploadQueue`/`CreditLedger` durante E/S.
 - **Release `v0.5.16`:** publicada en GitHub el 2026-12-23 con la caché

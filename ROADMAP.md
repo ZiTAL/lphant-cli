@@ -1,9 +1,9 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-24): release `v0.5.17` publicada en GitHub, **414
-> tests** en `main` (incluye cuarentena de fuentes muertas eDonkey/Kad por
-> fichero y cola justa de subida eDonkey por peer) (subida eDonkey sin
-> bloquear `UploadQueue`/`CreditLedger`
+> Estado actual (2026-12-24): release `v0.5.18` publicada en GitHub, **414
+> tests** en `main` y `v0.5.18` (incluye cuarentena de fuentes muertas
+> eDonkey/Kad por fichero y cola justa de subida eDonkey por peer) (subida
+> eDonkey sin bloquear `UploadQueue`/`CreditLedger`
 > durante E/S; incluye caché persistente de hashes de `SharedFolders`, pipeline
 > eDonkey adaptativo RTT/BDP, fastresume BT, límites, diagnóstico por peer y
 > fixes de `v0.5.12`/`v0.5.13`);
@@ -36,7 +36,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.17>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.18>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No

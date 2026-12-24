@@ -5,9 +5,11 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 414 tests en `main` (395 en `v0.5.17`);
-versión `0.5.17` publicada en GitHub el 2026-12-23 (commit `6600a23`, CI verde
-run `51448717833`), que incluye subida eDonkey sin bloquear los locks globales
+por el usuario el 2026-12-23; 414 tests en `main` (395 en `v0.5.17`, 414 en
+`v0.5.18`); versión `0.5.18` publicada en GitHub el 2026-12-24, que incluye
+la cuarentena de fuentes muertas eDonkey/Kad por fichero y la cola justa de
+subida eDonkey por peer; `v0.5.17` del 2026-12-23, commit `6600a23`, CI verde
+run `51448717833`) e incluye subida eDonkey sin bloquear los locks globales
 durante E/S, caché persistente de hashes de `SharedFolders`, diagnóstico
 por peer y pipeline eDonkey adaptativo RTT/BDP, fastresume, límites y pipeline
 eDonkey, los fixes post-`v0.5.11` (`SharedFolders`,

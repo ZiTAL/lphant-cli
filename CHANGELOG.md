@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.18 — 2026-12-24
+
+Release con la cuarentena de fuentes muertas eDonkey/Kad por fichero y la
+cola justa de subida eDonkey por peer (publicada en GitHub el 2026-12-24).
 
 ### Fixed
 - eDonkey/Kad dead-source quarantine: added a per-file `DeadSourceList`
@@ -27,8 +30,10 @@
   `SendingPartI64` support above 4 GiB; tests cover range validation, the
   256-block cap, round-robin fairness, cancellation, concurrent peers,
   >4 GiB requests, and stalled-peer lock availability.
-- Tests: **414** total (`./tests/all.sh`, `fmt` and `clippy -D warnings`
-  verdes).
+- Release: `v0.5.18` publicada en GitHub con paquete
+  `lphant-engine-20261224.tar.gz` (SHA-256
+  `9ecddef0ee742cccba1270e69b45b1cfc9ac4969586d0cbd0b446a103fa46d49`).
+  Tests: **414** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
 
 ## 0.5.17 — 2026-12-23
 

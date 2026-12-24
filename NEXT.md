@@ -3,13 +3,13 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-24): **414 tests** en `main` (395 en `v0.5.17`); todas las tareas autónomas
-(T20–T44) están completas y la release **`v0.5.17`** está publicada en GitHub
-(subida eDonkey sin locks globales durante E/S; incluye la caché persistente
-de hashes de `SharedFolders` y la corrección de `v0.5.14` con el pipeline
-adaptativo). `main` incluye además la cuarentena de fuentes muertas
-eDonkey/Kad por fichero y la cola justa de subida eDonkey por peer
-(`UploadFairQueue`, tope 256 bloques, round-robin y cancelación).
+Estado actual (2026-12-24): **414 tests** en `main` y `v0.5.18` (395 en `v0.5.17`); todas las tareas autónomas
+(T20–T44) están completas y la release **`v0.5.18`** está publicada en GitHub
+(cuarentena de fuentes muertas eDonkey/Kad por fichero y cola justa de subida
+eDonkey por peer; incluye la subida eDonkey sin locks globales durante E/S de
+`v0.5.17`, la caché persistente de hashes de `SharedFolders` y la corrección
+de `v0.5.14` con el pipeline adaptativo). `UploadFairQueue` aplica tope de 256
+bloques, round-robin y cancelación por peer.
 Incluye fastresume de librqbit, límites BT/eDonkey, diagnóstico por peer de
 BitTorrent (`peers` en API y tabla **Torrent peers** en Home con
 cliente/estado/fetched/uploaded) y pipeline eDonkey adaptativo RTT/BDP
