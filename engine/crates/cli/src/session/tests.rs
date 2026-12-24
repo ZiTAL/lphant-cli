@@ -13,7 +13,9 @@ use std::thread;
 /// Schedules one SharedFolders scan (elapsed interval forced) and waits until
 /// its background result has been applied by `Session::tick`.
 fn run_shared_folder_scan(session: &mut Session) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Hashing runs in the background in debug builds; leave generous headroom
+    // when the host is busy so this helper does not flake on CPU contention.
+    let deadline = Instant::now() + Duration::from_secs(30);
     session.shared_folders_checked_at = Instant::now() - Duration::from_secs(10);
     session.tick();
     while session.shared_folders_scan.is_some() {
@@ -1278,11 +1280,13 @@ fn takes_foreground_web_commands() {
         let mut state = session.web_state.as_ref().unwrap().write().unwrap();
         state.search_pending = true;
         state.match_pending = true;
+        state.bt_probe_pending = true;
     }
     session.finish_web_commands();
     let state = session.web_state.as_ref().unwrap().read().unwrap();
     assert!(!state.search_pending);
     assert!(!state.match_pending);
+    assert!(!state.bt_probe_pending);
 }
 
 #[cfg(unix)]
@@ -3384,6 +3388,86 @@ fn match_torrent_for_torrent_reports_search_failures() {
 
     drop(session);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn bt_diagnostics_commands_cache_probes_and_expose_web_snapshot() {
+    let dir = unique_path("bt-diagnostics");
+    std::fs::create_dir_all(&dir).unwrap();
+    let closed_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_port = closed_listener.local_addr().unwrap().port();
+    drop(closed_listener);
+    let tracker_url = format!("http://127.0.0.1:{closed_port}/announce?passkey=secret");
+    let sanitized_url = format!("http://127.0.0.1:{closed_port}/announce");
+    let bt = BtSession::new(BtConfig {
+        download_dir: dir.clone(),
+        disable_trackers: true,
+        enable_dht: false,
+        trackers: vec![tracker_url],
+        ..BtConfig::default()
+    })
+    .unwrap();
+    let id = bt
+        .add_torrent_file(hybrid_torrent_bytes("diag.bin", &[1u8; 1024], 512, None))
+        .unwrap();
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.bittorrent = Some(Arc::new(bt));
+
+    let dht = session.handle(Command::BitTorrent(BtAction::Dht));
+    assert!(dht.contains("bt dht: disabled"), "{dht}");
+    assert!(dht.contains("bt trackers: disabled"), "{dht}");
+    let snapshot = session.web_snapshot();
+    assert!(!snapshot.bt_dht.as_ref().unwrap().enabled);
+    assert!(!snapshot.bt_trackers_enabled);
+    assert_eq!(snapshot.bt_trackers.len(), 1);
+    assert_eq!(snapshot.bt_trackers[0].status, "configured");
+    assert_eq!(snapshot.bt_trackers[0].url, sanitized_url);
+    assert!(!snapshot.bt_trackers[0].url.contains("secret"));
+
+    let trackers = session.handle(Command::BitTorrent(BtAction::Trackers(id)));
+    assert!(trackers.contains("configured (not probed)"), "{trackers}");
+    assert!(trackers.contains(&sanitized_url), "{trackers}");
+    assert!(!trackers.contains("secret"), "{trackers}");
+    let missing = session.handle(Command::BitTorrent(BtAction::Trackers(999)));
+    assert!(missing.contains("no such torrent"), "{missing}");
+
+    let probed = session.handle(Command::BitTorrent(BtAction::Probe(id)));
+    assert!(probed.contains("bt probe: 1 tracker(s)"), "{probed}");
+    assert!(probed.contains(": error"), "{probed}");
+    assert!(probed.contains(&sanitized_url), "{probed}");
+    assert!(!probed.contains("secret"), "{probed}");
+    assert!(session.bt_tracker_probes.contains_key(&id));
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.bt_trackers.len(), 1);
+    assert_eq!(snapshot.bt_trackers[0].status, "error");
+    assert!(snapshot.bt_trackers[0]
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("tracker")));
+    assert!(snapshot.bt_trackers[0].latency_ms.is_some());
+    assert!(snapshot.bt_trackers[0].checked_secs_ago.is_some());
+    let cached = session.handle(Command::BitTorrent(BtAction::Trackers(id)));
+    assert!(cached.contains(": error"), "{cached}");
+
+    let removed = session.handle(Command::BitTorrent(BtAction::Remove {
+        id,
+        delete_files: false,
+    }));
+    assert!(removed.contains("removed"), "{removed}");
+    assert!(session.bt_tracker_probes.is_empty());
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn bt_diagnostics_commands_require_bittorrent() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    for action in [BtAction::Dht, BtAction::Trackers(0), BtAction::Probe(0)] {
+        assert_eq!(
+            session.handle(Command::BitTorrent(action)),
+            "bt: disabled\n"
+        );
+    }
 }
 
 fn unique_path(tag: &str) -> PathBuf {

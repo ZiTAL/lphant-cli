@@ -59,7 +59,16 @@ pub enum BtAction {
     Add(String),
     Pause(usize),
     Resume(usize),
-    Remove { id: usize, delete_files: bool },
+    Remove {
+        id: usize,
+        delete_files: bool,
+    },
+    /// Show librqbit DHT stats and whether trackers/DHT are enabled.
+    Dht,
+    /// Show configured trackers and the last cached probe for one torrent.
+    Trackers(usize),
+    /// Run one explicit diagnostic tracker announce for a torrent.
+    Probe(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -462,6 +471,9 @@ fn parse_bt(rest: &str) -> Result<BtAction, ParseError> {
         }
         "pause" => BtAction::Pause(parse_usize(tail)?),
         "resume" | "start" => BtAction::Resume(parse_usize(tail)?),
+        "dht" => BtAction::Dht,
+        "trackers" | "tracker" => BtAction::Trackers(parse_usize(tail)?),
+        "probe" | "diagnose" => BtAction::Probe(parse_usize(tail)?),
         "remove" => {
             let mut parts = tail.split_whitespace();
             let id = parts
@@ -758,6 +770,9 @@ uploads : display uploads
 shared : display your shared files
 kad [status|bootstrap <ip:port>|refresh|firewall|getpeers <key-hex>|search <key-hex>|searchkey <key-hex>|download <n>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
 bt [list|add <file.torrent|url|magnet>|pause <n>|resume <n>|remove <n> [/delete]] : BitTorrent
+bt dht : show librqbit DHT diagnostics and tracker/DHT enabled flags
+bt trackers <n> : show configured trackers and last probe for torrent <n>
+bt probe <n> : probe trackers for torrent <n> (explicit manual diagnostic)
 "
 }
 #[cfg(test)]
@@ -871,8 +886,18 @@ mod tests {
                 delete_files: true
             }))
         );
+        assert_eq!(parse("bt dht"), Ok(Command::BitTorrent(BtAction::Dht)));
+        assert_eq!(
+            parse("bt trackers 2"),
+            Ok(Command::BitTorrent(BtAction::Trackers(2)))
+        );
+        assert_eq!(
+            parse("bt probe 2"),
+            Ok(Command::BitTorrent(BtAction::Probe(2)))
+        );
         assert!(parse("kad wat").is_err());
         assert!(parse("bt pause").is_err());
+        assert!(parse("bt probe").is_err());
     }
 
     #[test]

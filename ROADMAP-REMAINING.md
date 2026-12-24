@@ -5,9 +5,10 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 447 tests en `main` (395 en `v0.5.17`, 414 en
-`v0.5.18`; +33 en `main` por el híbrido real eDonkey+BitTorrent, su ampliación
-BT y el matcher cruzado manual); versión `0.5.18` publicada en GitHub el 2026-12-24 (commit
+por el usuario el 2026-12-23; 455 tests en `main` (395 en `v0.5.17`, 414 en
+`v0.5.18`; +41 en `main` por el híbrido real eDonkey+BitTorrent, su ampliación
+BT, el matcher cruzado manual y el diagnóstico de trackers/DHT BitTorrent);
+versión `0.5.18` publicada en GitHub el 2026-12-24 (commit
 `4bb3403`, CI verde run `51554850144`) y desplegada en `opi5` (ARM64), que
 incluye la cuarentena de fuentes muertas eDonkey/Kad por fichero y la cola
 justa de subida eDonkey por peer; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -588,6 +589,32 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
   `cargo fmt --all`, `cargo test --workspace`, `./tests/all.sh`, `clippy -D
   warnings` con `/usr/bin/rustc` y CI en verde. Sin tag/release `v0.5.19` ni
   cambios en `opi5`.
+
+## V. Post-v0.5.18 — diagnóstico de trackers/DHT BitTorrent (2026-12-24) — [x]
+
+Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
+
+- `lphant-bittorrent`: stats de DHT de librqbit (`BtSession::dht_stats`),
+  trackers configurados por torrent (URLs saneadas sin userinfo/query para no
+  exponer passkeys) y `probe_trackers(id, timeout)` con announce manual en
+  paralelo (HTTP/UDP, tope 32 trackers y timeout corto) que devuelve
+  ok/error/latencia/intervalo/seeders/leechers/peers; nada se sondea en
+  snapshots/GET ni se persiste.
+- CLI: `bt dht`, `bt trackers <id>` y `bt probe <id>`; caché por torrent con
+  timestamp y limpieza al hacer `bt remove`.
+- Web/API: tarjeta **BitTorrent diagnostics** en Home/BitTorrent con resumen
+  DHT, tabla de trackers y botón **Check trackers** (`POST /bt-probe`, cola en
+  primer plano con recarga y socket de control en daemon); `/api/status` añade
+  `bt_dht`, `bt_trackers_enabled` y `bt_trackers` manteniendo intacto el array
+  `bittorrent`.
+- Tests: **455** en total (+8: 2 bittorrent, 2 CLI/sesión, 4 web);
+  `cargo fmt --all`, `cargo test --workspace`, `./tests/all.sh`, `clippy -D
+  warnings` con `/usr/bin/rustc` y CI en verde. Validación en `opi5`: solo
+  lectura del estado actual; `v0.5.18` activo y `config.xml` intacto
+  (`2cc432...5e16a5f`), torrent GTA `live` al `35.1%`
+  (`72,334,114,816 / 206,358,904,832` bytes), descarga `421,239 B/s`, subida
+  `32,403 B/s`. Los campos nuevos se observarán en vivo cuando se apruebe un
+  despliegue.
 
 ## Criterio de terminación del bucle
 

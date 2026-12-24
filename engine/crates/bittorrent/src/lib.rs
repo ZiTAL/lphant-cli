@@ -17,7 +17,10 @@ pub use peer::{
     write_handshake, write_message, Handshake, Message, PeerError,
 };
 pub use piece::{PieceError, PieceManager};
-pub use session::{BtConfig, BtError, BtPeer, BtSession, BtTorrent};
+pub use session::{
+    sanitize_tracker_url, BtConfig, BtDhtStats, BtError, BtPeer, BtSession, BtTorrent,
+    BtTrackerProbe,
+};
 pub use sha1::sha1;
 pub use torrent::{TorrentError, TorrentFile, TorrentInfo};
 pub use tracker::{

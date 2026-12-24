@@ -50,7 +50,25 @@
   rejections, managed+local `.torrent` candidates, local attach into a hybrid
   download, CLI parsing, web render/foreground/daemon routes and search-error
   surfacing.
-- Tests: **447** total (`cargo test --workspace`, `./tests/all.sh`, `fmt` y
+- BitTorrent tracker/DHT diagnostics with manual probing:
+  `lphant-bittorrent` exposes librqbit DHT stats (`id`, listen address, IPv4/IPv6
+  routing-table sizes, outstanding requests) and configured trackers per
+  torrent (URLs sanitized to hide userinfo/query passkeys). Added an explicit
+  `BtSession::probe_trackers(id, timeout)` that runs one bounded parallel
+  announce per configured tracker (HTTP and UDP via the existing clients,
+  capped to 32 trackers and short timeout) and reports `ok`/error, latency,
+  interval, seeders, leechers and peer count without persisting anything.
+  CLI: `bt dht`, `bt trackers <id>` (configured trackers + last cached probe)
+  and `bt probe <id>` (updates the per-torrent cache); cache is cleared on
+  `bt remove`. Web: **BitTorrent diagnostics** card on Home/BitTorrent with DHT
+  summary, tracker status/latency/error table, **Check trackers** button
+  (`POST /bt-probe`) with foreground auto-reload and daemon socket forwarding.
+  `/api/status` gains additive `bt_dht`, `bt_trackers_enabled` and
+  `bt_trackers` fields without changing existing `bittorrent` rows. Tests cover
+  URL sanitization, mock HTTP tracker probe success + closed-port failure,
+  CLI cache/remove/disabled paths, HTML/JSON rendering and foreground/daemon
+  routes.
+- Tests: **455** total (`cargo test --workspace`, `./tests/all.sh`, `fmt` y
   `clippy -D warnings` verdes).
 
 ## 0.5.18 — 2026-12-24

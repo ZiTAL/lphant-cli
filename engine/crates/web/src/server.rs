@@ -342,6 +342,34 @@ pub struct BtPeerRow {
     pub fetched_bytes: u64,
 }
 
+/// Global BitTorrent DHT summary shown in diagnostics/API.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BtDhtRow {
+    pub enabled: bool,
+    pub listen_addr: String,
+    pub id: String,
+    pub ipv4_nodes: usize,
+    pub ipv6_nodes: usize,
+    pub outstanding_requests: usize,
+}
+
+/// One configured or probed BitTorrent tracker.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BtTrackerRow {
+    pub torrent_id: usize,
+    pub torrent_name: String,
+    pub url: String,
+    /// `configured`, `ok` or `error`.
+    pub status: String,
+    pub error: Option<String>,
+    pub latency_ms: Option<u64>,
+    pub interval_secs: Option<u64>,
+    pub seeders: Option<u64>,
+    pub leechers: Option<u64>,
+    pub peers: Option<u64>,
+    pub checked_secs_ago: Option<u64>,
+}
+
 pub struct WebState {
     pub version: String,
     pub downloads: Vec<DownloadRow>,
@@ -361,6 +389,13 @@ pub struct WebState {
     pub config_types: Vec<(String, String)>,
     pub kad: Option<KadRow>,
     pub bittorrent: Vec<BtRow>,
+    /// Present whenever a BitTorrent session is active (`enabled=false` means
+    /// librqbit DHT is disabled).
+    pub bt_dht: Option<BtDhtRow>,
+    pub bt_trackers_enabled: bool,
+    pub bt_trackers: Vec<BtTrackerRow>,
+    /// A foreground probe command is queued for the REPL loop.
+    pub bt_probe_pending: bool,
     pub ed2k_search_query: String,
     pub ed2k_search_results: Vec<SearchRow>,
     pub ed2k_search_error: Option<String>,
@@ -400,6 +435,10 @@ impl Default for WebState {
             config_types: Vec::new(),
             kad: None,
             bittorrent: Vec::new(),
+            bt_dht: None,
+            bt_trackers_enabled: false,
+            bt_trackers: Vec::new(),
+            bt_probe_pending: false,
             ed2k_search_query: String::new(),
             ed2k_search_results: Vec::new(),
             ed2k_search_error: None,
@@ -710,6 +749,9 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     }
     if request.path == "/match-attach" && request.method == "POST" {
         return handle_match_attach(&mut stream, &request, state);
+    }
+    if request.path == "/bt-probe" && request.method == "POST" {
+        return handle_bt_probe(&mut stream, &request, state);
     }
 
     let state = state
@@ -1322,6 +1364,57 @@ fn handle_match_attach(
                 502,
                 "text/plain; charset=utf-8",
                 &format!("match attach failed: {error}\n"),
+            );
+        }
+    }
+    redirect(stream, &return_to, None)
+}
+
+/// Handles `Check trackers` on a BitTorrent row: queues or forwards an
+/// explicit diagnostic probe (`bt probe <id>`). Nothing is probed from GET.
+fn handle_bt_probe(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    let Some(id) = request_param(request, &["id", "index"])
+        .and_then(|value| value.trim().parse::<usize>().ok())
+    else {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "bad torrent probe request\n",
+        );
+    };
+    let return_to = request_param(request, &["return_to"])
+        .filter(|value| {
+            matches!(
+                value.as_str(),
+                "/" | "/bittorrent" | "/downloads" | "/uploads"
+            )
+        })
+        .unwrap_or_else(|| "/bittorrent".to_string());
+    {
+        let mut guard = state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.control_socket.is_none() {
+            guard.bt_probe_pending = true;
+        }
+    }
+    match dispatch_web_command(state, &format!("bt probe {id}")) {
+        Ok(_) => {}
+        Err(error) => {
+            state
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .bt_probe_pending = false;
+            return respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("torrent probe failed: {error}\n"),
             );
         }
     }
@@ -2596,7 +2689,7 @@ fn bt_controls(id: usize, name: &str, paused: bool) -> String {
         "Pause — active"
     };
     format!(
-        "<div class=\"controls\">{} {} {} <form method=\"post\" action=\"/bt-match\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><button type=\"submit\" class=\"secondary\">Find eDonkey</button></form></div>",
+        "<div class=\"controls\">{} {} {} <form method=\"post\" action=\"/bt-match\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><button type=\"submit\" class=\"secondary\">Find eDonkey</button></form> <form method=\"post\" action=\"/bt-probe\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><button type=\"submit\" class=\"secondary\">Check trackers</button></form></div>",
         control_form_with(
             "bt-resume",
             id,
@@ -2695,6 +2788,81 @@ fn render_progress(progress: u64, size: u64, row_attrs: &str, error: Option<&str
     format!(
         "<div class=\"progress-cell\"{row_attrs}><div class=\"progress-track\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"{ratio:.1}\" aria-valuetext=\"{label} ({progress_label} / {size_label})\"><span class=\"progress-fill\" style=\"width:{ratio:.1}%\"></span></div><div class=\"progress-meta\"><span class=\"progress-percent\">{label}</span><span class=\"progress-bytes\" title=\"{progress} / {size} bytes\">{progress_label} / {size_label}</span></div>{error_html}</div>"
     )
+}
+
+fn render_bt_option(value: Option<u64>, suffix: &str) -> String {
+    value
+        .map(|value| format!("{value}{suffix}"))
+        .unwrap_or_else(|| "—".to_string())
+}
+
+fn render_bt_diagnostics(state: &WebState) -> String {
+    if state.bt_dht.is_none() && state.bt_trackers.is_empty() {
+        return String::new();
+    }
+    let mut body = String::new();
+    if state.bt_probe_pending {
+        body.push_str("<p class=\"muted\" role=\"status\">Checking trackers…</p><script>setTimeout(function(){window.location.reload();}, 2000);</script>");
+    }
+    if let Some(dht) = &state.bt_dht {
+        if dht.enabled {
+            body.push_str(&format!(
+                "<table class=\"data-table\"><thead><tr><th>DHT</th><th>Listen</th><th>ID</th><th class=\"num\">IPv4 nodes</th><th class=\"num\">IPv6 nodes</th><th class=\"num\">Outstanding</th></tr></thead><tbody><tr><td><span class=\"badge ok\">Enabled</span></td><td><code>{}</code></td><td><code>{}</code></td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr></tbody></table>",
+                escape(&dht.listen_addr),
+                escape(&dht.id),
+                dht.ipv4_nodes,
+                dht.ipv6_nodes,
+                dht.outstanding_requests
+            ));
+        } else {
+            body.push_str("<p class=\"muted\">BitTorrent DHT is disabled.</p>");
+        }
+    }
+    if !state.bt_trackers_enabled && state.bt_dht.is_some() {
+        body.push_str("<p class=\"muted\">Tracker announces are disabled for this session.</p>");
+    }
+    if state.bt_trackers.is_empty() {
+        body.push_str("<p class=\"muted\">No trackers configured.</p>");
+    } else {
+        let mut rows = String::new();
+        for tracker in &state.bt_trackers {
+            let status = match tracker.status.as_str() {
+                "ok" => "<span class=\"badge ok\">OK</span>".to_string(),
+                "error" => "<span class=\"badge\">Error</span>".to_string(),
+                "configured" => "Configured".to_string(),
+                other => escape(other),
+            };
+            let checked = tracker
+                .checked_secs_ago
+                .map(|secs| format!("{secs}s ago"))
+                .unwrap_or_else(|| "never".to_string());
+            let error = tracker
+                .error
+                .as_deref()
+                .map(escape)
+                .unwrap_or_else(|| "—".to_string());
+            rows.push_str(&format!(
+                "<tr><td>{}</td><td><code>{}</code></td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td>{}</td><td>{}</td></tr>",
+                escape(&tracker.torrent_name),
+                escape(&tracker.url),
+                status,
+                render_bt_option(tracker.latency_ms, " ms"),
+                render_bt_option(tracker.interval_secs, " s"),
+                render_bt_option(tracker.seeders, ""),
+                render_bt_option(tracker.leechers, ""),
+                render_bt_option(tracker.peers, ""),
+                escape(&checked),
+                error
+            ));
+        }
+        body.push_str(&table_wrap(
+            "data-table bt-trackers-table",
+            &format!(
+                "<thead><tr><th>Torrent</th><th>Tracker</th><th>Status</th><th class=\"num\">Latency</th><th class=\"num\">Interval</th><th class=\"num\">Seeders</th><th class=\"num\">Leechers</th><th class=\"num\">Peers</th><th>Last check</th><th>Error</th></tr></thead><tbody>{rows}</tbody>"
+            ),
+        ));
+    }
+    format!("<section class=\"card\"><h2>BitTorrent diagnostics</h2>{body}</section>")
 }
 
 fn render_home(state: &WebState) -> String {
@@ -2882,8 +3050,9 @@ fn render_home(state: &WebState) -> String {
     );
 
     let matches = render_matches(state);
+    let bt_diagnostics = render_bt_diagnostics(state);
     let content = format!(
-        "<h1>Home</h1>{forms}{matches}\
+        "<h1>Home</h1>{forms}{matches}{bt_diagnostics}\
          <section class=\"card\"><h2>Downloads</h2>{downloads_table}</section>\
          <section class=\"card\"><h2>Uploads</h2>{uploads_table}</section>\
          {bt_peers_section}{HOME_SCRIPT}"
@@ -4476,6 +4645,44 @@ fn render_json(state: &WebState) -> String {
         })
         .collect();
 
+    let bt_dht = match &state.bt_dht {
+        Some(dht) => format!(
+            "{{\"enabled\":{},\"listen_addr\":\"{}\",\"id\":\"{}\",\"ipv4_nodes\":{},\"ipv6_nodes\":{},\"outstanding_requests\":{}}}",
+            dht.enabled,
+            escape_json(&dht.listen_addr),
+            escape_json(&dht.id),
+            dht.ipv4_nodes,
+            dht.ipv6_nodes,
+            dht.outstanding_requests
+        ),
+        None => "null".to_string(),
+    };
+    let bt_trackers: Vec<String> = state
+        .bt_trackers
+        .iter()
+        .map(|tracker| {
+            let optional_u64 = |value: Option<u64>| {
+                value
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "null".to_string())
+            };
+            format!(
+                "{{\"torrent_id\":{},\"torrent_name\":\"{}\",\"url\":\"{}\",\"status\":\"{}\",\"error\":{},\"latency_ms\":{},\"interval_secs\":{},\"seeders\":{},\"leechers\":{},\"peers\":{},\"checked_secs_ago\":{}}}",
+                tracker.torrent_id,
+                escape_json(&tracker.torrent_name),
+                escape_json(&tracker.url),
+                escape_json(&tracker.status),
+                json_optional_string(tracker.error.as_deref()),
+                optional_u64(tracker.latency_ms),
+                optional_u64(tracker.interval_secs),
+                optional_u64(tracker.seeders),
+                optional_u64(tracker.leechers),
+                optional_u64(tracker.peers),
+                optional_u64(tracker.checked_secs_ago)
+            )
+        })
+        .collect();
+
     let connection = &state.ed2k_connection;
     let ed2k_connection = format!(
         "{{\"active\":{},\"connected\":{},\"server_name\":{},\"server_address\":{},\"high_id\":{},\"client_id\":{},\"reconnects\":{},\"last_error\":{}}}",
@@ -4511,7 +4718,7 @@ fn render_json(state: &WebState) -> String {
         .collect();
 
     format!(
-        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"ed2k_connection\":{},\"shared\":[{}]}}",
+        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"ed2k_connection\":{},\"shared\":[{}]}}",
         escape_json(&state.version),
         downloads.join(","),
         servers.join(","),
@@ -4521,6 +4728,9 @@ fn render_json(state: &WebState) -> String {
         kad_search,
         kad,
         bittorrent.join(","),
+        bt_dht,
+        state.bt_trackers_enabled,
+        bt_trackers.join(","),
         ed2k_connection,
         shared_files.join(",")
     )

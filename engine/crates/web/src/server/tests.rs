@@ -196,6 +196,9 @@ fn status_json_includes_network_config_and_search_state() {
         ));
     assert!(response.contains("\"kad\":null"));
     assert!(response.contains("\"bittorrent\":[]"));
+    assert!(response.contains("\"bt_dht\":null"));
+    assert!(response.contains("\"bt_trackers_enabled\":false"));
+    assert!(response.contains("\"bt_trackers\":[]"));
     // Config keys/values and search state are JSON-escaped.
     assert!(response.contains(r#""config":{"Language":"en-US","Weird":"a\"b\\c\n\t\u0001"}"#));
     assert!(!response.contains("5EBE2294ECD0E0F08EAB7690D2A6EE69"));
@@ -4173,4 +4176,172 @@ fn match_post_rejects_invalid_inputs() {
         );
     }
     worker.join().unwrap();
+}
+
+#[test]
+fn bt_diagnostics_render_and_status_json() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    {
+        let state = server.state();
+        let mut state = state.write().unwrap();
+        state.bt_dht = Some(BtDhtRow {
+            enabled: true,
+            listen_addr: "0.0.0.0:51500".into(),
+            id: "00112233445566778899aabbccddeeff".into(),
+            ipv4_nodes: 8,
+            ipv6_nodes: 2,
+            outstanding_requests: 1,
+        });
+        state.bt_trackers_enabled = false;
+        state.bittorrent.push(BtRow {
+            id: 0,
+            name: "payload.bin".into(),
+            state: "live".into(),
+            ..BtRow::default()
+        });
+        state.bt_trackers = vec![
+            BtTrackerRow {
+                torrent_id: 0,
+                torrent_name: "payload<1>.bin".into(),
+                url: "http://tracker.example/announce".into(),
+                status: "ok".into(),
+                error: None,
+                latency_ms: Some(42),
+                interval_secs: Some(1800),
+                seeders: Some(4),
+                leechers: Some(2),
+                peers: Some(3),
+                checked_secs_ago: Some(5),
+            },
+            BtTrackerRow {
+                torrent_id: 0,
+                torrent_name: "payload<1>.bin".into(),
+                url: "udp://tracker.example:80/announce".into(),
+                status: "error".into(),
+                error: Some("tracker timed out <x>".into()),
+                latency_ms: Some(3000),
+                interval_secs: None,
+                seeders: None,
+                leechers: None,
+                peers: None,
+                checked_secs_ago: Some(12),
+            },
+            BtTrackerRow {
+                torrent_id: 0,
+                torrent_name: "payload<1>.bin".into(),
+                url: "https://tracker.example/announce".into(),
+                status: "configured".into(),
+                error: None,
+                latency_ms: None,
+                interval_secs: None,
+                seeders: None,
+                leechers: None,
+                peers: None,
+                checked_secs_ago: None,
+            },
+        ];
+    }
+    let worker = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let _ = server.serve_once();
+        }
+    });
+    let home = http_request(address, "GET", "/bittorrent", None, "");
+    assert!(home.starts_with("HTTP/1.1 200 OK"), "{home}");
+    assert!(home.contains("<h2>BitTorrent diagnostics</h2>"));
+    assert!(home.contains("<span class=\"badge ok\">Enabled</span>"));
+    assert!(home.contains("0.0.0.0:51500"));
+    assert!(home.contains("00112233445566778899aabbccddeeff"));
+    assert!(home.contains("Tracker announces are disabled for this session."));
+    assert!(home.contains("payload&lt;1&gt;.bin"));
+    assert!(home.contains("http://tracker.example/announce"));
+    assert!(home.contains("udp://tracker.example:80/announce"));
+    assert!(home.contains("https://tracker.example/announce"));
+    assert!(home.contains("<span class=\"badge ok\">OK</span>"));
+    assert!(home.contains("<span class=\"badge\">Error</span>"));
+    assert!(home.contains(">Configured</td>"));
+    assert!(home.contains("42 ms"));
+    assert!(home.contains("1800 s"));
+    assert!(home.contains("tracker timed out &lt;x&gt;"));
+    assert!(home.contains("5s ago"));
+    assert!(home.contains("never"));
+    assert!(home.contains("action=\"/bt-probe\""));
+    assert!(home.contains(">Check trackers</button>"));
+
+    let response = http_request(address, "GET", "/api/status", None, "");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.contains(
+        "\"bt_dht\":{\"enabled\":true,\"listen_addr\":\"0.0.0.0:51500\",\"id\":\"00112233445566778899aabbccddeeff\",\"ipv4_nodes\":8,\"ipv6_nodes\":2,\"outstanding_requests\":1}"
+    ));
+    assert!(response.contains("\"bt_trackers_enabled\":false"));
+    assert!(response.contains(
+        "\"bt_trackers\":[{\"torrent_id\":0,\"torrent_name\":\"payload<1>.bin\",\"url\":\"http://tracker.example/announce\",\"status\":\"ok\",\"error\":null,\"latency_ms\":42,\"interval_secs\":1800,\"seeders\":4,\"leechers\":2,\"peers\":3,\"checked_secs_ago\":5}"
+    ));
+    assert!(response.contains(
+        "\"url\":\"udp://tracker.example:80/announce\",\"status\":\"error\",\"error\":\"tracker timed out <x>\",\"latency_ms\":3000"
+    ));
+    worker.join().unwrap();
+}
+
+#[test]
+fn bt_diagnostics_render_disabled_and_pending_states() {
+    let mut state = WebState {
+        bt_dht: Some(BtDhtRow::default()),
+        ..WebState::default()
+    };
+    let html = render_home(&state);
+    assert!(html.contains("<h2>BitTorrent diagnostics</h2>"));
+    assert!(html.contains("BitTorrent DHT is disabled."));
+    assert!(html.contains("No trackers configured."));
+    state.bt_probe_pending = true;
+    let pending = render_home(&state);
+    assert!(pending.contains("Checking trackers…"));
+    assert!(pending.contains("window.location.reload()"));
+    let default_home = render_home(&WebState::default());
+    assert!(!default_home.contains("<h2>BitTorrent diagnostics</h2>"));
+    let controls = bt_controls(4, "payload.bin", false);
+    assert!(controls.contains("action=\"/bt-probe\""));
+    assert!(controls.contains("name=\"id\" value=\"4\""));
+    assert!(controls.contains(">Check trackers</button>"));
+}
+
+#[test]
+fn bt_probe_handler_queues_foreground_and_reports_bad_input() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    let worker = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let _ = server.serve_once();
+        }
+    });
+    let response = http_request(address, "POST", "/bt-probe", None, "id=4");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /bittorrent"), "{response}");
+    let bad = http_request(address, "POST", "/bt-probe", None, "id=bad");
+    assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
+    worker.join().unwrap();
+    let state = state.read().unwrap();
+    assert_eq!(state.pending_commands, vec!["bt probe 4".to_string()]);
+    assert!(state.bt_probe_pending);
+}
+
+#[cfg(unix)]
+#[test]
+fn bt_probe_handler_forwards_to_daemon_socket() {
+    let (socket_path, received, mock) = spawn_mock_control_socket(1);
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    state.write().unwrap().control_socket = Some(socket_path.clone());
+    let worker = std::thread::spawn(move || server.serve_once());
+    let response = http_request(address, "POST", "/bt-probe", None, "id=7&return_to=%2F");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /\r\n"), "{response}");
+    worker.join().unwrap().unwrap();
+    mock.join().unwrap();
+    assert_eq!(received.lock().unwrap().as_slice(), ["bt probe 7"]);
+    assert!(!state.read().unwrap().bt_probe_pending);
+    let _ = std::fs::remove_file(&socket_path);
 }

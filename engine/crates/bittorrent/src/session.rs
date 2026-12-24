@@ -15,6 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::peer::DEFAULT_BLOCK_SIZE;
+use crate::tracker::AnnounceRequest;
+use crate::udp_tracker::announce_tracker_with_timeout;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::http_api_types::PeerStatsFilter;
 use librqbit::limits::LimitsConfig;
@@ -109,6 +111,49 @@ pub struct BtPeer {
     pub fetched_bytes: u64,
 }
 
+/// Global DHT diagnostics exposed by the librqbit session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BtDhtStats {
+    pub id: String,
+    pub listen_addr: String,
+    pub ipv4_nodes: usize,
+    pub ipv6_nodes: usize,
+    pub outstanding_requests: usize,
+}
+
+/// Result of one explicit tracker diagnostic announce.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BtTrackerProbe {
+    pub url: String,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub latency_ms: u64,
+    pub interval_secs: Option<u64>,
+    pub seeders: Option<u64>,
+    pub leechers: Option<u64>,
+    pub peers: Option<u64>,
+}
+
+/// Removes credentials, query strings (tracker passkeys) and fragments before
+/// a tracker URL is displayed or exposed through the API.
+pub fn sanitize_tracker_url(raw: &str) -> String {
+    let without_fragment = raw.split('#').next().unwrap_or(raw);
+    let without_query = without_fragment
+        .split('?')
+        .next()
+        .unwrap_or(without_fragment);
+    match without_query.split_once("://") {
+        Some((scheme, rest)) => {
+            let host = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+            format!("{scheme}://{host}")
+        }
+        None => without_query
+            .rsplit_once('@')
+            .map_or(without_query, |(_, host)| host)
+            .to_string(),
+    }
+}
+
 /// A torrent as seen by the CLI and the web UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BtTorrent {
@@ -147,6 +192,10 @@ pub struct BtSession {
     // librqbit session may still use the runtime while being dropped.
     session: Arc<Session>,
     runtime: Runtime,
+    trackers_enabled: bool,
+    dht_enabled: bool,
+    listen_port: Option<u16>,
+    global_trackers: Vec<String>,
 }
 
 impl BtSession {
@@ -203,9 +252,20 @@ impl BtSession {
             }
         }
 
+        let trackers_enabled = !config.disable_trackers;
+        let dht_enabled = config.enable_dht;
+        let listen_port = config.listen_port;
+        let global_trackers = config.trackers.clone();
         let download_dir = config.download_dir;
         let session = runtime.block_on(Session::new_with_opts(download_dir, options))?;
-        Ok(Self { session, runtime })
+        Ok(Self {
+            session,
+            runtime,
+            trackers_enabled,
+            dht_enabled,
+            listen_port,
+            global_trackers,
+        })
     }
 
     /// Adds a `.torrent` file from its bytes and returns its id.
@@ -380,6 +440,127 @@ impl BtSession {
         })
     }
 
+    /// Whether tracker communication is enabled for this session.
+    pub fn trackers_enabled(&self) -> bool {
+        self.trackers_enabled
+    }
+
+    /// Whether librqbit's DHT was enabled for this session.
+    pub fn dht_enabled(&self) -> bool {
+        self.dht_enabled
+    }
+
+    /// Current DHT diagnostics, or `None` when DHT is disabled.
+    pub fn dht_stats(&self) -> Option<BtDhtStats> {
+        let dht = self.session.get_dht()?;
+        let stats = dht.stats();
+        Some(BtDhtStats {
+            id: stats.id.as_string(),
+            listen_addr: dht.listen_addr().to_string(),
+            ipv4_nodes: stats.routing_table_size,
+            ipv6_nodes: stats.routing_table_size_v6,
+            outstanding_requests: stats.outstanding_requests,
+        })
+    }
+
+    /// Configured tracker URLs for one torrent, sorted and sanitized for
+    /// display (no userinfo, query string or fragment).
+    pub fn trackers(&self, id: usize) -> Result<Vec<String>, BtError> {
+        let handle = self.handle(id)?;
+        let mut trackers: Vec<String> = handle
+            .shared()
+            .trackers
+            .iter()
+            .map(|tracker| sanitize_tracker_url(tracker.as_ref()))
+            .chain(
+                self.global_trackers
+                    .iter()
+                    .map(|tracker| sanitize_tracker_url(tracker)),
+            )
+            .collect();
+        trackers.sort();
+        trackers.dedup();
+        Ok(trackers)
+    }
+
+    /// Runs one explicit diagnostic announce against every configured tracker
+    /// for `id`, in parallel and capped by `timeout` per tracker. Nothing is
+    /// persisted; this is only invoked by explicit diagnostics commands.
+    pub fn probe_trackers(
+        &self,
+        id: usize,
+        timeout: Duration,
+    ) -> Result<Vec<BtTrackerProbe>, BtError> {
+        const MAX_PROBE_TRACKERS: usize = 32;
+        let torrent = self
+            .get(id)
+            .ok_or_else(|| BtError(format!("no such torrent: {id}")))?;
+        let handle = self.handle(id)?;
+        let mut raw_trackers: Vec<String> = handle
+            .shared()
+            .trackers
+            .iter()
+            .map(|tracker| tracker.to_string())
+            .chain(self.global_trackers.iter().cloned())
+            .collect();
+        raw_trackers.sort();
+        raw_trackers.dedup();
+        raw_trackers.truncate(MAX_PROBE_TRACKERS);
+        if raw_trackers.is_empty() {
+            return Ok(Vec::new());
+        }
+        let request = AnnounceRequest {
+            info_hash: handle.info_hash().0,
+            peer_id: handle.shared().peer_id.0,
+            port: self.listen_port.filter(|port| *port != 0).unwrap_or(6881),
+            uploaded: torrent.uploaded_bytes,
+            downloaded: torrent.progress_bytes,
+            left: torrent.total_bytes.saturating_sub(torrent.progress_bytes),
+            event: None,
+            compact: true,
+            numwant: None,
+        };
+        let probes = std::thread::scope(|scope| {
+            let workers: Vec<_> = raw_trackers
+                .into_iter()
+                .map(|raw| {
+                    let request = request.clone();
+                    let display = sanitize_tracker_url(&raw);
+                    scope.spawn(move || {
+                        let started = std::time::Instant::now();
+                        match announce_tracker_with_timeout(&raw, &request, timeout) {
+                            Ok(response) => BtTrackerProbe {
+                                url: display,
+                                ok: true,
+                                error: None,
+                                latency_ms: started.elapsed().as_millis() as u64,
+                                interval_secs: Some(response.interval),
+                                seeders: Some(response.complete),
+                                leechers: Some(response.incomplete),
+                                peers: Some(response.peers.len() as u64),
+                            },
+                            Err(error) => BtTrackerProbe {
+                                url: display,
+                                ok: false,
+                                error: Some(error.to_string()),
+                                latency_ms: started.elapsed().as_millis() as u64,
+                                interval_secs: None,
+                                seeders: None,
+                                leechers: None,
+                                peers: None,
+                            },
+                        }
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .filter_map(|worker| worker.join().ok())
+                .collect::<Vec<_>>()
+        });
+        Ok(probes)
+    }
+
     /// Live peers for one torrent (address, client and per-peer counters).
     pub fn peers(&self, id: usize) -> Result<Vec<BtPeer>, BtError> {
         let handle = self.handle(id)?;
@@ -483,6 +664,10 @@ mod tests {
     }
 
     fn single_file_torrent(name: &str, data: &[u8]) -> Vec<u8> {
+        single_file_torrent_with_announce(name, data, "")
+    }
+
+    fn single_file_torrent_with_announce(name: &str, data: &[u8], announce: &str) -> Vec<u8> {
         let mut info = BTreeMap::new();
         info.insert("length".to_string(), Value::int(data.len() as i64));
         info.insert("name".to_string(), Value::text(name));
@@ -492,7 +677,7 @@ mod tests {
             Value::bytes(crate::sha1::sha1(data).to_vec()),
         );
         let mut root = BTreeMap::new();
-        root.insert("announce".to_string(), Value::text(""));
+        root.insert("announce".to_string(), Value::text(announce));
         root.insert("info".to_string(), Value::dict(info));
         encode(&Value::dict(root))
     }
@@ -631,9 +816,114 @@ mod tests {
     #[test]
     fn dht_lookup_returns_empty_when_dht_is_disabled() {
         let (session, dir) = offline_session("dht-disabled");
+        assert!(!session.dht_enabled());
+        assert!(session.dht_stats().is_none());
         assert!(session
             .dht_lookup_peers([0x12; 20], Duration::from_millis(50))
             .is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sanitizes_tracker_urls_for_display() {
+        assert_eq!(
+            sanitize_tracker_url(
+                "https://user:pass@tracker.example:443/announce?passkey=secret#frag"
+            ),
+            "https://tracker.example:443/announce"
+        );
+        assert_eq!(
+            sanitize_tracker_url("udp://tracker.example:1337/announce?x=1"),
+            "udp://tracker.example:1337/announce"
+        );
+        assert_eq!(
+            sanitize_tracker_url("http://tracker.example/announce"),
+            "http://tracker.example/announce"
+        );
+    }
+
+    #[test]
+    fn probe_trackers_reports_success_failure_and_sanitized_urls() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let tracker_addr = listener.local_addr().unwrap();
+        let closed_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed_addr = closed_listener.local_addr().unwrap();
+        drop(closed_listener);
+        let success_url = format!("http://user:pass@{tracker_addr}/announce?passkey=secret");
+        let failure_url = format!("http://{closed_addr}/announce");
+        let tracker_thread = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buf = [0u8; 4096];
+            let read = stream.read(&mut buf).unwrap_or(0);
+            let request = String::from_utf8_lossy(&buf[..read]).to_string();
+            let mut root = BTreeMap::new();
+            root.insert("interval".to_string(), Value::int(60));
+            root.insert("complete".to_string(), Value::int(7));
+            root.insert("incomplete".to_string(), Value::int(3));
+            root.insert(
+                "peers".to_string(),
+                Value::bytes(vec![127, 0, 0, 1, 0x1a, 0xe1]),
+            );
+            let body = encode(&Value::dict(root));
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(headers.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+            request
+        });
+        let dir = unique_dir("probe");
+        let session = BtSession::new(BtConfig {
+            download_dir: dir.clone(),
+            listen_port: Some(51413),
+            enable_dht: false,
+            disable_trackers: true,
+            trackers: vec![success_url, failure_url.clone()],
+            ..BtConfig::default()
+        })
+        .unwrap();
+        let id = session
+            .add_torrent_file(single_file_torrent("probe.bin", b"probe data"))
+            .unwrap();
+        assert!(!session.trackers_enabled());
+        let trackers = session.trackers(id).unwrap();
+        assert_eq!(trackers.len(), 2);
+        assert!(trackers.iter().all(|url| !url.contains("secret")));
+        assert!(session.trackers(999).is_err());
+        assert!(session
+            .probe_trackers(999, Duration::from_millis(100))
+            .is_err());
+
+        let probes = session
+            .probe_trackers(id, Duration::from_millis(500))
+            .unwrap();
+        assert_eq!(probes.len(), 2, "{probes:?}");
+        let success = probes.iter().find(|probe| probe.ok).unwrap();
+        assert_eq!(
+            success.url,
+            format!("http://{tracker_addr}/announce"),
+            "{success:?}"
+        );
+        assert!(success.error.is_none());
+        assert_eq!(success.interval_secs, Some(60));
+        assert_eq!(success.seeders, Some(7));
+        assert_eq!(success.leechers, Some(3));
+        assert_eq!(success.peers, Some(1));
+        let failure = probes.iter().find(|probe| !probe.ok).unwrap();
+        assert_eq!(failure.url, failure_url);
+        assert!(failure.interval_secs.is_none());
+        assert!(failure.error.as_deref().unwrap().contains("tracker"));
+
+        let request = tracker_thread.join().unwrap();
+        assert!(request.contains("info_hash="), "{request}");
+        assert!(request.contains("port=51413"), "{request}");
+        session.remove(id, false).unwrap();
+        drop(session);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

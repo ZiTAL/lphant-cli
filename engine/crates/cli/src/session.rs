@@ -15,7 +15,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use lphant_bittorrent::{BtConfig, BtSession, BtTorrent, TorrentInfo};
+use lphant_bittorrent::{BtConfig, BtSession, BtTorrent, BtTrackerProbe, TorrentInfo};
 use lphant_core::config::{Config, Value};
 use lphant_core::partfile::PartFileStore;
 use lphant_core::rate_limit::{allocate_rate_limits, TokenBucket};
@@ -38,8 +38,8 @@ use lphant_hybrid::{
 };
 use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
 use lphant_web::{
-    BtPeerRow, BtRow, DownloadRow, Ed2kConnectionRow, KadRow, MatchRow, Network, SearchRow,
-    ServerRow, SharedRow, UploadRow, WebServer, WebState,
+    BtDhtRow, BtPeerRow, BtRow, BtTrackerRow, DownloadRow, Ed2kConnectionRow, KadRow, MatchRow,
+    Network, SearchRow, ServerRow, SharedRow, UploadRow, WebServer, WebState,
 };
 
 use crate::command::{
@@ -63,6 +63,7 @@ const UPLOADS_TABLE_HEADER: &str =
     "| User name        | File Name                       |   uploaded |     Speed |";
 
 const DIRECT_PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const BT_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const DIRECT_PEER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DIRECT_SOURCE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -121,6 +122,8 @@ pub struct Session {
     match_query: String,
     match_candidates: Vec<MatchCandidate>,
     match_error: Option<String>,
+    /// Last explicit tracker diagnostic results per managed torrent id.
+    bt_tracker_probes: HashMap<usize, BtProbeCache>,
     pub kad: Option<Arc<KadService>>,
     pub kad_error: Option<String>,
     pub bittorrent: Option<Arc<BtSession>>,
@@ -208,6 +211,12 @@ pub struct MatchCandidate {
     pub ed2k_link: Option<String>,
     pub attachable: bool,
     pub note: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct BtProbeCache {
+    checked_at: Instant,
+    probes: Vec<BtTrackerProbe>,
 }
 
 const BT_STATE_MAGIC: &[u8] = b"LPHBT1\n";
@@ -404,6 +413,7 @@ impl Session {
             match_query: String::new(),
             match_candidates: Vec::new(),
             match_error: None,
+            bt_tracker_probes: HashMap::new(),
             kad: None,
             kad_error: None,
             bittorrent: None,
@@ -864,6 +874,24 @@ impl Session {
             .as_ref()
             .map(|session| bt_rows(session))
             .unwrap_or_default();
+        state.bt_trackers_enabled = self
+            .bittorrent
+            .as_ref()
+            .is_some_and(|session| session.trackers_enabled());
+        state.bt_dht = self.bittorrent.as_ref().map(|session| {
+            session
+                .dht_stats()
+                .map(|stats| BtDhtRow {
+                    enabled: true,
+                    listen_addr: stats.listen_addr,
+                    id: stats.id,
+                    ipv4_nodes: stats.ipv4_nodes,
+                    ipv6_nodes: stats.ipv6_nodes,
+                    outstanding_requests: stats.outstanding_requests,
+                })
+                .unwrap_or_default()
+        });
+        state.bt_trackers = self.bt_tracker_rows();
         state.ed2k_search_results = self
             .search_results
             .iter()
@@ -3874,6 +3902,7 @@ impl Session {
             if guard.pending_commands.is_empty() {
                 guard.search_pending = false;
                 guard.match_pending = false;
+                guard.bt_probe_pending = false;
             }
         }
     }
@@ -4045,6 +4074,157 @@ impl Session {
         }
     }
 
+    fn render_bt_dht(&self) -> String {
+        let Some(session) = &self.bittorrent else {
+            return self.render_bt();
+        };
+        let mut out = String::new();
+        match session.dht_stats() {
+            Some(stats) => {
+                let _ = writeln!(
+                    out,
+                    "bt dht: enabled listen={} id={} ipv4_nodes={} ipv6_nodes={} outstanding={}",
+                    stats.listen_addr,
+                    stats.id,
+                    stats.ipv4_nodes,
+                    stats.ipv6_nodes,
+                    stats.outstanding_requests
+                );
+            }
+            None => out.push_str("bt dht: disabled\n"),
+        }
+        let _ = writeln!(
+            out,
+            "bt trackers: {}",
+            if session.trackers_enabled() {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        );
+        out
+    }
+
+    fn render_bt_trackers(&self, id: usize) -> String {
+        let Some(session) = &self.bittorrent else {
+            return self.render_bt();
+        };
+        let trackers = match session.trackers(id) {
+            Ok(trackers) => trackers,
+            Err(error) => return format!("bt trackers: {error}\n"),
+        };
+        if trackers.is_empty() {
+            return format!("bt trackers: no trackers configured for torrent {id}\n");
+        }
+        let name = session
+            .get(id)
+            .and_then(|torrent| torrent.name)
+            .unwrap_or_else(|| format!("torrent {id}"));
+        let cache = self.bt_tracker_probes.get(&id);
+        let mut out = format!(
+            "bt trackers: {} tracker(s) for torrent {id} {name}\n",
+            trackers.len()
+        );
+        for url in trackers {
+            if let Some(probe) =
+                cache.and_then(|cache| cache.probes.iter().find(|probe| probe.url == url))
+            {
+                out.push_str(&format_tracker_probe_line(probe));
+            } else {
+                let _ = writeln!(out, "  {url}: configured (not probed)");
+            }
+        }
+        out
+    }
+
+    fn probe_bt_trackers(&mut self, id: usize) -> String {
+        let Some(session) = self.bittorrent.clone() else {
+            return self.render_bt();
+        };
+        match session.probe_trackers(id, BT_PROBE_TIMEOUT) {
+            Ok(probes) => {
+                self.bt_tracker_probes.insert(
+                    id,
+                    BtProbeCache {
+                        checked_at: Instant::now(),
+                        probes: probes.clone(),
+                    },
+                );
+                if probes.is_empty() {
+                    return format!("bt probe: no trackers configured for torrent {id}\n");
+                }
+                let mut out = format!("bt probe: {} tracker(s) for torrent {id}\n", probes.len());
+                for probe in &probes {
+                    out.push_str(&format_tracker_probe_line(probe));
+                }
+                out
+            }
+            Err(error) => format!("bt probe: {error}\n"),
+        }
+    }
+
+    fn bt_tracker_rows(&self) -> Vec<BtTrackerRow> {
+        let Some(session) = &self.bittorrent else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        for torrent in session.list() {
+            let name = torrent
+                .name
+                .clone()
+                .unwrap_or_else(|| torrent.info_hash.clone());
+            let configured = session.trackers(torrent.id).unwrap_or_default();
+            let cache = self.bt_tracker_probes.get(&torrent.id);
+            for url in configured {
+                let probe =
+                    cache.and_then(|cache| cache.probes.iter().find(|probe| probe.url == url));
+                let checked_secs_ago =
+                    probe.and_then(|_| cache.map(|cache| cache.checked_at.elapsed().as_secs()));
+                let (status, error, latency_ms, interval_secs, seeders, leechers, peers) =
+                    match probe {
+                        Some(probe) if probe.ok => (
+                            "ok".to_string(),
+                            None,
+                            Some(probe.latency_ms),
+                            probe.interval_secs,
+                            probe.seeders,
+                            probe.leechers,
+                            probe.peers,
+                        ),
+                        Some(probe) => (
+                            "error".to_string(),
+                            probe.error.clone(),
+                            Some(probe.latency_ms),
+                            None,
+                            None,
+                            None,
+                            None,
+                        ),
+                        None => ("configured".to_string(), None, None, None, None, None, None),
+                    };
+                rows.push(BtTrackerRow {
+                    torrent_id: torrent.id,
+                    torrent_name: name.clone(),
+                    url,
+                    status,
+                    error,
+                    latency_ms,
+                    interval_secs,
+                    seeders,
+                    leechers,
+                    peers,
+                    checked_secs_ago,
+                });
+            }
+        }
+        rows.sort_by(|left, right| {
+            left.torrent_id
+                .cmp(&right.torrent_id)
+                .then(left.url.cmp(&right.url))
+        });
+        rows
+    }
+
     fn bt_state_path(&self) -> Option<PathBuf> {
         if let Some(config_path) = &self.config_path {
             return config_path.parent().map(|dir| dir.join("bittorrent.state"));
@@ -4141,6 +4321,9 @@ impl Session {
     pub fn handle_bt(&mut self, action: BtAction) -> String {
         match action {
             BtAction::List => self.render_bt(),
+            BtAction::Dht => self.render_bt_dht(),
+            BtAction::Trackers(id) => self.render_bt_trackers(id),
+            BtAction::Probe(id) => self.probe_bt_trackers(id),
             BtAction::Add(target) => {
                 let Some(session) = self.bittorrent.clone() else {
                     return self.render_bt();
@@ -4188,6 +4371,7 @@ impl Session {
                 match session.remove(id, delete_files) {
                     Ok(()) => {
                         self.bt_attachments.remove(&id);
+                        self.bt_tracker_probes.remove(&id);
                         self.pending_hybrid_attachments
                             .retain(|(pending, _)| *pending != id);
                         if let Some(hash) = self.bt_hybrids.remove(&id) {
@@ -5061,6 +5245,9 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.config_types = snapshot.config_types;
     target.kad = snapshot.kad;
     target.bittorrent = snapshot.bittorrent;
+    target.bt_dht = snapshot.bt_dht;
+    target.bt_trackers_enabled = snapshot.bt_trackers_enabled;
+    target.bt_trackers = snapshot.bt_trackers;
     target.ed2k_search_results = snapshot.ed2k_search_results;
     target.ed2k_search_error = snapshot.ed2k_search_error;
     target.kad_search_results = snapshot.kad_search_results;
@@ -5090,6 +5277,26 @@ fn bt_metrics(torrents: &[BtTorrent]) -> BtMetrics {
             .iter()
             .map(|torrent| torrent.upload_bytes_per_sec)
             .sum(),
+    }
+}
+
+fn format_tracker_probe_line(probe: &BtTrackerProbe) -> String {
+    if probe.ok {
+        format!(
+            "  {}: ok latency={}ms interval={}s seeders={} leechers={} peers={}\n",
+            probe.url,
+            probe.latency_ms,
+            probe.interval_secs.unwrap_or(0),
+            probe.seeders.unwrap_or(0),
+            probe.leechers.unwrap_or(0),
+            probe.peers.unwrap_or(0)
+        )
+    } else {
+        format!(
+            "  {}: error {}\n",
+            probe.url,
+            probe.error.as_deref().unwrap_or("unknown")
+        )
     }
 }
 

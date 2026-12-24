@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-24): **447 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
+Estado actual (2026-12-24): **455 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.18`** está publicada en GitHub
 (cuarentena de fuentes muertas eDonkey/Kad por fichero y cola justa de subida
 eDonkey por peer; incluye la subida eDonkey sin locks globales durante E/S de
@@ -26,7 +26,7 @@ Advanced/Other fusionadas y controles en una fila (`e746962`, `03fa8da`,
 **eDonkey Username** editable desde Config → eDonkey / Kad (Status solo
 lectura). `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la
 alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
-**447 tests** en verde.
+**455 tests** en verde.
 
 ### Post-v0.5.18 — híbrido real (2026-12-24)
 - Nuevo crate `hybrid` + `SharedDownload` en `ed2k`: `attach` empareja un
@@ -49,10 +49,29 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   network matches** con **Attach**, recarga de primer plano y socket daemon.
   Docs actualizadas (`CHANGELOG.md`, `README.md`, `engine/README.md`,
   `ROADMAP.md`, `ROADMAP-REMAINING.md` sección U, `NEXT.md`).
-- **447 tests** (+33 sobre `v0.5.18`: +20 híbrido/ampliación BT y +13 matcher);
-  `cargo test --workspace`, `./tests/all.sh`, `fmt` y `clippy -D warnings` con
-  `/usr/bin/rustc` verdes. Sin tag ni release nueva; `v0.5.19`/despliegue en
-  `opi5` solo con aprobación explícita.
+- **Diagnóstico de trackers/DHT BitTorrent**: stats DHT de librqbit y
+  trackers configurados por torrent (URLs saneadas sin passkeys);
+  `BtSession::probe_trackers` con announce manual HTTP/UDP en paralelo para
+  ok/error/latencia/intervalo/seeders/leechers/peers. CLI `bt dht`,
+  `bt trackers <id>` y `bt probe <id>` (caché por torrent, limpieza en
+  `bt remove`). Web: tarjeta **BitTorrent diagnostics** con resumen DHT, tabla
+  de trackers y **Check trackers** (`POST /bt-probe`, cola/reload en primer
+  plano y socket daemon); `/api/status` añade `bt_dht`, `bt_trackers_enabled`
+  y `bt_trackers`. Docs actualizadas (`CHANGELOG.md`, `README.md`,
+  `engine/README.md`, `ROADMAP.md`, `ROADMAP-REMAINING.md` sección V,
+  `NEXT.md`). Validación real en `opi5` solo lectura del estado actual; los
+  campos nuevos se verán tras un despliegue aprobado.
+- **Línea base `opi5` (solo lectura, 2026-12-24)**: `lphant-engine 0.5.18`
+  activo, `config.xml` intacto (`2cc432...5e16a5f`); torrent GTA `live` al
+  `35.1%` (`72,334,114,816 / 206,358,904,832` bytes, `uploaded=155,271,168`),
+  descarga `421,239 B/s` y subida `32,403 B/s` observadas por el socket de
+  control (`bt`/`status`, sin escrituras). Los campos `bt_dht`/`bt_trackers`
+  no existen aún en el binario desplegado (`v0.5.18`); su observación en vivo
+  queda para un despliegue aprobado.
+- **455 tests** (+41 sobre `v0.5.18`: +20 híbrido/ampliación BT, +13 matcher,
+  +8 diagnóstico BT); `cargo test --workspace`, `./tests/all.sh`, `fmt` y
+  `clippy -D warnings` con `/usr/bin/rustc` verdes. Sin tag ni release nueva;
+  `v0.5.19`/despliegue en `opi5` solo con aprobación explícita.
 
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,

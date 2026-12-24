@@ -67,7 +67,7 @@ logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
 | `crates/kad` | `NodeId` 128-bit, routing, mensajes Kad2 y nodo UDP | ✅ con tests |
 | `crates/kad` | `KadService` (hilo receptor, bootstrap/get_peers/publish) | ✅ con tests |
 | `crates/bittorrent` | bencode, `.torrent`, tracker, peer wire y SHA-1 | ✅ con tests |
-| `crates/bittorrent` | fachada bloqueante sobre `librqbit` | ✅ con tests |
+| `crates/bittorrent` | fachada bloqueante sobre `librqbit` (torrents, peers, DHT stats y sonda manual de trackers HTTP/UDP) | ✅ con tests |
 | `crates/web` | HTTP, login, páginas Kad/BitTorrent y JSON | ✅ con tests |
 | `crates/web` | Controles de daemon (`POST /control`) | ✅ con tests |
 | `crates/cli` | CLI + daemon + servicios Kad/BT/web | ✅ con tests |
@@ -103,6 +103,9 @@ bt add /path/file.torrent
 bt add "magnet:?xt=urn:btih:..."
 bt
 bt pause 0
+bt dht                             # stats DHT de librqbit (o disabled)
+bt trackers 0                      # trackers configurados + última sonda
+bt probe 0                         # announce manual de diagnóstico por tracker
 
 # Matcher cruzado (confirmación manual; nunca adjunta solo)
 match-torrent 0                    # candidatos eDonkey/Kad para el torrent 0
@@ -141,8 +144,8 @@ reenvían por `/control`.
 La web actual sirve una shell con navegación **Home**, **Search**, **Files**,
 **Servers**, **Config**, **Status** y **Logout**, manteniendo los alias `.asp`
 heredados (`/KadPage.asp`, `/BittorrentPage.asp`, etc.) y exponiendo estado en
-`/api/status` (con `network`, `config`, búsqueda eDonkey/Kad y array `shared`
-además de los campos previos):
+`/api/status` (con `network`, `config`, búsqueda eDonkey/Kad, `shared`, y
+`bt_dht`/`bt_trackers_enabled`/`bt_trackers` además de los campos previos):
 
 - `/server` (alias `/servers`): estado de conexión eDonkey, ID/HighID/LowID,
   reconexiones y último error; tabla `server.met` con usuarios, ficheros, ping,
@@ -180,7 +183,10 @@ además de los campos previos):
   por resultado. Home/BitTorrent añade **Find eDonkey** por torrent y la tabla
   **Cross-network matches** con candidatos (`High`/`Medium`), avisos de
   multi-fichero y **Attach** explícito; el matcher nunca adjunta solo y en
-  primer plano recarga mientras el REPL procesa la cola.
+  primer plano recarga mientras el REPL procesa la cola. Home/BitTorrent
+  muestra además **BitTorrent diagnostics** (stats DHT, trackers configurados
+  con URL saneada, estado/error/latencia/intervalo/seeders/leechers/peers de la
+  última sonda y botón **Check trackers** vía `POST /bt-probe`).
 - `/assets/lphant-logo.svg`: logo/favicon servido sin login; el pulido
   Cimientos UI/UX añade jerarquía en Status, badges semánticos y feedback
   Working/Done/Error en formularios y acciones de servidor.
