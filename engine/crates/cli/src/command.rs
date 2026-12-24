@@ -62,6 +62,29 @@ pub enum BtAction {
     Remove { id: usize, delete_files: bool },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchEngine {
+    Ed2k,
+    Kad,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MatchRequest {
+    /// `match-torrent <torrent_id> [query]`: find eDonkey/Kad candidates for a
+    /// managed torrent.
+    Torrent {
+        torrent_id: usize,
+        query: Option<String>,
+    },
+    /// `match-torrent ed2k|kad <result_index> [--torrent <path>]`: find
+    /// managed or local `.torrent` candidates for an eDonkey/Kad search result.
+    Result {
+        engine: MatchEngine,
+        index: usize,
+        torrent_file: Option<String>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Exit,
@@ -166,6 +189,14 @@ pub enum Command {
     },
     /// `detachelink <n>`.
     DetachLink {
+        index: usize,
+    },
+    /// `match-torrent ...`: cross-network candidate search.
+    MatchTorrent(MatchRequest),
+    /// `match-attach [torrent_id] <candidate_index>`: attach a matched
+    /// candidate through the hybrid download path.
+    MatchAttach {
+        torrent_id: Option<usize>,
         index: usize,
     },
     Empty,
@@ -345,6 +376,8 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         "detachelink" => Command::DetachLink {
             index: parse_usize(rest)?,
         },
+        "match-torrent" => parse_match_torrent(rest)?,
+        "match-attach" => parse_match_attach(rest)?,
         other if other.starts_with("ed2k") => Command::AddLink {
             link: trimmed.to_string(),
         },
@@ -527,6 +560,91 @@ fn parse_stop_resume(rest: &str, resume: bool) -> Result<Command, ParseError> {
     })
 }
 
+fn parse_match_attach(rest: &str) -> Result<Command, ParseError> {
+    let trimmed = rest.trim();
+    let (first, tail) = split_head(trimmed);
+    if first.is_empty() {
+        return Err(ParseError::MissingArgument(
+            "match-attach [torrent_id] <candidate_index>",
+        ));
+    }
+    let first = first
+        .parse::<usize>()
+        .map_err(|_| ParseError::InvalidIndex(first.to_string()))?;
+    let tail = tail.trim();
+    if tail.is_empty() {
+        return Ok(Command::MatchAttach {
+            torrent_id: None,
+            index: first,
+        });
+    }
+    let (second, remainder) = split_head(tail);
+    if !remainder.trim().is_empty() {
+        return Err(ParseError::InvalidIndex(remainder.trim().to_string()));
+    }
+    let index = second
+        .parse::<usize>()
+        .map_err(|_| ParseError::InvalidIndex(second.to_string()))?;
+    Ok(Command::MatchAttach {
+        torrent_id: Some(first),
+        index,
+    })
+}
+
+fn parse_match_torrent(rest: &str) -> Result<Command, ParseError> {
+    let trimmed = rest.trim();
+    let (head, tail) = split_head(trimmed);
+    if head.is_empty() {
+        return Err(ParseError::MissingArgument(
+            "match-torrent <torrent_id> [query] | match-torrent <ed2k|kad> <index> [--torrent <path>]",
+        ));
+    }
+    let engine = match head.to_ascii_lowercase().as_str() {
+        "ed2k" | "edonkey" => Some(MatchEngine::Ed2k),
+        "kad" => Some(MatchEngine::Kad),
+        _ => None,
+    };
+    if let Some(engine) = engine {
+        let (index_token, remainder) = split_head(tail.trim());
+        if index_token.is_empty() {
+            return Err(ParseError::MissingArgument(
+                "match-torrent <ed2k|kad> <index> [--torrent <path>]",
+            ));
+        }
+        let index = index_token
+            .parse::<usize>()
+            .map_err(|_| ParseError::InvalidIndex(index_token.to_string()))?;
+        let remainder = remainder.trim();
+        let torrent_file = if remainder.is_empty() {
+            None
+        } else if let Some(path) = remainder
+            .strip_prefix("--torrent")
+            .or_else(|| remainder.strip_prefix("torrent"))
+        {
+            let path = path.trim();
+            if path.is_empty() {
+                return Err(ParseError::MissingArgument("--torrent <path>"));
+            }
+            Some(path.to_string())
+        } else {
+            Some(remainder.to_string())
+        };
+        return Ok(Command::MatchTorrent(MatchRequest::Result {
+            engine,
+            index,
+            torrent_file,
+        }));
+    }
+    let torrent_id = head
+        .parse::<usize>()
+        .map_err(|_| ParseError::InvalidIndex(head.to_string()))?;
+    let query = tail.trim();
+    Ok(Command::MatchTorrent(MatchRequest::Torrent {
+        torrent_id,
+        query: (!query.is_empty()).then(|| query.to_string()),
+    }))
+}
+
 fn parse_hybrid_stop_resume(rest: &str, resume: bool, bt: bool) -> Result<Command, ParseError> {
     let parsed = parse_stop_resume(rest, resume)?;
     Ok(match parsed {
@@ -610,6 +728,9 @@ ed2k://|file|<name>|<size>|<hash>|/ : download an eLink
 torrent <full path file>|<torrent url> : download a torrent
 attach <n> <elink>: attach an elink to a torrent file, n is the torrent file index
 detachelink <n>: detach an elink from a torrent file, n is the torrent file index
+match-torrent <torrent_id> [query] : find eDonkey/Kad candidates for a torrent
+match-torrent <ed2k|kad> <index> [--torrent <path>] : find torrent candidates for a search result
+match-attach [torrent_id] <candidate_index> : attach a matched candidate as a hybrid download
 exit or quit or bye or close : exit lphant
 fileinfo <n> : display file information, 'n' is the index
 filecomments <n> : display file comments, 'n' is the index
@@ -799,6 +920,50 @@ mod tests {
                 index: None,
                 all: true,
                 bt: true
+            })
+        );
+        assert_eq!(
+            parse("match-torrent 4"),
+            Ok(Command::MatchTorrent(MatchRequest::Torrent {
+                torrent_id: 4,
+                query: None,
+            }))
+        );
+        assert_eq!(
+            parse("match-torrent 4 alternative query"),
+            Ok(Command::MatchTorrent(MatchRequest::Torrent {
+                torrent_id: 4,
+                query: Some("alternative query".into()),
+            }))
+        );
+        assert_eq!(
+            parse("match-torrent ed2k 2 --torrent /tmp/a.torrent"),
+            Ok(Command::MatchTorrent(MatchRequest::Result {
+                engine: MatchEngine::Ed2k,
+                index: 2,
+                torrent_file: Some("/tmp/a.torrent".into()),
+            }))
+        );
+        assert_eq!(
+            parse("match-torrent kad 1"),
+            Ok(Command::MatchTorrent(MatchRequest::Result {
+                engine: MatchEngine::Kad,
+                index: 1,
+                torrent_file: None,
+            }))
+        );
+        assert_eq!(
+            parse("match-attach 3"),
+            Ok(Command::MatchAttach {
+                torrent_id: None,
+                index: 3,
+            })
+        );
+        assert_eq!(
+            parse("match-attach 4 3"),
+            Ok(Command::MatchAttach {
+                torrent_id: Some(4),
+                index: 3,
             })
         );
     }

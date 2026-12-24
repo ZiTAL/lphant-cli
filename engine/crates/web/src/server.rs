@@ -171,6 +171,21 @@ pub struct SearchRow {
     pub sources: u32,
 }
 
+/// One cross-network match candidate shown on Search/Home.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MatchRow {
+    pub index: usize,
+    pub source: String,
+    pub name: String,
+    pub size: u64,
+    pub confidence: String,
+    pub hash: String,
+    pub torrent_id: Option<usize>,
+    pub ed2k_link: Option<String>,
+    pub attachable: bool,
+    pub note: Option<String>,
+}
+
 /// Sort key available on `/search` (`size` or `availability`, i.e. sources).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SearchSort {
@@ -354,6 +369,11 @@ pub struct WebState {
     pub kad_search_error: Option<String>,
     /// Combined eDonkey + Kad search waiting for foreground commands.
     pub search_pending: bool,
+    pub match_query: String,
+    pub match_candidates: Vec<MatchRow>,
+    pub match_error: Option<String>,
+    /// A foreground match command is queued for the REPL loop.
+    pub match_pending: bool,
     /// Unix control socket of the daemon that `POST /control` forwards
     /// commands to. `None` in the foreground, where commands are queued in
     /// [`WebState::pending_commands`] for the REPL loop. Kept as a plain
@@ -387,6 +407,10 @@ impl Default for WebState {
             kad_search_results: Vec::new(),
             kad_search_error: None,
             search_pending: false,
+            match_query: String::new(),
+            match_candidates: Vec::new(),
+            match_error: None,
+            match_pending: false,
             control_socket: None,
             pending_commands: Vec::new(),
         }
@@ -677,6 +701,15 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     }
     if request.path == "/search-download" && request.method == "POST" {
         return handle_search_download(&mut stream, &request, state);
+    }
+    if request.path == "/search-match" && request.method == "POST" {
+        return handle_search_match(&mut stream, &request, state);
+    }
+    if request.path == "/bt-match" && request.method == "POST" {
+        return handle_bt_match(&mut stream, &request, state);
+    }
+    if request.path == "/match-attach" && request.method == "POST" {
+        return handle_match_attach(&mut stream, &request, state);
     }
 
     let state = state
@@ -1165,6 +1198,134 @@ fn handle_search_download(
         }
     }
     redirect(stream, "/search", None)
+}
+
+/// Handles `Find torrent` on a search result: asks the session to match
+/// that result against managed and local torrent sources.
+fn handle_search_match(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    let engine = request_param(request, &["engine"])
+        .and_then(|value| Network::parse(&value))
+        .filter(|network| matches!(network, Network::Ed2k | Network::Kad));
+    let index =
+        request_param(request, &["index"]).and_then(|value| value.trim().parse::<usize>().ok());
+    let (Some(engine), Some(index)) = (engine, index) else {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "bad match request\n",
+        );
+    };
+    let command = match engine {
+        Network::Ed2k => format!("match-torrent ed2k {index}"),
+        Network::Kad => format!("match-torrent kad {index}"),
+        Network::Torrent => unreachable!(),
+    };
+    queue_match_pending(state);
+    match dispatch_web_command(state, &command) {
+        Ok(_) => {}
+        Err(error) => {
+            clear_match_pending(state);
+            return respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("match failed: {error}\n"),
+            );
+        }
+    }
+    redirect(stream, "/search", None)
+}
+
+/// Marks foreground match requests so pages reload while the REPL drains the
+/// queue. Daemon requests already wait synchronously on the control socket.
+fn queue_match_pending(state: &Arc<RwLock<WebState>>) {
+    let mut guard = state
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.control_socket.is_none() {
+        guard.match_pending = true;
+    }
+}
+
+fn clear_match_pending(state: &Arc<RwLock<WebState>>) {
+    state
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .match_pending = false;
+}
+
+/// Handles `Find eDonkey` on a BitTorrent row: asks the session to search
+/// eDonkey/Kad using that torrent's name and size.
+fn handle_bt_match(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    let Some(id) = request_param(request, &["id", "index"])
+        .and_then(|value| value.trim().parse::<usize>().ok())
+    else {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "bad torrent match request\n",
+        );
+    };
+    queue_match_pending(state);
+    match dispatch_web_command(state, &format!("match-torrent {id}")) {
+        Ok(_) => {}
+        Err(error) => {
+            clear_match_pending(state);
+            return respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("match failed: {error}\n"),
+            );
+        }
+    }
+    redirect(stream, "/bittorrent", None)
+}
+
+/// Handles `Attach` on a cross-network candidate row. The attach is always an
+/// explicit user action; nothing is auto-attached from matching alone.
+fn handle_match_attach(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    let Some(index) =
+        request_param(request, &["index"]).and_then(|value| value.trim().parse::<usize>().ok())
+    else {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "bad match attach request\n",
+        );
+    };
+    let return_to = request_param(request, &["return_to"])
+        .filter(|value| matches!(value.as_str(), "/search" | "/bittorrent" | "/"))
+        .unwrap_or_else(|| "/search".to_string());
+    queue_match_pending(state);
+    match dispatch_web_command(state, &format!("match-attach {index}")) {
+        Ok(_) => {}
+        Err(error) => {
+            clear_match_pending(state);
+            return respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("match attach failed: {error}\n"),
+            );
+        }
+    }
+    redirect(stream, &return_to, None)
 }
 
 /// Computes the Kad keyword target: MD4 of the UTF-8 keyword with each
@@ -2435,7 +2596,7 @@ fn bt_controls(id: usize, name: &str, paused: bool) -> String {
         "Pause — active"
     };
     format!(
-        "<div class=\"controls\">{} {} {}</div>",
+        "<div class=\"controls\">{} {} {} <form method=\"post\" action=\"/bt-match\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><button type=\"submit\" class=\"secondary\">Find eDonkey</button></form></div>",
         control_form_with(
             "bt-resume",
             id,
@@ -2720,8 +2881,9 @@ fn render_home(state: &WebState) -> String {
         render_bt_add_form()
     );
 
+    let matches = render_matches(state);
     let content = format!(
-        "<h1>Home</h1>{forms}\
+        "<h1>Home</h1>{forms}{matches}\
          <section class=\"card\"><h2>Downloads</h2>{downloads_table}</section>\
          <section class=\"card\"><h2>Uploads</h2>{uploads_table}</section>\
          {bt_peers_section}{HOME_SCRIPT}"
@@ -3088,6 +3250,73 @@ fn render_search_pagination(total: usize, order: SearchOrder, start: usize, end:
     )
 }
 
+fn render_matches(state: &WebState) -> String {
+    if state.match_query.is_empty()
+        && state.match_candidates.is_empty()
+        && state.match_error.is_none()
+    {
+        return String::new();
+    }
+    let mut body = String::new();
+    if state.match_pending {
+        body.push_str("<p class=\"muted\" role=\"status\">Matching…</p><script>setTimeout(function(){window.location.reload();}, 2000);</script>");
+    }
+    if !state.match_query.is_empty() {
+        body.push_str(&format!(
+            "<p class=\"muted\">Last match query: <strong>{}</strong></p>",
+            escape(&state.match_query)
+        ));
+    }
+    if let Some(error) = &state.match_error {
+        body.push_str(&format!(
+            "<p class=\"error\" role=\"alert\">Match error: {}</p>",
+            escape(error)
+        ));
+    }
+    if state.match_candidates.is_empty() {
+        body.push_str("<p class=\"muted\">No compatible candidates.</p>");
+    } else {
+        let mut rows = String::new();
+        for candidate in &state.match_candidates {
+            let action = if candidate.attachable {
+                format!(
+                    "<form method=\"post\" action=\"/match-attach\" class=\"control\"><input type=\"hidden\" name=\"index\" value=\"{}\"><button type=\"submit\" class=\"secondary\">Attach</button></form>",
+                    candidate.index
+                )
+            } else {
+                format!(
+                    "<span class=\"muted\">{}</span>",
+                    escape(candidate.note.as_deref().unwrap_or("not attachable"))
+                )
+            };
+            let ed2k = candidate
+                .ed2k_link
+                .as_deref()
+                .map(|link| format!("<div class=\"muted\"><code>{}</code></div>", escape(link)))
+                .unwrap_or_default();
+            rows.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td>{}</td><td><code>{}</code>{}</td><td>{}</td></tr>",
+                escape(&candidate.source),
+                escape(&candidate.name),
+                candidate.size,
+                format_size(candidate.size),
+                escape(&candidate.confidence),
+                if candidate.attachable { "yes" } else { "no" },
+                escape(&candidate.hash),
+                ed2k,
+                action
+            ));
+        }
+        body.push_str(&table_wrap(
+            "data-table match-table",
+            &format!(
+                "<thead><tr><th>Source</th><th>Name</th><th class=\"num\">Size</th><th>Confidence</th><th>Attachable</th><th>Hash / eDonkey link</th><th>Action</th></tr></thead><tbody>{rows}</tbody>"
+            ),
+        ));
+    }
+    format!("<section class=\"card\"><h2>Cross-network matches</h2>{body}</section>")
+}
+
 fn render_search_results(state: &WebState, order: SearchOrder) -> String {
     let mut ordered = state
         .ed2k_search_results
@@ -3135,13 +3364,13 @@ fn render_search_results(state: &WebState, order: SearchOrder) -> String {
             ("num", "—".to_string())
         };
         rows.push_str(&format!(
-            "<tr><td class=\"search-name\">{}</td><td class=\"search-network\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"{sources_class}\">{sources}</td><td class=\"search-hash\">{}</td><td><form method=\"post\" action=\"/search-download\" class=\"control\"><input type=\"hidden\" name=\"engine\" value=\"{}\"><input type=\"hidden\" name=\"index\" value=\"{index}\"><button type=\"submit\" class=\"secondary\">Download</button></form></td></tr>",
+            "<tr><td class=\"search-name\">{}</td><td class=\"search-network\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"{sources_class}\">{sources}</td><td class=\"search-hash\">{}</td><td class=\"search-actions\"><form method=\"post\" action=\"/search-download\" class=\"control\"><input type=\"hidden\" name=\"engine\" value=\"{engine}\"><input type=\"hidden\" name=\"index\" value=\"{index}\"><button type=\"submit\" class=\"secondary\">Download</button></form><form method=\"post\" action=\"/search-match\" class=\"control\"><input type=\"hidden\" name=\"engine\" value=\"{engine}\"><input type=\"hidden\" name=\"index\" value=\"{index}\"><button type=\"submit\" class=\"secondary\">Find torrent</button></form></td></tr>",
             escape(&row.name),
             network_badge(network),
             row.size,
             format_size(row.size),
             escape(&row.hash),
-            network.key()
+            engine = network.key()
         ));
     }
     let pagination = render_search_pagination(total, SearchOrder { page, ..order }, start, end);
@@ -3171,6 +3400,7 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
     } else {
         format!("<div class=\"search-results\">{feedback}{results}</div>")
     };
+    let matches = render_matches(state);
     let query = search_query(state);
     let content = format!(
         "<h1>Search</h1><div class=\"search-controls\">{sort_controls}{page_size_control}</div>\
@@ -3180,7 +3410,7 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
          <div class=\"field\"><label for=\"search-query\">File name or keyword</label>\
          <input id=\"search-query\" name=\"query\" type=\"text\" value=\"{}\" placeholder=\"ubuntu\" required></div>\
          <button type=\"submit\">Search</button></form>\
-         {results_block}</section>{SEARCH_SCRIPT}",
+         {results_block}</section>{matches}{SEARCH_SCRIPT}",
         escape(query)
     );
     page_shell_with_logout(

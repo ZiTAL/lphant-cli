@@ -30,7 +30,27 @@
   leechers, keeps running after completion with a `Completed` tracker event,
   and Session keeps the finalized hybrid entry in seeding state until detach,
   stop or session close.
-- Tests: **434** total (`cargo test --workspace`, `./tests/all.sh`, `fmt` y
+- Cross-network matcher eDonkey/Kad ↔ BitTorrent with manual confirmation:
+  `lphant-hybrid::matching` normalizes names (canonical tokens/case/separators),
+  requires exact non-zero size equality, scores `High` (same canonical name)
+  or `Medium` (token overlap/containment) and rejects the rest; formats
+  uppercase-hash elinks and aligns `HybridSpec` name validation with the
+  matcher. Added `Candidate` state to `Session` and CLI
+  `match-torrent <torrent_id> [query]` (searches eDonkey + Kad and filters by
+  the torrent's name/size), `match-torrent ed2k|kad <index> [--torrent <path>]`
+  (scans managed torrents and optionally inspects a local `.torrent` without
+  adding it first), and `match-attach [torrent_id] <candidate_index>` (explicit
+  user action through the existing hybrid attach flow). Multi-file torrents are
+  listed as not attachable; matching alone never attaches anything.
+  Web: **Find torrent** on every eDonkey/Kad search result, **Find eDonkey** on
+  each BitTorrent row, and a **Cross-network matches** table with **Attach**
+  buttons, candidate confidence/notes/elinks, foreground auto-reload while the
+  REPL drains queued commands, and daemon control-socket forwarding.
+  Tests cover normalization/confidence/elinks, exact-size and multi-file
+  rejections, managed+local `.torrent` candidates, local attach into a hybrid
+  download, CLI parsing, web render/foreground/daemon routes and search-error
+  surfacing.
+- Tests: **447** total (`cargo test --workspace`, `./tests/all.sh`, `fmt` y
   `clippy -D warnings` verdes).
 
 ## 0.5.18 — 2026-12-24

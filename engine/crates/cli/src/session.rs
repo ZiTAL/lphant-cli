@@ -32,15 +32,19 @@ use lphant_ed2k::{
     LoginRequest, SearchResultItem, ServerCommand, ServerConnection, ServerIdent, ServerListEntry,
     UploadQueue,
 };
-use lphant_hybrid::{BtHybridWorker, HybridBtConfig, HybridFile, HybridSpec};
+use lphant_hybrid::{
+    format_ed2k_link, match_confidence, BtHybridWorker, HybridBtConfig, HybridFile, HybridSpec,
+    MatchConfidence,
+};
 use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
 use lphant_web::{
-    BtPeerRow, BtRow, DownloadRow, Ed2kConnectionRow, KadRow, Network, SearchRow, ServerRow,
-    SharedRow, UploadRow, WebServer, WebState,
+    BtPeerRow, BtRow, DownloadRow, Ed2kConnectionRow, KadRow, MatchRow, Network, SearchRow,
+    ServerRow, SharedRow, UploadRow, WebServer, WebState,
 };
 
 use crate::command::{
-    help_text, BtAction, Command, FilesFilter, KadAction, PriorityTarget, SearchSort,
+    help_text, BtAction, Command, FilesFilter, KadAction, MatchEngine, MatchRequest,
+    PriorityTarget, SearchSort,
 };
 
 /// 3.51 `CTelnetSession` table borders/headers for `files`, `servers` and
@@ -113,6 +117,10 @@ pub struct Session {
     bt_hybrids: HashMap<usize, [u8; 16]>,
     /// Attach requests waiting for librqbit to resolve magnet metadata.
     pending_hybrid_attachments: Vec<(usize, String)>,
+    /// Last cross-network candidate query and results.
+    match_query: String,
+    match_candidates: Vec<MatchCandidate>,
+    match_error: Option<String>,
     pub kad: Option<Arc<KadService>>,
     pub kad_error: Option<String>,
     pub bittorrent: Option<Arc<BtSession>>,
@@ -186,6 +194,20 @@ struct HybridDownload {
     edk_active: bool,
     stopped: bool,
     finalized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchCandidate {
+    pub source: String,
+    pub name: String,
+    pub size: u64,
+    pub confidence: MatchConfidence,
+    pub hash: String,
+    pub torrent_id: Option<usize>,
+    pub torrent_file: Option<PathBuf>,
+    pub ed2k_link: Option<String>,
+    pub attachable: bool,
+    pub note: Option<String>,
 }
 
 const BT_STATE_MAGIC: &[u8] = b"LPHBT1\n";
@@ -379,6 +401,9 @@ impl Session {
             hybrids: HashMap::new(),
             bt_hybrids: HashMap::new(),
             pending_hybrid_attachments: Vec::new(),
+            match_query: String::new(),
+            match_candidates: Vec::new(),
+            match_error: None,
             kad: None,
             kad_error: None,
             bittorrent: None,
@@ -861,6 +886,25 @@ impl Session {
             })
             .collect();
         state.kad_search_error = self.kad_search_error.clone();
+        state.match_query = self.match_query.clone();
+        state.match_candidates = self
+            .match_candidates
+            .iter()
+            .enumerate()
+            .map(|(index, candidate)| MatchRow {
+                index,
+                source: candidate.source.clone(),
+                name: candidate.name.clone(),
+                size: candidate.size,
+                confidence: candidate.confidence.label().to_string(),
+                hash: candidate.hash.clone(),
+                torrent_id: candidate.torrent_id,
+                ed2k_link: candidate.ed2k_link.clone(),
+                attachable: candidate.attachable,
+                note: candidate.note.clone(),
+            })
+            .collect();
+        state.match_error = self.match_error.clone();
         state
     }
 
@@ -1305,6 +1349,17 @@ impl Session {
             Command::AddLink { link } => self.add_link(&link),
             Command::Attach { index, link } => self.attach_link(index, &link),
             Command::DetachLink { index } => self.detach_link(index),
+            Command::MatchTorrent(request) => match request {
+                MatchRequest::Torrent { torrent_id, query } => {
+                    self.match_torrent_for_torrent(torrent_id, query.as_deref())
+                }
+                MatchRequest::Result {
+                    engine,
+                    index,
+                    torrent_file,
+                } => self.match_search_result_for_torrents(engine, index, torrent_file.as_deref()),
+            },
+            Command::MatchAttach { torrent_id, index } => self.match_attach(torrent_id, index),
             Command::Kad(action) => self.handle_kad(action),
             Command::BitTorrent(action) => self.handle_bt(action),
             other => format!("not implemented yet: {other:?}\n"),
@@ -2572,7 +2627,20 @@ impl Session {
                 "attach: waiting for torrent {torrent_id} metadata; hybrid will start automatically\n"
             );
         };
-        let torrent = match TorrentInfo::parse(&bytes) {
+        self.attach_link_bytes(&session, torrent_id, link, &bytes)
+    }
+
+    /// Starts the hybrid download for a torrent whose metadata bytes are
+    /// already known, removing the managed torrent once the shared part is
+    /// initialized.
+    fn attach_link_bytes(
+        &mut self,
+        session: &Arc<BtSession>,
+        torrent_id: usize,
+        link: &str,
+        bytes: &[u8],
+    ) -> String {
+        let torrent = match TorrentInfo::parse(bytes) {
             Ok(torrent) => torrent,
             Err(error) => return format!("attach: {error}\n"),
         };
@@ -2869,6 +2937,332 @@ impl Session {
                 }
             }
         }
+    }
+
+    fn begin_match(&mut self, query: String) {
+        self.match_query = query;
+        self.match_candidates.clear();
+        self.match_error = None;
+    }
+
+    fn format_match_output(&self, title: &str) -> String {
+        if self.match_candidates.is_empty() {
+            let suffix = self
+                .match_error
+                .as_ref()
+                .map(|error| format!(": {error}"))
+                .unwrap_or_default();
+            return format!("match-torrent: no compatible candidates for {title}{suffix}\n");
+        }
+        let mut out = format!(
+            "match-torrent: {} candidate(s) for {title}\n",
+            self.match_candidates.len()
+        );
+        for (index, candidate) in self.match_candidates.iter().enumerate() {
+            let target = if let Some(id) = candidate.torrent_id {
+                format!("torrent {id}")
+            } else if let Some(path) = &candidate.torrent_file {
+                path.display().to_string()
+            } else {
+                "-".to_string()
+            };
+            let note = candidate
+                .note
+                .as_ref()
+                .map(|note| format!(" [{note}]"))
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "  {index}: {} {} {} ({} bytes) target={}{}",
+                candidate.source,
+                candidate.confidence.label(),
+                candidate.name,
+                candidate.size,
+                target,
+                note
+            );
+        }
+        if let Some(error) = &self.match_error {
+            let _ = writeln!(out, "match-torrent: {error}");
+        }
+        out.push_str("use 'match-attach <index>' to attach a compatible candidate\n");
+        out
+    }
+
+    pub fn match_torrent_for_torrent(&mut self, torrent_id: usize, query: Option<&str>) -> String {
+        let Some(bittorrent) = self.bittorrent.clone() else {
+            self.begin_match(format!("torrent {torrent_id}"));
+            let error = "BitTorrent is disabled".to_string();
+            self.match_error = Some(error.clone());
+            return format!("match-torrent: {error}\n");
+        };
+        let Some(bytes) = bittorrent.torrent_bytes(torrent_id) else {
+            let title = bittorrent
+                .get(torrent_id)
+                .and_then(|torrent| torrent.name)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| format!("torrent {torrent_id}"));
+            self.begin_match(title);
+            let error = "torrent metadata is not resolved yet".to_string();
+            self.match_error = Some(error.clone());
+            return format!("match-torrent: {error}\n");
+        };
+        let torrent = match TorrentInfo::parse(&bytes) {
+            Ok(torrent) => torrent,
+            Err(error) => {
+                self.begin_match(format!("torrent {torrent_id}"));
+                let message = error.to_string();
+                self.match_error = Some(message.clone());
+                return format!("match-torrent: {message}\n");
+            }
+        };
+        if !torrent.single_file || torrent.files.len() != 1 {
+            self.begin_match(torrent.name.clone());
+            self.match_error = Some("only single-file torrents can be matched".to_string());
+            return self.format_match_output(&torrent.name);
+        }
+        let query = query
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| torrent.name.clone());
+        self.begin_match(query.clone());
+        self.search_results.clear();
+        self.ed2k_search_error = None;
+        if let Err(error) = self.search(&query) {
+            self.ed2k_search_error = Some(error);
+        }
+        self.kad_search_results.clear();
+        self.kad_search_error = None;
+        let kad_key = kad_keyword_key(&query);
+        let _ = self.handle_kad(KadAction::SearchKeyword(kad_key));
+
+        self.match_candidates = candidates_for_torrent(
+            torrent_id,
+            &torrent,
+            &self.search_results,
+            &self.kad_search_results,
+        );
+        if self.match_candidates.is_empty() {
+            let mut errors = Vec::new();
+            if let Some(error) = &self.ed2k_search_error {
+                errors.push(format!("eDonkey: {error}"));
+            }
+            if let Some(error) = &self.kad_search_error {
+                errors.push(format!("Kad: {error}"));
+            }
+            if !errors.is_empty() {
+                self.match_error = Some(errors.join("; "));
+            }
+        }
+        self.format_match_output(&format!(
+            "{} ({} bytes)",
+            torrent.name, torrent.total_length
+        ))
+    }
+
+    pub fn match_search_result_for_torrents(
+        &mut self,
+        engine: MatchEngine,
+        index: usize,
+        torrent_file: Option<&str>,
+    ) -> String {
+        let (name, size, hash, source) = match engine {
+            MatchEngine::Ed2k => {
+                let Some(item) = self.search_results.get(index) else {
+                    self.begin_match(format!("eDonkey result {index}"));
+                    let error = "invalid eDonkey result index".to_string();
+                    self.match_error = Some(error.clone());
+                    return format!("match-torrent: {error}\n");
+                };
+                let Some(size) = item.size64() else {
+                    self.begin_match(format!("eDonkey result {index}"));
+                    let error = "eDonkey result has no size".to_string();
+                    self.match_error = Some(error.clone());
+                    return format!("match-torrent: {error}\n");
+                };
+                (
+                    item.name().unwrap_or("(unnamed)").to_string(),
+                    size,
+                    item.hash,
+                    "eDonkey",
+                )
+            }
+            MatchEngine::Kad => {
+                let Some(keyword) = self.kad_search_results.get(index) else {
+                    self.begin_match(format!("Kad result {index}"));
+                    let error = "invalid Kad result index".to_string();
+                    self.match_error = Some(error.clone());
+                    return format!("match-torrent: {error}\n");
+                };
+                (keyword.name.clone(), keyword.size, keyword.file_hash, "Kad")
+            }
+        };
+        if size == 0 || name.trim().is_empty() {
+            self.begin_match(name.clone());
+            let error = "search result has no usable name/size".to_string();
+            self.match_error = Some(error.clone());
+            return format!("match-torrent: {error}\n");
+        }
+        let ed2k_link = format_ed2k_link(&name, size, &hash);
+        self.begin_match(name.clone());
+        let mut seen = HashSet::new();
+        if let Some(bittorrent) = self.bittorrent.clone() {
+            for entry in bittorrent.list() {
+                let Some(bytes) = bittorrent.torrent_bytes(entry.id) else {
+                    continue;
+                };
+                let Ok(info) = TorrentInfo::parse(&bytes) else {
+                    continue;
+                };
+                let Some(confidence) = match_confidence(&name, size, &info.name, info.total_length)
+                else {
+                    continue;
+                };
+                let hash_hex = hex(&info.info_hash);
+                if !seen.insert(hash_hex.clone()) {
+                    continue;
+                }
+                let single = info.single_file && info.files.len() == 1;
+                self.match_candidates.push(MatchCandidate {
+                    source: "Torrent".to_string(),
+                    name: info.name.clone(),
+                    size: info.total_length,
+                    confidence,
+                    hash: hash_hex,
+                    torrent_id: Some(entry.id),
+                    torrent_file: None,
+                    ed2k_link: Some(ed2k_link.clone()),
+                    attachable: single,
+                    note: (!single).then(|| "multi-file torrent not supported yet".to_string()),
+                });
+            }
+        }
+        if let Some(path) = torrent_file.map(str::trim).filter(|path| !path.is_empty()) {
+            let bytes = match fs::read(path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.match_error = Some(format!("read {path}: {error}"));
+                    return format!("match-torrent: read {path}: {error}\n");
+                }
+            };
+            let info = match TorrentInfo::parse(&bytes) {
+                Ok(info) => info,
+                Err(error) => {
+                    self.match_error = Some(error.to_string());
+                    return format!("match-torrent: {path}: {error}\n");
+                }
+            };
+            let Some(confidence) = match_confidence(&name, size, &info.name, info.total_length)
+            else {
+                self.match_error = Some(format!("{path}: size/name does not match"));
+                return format!("match-torrent: {path} does not match {name} ({size} bytes)\n");
+            };
+            let hash_hex = hex(&info.info_hash);
+            if seen.insert(hash_hex.clone()) {
+                let single = info.single_file && info.files.len() == 1;
+                self.match_candidates.push(MatchCandidate {
+                    source: "Torrent file".to_string(),
+                    name: info.name.clone(),
+                    size: info.total_length,
+                    confidence,
+                    hash: hash_hex,
+                    torrent_id: None,
+                    torrent_file: Some(PathBuf::from(path)),
+                    ed2k_link: Some(ed2k_link.clone()),
+                    attachable: single,
+                    note: (!single).then(|| "multi-file torrent not supported yet".to_string()),
+                });
+            }
+        }
+        self.match_candidates.sort_by(|left, right| {
+            right
+                .attachable
+                .cmp(&left.attachable)
+                .then(right.confidence.cmp(&left.confidence))
+                .then(left.name.cmp(&right.name))
+                .then(left.size.cmp(&right.size))
+        });
+        self.match_candidates.truncate(50);
+        self.format_match_output(&format!("{source} result {name} ({size} bytes)"))
+    }
+
+    pub fn match_attach(&mut self, torrent_id: Option<usize>, index: usize) -> String {
+        self.match_error = None;
+        let Some(candidate) = self.match_candidates.get(index).cloned() else {
+            let error = "invalid candidate index".to_string();
+            self.match_error = Some(error.clone());
+            return format!("match-attach: {error}\n");
+        };
+        if let Some(expected_id) = torrent_id {
+            match candidate.torrent_id {
+                Some(actual_id) if actual_id == expected_id => {}
+                Some(actual_id) => {
+                    let error =
+                        format!("candidate {index} targets torrent {actual_id}, not {expected_id}");
+                    self.match_error = Some(error.clone());
+                    return format!("match-attach: {error}\n");
+                }
+                None => {
+                    let error = format!(
+                        "candidate {index} is a local torrent file, not torrent {expected_id}"
+                    );
+                    self.match_error = Some(error.clone());
+                    return format!("match-attach: {error}\n");
+                }
+            }
+        }
+        if !candidate.attachable {
+            let note = candidate.note.as_deref().unwrap_or("not attachable");
+            let error = format!("candidate {index} is not attachable ({note})");
+            self.match_error = Some(error.clone());
+            return format!("match-attach: {error}\n");
+        }
+        let Some(link) = candidate.ed2k_link else {
+            let error = format!("candidate {index} has no eDonkey link");
+            self.match_error = Some(error.clone());
+            return format!("match-attach: {error}\n");
+        };
+        let torrent_id = if let Some(id) = candidate.torrent_id {
+            id
+        } else if let Some(path) = &candidate.torrent_file {
+            let Some(bittorrent) = self.bittorrent.clone() else {
+                let error = "BitTorrent is disabled".to_string();
+                self.match_error = Some(error.clone());
+                return format!("match-attach: {error}\n");
+            };
+            let bytes = match fs::read(path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    let message = format!("read {}: {error}", path.display());
+                    self.match_error = Some(message.clone());
+                    return format!("match-attach: {message}\n");
+                }
+            };
+            let added = match bittorrent.add_torrent_file(bytes.clone()) {
+                Ok(id) => id,
+                Err(error) => {
+                    let message = format!("add torrent: {error}");
+                    self.match_error = Some(message.clone());
+                    return format!("match-attach: {message}\n");
+                }
+            };
+            let output = self.attach_link_bytes(&bittorrent, added, &link, &bytes);
+            if output.starts_with("attach:") {
+                let _ = bittorrent.remove(added, false);
+                self.match_error = Some(output.trim().to_string());
+            }
+            return output;
+        } else {
+            let error = format!("candidate {index} has no torrent target");
+            self.match_error = Some(error.clone());
+            return format!("match-attach: {error}\n");
+        };
+        let output = self.attach_link(torrent_id, &link);
+        if output.starts_with("attach:") {
+            self.match_error = Some(output.trim().to_string());
+        }
+        output
     }
 
     fn shared_snapshot_rows(&self) -> Vec<SharedRow> {
@@ -3469,9 +3863,9 @@ impl Session {
         }
     }
 
-    /// Clears the combined-search pending flag once the foreground REPL
-    /// drained the queued search commands (preserving it if new commands
-    /// arrived meanwhile).
+    /// Clears the combined-search and match pending flags once the
+    /// foreground REPL drained the queued commands (preserving them if new
+    /// commands arrived meanwhile).
     pub fn finish_web_commands(&self) {
         if let Some(state) = &self.web_state {
             let mut guard = state
@@ -3479,6 +3873,7 @@ impl Session {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if guard.pending_commands.is_empty() {
                 guard.search_pending = false;
+                guard.match_pending = false;
             }
         }
     }
@@ -3998,6 +4393,101 @@ fn state_name(state: u8) -> &'static str {
         lphant_ed2k::download::STATE_COMPLETE => "Complete",
         _ => "Unknown",
     }
+}
+
+/// Filters eDonkey and Kad search results down to exact-size candidates for
+/// one single-file torrent, deduplicating by MD4 and keeping only High/Medium
+/// normalized-name matches.
+fn candidates_for_torrent(
+    torrent_id: usize,
+    torrent: &TorrentInfo,
+    ed2k_results: &[SearchResultItem],
+    kad_results: &[KadKeyword],
+) -> Vec<MatchCandidate> {
+    let mut candidates = Vec::new();
+    let mut seen_hashes = HashSet::new();
+    for item in ed2k_results {
+        let Some(name) = item.name() else {
+            continue;
+        };
+        let Some(size) = item.size64() else {
+            continue;
+        };
+        let Some(confidence) = match_confidence(&torrent.name, torrent.total_length, name, size)
+        else {
+            continue;
+        };
+        let hash = hex(&item.hash);
+        if !seen_hashes.insert(hash.clone()) {
+            continue;
+        }
+        candidates.push(MatchCandidate {
+            source: "eDonkey".to_string(),
+            name: name.to_string(),
+            size,
+            confidence,
+            hash,
+            torrent_id: Some(torrent_id),
+            torrent_file: None,
+            ed2k_link: Some(format_ed2k_link(name, size, &item.hash)),
+            attachable: true,
+            note: None,
+        });
+    }
+    for keyword in kad_results {
+        let Some(confidence) = match_confidence(
+            &torrent.name,
+            torrent.total_length,
+            &keyword.name,
+            keyword.size,
+        ) else {
+            continue;
+        };
+        let hash = hex(&keyword.file_hash);
+        if !seen_hashes.insert(hash.clone()) {
+            continue;
+        }
+        candidates.push(MatchCandidate {
+            source: "Kad".to_string(),
+            name: keyword.name.clone(),
+            size: keyword.size,
+            confidence,
+            hash,
+            torrent_id: Some(torrent_id),
+            torrent_file: None,
+            ed2k_link: Some(format_ed2k_link(
+                &keyword.name,
+                keyword.size,
+                &keyword.file_hash,
+            )),
+            attachable: true,
+            note: None,
+        });
+    }
+    candidates.sort_by(|left, right| {
+        right
+            .confidence
+            .cmp(&left.confidence)
+            .then(left.name.cmp(&right.name))
+            .then(left.size.cmp(&right.size))
+    });
+    candidates.truncate(50);
+    candidates
+}
+
+fn kad_keyword_key(query: &str) -> String {
+    let digest = lphant_core::md4::md4(query.as_bytes());
+    let mut bytes = [0u8; 16];
+    for index in 0..4 {
+        let base = index * 4;
+        bytes[base..base + 4].copy_from_slice(&[
+            digest[base + 3],
+            digest[base + 2],
+            digest[base + 1],
+            digest[base],
+        ]);
+    }
+    hex(&bytes)
 }
 
 fn hybrid_peer_id(file_hash: &[u8; 16]) -> [u8; 20] {
@@ -4575,6 +5065,9 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.ed2k_search_error = snapshot.ed2k_search_error;
     target.kad_search_results = snapshot.kad_search_results;
     target.kad_search_error = snapshot.kad_search_error;
+    target.match_query = snapshot.match_query;
+    target.match_candidates = snapshot.match_candidates;
+    target.match_error = snapshot.match_error;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

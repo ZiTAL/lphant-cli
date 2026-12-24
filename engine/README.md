@@ -9,7 +9,8 @@ la cuarentena de fuentes muertas eDonkey/Kad por fichero (TTL y reintentos
 diferidos) y la cola justa de subida eDonkey por peer (`UploadFairQueue`,
 tope 256 bloques y round-robin); en `main` (post-`0.5.18`) se añade el
 híbrido real eDonkey + BitTorrent (`crates/hybrid`) con `attach` funcional,
-`.part` compartido, verificación cruzada MD4/SHA-1 y persistencia; `0.5.17` libera
+`.part` compartido, verificación cruzada MD4/SHA-1, persistencia y matcher
+cruzado manual (`match-torrent`/`match-attach`, también en la web); `0.5.17` libera
 los locks globales de subida eDonkey (`UploadQueue`/`CreditLedger`) durante
 lecturas y envíos; `0.5.16` añadió la caché persistente de hashes de
 `SharedFolders` (`shared_hashes.state`);
@@ -61,7 +62,7 @@ logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
 | `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
 | `crates/ed2k` | Servicio persistente (login/search/fuentes/descargas/subidas) | ✅ con tests |
 | `crates/ed2k` | Lista de servidores (`GetServerList`) y merge persistente | ✅ con tests |
-| `crates/hybrid` | Híbrido real eDonkey + BitTorrent (`.part` compartido, MD4/SHA-1, BT worker HTTP/UDP/DHT y seeding) | ✅ con tests |
+| `crates/hybrid` | Híbrido real eDonkey + BitTorrent (`.part` compartido, MD4/SHA-1, BT worker HTTP/UDP/DHT y seeding) y matcher cruzado (normalización, tamaño exacto, `High`/`Medium`) | ✅ con tests |
 | `crates/web` | HTTP + login/cookie por sesión, `addlink`, Config agrupada/tipada con auto-save, `/files`, `/servers`, búsqueda unificada, logo/favicon | ✅ con tests |
 | `crates/kad` | `NodeId` 128-bit, routing, mensajes Kad2 y nodo UDP | ✅ con tests |
 | `crates/kad` | `KadService` (hilo receptor, bootstrap/get_peers/publish) | ✅ con tests |
@@ -102,6 +103,14 @@ bt add /path/file.torrent
 bt add "magnet:?xt=urn:btih:..."
 bt
 bt pause 0
+
+# Matcher cruzado (confirmación manual; nunca adjunta solo)
+match-torrent 0                    # candidatos eDonkey/Kad para el torrent 0
+match-torrent 0 alternative query  # consulta alternativa con filtro nombre/tamaño
+match-torrent ed2k 0 --torrent /path/file.torrent
+match-torrent kad 1
+match-attach 0                     # adjunta el candidato 0 vía híbrido
+match-attach 0 0                   # forma explícita torrent_id + candidato
 
 # Servidores y ficheros compartidos
 servers refresh
@@ -167,7 +176,11 @@ además de los campos previos):
   BitTorrent con reparto justo automático y cambios en caliente.
 - `/search`: una consulta lanza búsqueda eDonkey y Kad a la vez y muestra una
   tabla combinada con badge de red, orden `size`/`availability` y errores
-  independientes; conserva las acciones de descarga.
+  independientes; conserva las acciones de descarga y añade **Find torrent**
+  por resultado. Home/BitTorrent añade **Find eDonkey** por torrent y la tabla
+  **Cross-network matches** con candidatos (`High`/`Medium`), avisos de
+  multi-fichero y **Attach** explícito; el matcher nunca adjunta solo y en
+  primer plano recarga mientras el REPL procesa la cola.
 - `/assets/lphant-logo.svg`: logo/favicon servido sin login; el pulido
   Cimientos UI/UX añade jerarquía en Status, badges semánticos y feedback
   Working/Done/Error en formularios y acciones de servidor.

@@ -14,6 +14,8 @@ use lphant_core::md4::md4;
 use lphant_ed2k::Download;
 use lphant_ed2k::SharedDownload;
 
+use crate::matching::match_confidence;
+
 pub const BT_BLOCK_SIZE: u32 = 16 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +58,7 @@ impl HybridSpec {
                 torrent.total_length
             ));
         }
-        if normalize_name(&name) != normalize_name(&torrent.name) {
+        if match_confidence(&name, size, &torrent.name, torrent.total_length).is_none() {
             return Err(format!(
                 "name mismatch: eDonkey {name:?}, torrent {:?}",
                 torrent.name
@@ -98,10 +100,6 @@ impl HybridSpec {
         let start = index as u64 * self.piece_length;
         (start, (start + self.piece_length).min(self.size))
     }
-}
-
-fn normalize_name(name: &str) -> String {
-    name.trim().to_lowercase()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -776,6 +774,9 @@ mod tests {
         let hash = md4(&data);
         assert!(
             HybridSpec::from_parts("file.bin".into(), data.len() as u64, hash, &torrent).is_ok()
+        );
+        assert!(
+            HybridSpec::from_parts("File-bin".into(), data.len() as u64, hash, &torrent).is_ok()
         );
         assert!(
             HybridSpec::from_parts("file.bin".into(), data.len() as u64 + 1, hash, &torrent)

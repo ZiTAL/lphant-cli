@@ -1274,23 +1274,15 @@ fn takes_foreground_web_commands() {
         .push("status".to_string());
     assert_eq!(session.take_web_commands(), vec!["status".to_string()]);
     assert!(session.take_web_commands().is_empty());
-    session
-        .web_state
-        .as_ref()
-        .unwrap()
-        .write()
-        .unwrap()
-        .search_pending = true;
+    {
+        let mut state = session.web_state.as_ref().unwrap().write().unwrap();
+        state.search_pending = true;
+        state.match_pending = true;
+    }
     session.finish_web_commands();
-    assert!(
-        !session
-            .web_state
-            .as_ref()
-            .unwrap()
-            .read()
-            .unwrap()
-            .search_pending
-    );
+    let state = session.web_state.as_ref().unwrap().read().unwrap();
+    assert!(!state.search_pending);
+    assert!(!state.match_pending);
 }
 
 #[cfg(unix)]
@@ -3093,6 +3085,304 @@ fn direct_download_reports_queued_peer_without_alternatives() {
     assert!(!dir.join(".tmp/001.part.met").exists());
 
     queued.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn match_search_item(name: &str, size: u32, hash: [u8; 16]) -> SearchResultItem {
+    SearchResultItem {
+        hash,
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: 5000,
+        tags: vec![
+            Tag::new(
+                TagId::Id(FileTag::Name as u8),
+                TagValue::String(name.to_string()),
+            ),
+            Tag::new(TagId::Id(FileTag::Size as u8), TagValue::Uint32(size)),
+        ],
+    }
+}
+
+fn multifile_torrent_bytes(name: &str, total: u64) -> Vec<u8> {
+    use lphant_bittorrent::bencode::{self, Value};
+    use std::collections::BTreeMap;
+    let half = total / 2;
+    let pieces = lphant_bittorrent::sha1::sha1(&vec![0u8; total as usize]);
+    let mut info = BTreeMap::new();
+    info.insert("name".into(), Value::text(name));
+    info.insert("piece length".into(), Value::int(total as i64));
+    info.insert("pieces".into(), Value::bytes(pieces));
+    let file = |path: &str, length: u64| {
+        let mut entry = BTreeMap::new();
+        entry.insert("length".into(), Value::int(length as i64));
+        entry.insert("path".into(), Value::list(vec![Value::text(path)]));
+        Value::dict(entry)
+    };
+    info.insert(
+        "files".into(),
+        Value::list(vec![file("part1.bin", half), file("part2.bin", half)]),
+    );
+    let mut root = BTreeMap::new();
+    root.insert("info".into(), Value::dict(info));
+    bencode::encode(&Value::dict(root))
+}
+
+#[test]
+fn torrent_match_candidates_require_exact_size_and_normalized_names() {
+    let data = vec![0u8; 1024];
+    let bytes = hybrid_torrent_bytes("Ubuntu 26.04 Desktop amd64.iso", &data, 256, None);
+    let torrent = TorrentInfo::parse(&bytes).unwrap();
+    let edk = vec![
+        match_search_item("ubuntu-26.04-desktop-amd64.iso", 1024, [0x11; 16]),
+        match_search_item("ubuntu-26.04-desktop-amd64.iso", 1025, [0x12; 16]),
+        match_search_item("unrelated.iso", 1024, [0x13; 16]),
+    ];
+    let kad = vec![
+        KadKeyword::new([0x11; 16], "Ubuntu.26.04.Desktop.amd64.iso", 1024),
+        KadKeyword::new([0x14; 16], "Ubuntu 26.04 Desktop iso", 1024),
+        KadKeyword::new([0x15; 16], "Ubuntu 26.04 Desktop amd64 iso", 1023),
+    ];
+    let candidates = candidates_for_torrent(7, &torrent, &edk, &kad);
+    assert_eq!(candidates.len(), 2, "{candidates:?}");
+    let high = candidates
+        .iter()
+        .find(|candidate| candidate.hash == "11".repeat(16))
+        .unwrap();
+    assert_eq!(high.source, "eDonkey");
+    assert_eq!(high.confidence, MatchConfidence::High);
+    assert_eq!(high.torrent_id, Some(7));
+    assert_eq!(
+        high.ed2k_link.as_deref(),
+        Some(
+            format!(
+                "ed2k://|file|ubuntu-26.04-desktop-amd64.iso|1024|{}|/",
+                "11".repeat(16).to_uppercase()
+            )
+            .as_str()
+        )
+    );
+    let medium = candidates
+        .iter()
+        .find(|candidate| candidate.hash == "14".repeat(16))
+        .unwrap();
+    assert_eq!(medium.source, "Kad");
+    assert_eq!(medium.confidence, MatchConfidence::Medium);
+    assert!(candidates.iter().all(|candidate| candidate.attachable));
+}
+
+#[test]
+fn match_search_result_lists_managed_and_local_single_file_torrents() {
+    let dir = unique_path("match-managed-local");
+    std::fs::create_dir_all(&dir).unwrap();
+    let managed_data: Vec<u8> = (0..2048).map(|index| (index * 13 + 1) as u8).collect();
+    let local_data: Vec<u8> = (0..2048).map(|index| (index * 17 + 3) as u8).collect();
+    let managed_bytes = hybrid_torrent_bytes("Match.Movie.2024.mkv", &managed_data, 512, None);
+    let unmatched_bytes = hybrid_torrent_bytes("Other.File.mkv", &managed_data, 512, None);
+    let local_bytes = hybrid_torrent_bytes("match movie 2024 mkv", &local_data, 512, None);
+    let local_path = dir.join("match-local.torrent");
+    std::fs::write(&local_path, &local_bytes).unwrap();
+
+    let bt = BtSession::new(BtConfig {
+        download_dir: dir.clone(),
+        disable_trackers: true,
+        enable_dht: false,
+        ..BtConfig::default()
+    })
+    .unwrap();
+    let managed_id = bt.add_torrent_file(managed_bytes).unwrap();
+    let _ = bt.add_torrent_file(unmatched_bytes).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && bt.torrent_bytes(managed_id).is_none() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.bittorrent = Some(Arc::new(bt));
+    session.set_search_results(vec![match_search_item(
+        "match-movie-2024.mkv",
+        2048,
+        md4(&managed_data),
+    )]);
+
+    let output = session.handle(Command::MatchTorrent(MatchRequest::Result {
+        engine: MatchEngine::Ed2k,
+        index: 0,
+        torrent_file: Some(local_path.to_string_lossy().into_owned()),
+    }));
+    assert!(output.contains("2 candidate(s)"), "{output}");
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.match_candidates.len(), 2);
+    assert_eq!(snapshot.match_query, "match-movie-2024.mkv");
+    let managed = snapshot
+        .match_candidates
+        .iter()
+        .find(|candidate| candidate.source == "Torrent")
+        .unwrap();
+    assert_eq!(managed.torrent_id, Some(managed_id));
+    assert_eq!(managed.confidence, "High");
+    assert!(managed.attachable);
+    let local = snapshot
+        .match_candidates
+        .iter()
+        .find(|candidate| candidate.source == "Torrent file")
+        .unwrap();
+    assert_eq!(local.torrent_id, None);
+    assert_eq!(local.confidence, "High");
+    assert!(local.attachable);
+    let expected_ed2k_hash = hex(&md4(&managed_data)).to_uppercase();
+    assert!(local
+        .ed2k_link
+        .as_deref()
+        .unwrap()
+        .contains(&format!("|2048|{expected_ed2k_hash}|/")));
+
+    let wrong_torrent = session.handle(Command::MatchAttach {
+        torrent_id: Some(managed_id + 99),
+        index: 0,
+    });
+    assert!(wrong_torrent.contains("targets torrent"), "{wrong_torrent}");
+    let invalid = session.handle(Command::MatchAttach {
+        torrent_id: None,
+        index: 99,
+    });
+    assert!(invalid.contains("invalid candidate index"), "{invalid}");
+
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn match_multifile_local_torrent_is_shown_but_not_attachable() {
+    let dir = unique_path("match-multifile");
+    std::fs::create_dir_all(&dir).unwrap();
+    let local_path = dir.join("multi.torrent");
+    std::fs::write(&local_path, multifile_torrent_bytes("Bundle.2024", 2048)).unwrap();
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.set_search_results(vec![match_search_item("bundle 2024", 2048, [0x22; 16])]);
+    let output = session.handle(Command::MatchTorrent(MatchRequest::Result {
+        engine: MatchEngine::Ed2k,
+        index: 0,
+        torrent_file: Some(local_path.to_string_lossy().into_owned()),
+    }));
+    assert!(output.contains("1 candidate(s)"), "{output}");
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.match_candidates.len(), 1);
+    assert!(!snapshot.match_candidates[0].attachable);
+    assert!(snapshot.match_candidates[0]
+        .note
+        .as_deref()
+        .unwrap()
+        .contains("multi-file"));
+    let attach = session.handle(Command::MatchAttach {
+        torrent_id: None,
+        index: 0,
+    });
+    assert!(attach.contains("not attachable"), "{attach}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn match_attach_local_torrent_starts_hybrid_download() {
+    let dir = unique_path("match-attach-local");
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = vec![0x5Au8; 4096];
+    let name = "matched.local.bin";
+    let bytes = hybrid_torrent_bytes(name, &data, 1024, None);
+    let local_path = dir.join("matched.torrent");
+    std::fs::write(&local_path, &bytes).unwrap();
+    let bt = BtSession::new(BtConfig {
+        download_dir: dir.clone(),
+        disable_trackers: true,
+        enable_dht: false,
+        ..BtConfig::default()
+    })
+    .unwrap();
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.bittorrent = Some(Arc::new(bt));
+    session.set_search_results(vec![match_search_item(
+        "matched-local.bin",
+        4096,
+        md4(&data),
+    )]);
+    let found = session.handle(Command::MatchTorrent(MatchRequest::Result {
+        engine: MatchEngine::Ed2k,
+        index: 0,
+        torrent_file: Some(local_path.to_string_lossy().into_owned()),
+    }));
+    assert!(found.contains("1 candidate(s)"), "{found}");
+    let local_bad = session.handle(Command::MatchAttach {
+        torrent_id: Some(3),
+        index: 0,
+    });
+    assert!(local_bad.contains("local torrent file"), "{local_bad}");
+    let attached = session.handle(Command::MatchAttach {
+        torrent_id: None,
+        index: 0,
+    });
+    assert!(attached.contains("attached"), "{attached}");
+    let hash = md4(&data);
+    assert!(session.hybrids.contains_key(&hash));
+    assert!(session.downloads.find_by_hash(&hash).is_some());
+    assert_eq!(session.bt_hybrids.len(), 1);
+    assert_eq!(session.bt_attachments.len(), 1);
+    assert!(
+        session.bittorrent.as_ref().unwrap().list().is_empty(),
+        "local torrent should move out of librqbit into the hybrid download"
+    );
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn match_torrent_for_torrent_reports_search_failures() {
+    let dir = unique_path("match-torrent-errors");
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = vec![0x33u8; 1024];
+    let single = hybrid_torrent_bytes("single.match.bin", &data, 512, None);
+    let multi = multifile_torrent_bytes("bundle.match", 2048);
+    let bt = BtSession::new(BtConfig {
+        download_dir: dir.clone(),
+        disable_trackers: true,
+        enable_dht: false,
+        ..BtConfig::default()
+    })
+    .unwrap();
+    let single_id = bt.add_torrent_file(single).unwrap();
+    let multi_id = bt.add_torrent_file(multi).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline
+        && (bt.torrent_bytes(single_id).is_none() || bt.torrent_bytes(multi_id).is_none())
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.bittorrent = Some(Arc::new(bt));
+
+    let multi_out = session.handle(Command::MatchTorrent(MatchRequest::Torrent {
+        torrent_id: multi_id,
+        query: None,
+    }));
+    assert!(multi_out.contains("only single-file"), "{multi_out}");
+    assert_eq!(
+        session.web_snapshot().match_error.as_deref(),
+        Some("only single-file torrents can be matched")
+    );
+
+    let out = session.handle(Command::MatchTorrent(MatchRequest::Torrent {
+        torrent_id: single_id,
+        query: Some("single match".into()),
+    }));
+    assert!(out.contains("no compatible candidates"), "{out}");
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.match_query, "single match");
+    assert!(snapshot.match_candidates.is_empty());
+    let error = snapshot.match_error.as_deref().unwrap_or_default();
+    assert!(error.contains("eDonkey: not connected"), "{error}");
+    assert!(error.contains("Kad: Kad is disabled"), "{error}");
+
+    drop(session);
     let _ = std::fs::remove_dir_all(dir);
 }
 

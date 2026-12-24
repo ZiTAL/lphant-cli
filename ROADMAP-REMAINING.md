@@ -5,8 +5,9 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 434 tests en `main` (395 en `v0.5.17`, 414 en
-`v0.5.18`; +20 en `main` por el híbrido real eDonkey+BitTorrent y su ampliación BT); versión `0.5.18` publicada en GitHub el 2026-12-24 (commit
+por el usuario el 2026-12-23; 447 tests en `main` (395 en `v0.5.17`, 414 en
+`v0.5.18`; +33 en `main` por el híbrido real eDonkey+BitTorrent, su ampliación
+BT y el matcher cruzado manual); versión `0.5.18` publicada en GitHub el 2026-12-24 (commit
 `4bb3403`, CI verde run `51554850144`) y desplegada en `opi5` (ARM64), que
 incluye la cuarentena de fuentes muertas eDonkey/Kad por fichero y la cola
 justa de subida eDonkey por peer; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -560,6 +561,33 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
 - Limitación: el listener de seeding del híbrido usa puerto efímero por
   defecto (configurable en `HybridBtConfig`); para seeding entrante público
   haría falta forward/configuración en `opi5` con aprobación.
+
+## U. Post-v0.5.18 — matcher cruzado eDonkey/Kad ↔ BitTorrent (2026-12-24) — [x]
+
+Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
+
+- Nuevo módulo `lphant-hybrid::matching`: normalización de nombres
+  (espacios/case/tokens canónicos), puntuación `High` (nombre canónico igual) y
+  `Medium` (solapamiento/containment de tokens), requisito de tamaño exacto
+  `> 0`, rechazo del resto y formateo de enlaces ed2k con hash mayúscula.
+  `HybridSpec` alinea su validación de nombre con `match_confidence`.
+- `Session` guarda `MatchCandidate` (fuente, nombre, tamaño, confianza, hash,
+  torrent id/ruta local, elink, adjuntable y nota) y lo refleja en
+  `WebState::match_*`. Flujo CLI `match-torrent <torrent_id> [query]`
+  (búsqueda eDonkey + Kad y filtro nombre/tamaño), `match-torrent
+  ed2k|kad <index> [--torrent <path>]` (torrents gestionados + `.torrent`
+  local opcional) y `match-attach [torrent_id] <candidate_index>` (adjunta solo
+  con acción explícita mediante el flujo híbrido existente). Los torrents
+  multi-fichero se listan como no adjuntables; nunca se auto-adjunta nada.
+- Web: **Find torrent** por resultado eDonkey/Kad, **Find eDonkey** por fila
+  BitTorrent y tabla **Cross-network matches** con **Attach**, confianza/nota/
+  enlace, recarga de primer plano mientras el REPL drena la cola y reenvío por
+  el socket de control en modo daemon. Tests de render, POST en primer plano,
+  daemon y errores.
+- Tests: **447** en total (+13: 4 matching/elink, 5 sesión/CLI, 4 web);
+  `cargo fmt --all`, `cargo test --workspace`, `./tests/all.sh`, `clippy -D
+  warnings` con `/usr/bin/rustc` y CI en verde. Sin tag/release `v0.5.19` ni
+  cambios en `opi5`.
 
 ## Criterio de terminación del bucle
 

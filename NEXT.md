@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-24): **434 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
+Estado actual (2026-12-24): **447 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.18`** está publicada en GitHub
 (cuarentena de fuentes muertas eDonkey/Kad por fichero y cola justa de subida
 eDonkey por peer; incluye la subida eDonkey sin locks globales durante E/S de
@@ -26,7 +26,7 @@ Advanced/Other fusionadas y controles en una fila (`e746962`, `03fa8da`,
 **eDonkey Username** editable desde Config → eDonkey / Kad (Status solo
 lectura). `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la
 alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
-**434 tests** en verde.
+**447 tests** en verde.
 
 ### Post-v0.5.18 — híbrido real (2026-12-24)
 - Nuevo crate `hybrid` + `SharedDownload` en `ed2k`: `attach` empareja un
@@ -39,9 +39,20 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   listener TCP propio de seeding con `Bitfield`/`Unchoke`/`Request`/`Piece`,
   evento `Completed` y worker que sigue sembrando tras completar; `attach`
   pendiente para metadatos aún no listos.
-- **434 tests** (+20); `cargo test --workspace`, `./tests/all.sh`, `fmt` y
-  `clippy -D warnings` con `/usr/bin/rustc` verdes. Sin tag ni release nueva;
-  `v0.5.19`/despliegue en `opi5` solo con aprobación explícita.
+- **Matcher cruzado eDonkey/Kad ↔ BitTorrent** (`lphant-hybrid::matching` +
+  CLI/web): tamaño exacto > 0, nombre normalizado `High`/`Medium`, enlaces
+  ed2k con hash mayúscula y validación de nombre de `HybridSpec` alineada;
+  `match-torrent <torrent_id> [query]`, `match-torrent ed2k|kad <index>
+  [--torrent <path>]`, `match-attach [torrent_id] <candidate_index>`; fuentes
+  torrents gestionados + `.torrent` local; multi-fichero no adjuntable; nunca
+  auto-adjunta. Web con **Find torrent**, **Find eDonkey** y tabla **Cross-
+  network matches** con **Attach**, recarga de primer plano y socket daemon.
+  Docs actualizadas (`CHANGELOG.md`, `README.md`, `engine/README.md`,
+  `ROADMAP.md`, `ROADMAP-REMAINING.md` sección U, `NEXT.md`).
+- **447 tests** (+33 sobre `v0.5.18`: +20 híbrido/ampliación BT y +13 matcher);
+  `cargo test --workspace`, `./tests/all.sh`, `fmt` y `clippy -D warnings` con
+  `/usr/bin/rustc` verdes. Sin tag ni release nueva; `v0.5.19`/despliegue en
+  `opi5` solo con aprobación explícita.
 
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,

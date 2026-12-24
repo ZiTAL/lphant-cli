@@ -6,7 +6,7 @@ Motor **Lphant** en Rust: cliente de consola y front-end web para eDonkey2000,
 Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
-`bittorrent`, `hybrid`, `web` y `cli`, y el binario `lphant-engine`. Incluye **434
+`bittorrent`, `hybrid`, `web` y `cli`, y el binario `lphant-engine`. Incluye **447
 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
@@ -73,7 +73,16 @@ estado persistente para reinicios, pausa/reanudación por red
 trackers HTTP y UDP, `announce-list`, lookup DHT a través de la sesión
 librqbit y su propio listener TCP de seeding al completar; los magnet se
 resuelven con librqbit antes de adjuntar y los torrents normales siguen en
-librqbit.
+librqbit. Se añade también el **matcher cruzado con confirmación manual**:
+`match-torrent <torrent_id> [query]` busca candidatos eDonkey/Kad para un
+torrent gestionado y `match-torrent ed2k|kad <index> [--torrent <path>]` cruza
+un resultado con los torrents gestionados y un `.torrent` local opcional;
+`match-attach [torrent_id] <candidate_index>` adjunta solo tras acción
+explícita. Exige tamaño exacto (`> 0`) y nombre normalizado (`High`/`Medium`);
+los torrents multi-fichero se muestran pero no son adjuntables, y nada se
+auto-adjunta. En la web, cada resultado tiene **Find torrent**, cada fila
+BitTorrent tiene **Find eDonkey** y la tabla **Cross-network matches** ofrece
+el botón **Attach**.
 
 En `0.5.11` (release publicada en GitHub el 2026-12-23) se añaden la limpieza
 de fallos de descarga directa y la poda de `.part` huérfanos al arrancar,
@@ -133,15 +142,18 @@ Comandos disponibles: `help`, `status`, `config`, `servers` (y
 `servers refresh` / `servers load <file.met>`), `connect`, `disconnect`, `search`, `download`, `files`,
 `uploads`, `setconfig`, `setpass`, `priority`, `sharedpriority`,
 `stop`/`resume`/`cancel`, `sources`, `fileinfo`, `filenames`, `filecomments`,
-`shared`, `threads`, `memory`, `addlink`, `displaysearch`, `kad` y `bt`. Ver
-`engine/README.md` para el detalle de cada uno.
+`shared`, `threads`, `memory`, `addlink`, `displaysearch`, `kad`, `bt` y el
+matcher cruzado (`match-torrent`, `match-attach`). Ver `engine/README.md` para
+el detalle de cada uno.
 
 La web incluye navegación **Home**, **Search**, **Files**, **Servers**,
 **Config**, **Status** y **Logout** (manteniendo alias `.asp` heredados): estado
 de conexión/prioridades y acciones de servidor, carga de `server.met` por URL o
 fichero, ficheros compartidos con prioridad auto-guardada, configuración
 agrupada con controles tipados y auto-save, búsqueda combinada eDonkey+Kad
-ordenable, y controles de descargas y BitTorrent vía `/control`.
+ordenable, matcher cruzado manual con **Find torrent** / **Find eDonkey** y
+tabla de candidatos con **Attach**, y controles de descargas y BitTorrent vía
+`/control`.
 
 ## Build y paquete
 

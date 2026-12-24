@@ -3959,3 +3959,218 @@ fn malformed_and_oversized_http_requests_return_bad_request() {
         );
     }
 }
+
+#[test]
+fn match_controls_render_candidates_and_find_buttons() {
+    let mut state = WebState {
+        ed2k_search_results: vec![SearchRow {
+            name: "match.bin".into(),
+            size: 2048,
+            hash: "aa".into(),
+            sources: 2,
+        }],
+        kad_search_results: vec![SearchRow {
+            name: "kad-match.bin".into(),
+            size: 4096,
+            hash: "bb".into(),
+            sources: 0,
+        }],
+        ..WebState::default()
+    };
+    let search = render_search(&state, SearchOrder::default());
+    assert!(search.contains("action=\"/search-match\""));
+    assert!(search.contains(">Find torrent</button>"));
+    assert!(search.contains("name=\"engine\" value=\"ed2k\""));
+    assert!(search.contains("name=\"engine\" value=\"kad\""));
+    assert!(search.contains("name=\"index\" value=\"0\""));
+
+    let live = bt_controls(2, "movie.bin", false);
+    assert!(live.contains("action=\"/bt-match\""));
+    assert!(live.contains("name=\"id\" value=\"2\""));
+    assert!(live.contains(">Find eDonkey</button>"));
+
+    state.match_query = "Movie 2024".into();
+    state.match_candidates = vec![
+        MatchRow {
+            index: 0,
+            source: "eDonkey".into(),
+            name: "Movie<2024>.mkv".into(),
+            size: 2048,
+            confidence: "High".into(),
+            hash: "AA".repeat(16),
+            torrent_id: Some(2),
+            ed2k_link: Some("ed2k://|file|Movie<2024>.mkv|2048|AA|/".into()),
+            attachable: true,
+            note: None,
+        },
+        MatchRow {
+            index: 1,
+            source: "Torrent file".into(),
+            name: "Bundle.mkv".into(),
+            size: 2048,
+            confidence: "Medium".into(),
+            hash: "BB".repeat(16),
+            torrent_id: None,
+            ed2k_link: None,
+            attachable: false,
+            note: Some("multi-file torrent not supported yet".into()),
+        },
+    ];
+    let search_html = render_search(&state, SearchOrder::default());
+    assert!(search_html.contains("Cross-network matches"));
+    assert!(search_html.contains("Last match query: <strong>Movie 2024</strong>"));
+    assert!(search_html.contains("Movie&lt;2024&gt;.mkv"));
+    assert!(search_html.contains("action=\"/match-attach\""));
+    assert!(search_html.contains("name=\"index\" value=\"0\""));
+    assert!(search_html.contains(">Attach</button>"));
+    assert!(search_html.contains(">Medium</td>"));
+    assert!(search_html.contains("multi-file torrent not supported yet"));
+    assert!(search_html.contains("ed2k://|file|Movie&lt;2024&gt;.mkv|2048|AA|/"));
+
+    let home = render_home(&state);
+    assert!(home.contains("Cross-network matches"));
+    assert!(home.contains("Movie&lt;2024&gt;.mkv"));
+    assert!(home.contains("action=\"/match-attach\""));
+    assert!(home.contains(">Attach</button>"));
+
+    state.match_pending = true;
+    let pending = render_home(&state);
+    assert!(pending.contains("Matching…"));
+    assert!(pending.contains("window.location.reload()"));
+    assert!(pending.contains("setTimeout"));
+}
+
+#[test]
+fn match_handlers_queue_foreground_commands_and_mark_pending() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    let worker = std::thread::spawn(move || {
+        for _ in 0..5 {
+            let _ = server.serve_once();
+        }
+    });
+
+    let response = http_request(
+        address,
+        "POST",
+        "/search-match",
+        None,
+        "engine=ed2k&index=1",
+    );
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /search"), "{response}");
+    assert!(state.read().unwrap().match_pending);
+
+    let response = http_request(address, "POST", "/search-match", None, "engine=kad&index=2");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /search"), "{response}");
+
+    let response = http_request(address, "POST", "/bt-match", None, "id=5");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /bittorrent"), "{response}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/match-attach",
+        None,
+        "index=3&return_to=%2Fbittorrent",
+    );
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /bittorrent"), "{response}");
+
+    let bad = http_request(address, "POST", "/search-match", None, "index=1");
+    assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
+
+    worker.join().unwrap();
+    let state = state.read().unwrap();
+    assert_eq!(
+        state.pending_commands,
+        vec![
+            "match-torrent ed2k 1".to_string(),
+            "match-torrent kad 2".to_string(),
+            "match-torrent 5".to_string(),
+            "match-attach 3".to_string(),
+        ]
+    );
+    assert!(state.match_pending);
+}
+
+#[cfg(unix)]
+#[test]
+fn match_handlers_forward_to_daemon_socket() {
+    let (socket_path, received, mock) = spawn_mock_control_socket(4);
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    state.write().unwrap().control_socket = Some(socket_path.clone());
+    let worker = std::thread::spawn(move || {
+        for _ in 0..4 {
+            let _ = server.serve_once();
+        }
+    });
+
+    let response = http_request(
+        address,
+        "POST",
+        "/search-match",
+        None,
+        "engine=ed2k&index=1",
+    );
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /search"), "{response}");
+    let response = http_request(address, "POST", "/search-match", None, "engine=kad&index=2");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /search"), "{response}");
+    let response = http_request(address, "POST", "/bt-match", None, "id=4");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /bittorrent"), "{response}");
+    let response = http_request(
+        address,
+        "POST",
+        "/match-attach",
+        None,
+        "index=3&return_to=%2Fsearch",
+    );
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /search"), "{response}");
+
+    worker.join().unwrap();
+    mock.join().unwrap();
+    assert_eq!(
+        received.lock().unwrap().as_slice(),
+        [
+            "match-torrent ed2k 1",
+            "match-torrent kad 2",
+            "match-torrent 4",
+            "match-attach 3",
+        ]
+    );
+    assert!(!state.read().unwrap().match_pending);
+    let _ = std::fs::remove_file(&socket_path);
+}
+
+#[test]
+fn match_post_rejects_invalid_inputs() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let worker = std::thread::spawn(move || {
+        for _ in 0..4 {
+            let _ = server.serve_once();
+        }
+    });
+    for (path, body) in [
+        ("/search-match", "engine=ed2k&index=bad"),
+        ("/search-match", "engine=torrent&index=0"),
+        ("/bt-match", "id=bad"),
+        ("/match-attach", "index=bad"),
+    ] {
+        let response = http_request(address, "POST", path, None, body);
+        assert!(
+            response.starts_with("HTTP/1.1 400"),
+            "{path} {body}: {response}"
+        );
+    }
+    worker.join().unwrap();
+}
