@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-23): **395 tests**; todas las tareas autónomas
+Estado actual (2026-12-24): **403 tests** en `main` (395 en `v0.5.17`); todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.17`** está publicada en GitHub
 (subida eDonkey sin locks globales durante E/S; incluye la caché persistente
 de hashes de `SharedFolders` y la corrección de `v0.5.14` con el pipeline
@@ -24,7 +24,7 @@ Advanced/Other fusionadas y controles en una fila (`e746962`, `03fa8da`,
 **eDonkey Username** editable desde Config → eDonkey / Kad (Status solo
 lectura). `v0.5.10` incluye los fixes post-`v0.5.9`, el refactor web, la
 alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
-**395 tests** en verde.
+**403 tests** en verde.
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.

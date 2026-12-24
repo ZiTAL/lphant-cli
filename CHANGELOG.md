@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- eDonkey/Kad dead-source quarantine: added a per-file `DeadSourceList`
+  (`engine/crates/ed2k/src/dead_sources.rs`) with aMule-style TTLs: transient
+  failures start at 60 s and double to a 1 h cap, hard protocol/no-file
+  failures last 30 min, success clears the entry, and the list is capped at
+  1,000 entries per file. Dead sources are filtered from initial/server/Kad
+  sources and SourceExchange, removed from the known-source cache on failure,
+  and never dialed until their TTL expires; if all candidates are quarantined
+  the service returns zero immediately and the session waits at least 30 s or
+  until the next expiry instead of tight-retrying. Service diagnostics expose
+  `source_health(file_hash, ip, port)`, `dead_source_count` and
+  `next_source_retry`.
+- Tests: **403** total (`./tests/all.sh`, `fmt` and `clippy -D warnings`
+  verdes).
+
 ## 0.5.17 — 2026-12-23
 
 Release con el servido de subida eDonkey sin bloquear la cola global de

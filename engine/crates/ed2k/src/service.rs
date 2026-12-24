@@ -27,6 +27,7 @@ use crate::client::{
     SourcesResult, StartUploadRequest, MAX_SOURCE_EXCHANGE_SOURCES,
 };
 use crate::connection::{Connection, ServerConnection};
+use crate::dead_sources::{DeadSources, FailureKind};
 use crate::download::{Download, PRIORITY_NORMAL};
 use crate::downloader::{
     download_chunk_from_peer_with_sources, prepare_peer_download_with_sources,
@@ -199,18 +200,12 @@ struct ActiveSource {
     downloading: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct SourceHealth {
-    failures: u32,
-    retry_after: Option<Instant>,
-}
-
 /// Handle to the background server thread.
 pub struct Ed2kService {
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
-    source_health: Arc<Mutex<HashMap<(u32, u16), SourceHealth>>>,
+    dead_sources: Arc<Mutex<DeadSources>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -234,7 +229,7 @@ impl Ed2kService {
         }));
         let sources = Arc::new(Mutex::new(HashMap::new()));
         let active_sources = Arc::new(Mutex::new(HashMap::new()));
-        let source_health = Arc::new(Mutex::new(HashMap::new()));
+        let dead_sources = Arc::new(Mutex::new(DeadSources::default()));
         let events = Arc::new(Mutex::new(Vec::new()));
         let transfers = Arc::new(Mutex::new(HashMap::new()));
         let workers = Arc::new(Mutex::new(HashMap::new()));
@@ -288,7 +283,7 @@ impl Ed2kService {
         let thread_status = Arc::clone(&status);
         let thread_sources = Arc::clone(&sources);
         let thread_active_sources = Arc::clone(&active_sources);
-        let thread_source_health = Arc::clone(&source_health);
+        let thread_dead_sources = Arc::clone(&dead_sources);
         let thread_events = Arc::clone(&events);
         let thread_transfers = Arc::clone(&transfers);
         let thread_workers = Arc::clone(&workers);
@@ -304,7 +299,7 @@ impl Ed2kService {
                     thread_status,
                     thread_sources,
                     thread_active_sources,
-                    thread_source_health,
+                    thread_dead_sources,
                     thread_events,
                     thread_transfers,
                     thread_workers,
@@ -318,7 +313,7 @@ impl Ed2kService {
             status,
             sources,
             active_sources,
-            source_health,
+            dead_sources,
             events,
             transfers,
             workers,
@@ -547,19 +542,38 @@ impl Ed2kService {
             .unwrap_or_default()
     }
 
-    /// Current failure count and remaining cooldown for a peer source.
-    pub fn source_health(&self, ip: u32, port: u16) -> (u32, Option<Duration>) {
-        let health = lock(&self.source_health);
-        match health.get(&(ip, port)) {
-            Some(entry) => (
-                entry.failures,
-                entry
-                    .retry_after
-                    .map(|retry| retry.saturating_duration_since(Instant::now()))
-                    .filter(|remaining| !remaining.is_zero()),
-            ),
-            None => (0, None),
-        }
+    /// Current failure count and remaining quarantine for a peer source of
+    /// `file_hash`.
+    pub fn source_health(
+        &self,
+        file_hash: &[u8; 16],
+        ip: u32,
+        port: u16,
+    ) -> (u32, Option<Duration>) {
+        let now = Instant::now();
+        let mut dead = lock(&self.dead_sources);
+        dead.purge_expired(now);
+        (
+            dead.failures(file_hash, ip, port, now),
+            dead.remaining(file_hash, ip, port, now),
+        )
+    }
+
+    /// Number of sources currently quarantined for `file_hash`.
+    pub fn dead_source_count(&self, file_hash: &[u8; 16]) -> usize {
+        let now = Instant::now();
+        let mut dead = lock(&self.dead_sources);
+        dead.purge_expired(now);
+        dead.len_for_file(file_hash, now)
+    }
+
+    /// Time until the next quarantined source for `file_hash` expires.
+    pub fn next_source_retry(&self, file_hash: &[u8; 16]) -> Option<Duration> {
+        let now = Instant::now();
+        let mut dead = lock(&self.dead_sources);
+        dead.purge_expired(now);
+        dead.next_expiry(file_hash, now)
+            .map(|expiry| expiry.saturating_duration_since(now))
     }
 
     /// Source currently connected/downloading for `file_hash`, if any.
@@ -1002,7 +1016,7 @@ fn run(
     status: Arc<Mutex<Ed2kStatus>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
-    source_health: Arc<Mutex<HashMap<(u32, u16), SourceHealth>>>,
+    dead_sources: Arc<Mutex<DeadSources>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -1079,7 +1093,7 @@ fn run(
             &status,
             &sources,
             &active_sources,
-            &source_health,
+            &dead_sources,
             &events,
             &transfers,
             &workers,
@@ -1164,7 +1178,7 @@ fn session_loop(
     status: &Mutex<Ed2kStatus>,
     sources: &Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     active_sources: &Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
-    source_health: &Arc<Mutex<HashMap<(u32, u16), SourceHealth>>>,
+    dead_sources: &Arc<Mutex<DeadSources>>,
     events: &Arc<Mutex<Vec<TransferEvent>>>,
     transfers: &Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: &Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -1207,11 +1221,16 @@ fn session_loop(
                     let result =
                         run_sources(connection, status, &file_hash, stop, low_id_retry, config);
                     let retry = result.as_ref().err().is_some_and(is_low_id_retry_error);
-                    if let Ok(found) = &result {
-                        if !found.is_empty() {
-                            lock(sources).insert(file_hash, found.clone());
-                        }
-                    }
+                    let result = result.map(|found| {
+                        ingest_known_sources(
+                            sources,
+                            file_hash,
+                            found,
+                            config.max_sources_per_file,
+                            dead_sources,
+                            Instant::now(),
+                        )
+                    });
                     let _ = reply.send(result);
                     if retry {
                         return Some("retrying connection after low ID".to_string());
@@ -1243,6 +1262,7 @@ fn session_loop(
                     reply,
                 } => {
                     let file_hash = download.file_hash;
+                    let now = Instant::now();
                     let mut peers = initial_sources;
                     peers.extend(lock(sources).get(&file_hash).cloned().unwrap_or_default());
                     dedupe_sources(&mut peers);
@@ -1256,10 +1276,15 @@ fn session_loop(
                             config,
                         ) {
                             Ok(found) => {
-                                if !found.is_empty() {
-                                    lock(sources).insert(file_hash, found.clone());
-                                }
-                                peers.extend(found);
+                                let live = ingest_known_sources(
+                                    sources,
+                                    file_hash,
+                                    found,
+                                    config.max_sources_per_file,
+                                    dead_sources,
+                                    now,
+                                );
+                                peers.extend(live);
                             }
                             Err(error) => {
                                 if peers.is_empty() {
@@ -1276,7 +1301,7 @@ fn session_loop(
                         }
                     }
                     dedupe_sources(&mut peers);
-                    prioritize_peer_sources(&mut peers, source_health, Instant::now());
+                    filter_dead_sources(&file_hash, &mut peers, dead_sources, now);
                     if config.max_sources_per_file > 0 {
                         peers.truncate(config.max_sources_per_file);
                     }
@@ -1291,7 +1316,7 @@ fn session_loop(
                         }
                         let worker_events = Arc::clone(events);
                         let worker_active_sources = Arc::clone(active_sources);
-                        let worker_source_health = Arc::clone(source_health);
+                        let worker_dead_sources = Arc::clone(dead_sources);
                         let worker_transfers = Arc::clone(transfers);
                         let worker_known_sources = Arc::clone(sources);
                         let worker_commands = worker_commands.clone();
@@ -1335,7 +1360,7 @@ fn session_loop(
                                     cancel,
                                     worker_events,
                                     worker_active_sources,
-                                    worker_source_health,
+                                    worker_dead_sources,
                                     worker_transfers,
                                     worker_known_sources,
                                     worker_commands,
@@ -1712,7 +1737,7 @@ struct PeerWorkerContext {
     progress: Arc<Mutex<TransferProgress>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
-    source_health: Arc<Mutex<HashMap<(u32, u16), SourceHealth>>>,
+    dead_sources: Arc<Mutex<DeadSources>>,
     sources: Arc<Mutex<VecDeque<Source>>>,
     known_sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     cancel: Arc<AtomicBool>,
@@ -1744,66 +1769,94 @@ fn merge_chunk_received(shared: &mut Download, local: &Download, chunk_start: u6
     }
 }
 
-fn source_key(source: &Source) -> (u32, u16) {
-    (source.ip, source.port)
+fn failure_kind(error: &io::Error) -> FailureKind {
+    match error.kind() {
+        io::ErrorKind::InvalidData
+        | io::ErrorKind::NotFound
+        | io::ErrorKind::PermissionDenied
+        | io::ErrorKind::Unsupported
+        | io::ErrorKind::InvalidInput => FailureKind::Hard,
+        _ => FailureKind::Transient,
+    }
 }
 
-fn source_is_cooled(
-    health: &HashMap<(u32, u16), SourceHealth>,
-    source: &Source,
+fn filter_dead_sources(
+    file_hash: &[u8; 16],
+    sources: &mut Vec<Source>,
+    dead_sources: &Mutex<DeadSources>,
     now: Instant,
-) -> bool {
-    health
-        .get(&source_key(source))
-        .and_then(|entry| entry.retry_after)
-        .is_some_and(|retry_after| retry_after > now)
+) {
+    let mut dead = lock(dead_sources);
+    dead.purge_expired(now);
+    sources.retain(|source| !dead.is_dead(file_hash, source, now) && valid_peer_source(source));
+}
+
+fn remove_known_source(
+    known_sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
+    file_hash: &[u8; 16],
+    source: &Source,
+) {
+    let mut known = lock(known_sources);
+    let empty = if let Some(list) = known.get_mut(file_hash) {
+        list.retain(|entry| entry.ip != source.ip || entry.port != source.port);
+        list.is_empty()
+    } else {
+        false
+    };
+    if empty {
+        known.remove(file_hash);
+    }
 }
 
 fn note_source_failure(
-    health: &Mutex<HashMap<(u32, u16), SourceHealth>>,
+    dead_sources: &Mutex<DeadSources>,
+    known_sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
+    file_hash: &[u8; 16],
     source: Source,
-    message: &str,
+    error: &io::Error,
 ) {
     let now = Instant::now();
-    let mut map = lock(health);
-    let entry = map.entry(source_key(&source)).or_default();
-    entry.failures = entry.failures.saturating_add(1);
-    let exponent = (entry.failures - 1).min(4);
-    let cooldown = Duration::from_secs(15u64.saturating_mul(1u64 << exponent).min(240));
-    entry.retry_after = Some(now + cooldown);
+    let kind = failure_kind(error);
+    let (failures, ttl) = {
+        let mut dead = lock(dead_sources);
+        dead.purge_expired(now);
+        let ttl = dead.mark_dead(file_hash, source, kind, now);
+        let failures = dead.failures(file_hash, source.ip, source.port, now);
+        (failures, ttl)
+    };
+    remove_known_source(known_sources, file_hash, &source);
     let ip = Ipv4Addr::from(source.ip.to_le_bytes());
     eprintln!(
-        "ed2k: peer {ip}:{} failed ({message}); cooldown {}s (failure {})",
+        "ed2k: peer {ip}:{} failed ({error}); quarantined {kind:?} {}s (failure {failures})",
         source.port,
-        cooldown.as_secs(),
-        entry.failures
+        ttl.as_secs()
     );
 }
 
-fn note_source_success(health: &Mutex<HashMap<(u32, u16), SourceHealth>>, source: Source) {
-    lock(health).remove(&source_key(&source));
+fn note_source_success(dead_sources: &Mutex<DeadSources>, file_hash: &[u8; 16], source: Source) {
+    lock(dead_sources).note_success(file_hash, &source);
 }
 
-fn prioritize_peer_sources(
-    sources: &mut Vec<Source>,
-    health: &Mutex<HashMap<(u32, u16), SourceHealth>>,
+fn ingest_known_sources(
+    known_sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
+    file_hash: [u8; 16],
+    mut found: Vec<Source>,
+    max_sources: usize,
+    dead_sources: &Mutex<DeadSources>,
     now: Instant,
-) {
-    let map = lock(health);
-    let has_healthy = sources
-        .iter()
-        .any(|source| !source_is_cooled(&map, source, now));
-    if has_healthy {
-        sources.retain(|source| !source_is_cooled(&map, source, now));
+) -> Vec<Source> {
+    dedupe_sources(&mut found);
+    filter_dead_sources(&file_hash, &mut found, dead_sources, now);
+    let cap = if max_sources > 0 {
+        max_sources.min(MAX_SOURCE_EXCHANGE_SOURCES)
+    } else {
+        MAX_SOURCE_EXCHANGE_SOURCES
+    };
+    found.truncate(cap.max(1));
+    if !found.is_empty() {
+        lock(known_sources).insert(file_hash, found.clone());
     }
-    sources.sort_by_key(|source| {
-        let entry = map.get(&source_key(source)).copied().unwrap_or_default();
-        let ready_in = entry
-            .retry_after
-            .map(|retry_after| retry_after.saturating_duration_since(now))
-            .unwrap_or_default();
-        (ready_in, entry.failures, source_key(source))
-    });
+    found
 }
 
 fn run_peer_worker(ctx: PeerWorkerContext) {
@@ -1826,12 +1879,26 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
         let Some(source) = lock(&ctx.sources).pop_front() else {
             return;
         };
+        {
+            let now = Instant::now();
+            let mut dead = lock(&ctx.dead_sources);
+            dead.purge_expired(now);
+            if dead.is_dead(&file_hash, &source, now) {
+                continue;
+            }
+        }
         let address = SocketAddrV4::new(Ipv4Addr::from(source.ip.to_le_bytes()), source.port);
         let mut connection = match ServerConnection::connect_timeout(address, ctx.connect_timeout) {
             Ok(connection) => connection,
             Err(error) => {
                 *lock(&ctx.last_error) = format!("{address}: {error}");
-                note_source_failure(&ctx.source_health, source, &error.to_string());
+                note_source_failure(
+                    &ctx.dead_sources,
+                    &ctx.known_sources,
+                    &file_hash,
+                    source,
+                    &error,
+                );
                 continue;
             }
         };
@@ -1844,9 +1911,11 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
             {
                 *lock(&ctx.last_error) = format!("{address}: obfuscation handshake: {error}");
                 note_source_failure(
-                    &ctx.source_health,
+                    &ctx.dead_sources,
+                    &ctx.known_sources,
+                    &file_hash,
                     source,
-                    &format!("obfuscation handshake: {error}"),
+                    &error,
                 );
                 continue;
             }
@@ -1857,13 +1926,17 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
         let mut local_download = lock(&ctx.progress).download.clone();
         let queue_sources = Arc::clone(&ctx.sources);
         let known_sources = Arc::clone(&ctx.known_sources);
+        let dead_sources = Arc::clone(&ctx.dead_sources);
         let max_sources = ctx.max_sources;
         let current_source = source;
         let mut on_sources = move |incoming: Vec<Source>| {
+            let now = Instant::now();
             let mut fresh = Vec::new();
             {
+                let dead = lock(&dead_sources);
                 let mut known = lock(&known_sources);
                 let entry = known.entry(file_hash).or_default();
+                entry.retain(|candidate| !dead.is_dead(&file_hash, candidate, now));
                 let known_cap = if max_sources > 0 {
                     max_sources.min(MAX_SOURCE_EXCHANGE_SOURCES)
                 } else {
@@ -1871,6 +1944,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                 };
                 for candidate in incoming {
                     if !valid_peer_source(&candidate)
+                        || dead.is_dead(&file_hash, &candidate, now)
                         || (candidate.ip == current_source.ip
                             && candidate.port == current_source.port)
                     {
@@ -1915,7 +1989,13 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
             Err(error) => {
                 remove_active_source(&ctx.active_sources, file_hash, source, &ctx.cancel);
                 *lock(&ctx.last_error) = format!("{address}: {error}");
-                note_source_failure(&ctx.source_health, source, &error.to_string());
+                note_source_failure(
+                    &ctx.dead_sources,
+                    &ctx.known_sources,
+                    &file_hash,
+                    source,
+                    &error,
+                );
                 continue;
             }
         };
@@ -2011,7 +2091,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                         &ctx.cancel,
                         false,
                     );
-                    note_source_success(&ctx.source_health, source);
+                    note_source_success(&ctx.dead_sources, &file_hash, source);
                     let mut progress = lock(&ctx.progress);
                     progress.claimed.remove(&index);
                     progress.download.gaps.fill(chunk_start, chunk_end);
@@ -2084,7 +2164,13 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                         },
                     );
                     *lock(&ctx.last_error) = format!("{address}: {error}");
-                    note_source_failure(&ctx.source_health, source, &error.to_string());
+                    note_source_failure(
+                        &ctx.dead_sources,
+                        &ctx.known_sources,
+                        &file_hash,
+                        source,
+                        &error,
+                    );
                     source_ok = false;
                 }
             }
@@ -2106,7 +2192,7 @@ fn transfer_worker(
     cancel: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
-    source_health: Arc<Mutex<HashMap<(u32, u16), SourceHealth>>>,
+    dead_sources: Arc<Mutex<DeadSources>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     known_sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     commands: Sender<Command>,
@@ -2144,6 +2230,12 @@ fn transfer_worker(
     let max_sources = max_sources_per_file;
     let last_error = Arc::new(Mutex::new("no sources".to_string()));
     let mut current_sources = sources;
+    filter_dead_sources(
+        &file_hash,
+        &mut current_sources,
+        &dead_sources,
+        Instant::now(),
+    );
     if max_sources > 0 {
         current_sources.truncate(max_sources);
     }
@@ -2152,6 +2244,19 @@ fn transfer_worker(
             return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
         }
         if lock(&progress).download.is_complete() {
+            break;
+        }
+        filter_dead_sources(
+            &file_hash,
+            &mut current_sources,
+            &dead_sources,
+            Instant::now(),
+        );
+        if max_sources > 0 {
+            current_sources.truncate(max_sources);
+        }
+        if current_sources.is_empty() {
+            *lock(&last_error) = "all known sources are temporarily quarantined".to_string();
             break;
         }
         let queue = Arc::new(Mutex::new(
@@ -2167,7 +2272,7 @@ fn transfer_worker(
                 progress: Arc::clone(&progress),
                 events: Arc::clone(&events),
                 active_sources: Arc::clone(&active_sources),
-                source_health: Arc::clone(&source_health),
+                dead_sources: Arc::clone(&dead_sources),
                 sources: Arc::clone(&queue),
                 known_sources: Arc::clone(&known_sources),
                 cancel: Arc::clone(&cancel),
@@ -2195,11 +2300,20 @@ fn transfer_worker(
             break;
         }
         if attempt + 1 < attempts.max(1) {
+            filter_dead_sources(
+                &file_hash,
+                &mut current_sources,
+                &dead_sources,
+                Instant::now(),
+            );
+            if max_sources > 0 {
+                current_sources.truncate(max_sources);
+            }
             thread::sleep(retry_delay);
             if cancel.load(Ordering::Relaxed) {
                 return cancel_transfer(&events, &active_sources, &transfers, file_hash, &cancel);
             }
-            if let Some(fresh) = refresh_sources(&commands, &file_hash, &cancel) {
+            if let Some(mut fresh) = refresh_sources(&commands, &file_hash, &cancel) {
                 if cancel.load(Ordering::Relaxed) {
                     return cancel_transfer(
                         &events,
@@ -2209,12 +2323,23 @@ fn transfer_worker(
                         &cancel,
                     );
                 }
+                filter_dead_sources(&file_hash, &mut fresh, &dead_sources, Instant::now());
                 if !fresh.is_empty() {
                     current_sources = merge_sources(fresh, current_sources);
-                    if max_sources > 0 {
-                        current_sources.truncate(max_sources);
-                    }
                 }
+            }
+            filter_dead_sources(
+                &file_hash,
+                &mut current_sources,
+                &dead_sources,
+                Instant::now(),
+            );
+            if max_sources > 0 {
+                current_sources.truncate(max_sources);
+            }
+            if current_sources.is_empty() {
+                *lock(&last_error) = "all known sources are temporarily quarantined".to_string();
+                break;
             }
         }
     }
@@ -2986,12 +3111,119 @@ mod tests {
             max_progress, BLOCK_SIZE,
             "partial block progress was discarded on read timeout"
         );
-        let (failures, cooldown) = service.source_health(peer_ip, peer_addr.port());
+        let (failures, cooldown) = service.source_health(&hash, peer_ip, peer_addr.port());
         assert_eq!(failures, 1);
         assert!(cooldown.is_some());
         drop(service);
         let _ = std::fs::remove_file(&path);
         peer.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn quarantined_sources_are_not_dialed_and_all_dead_returns_zero() {
+        let dead_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        dead_listener.set_nonblocking(true).unwrap();
+        let live_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        live_listener.set_nonblocking(true).unwrap();
+        let dead_addr = dead_listener.local_addr().unwrap();
+        let live_addr = live_listener.local_addr().unwrap();
+        let source_from = |addr: SocketAddr| match addr {
+            SocketAddr::V4(address) => {
+                Source::plain(u32::from_le_bytes(address.ip().octets()), address.port())
+            }
+            SocketAddr::V6(_) => unreachable!(),
+        };
+
+        let server_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = server_listener.accept().unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x7F00_0003u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(&0u32.to_le_bytes());
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            while Packet::read(&mut stream).is_ok() {}
+        });
+        let mut config = Ed2kConfig::new(server_addr);
+        config.peer_connect_timeout = Duration::from_millis(100);
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| service.status().connected));
+
+        let file_hash = [0xAD; 16];
+        let dead_source = source_from(dead_addr);
+        let live_source = source_from(live_addr);
+        lock(&service.dead_sources).mark_dead(
+            &file_hash,
+            dead_source,
+            FailureKind::Transient,
+            Instant::now(),
+        );
+        let path = std::env::temp_dir().join(format!(
+            "lphant-dead-source-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let download = Download::new(file_hash, 100, vec![]);
+        let count = service
+            .download(
+                download.clone(),
+                path.clone(),
+                vec![dead_source, live_source],
+                1,
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut live_connected = false;
+        while Instant::now() < deadline && !live_connected {
+            live_connected = live_listener.accept().is_ok();
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(live_connected, "live source was not dialed");
+        assert!(
+            dead_listener.accept().is_err(),
+            "quarantined source must not be dialed"
+        );
+
+        // When every candidate is quarantined the service reports zero
+        // immediately instead of starting a retry loop.
+        let dead_file = [0xAE; 16];
+        let mut dead = lock(&service.dead_sources);
+        dead.mark_dead(
+            &dead_file,
+            dead_source,
+            FailureKind::Transient,
+            Instant::now(),
+        );
+        dead.mark_dead(
+            &dead_file,
+            live_source,
+            FailureKind::Transient,
+            Instant::now(),
+        );
+        drop(dead);
+        let count = service
+            .download(
+                Download::new(dead_file, 100, vec![]),
+                path.clone(),
+                vec![dead_source, live_source],
+                1,
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+        assert_eq!(service.dead_source_count(&dead_file), 2);
+        assert!(service.next_source_retry(&dead_file).is_some());
+
+        drop(service);
+        let _ = std::fs::remove_file(&path);
         server.join().unwrap();
     }
 
@@ -3038,23 +3270,72 @@ mod tests {
     }
 
     #[test]
-    fn cooled_sources_are_deprioritized_against_healthy_peers() {
+    fn dead_sources_are_filtered_per_file_and_cleared_on_success() {
+        let file_a = [0xAA; 16];
+        let file_b = [0xBB; 16];
         let source_a = Source::plain(u32::from_le_bytes([10, 0, 0, 1]), 5000);
         let source_b = Source::plain(u32::from_le_bytes([10, 0, 0, 2]), 5001);
-        let health = Mutex::new(HashMap::new());
-        note_source_failure(&health, source_a, "read timeout");
+        let dead = Mutex::new(DeadSources::default());
+        let known = Mutex::new(HashMap::new());
+        let timeout = io::Error::new(io::ErrorKind::TimedOut, "read timeout");
+
+        note_source_failure(&dead, &known, &file_a, source_a, &timeout);
         let mut sources = vec![source_a, source_b];
-        prioritize_peer_sources(&mut sources, &health, Instant::now());
+        filter_dead_sources(&file_a, &mut sources, &dead, Instant::now());
         assert_eq!(sources, vec![source_b]);
 
-        // When every source is cooling down they are still kept, earliest
-        // retry first, so a retry can make progress later.
-        note_source_failure(&health, source_b, "read timeout");
+        // Quarantine is per file: another file can still try source_a.
         let mut sources = vec![source_a, source_b];
-        prioritize_peer_sources(&mut sources, &health, Instant::now());
+        filter_dead_sources(&file_b, &mut sources, &dead, Instant::now());
         assert_eq!(sources.len(), 2);
-        note_source_success(&health, source_a);
-        assert!(!lock(&health).contains_key(&(source_a.ip, source_a.port)));
+
+        // With every source dead the candidate set is empty (no busy retry).
+        note_source_failure(&dead, &known, &file_a, source_b, &timeout);
+        let mut sources = vec![source_a, source_b];
+        filter_dead_sources(&file_a, &mut sources, &dead, Instant::now());
+        assert!(sources.is_empty());
+
+        note_source_success(&dead, &file_a, source_a);
+        let mut sources = vec![source_a];
+        filter_dead_sources(&file_a, &mut sources, &dead, Instant::now());
+        assert_eq!(sources.len(), 1);
+    }
+
+    #[test]
+    fn ingest_known_sources_skips_dead_and_caps_cache() {
+        let file_hash = [0xAB; 16];
+        let now = Instant::now();
+        let dead_source = Source::plain(u32::from_le_bytes([10, 0, 0, 1]), 5100);
+        let live_source = Source::plain(u32::from_le_bytes([10, 0, 0, 2]), 5101);
+        let dead = Mutex::new(DeadSources::default());
+        {
+            let mut guard = dead.lock().unwrap();
+            guard.mark_dead(&file_hash, dead_source, FailureKind::Transient, now);
+        }
+        let known = Mutex::new(HashMap::new());
+        let live = ingest_known_sources(
+            &known,
+            file_hash,
+            vec![dead_source, live_source],
+            1,
+            &dead,
+            now,
+        );
+        assert_eq!(live, vec![live_source]);
+        assert_eq!(lock(&known)[&file_hash], vec![live_source]);
+
+        // Once the TTL expires, a server/SourceExchange reply can re-add it.
+        let later = now + Duration::from_secs(61);
+        let live = ingest_known_sources(&known, file_hash, vec![dead_source], 2, &dead, later);
+        assert_eq!(live, vec![dead_source]);
+    }
+
+    #[test]
+    fn failure_kind_separates_protocol_and_transport_errors() {
+        let hard = io::Error::new(io::ErrorKind::InvalidData, "no file");
+        let transient = io::Error::new(io::ErrorKind::TimedOut, "read timeout");
+        assert_eq!(failure_kind(&hard), FailureKind::Hard);
+        assert_eq!(failure_kind(&transient), FailureKind::Transient);
     }
 
     #[test]

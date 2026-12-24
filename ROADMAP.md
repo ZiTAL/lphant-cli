@@ -1,7 +1,8 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-23): release `v0.5.17` publicada en GitHub, **395
-> tests** en `main` (subida eDonkey sin bloquear `UploadQueue`/`CreditLedger`
+> Estado actual (2026-12-24): release `v0.5.17` publicada en GitHub, **403
+> tests** en `main` (incluye cuarentena de fuentes muertas eDonkey/Kad por
+> fichero) (subida eDonkey sin bloquear `UploadQueue`/`CreditLedger`
 > durante E/S; incluye caché persistente de hashes de `SharedFolders`, pipeline
 > eDonkey adaptativo RTT/BDP, fastresume BT, límites, diagnóstico por peer y
 > fixes de `v0.5.12`/`v0.5.13`);

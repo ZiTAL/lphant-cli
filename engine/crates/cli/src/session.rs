@@ -2053,8 +2053,14 @@ impl Session {
                 Ok(0) => {
                     self.transfer_errors
                         .insert(file_hash, "no sources yet".to_string());
+                    let quarantine_wait = self
+                        .ed2k
+                        .as_ref()
+                        .and_then(|service| service.next_source_retry(&file_hash))
+                        .unwrap_or_default();
+                    let delay = quarantine_wait.max(Duration::from_secs(30));
                     self.pending_transfers
-                        .insert(file_hash, Instant::now() + Duration::from_secs(30));
+                        .insert(file_hash, Instant::now() + delay);
                 }
                 Ok(_) => {
                     self.transfer_errors.remove(&file_hash);

@@ -6,6 +6,7 @@
 
 pub mod client;
 pub mod connection;
+mod dead_sources;
 pub mod download;
 pub mod downloader;
 pub mod obfuscation;

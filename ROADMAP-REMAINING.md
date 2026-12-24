@@ -5,7 +5,7 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 395 tests;
+por el usuario el 2026-12-23; 403 tests en `main` (395 en `v0.5.17`);
 versión `0.5.17` publicada en GitHub el 2026-12-23 (commit `6600a23`, CI verde
 run `51448717833`), que incluye subida eDonkey sin bloquear los locks globales
 durante E/S, caché persistente de hashes de `SharedFolders`, diagnóstico
@@ -447,6 +447,25 @@ paquete `lphant-engine-20261223.tar.gz`. Suite actual: **395 tests**, `fmt`,
   (3) diagnóstico trackers/DHT de BitTorrent y seguimiento del torrent GTA.
   No tocar config/`.iso`/estado del torrent sin confirmación; `v0.5.18` solo
   con aprobación explícita.
+
+## P. Post-v0.5.17 — fuentes muertas eDonkey/Kad (2026-12-24) — [x]
+
+Trabajo local sobre `main` (sin tag ni release; `v0.5.18` solo con aprobación):
+
+- Nuevo módulo `engine/crates/ed2k/src/dead_sources.rs` con `DeadSourceList`
+  por fichero: TTL transitorio 60 s→1 h exponencial, TTL duro 30 min, tope de
+  1.000 entradas por fichero, purga perezosa y limpieza al éxito.
+- Integración en `service.rs`: filtrado de fuentes muertas en cola inicial,
+  caché de servidor/Kad (cap `MaxSourcesPerFile`), SourceExchange y reintentos;
+  fracaso deja la fuente muerta y fuera de `known_sources`; si todas están en
+  cuarentena el servicio devuelve 0 y el CLI espera al menos 30 s o al
+  siguiente vencimiento (`source_health`, `dead_source_count`,
+  `next_source_retry`).
+- Tests: **403** en total; `cargo fmt --all`, `cargo test --workspace`,
+  `./tests/all.sh` y `clippy -D warnings` (con
+  `--config 'build.rustc="/usr/bin/rustc"'`) en verde.
+- Siguiente candidato: cola/pipeline de subida eDonkey o diagnóstico de
+  trackers/DHT BT.
 
 ## Criterio de terminación del bucle
 
