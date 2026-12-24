@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.5.19 — 2026-12-24
+
+Release con el híbrido real eDonkey + BitTorrent, su ampliación BitTorrent,
+el matcher cruzado manual eDonkey/Kad ↔ BitTorrent y el diagnóstico de
+trackers/DHT BitTorrent (publicada en GitHub el 2026-12-24).
 
 ### Added
 - Real eDonkey + BitTorrent hybrid downloads (`engine/crates/hybrid` plus CLI
@@ -68,8 +72,10 @@
   URL sanitization, mock HTTP tracker probe success + closed-port failure,
   CLI cache/remove/disabled paths, HTML/JSON rendering and foreground/daemon
   routes.
-- Tests: **455** total (`cargo test --workspace`, `./tests/all.sh`, `fmt` y
-  `clippy -D warnings` verdes).
+- Release: `v0.5.19` publicada en GitHub con paquete
+  `lphant-engine-20261224.tar.gz` (SHA-256
+  `4f91041393336ae7e0f296d12e4a1c6513443b052f08e41d667c3965130c55e4`).
+  Tests: **455** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
 
 ## 0.5.18 — 2026-12-24
 

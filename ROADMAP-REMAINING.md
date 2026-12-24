@@ -8,10 +8,11 @@ Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firma
 por el usuario el 2026-12-23; 455 tests en `main` (395 en `v0.5.17`, 414 en
 `v0.5.18`; +41 en `main` por el híbrido real eDonkey+BitTorrent, su ampliación
 BT, el matcher cruzado manual y el diagnóstico de trackers/DHT BitTorrent);
-versión `0.5.18` publicada en GitHub el 2026-12-24 (commit
-`4bb3403`, CI verde run `51554850144`) y desplegada en `opi5` (ARM64), que
-incluye la cuarentena de fuentes muertas eDonkey/Kad por fichero y la cola
-justa de subida eDonkey por peer; `v0.5.17` del 2026-12-23, commit `6600a23`,
+versión `0.5.19` publicada en GitHub el 2026-12-24 con el híbrido real, la
+ampliación BT, el matcher cruzado manual y el diagnóstico de trackers/DHT;
+`v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
+desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
+de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
 CI verde run `51448717833`) e incluye subida eDonkey sin bloquear los locks
 globales
 durante E/S, caché persistente de hashes de `SharedFolders`, diagnóstico

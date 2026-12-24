@@ -22,8 +22,10 @@ pipeline eDonkey, en `0.5.14` el diagnóstico por peer y en `0.5.15` la
 corrección del release para incluir también el pipeline adaptativo RTT/BDP de
 eDonkey en el tag, en `0.5.16` la caché persistente de hashes de
 `SharedFolders`, en `0.5.17` la subida eDonkey sin bloquear los locks
-globales durante E/S, y en `0.5.18` la cuarentena de fuentes muertas
-eDonkey/Kad por fichero y la cola justa de subida eDonkey por peer.
+globales durante E/S, en `0.5.18` la cuarentena de fuentes muertas
+eDonkey/Kad por fichero y la cola justa de subida eDonkey por peer, y en
+`0.5.19` el híbrido real eDonkey + BitTorrent, el matcher cruzado manual y el
+diagnóstico de trackers/DHT BitTorrent.
 
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por
@@ -64,7 +66,8 @@ reintentos diferidos; además la subida eDonkey usa una cola justa por peer
 (`UploadFairQueue`, tope 256 bloques, round-robin entre peers y cancelación)
 sin retener `UploadQueue`/`CreditLedger` durante E/S.
 
-En `main` (post-`0.5.18`) se añade el **híbrido real eDonkey + BitTorrent**:
+En `0.5.19` (release publicada en GitHub el 2026-12-24) se añade el
+**híbrido real eDonkey + BitTorrent**:
 `attach <n> <elink>` empareja manualmente un torrent v1 de un solo fichero con
 un elink de igual tamaño/nombre y descarga ambas redes en un único `.part`
 compartido (`engine/crates/hybrid`), con verificación cruzada MD4/SHA-1,
@@ -202,6 +205,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.19`:** publicada en GitHub el 2026-12-24 con el híbrido
+  real eDonkey + BitTorrent, la ampliación BitTorrent (UDP, DHT y seeding),
+  el matcher cruzado manual CLI+web y el diagnóstico de trackers/DHT.
 - **Release `v0.5.18`:** publicada en GitHub el 2026-12-24 y desplegada en
   `opi5` (ARM64) con la cuarentena de fuentes muertas eDonkey/Kad por fichero
   y la cola justa de subida eDonkey por peer.

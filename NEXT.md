@@ -4,17 +4,18 @@ Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-24): **455 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
-(T20–T44) están completas y la release **`v0.5.18`** está publicada en GitHub
-(cuarentena de fuentes muertas eDonkey/Kad por fichero y cola justa de subida
-eDonkey por peer; incluye la subida eDonkey sin locks globales durante E/S de
-`v0.5.17`, la caché persistente de hashes de `SharedFolders` y la corrección
-de `v0.5.14` con el pipeline adaptativo). `UploadFairQueue` aplica tope de 256
-bloques, round-robin y cancelación por peer.
-Incluye fastresume de librqbit, límites BT/eDonkey, diagnóstico por peer de
-BitTorrent (`peers` en API y tabla **Torrent peers** en Home con
-cliente/estado/fetched/uploaded) y pipeline eDonkey adaptativo RTT/BDP
-(3–24 bloques, hasta 3 rangos por `RequestParts`), además de los fixes de
-`v0.5.12`/`v0.5.13`.
+(T20–T44) están completas y la release **`v0.5.19`** está publicada en GitHub
+(híbrido real eDonkey + BitTorrent, ampliación BitTorrent con UDP/DHT/seeding,
+matcher cruzado manual CLI+web y diagnóstico de trackers/DHT BitTorrent;
+incluye la cuarentena de fuentes muertas eDonkey/Kad y la cola justa de subida
+de `v0.5.18`, la subida eDonkey sin locks globales de `v0.5.17`, la caché
+persistente de hashes de `SharedFolders` y la corrección de `v0.5.14` con el
+pipeline adaptativo). `UploadFairQueue` aplica tope de 256 bloques, round-robin
+y cancelación por peer. Incluye fastresume de librqbit, límites BT/eDonkey,
+diagnóstico por peer de BitTorrent (`peers` en API y tabla **Torrent peers** en
+Home con cliente/estado/fetched/uploaded) y pipeline eDonkey adaptativo
+RTT/BDP (3–24 bloques, hasta 3 rangos por `RequestParts`), además de los fixes
+de `v0.5.12`/`v0.5.13`.
 T42, T41g y **T41f** quedaron completadas: T41f recibió la firma visual del
 usuario el 2026-12-23 tras corregir el color del botón **Save** de **Change web
 password** al azul primario (sin `secondary`). No queda ninguna tarea gated.
@@ -70,8 +71,9 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   queda para un despliegue aprobado.
 - **455 tests** (+41 sobre `v0.5.18`: +20 híbrido/ampliación BT, +13 matcher,
   +8 diagnóstico BT); `cargo test --workspace`, `./tests/all.sh`, `fmt` y
-  `clippy -D warnings` con `/usr/bin/rustc` verdes. Sin tag ni release nueva;
-  `v0.5.19`/despliegue en `opi5` solo con aprobación explícita.
+  `clippy -D warnings` con `/usr/bin/rustc` verdes. Release `v0.5.19`
+  publicada en GitHub el 2026-12-24 (tag `v0.5.19`); despliegue en `opi5`
+  pendiente de esta sesión.
 
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,
