@@ -8,8 +8,9 @@ Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firma
 por el usuario el 2026-12-23; 455 tests en `main` (395 en `v0.5.17`, 414 en
 `v0.5.18`; +41 en `main` por el híbrido real eDonkey+BitTorrent, su ampliación
 BT, el matcher cruzado manual y el diagnóstico de trackers/DHT BitTorrent);
-versión `0.5.19` publicada en GitHub el 2026-12-24 con el híbrido real, la
-ampliación BT, el matcher cruzado manual y el diagnóstico de trackers/DHT;
+versión `0.5.19` publicada en GitHub el 2026-12-24 y desplegada en `opi5`
+(ARM64) con el híbrido real, la ampliación BT, el matcher cruzado manual y el
+diagnóstico de trackers/DHT;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -610,12 +611,19 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
   `bittorrent`.
 - Tests: **455** en total (+8: 2 bittorrent, 2 CLI/sesión, 4 web);
   `cargo fmt --all`, `cargo test --workspace`, `./tests/all.sh`, `clippy -D
-  warnings` con `/usr/bin/rustc` y CI en verde. Validación en `opi5`: solo
-  lectura del estado actual; `v0.5.18` activo y `config.xml` intacto
-  (`2cc432...5e16a5f`), torrent GTA `live` al `35.1%`
-  (`72,334,114,816 / 206,358,904,832` bytes), descarga `421,239 B/s`, subida
-  `32,403 B/s`. Los campos nuevos se observarán en vivo cuando se apruebe un
-  despliegue.
+  warnings` con `/usr/bin/rustc` y CI en verde (run `51583453462`).
+- Release `v0.5.19` publicada en GitHub (commit `456bdb8`, tag anotado
+  `v0.5.19`, paquete `lphant-engine-20261224.tar.gz`, SHA-256
+  `4f91041393336ae7e0f296d12e4a1c6513443b052f08e41d667c3965130c55e4`) y
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `9031e5145de096ece4cfcaac7b2a73569c8cb95f3f8f285fcfc953cf6677fb0e`,
+  backup `/home/pi/lphant-engine.bak-0.5.18-prev28`): `lphant.service` activo,
+  `lphant-engine --version` 0.5.19, web 302 `/login`, `config.xml` intacto
+  (`2cc432...5e16a5f`). Torrent GTA `live` al `35.9%`
+  (`74,011,836,416 / 206,358,904,832` bytes) tras el reinicio, descarga
+  reanudada (~32,429 B/s), DHT habilitado (`[::]:33355`, `ipv4_nodes=1194`,
+  `ipv6_nodes=0`, `outstanding=174`) y `bt trackers 0` sin trackers
+  configurados (usa DHT). Sin cambios en config/torrent/ISO/`opencode.sh`.
 
 ## Criterio de terminación del bucle
 

@@ -5,7 +5,8 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-24): **455 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
 (T20–T44) están completas y la release **`v0.5.19`** está publicada en GitHub
-(híbrido real eDonkey + BitTorrent, ampliación BitTorrent con UDP/DHT/seeding,
+y desplegada en `opi5` (ARM64) (híbrido real eDonkey + BitTorrent, ampliación
+BitTorrent con UDP/DHT/seeding,
 matcher cruzado manual CLI+web y diagnóstico de trackers/DHT BitTorrent;
 incluye la cuarentena de fuentes muertas eDonkey/Kad y la cola justa de subida
 de `v0.5.18`, la subida eDonkey sin locks globales de `v0.5.17`, la caché
@@ -60,8 +61,8 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   plano y socket daemon); `/api/status` añade `bt_dht`, `bt_trackers_enabled`
   y `bt_trackers`. Docs actualizadas (`CHANGELOG.md`, `README.md`,
   `engine/README.md`, `ROADMAP.md`, `ROADMAP-REMAINING.md` sección V,
-  `NEXT.md`). Validación real en `opi5` solo lectura del estado actual; los
-  campos nuevos se verán tras un despliegue aprobado.
+  `NEXT.md`). Validación real en `opi5` tras el despliegue aprobado (ver
+  **Cierre v0.5.19**).
 - **Línea base `opi5` (solo lectura, 2026-12-24)**: `lphant-engine 0.5.18`
   activo, `config.xml` intacto (`2cc432...5e16a5f`); torrent GTA `live` al
   `35.1%` (`72,334,114,816 / 206,358,904,832` bytes, `uploaded=155,271,168`),
@@ -72,8 +73,25 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - **455 tests** (+41 sobre `v0.5.18`: +20 híbrido/ampliación BT, +13 matcher,
   +8 diagnóstico BT); `cargo test --workspace`, `./tests/all.sh`, `fmt` y
   `clippy -D warnings` con `/usr/bin/rustc` verdes. Release `v0.5.19`
-  publicada en GitHub el 2026-12-24 (tag `v0.5.19`); despliegue en `opi5`
-  pendiente de esta sesión.
+  publicada en GitHub el 2026-12-24 (tag `v0.5.19`) y desplegada en `opi5`
+  (ver **Cierre v0.5.19**).
+
+### Cierre v0.5.19 (2026-12-24)
+- Release `v0.5.19` publicada en GitHub (commit `456bdb8`, tag anotado
+  `v0.5.19`, paquete `lphant-engine-20261224.tar.gz`, SHA-256
+  `4f91041393336ae7e0f296d12e4a1c6513443b052f08e41d667c3965130c55e4`);
+  CI verde run `51583453462`.
+- `opi5` actualizado a ARM64 `0.5.19` (SHA-256
+  `9031e5145de096ece4cfcaac7b2a73569c8cb95f3f8f285fcfc953cf6677fb0e`,
+  backup `/home/pi/lphant-engine.bak-0.5.18-prev28`): `/home/pi/lphant/src`
+  sincronizado con el tag y recompilado en ARM64; `lphant.service` activo,
+  `lphant-engine --version` 0.5.19 y web 302 `/login`.
+- Verificación de solo lectura: `config.xml` intacto (`2cc432...5e16a5f`);
+  torrent GTA `live` al `35.9%` (`74,011,836,416 / 206,358,904,832` bytes)
+  tras el reinicio, descarga reanudada (~32,429 B/s); `bt dht` habilitado
+  (`[::]:33355`, `ipv4_nodes=1194`, `ipv6_nodes=0`, `outstanding=174`);
+  `bt trackers 0` informa de que el torrent no tiene trackers configurados y
+  usa DHT. Sin cambios en config/torrent/ISO ni `opencode.sh`.
 
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,
