@@ -4,8 +4,9 @@ Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-24): **455 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
-(T20–T44) están completas; **`v0.5.20`** está publicada en GitHub y desplegada
-en `opi5` (ARM64) con el pulido UI/UX web
+(T20–T44) están completas; **`v0.5.21`** está publicada en GitHub
+(pulido UI/UX del resto de páginas web) y `v0.5.20` desplegada en `opi5`
+(ARM64) con el pulido UI/UX web
 (híbrido real eDonkey + BitTorrent, ampliación BitTorrent con UDP/DHT/seeding,
 matcher cruzado manual CLI+web y diagnóstico de trackers/DHT BitTorrent;
 incluye la cuarentena de fuentes muertas eDonkey/Kad y la cola justa de subida
@@ -122,8 +123,13 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   tablas de ficheros y servidores con anchos/overflow seguros, filas de
   acciones de servidor con wrap, carpetas compartidas en flex-wrap y error de
   login asociado al campo (`aria-invalid`/`aria-describedby`).
-- Mantiene intactas rutas legacy, nombres de campos y flujos existentes; sin
-  nueva release ni despliegue todavía.
+- Release `v0.5.21` publicada en GitHub el 2026-12-24 (tag anotado
+  `v0.5.21`, paquete `lphant-engine-20261224.tar.gz`, SHA-256
+  `020792fc0bd35a207a5c7250cbabf9fbb44b264ff3c446d6e030972fc46900f7`) con el
+  pulido UI/UX del resto de la web; despliegue en `opi5` pendiente.
+- Mantiene intactas rutas legacy, nombres de campos y flujos existentes;
+  **455 tests** (`./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc`
+  verdes).
 
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,

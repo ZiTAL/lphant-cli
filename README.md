@@ -26,7 +26,7 @@ globales durante E/S, en `0.5.18` la cuarentena de fuentes muertas
 eDonkey/Kad por fichero y la cola justa de subida eDonkey por peer, y en
 `0.5.19` el híbrido real eDonkey + BitTorrent, el matcher cruzado manual y el
 diagnóstico de trackers/DHT BitTorrent, y `0.5.20` el pulido UI/UX de esas
-pantallas web.
+pantallas web, y `0.5.21` el pulido del resto de páginas web.
 
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por
@@ -206,6 +206,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.21`:** publicada en GitHub el 2026-12-24 con el pulido
+  UI/UX del resto de páginas web (estados vacíos accionables, badges neutros,
+  tablas y acciones adaptables y error de login asociado al campo).
 - **Release `v0.5.20`:** publicada en GitHub el 2026-12-24 y desplegada en
   `opi5` (ARM64) con el pulido UI/UX de Home/BitTorrent y Search (badges
   semánticos, ayuda contextual, tablas adaptables y controles sin recortes).

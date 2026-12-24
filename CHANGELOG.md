@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.21 — 2026-12-24
+
+Release de pulido UI/UX de la web para el resto de páginas (publicada en
+GitHub el 2026-12-24).
 
 ### Changed
 - Web UI/UX audit of the remaining pages: semantic neutral badges for
@@ -10,6 +13,10 @@
   tables, wrapping server action rows, and login error association via
   `aria-invalid`/`aria-describedby`. Search result empty states now include a
   concrete next step.
+- Release: `v0.5.21` publicada en GitHub con paquete
+  `lphant-engine-20261224.tar.gz` (SHA-256
+  `020792fc0bd35a207a5c7250cbabf9fbb44b264ff3c446d6e030972fc46900f7`).
+  Tests: **455** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
 
 ## 0.5.20 — 2026-12-24
 
