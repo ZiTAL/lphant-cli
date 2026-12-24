@@ -2003,7 +2003,9 @@ fn attach_hybrid_downloads_via_bittorrent_and_finalizes() {
         .get(0)
         .is_some_and(|download| download.is_complete()));
     assert!(session.transfer_errors.is_empty());
-    assert!(session.hybrids.is_empty());
+    let entry = session.hybrids.get(&hash).expect("seeding entry");
+    assert!(entry.finalized);
+    assert!(entry.worker.is_some());
     drop(session);
     peer.join().unwrap();
     tracker.join().unwrap();
@@ -2201,6 +2203,50 @@ fn hybrid_state_restores_after_session_restart() {
     assert!(!restored.pending_transfers.contains_key(&hash));
     assert_eq!(restored.hybrids.get(&hash).unwrap().spec.name, name);
     drop(restored);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn detach_clears_pending_hybrid_attachment() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let link = sample_link("magnet.bin", 0x66, 10);
+    session.pending_hybrid_attachments.push((7, link));
+    let detached = session.handle(Command::DetachLink { index: 7 });
+    assert!(detached.contains("detached pending"), "{detached}");
+    assert!(session.pending_hybrid_attachments.is_empty());
+}
+
+#[test]
+fn pending_hybrid_attach_starts_when_torrent_metadata_is_ready() {
+    let data: Vec<u8> = (0..64 * 1024).map(|index| (index * 19 + 7) as u8).collect();
+    let name = "pending.bin";
+    let hash = md4(&data);
+    let bytes = hybrid_torrent_bytes(name, &data, 16 * 1024, None);
+    let dir = unique_path("hybrid-pending");
+    std::fs::create_dir_all(&dir).unwrap();
+    let bt = BtSession::new(BtConfig {
+        download_dir: dir.clone(),
+        disable_trackers: true,
+        enable_dht: false,
+        ..BtConfig::default()
+    })
+    .unwrap();
+    let torrent_id = bt.add_torrent_file(bytes).unwrap();
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.bittorrent = Some(Arc::new(bt));
+    let link = format!(
+        "ed2k://|file|{name}|{}|{}|/",
+        data.len(),
+        hex(&hash).to_uppercase()
+    );
+    session.pending_hybrid_attachments.push((torrent_id, link));
+    session.tick();
+    assert!(session.pending_hybrid_attachments.is_empty());
+    assert!(session.hybrids.contains_key(&hash));
+    assert!(session.bt_hybrids.contains_key(&torrent_id));
+    assert!(session.downloads.find_by_hash(&hash).is_some());
+    drop(session);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

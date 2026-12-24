@@ -1738,6 +1738,7 @@ dependencies = [
  "anyhow",
  "librqbit",
  "tokio",
+ "tokio-stream",
 ]
 
 [[package]]

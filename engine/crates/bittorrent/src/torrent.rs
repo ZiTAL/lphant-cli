@@ -14,6 +14,8 @@ pub struct TorrentFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TorrentInfo {
     pub announce: Option<String>,
+    /// All announced trackers (`announce` plus `announce-list`, deduplicated).
+    pub trackers: Vec<String>,
     pub info_hash: [u8; 20],
     pub name: String,
     pub piece_length: u64,
@@ -60,6 +62,27 @@ impl TorrentInfo {
             .get("announce")
             .and_then(Value::as_str)
             .map(str::to_string);
+        let mut trackers = Vec::new();
+        if let Some(url) = &announce {
+            let url = url.trim();
+            if !url.is_empty() {
+                trackers.push(url.to_string());
+            }
+        }
+        if let Some(tiers) = root.get("announce-list").and_then(Value::as_list) {
+            for tier in tiers {
+                if let Some(urls) = tier.as_list() {
+                    for url in urls {
+                        if let Some(url) = url.as_str() {
+                            let url = url.trim();
+                            if !url.is_empty() && !trackers.iter().any(|known| known == url) {
+                                trackers.push(url.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         let info = root
             .get("info")
@@ -154,6 +177,7 @@ impl TorrentInfo {
         let info_bytes = extract_info_bytes(bytes)?;
         Ok(Self {
             announce,
+            trackers,
             info_hash: sha1(info_bytes),
             name,
             piece_length: piece_length as u64,

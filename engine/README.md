@@ -61,7 +61,7 @@ logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
 | `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
 | `crates/ed2k` | Servicio persistente (login/search/fuentes/descargas/subidas) | ✅ con tests |
 | `crates/ed2k` | Lista de servidores (`GetServerList`) y merge persistente | ✅ con tests |
-| `crates/hybrid` | Híbrido real eDonkey + BitTorrent (`.part` compartido, MD4/SHA-1, BT worker) | ✅ con tests |
+| `crates/hybrid` | Híbrido real eDonkey + BitTorrent (`.part` compartido, MD4/SHA-1, BT worker HTTP/UDP/DHT y seeding) | ✅ con tests |
 | `crates/web` | HTTP + login/cookie por sesión, `addlink`, Config agrupada/tipada con auto-save, `/files`, `/servers`, búsqueda unificada, logo/favicon | ✅ con tests |
 | `crates/kad` | `NodeId` 128-bit, routing, mensajes Kad2 y nodo UDP | ✅ con tests |
 | `crates/kad` | `KadService` (hilo receptor, bootstrap/get_peers/publish) | ✅ con tests |

@@ -12,6 +12,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::peer::DEFAULT_BLOCK_SIZE;
 use librqbit::api::TorrentIdOrHash;
@@ -22,6 +23,7 @@ use librqbit::{
     PeerConnectionOptions, Session, SessionOptions, SessionPersistenceConfig, TorrentStatsState,
 };
 use tokio::runtime::Runtime;
+use tokio_stream::StreamExt;
 
 /// librqbit applies limits with governor `Quota::per_second(bps)` and waits
 /// for an entire request (`until_n_ready`). A quota smaller than one 16 KiB
@@ -356,6 +358,28 @@ impl BtSession {
             .ok()
     }
 
+    /// Looks up peers for `info_hash` through the session's DHT.
+    pub fn dht_lookup_peers(&self, info_hash: [u8; 20], timeout: Duration) -> Vec<SocketAddr> {
+        let Some(dht) = self.session.get_dht().cloned() else {
+            return Vec::new();
+        };
+        let id = librqbit::dht::Id20::new(info_hash);
+        self.runtime.block_on(async move {
+            let mut stream = dht.get_peers(id, None);
+            let deadline = tokio::time::Instant::now() + timeout;
+            let mut peers = Vec::new();
+            while let Ok(Some(peer)) = tokio::time::timeout_at(deadline, stream.next()).await {
+                if !peers.contains(&peer) {
+                    peers.push(peer);
+                    if peers.len() >= 200 {
+                        break;
+                    }
+                }
+            }
+            peers
+        })
+    }
+
     /// Live peers for one torrent (address, client and per-peer counters).
     pub fn peers(&self, id: usize) -> Result<Vec<BtPeer>, BtError> {
         let handle = self.handle(id)?;
@@ -601,6 +625,15 @@ mod tests {
         assert_eq!(session.rate_limits(), (None, Some(MIN_RATE_BPS)));
         assert_eq!(session.traffic_totals(), (0, 0));
         assert_eq!(session.transfer_activity(), (false, false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dht_lookup_returns_empty_when_dht_is_disabled() {
+        let (session, dir) = offline_session("dht-disabled");
+        assert!(session
+            .dht_lookup_peers([0x12; 20], Duration::from_millis(50))
+            .is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

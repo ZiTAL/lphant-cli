@@ -9,3 +9,4 @@ description = "bencode and torrent metadata for the Lphant Rust engine"
 anyhow = "1.0"
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls", "http-api-client"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+tokio-stream = "0.1"

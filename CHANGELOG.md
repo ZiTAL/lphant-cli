@@ -19,7 +19,18 @@
   Tests cover spec validation, cross hashing, mismatch aborts, sidecar
   resume, tracker/peer BT worker, hybrid attach finalization through BT and
   through eDonkey, detach, restart restore and command parsing.
-- Tests: **426** total (`cargo test --workspace`, `./tests/all.sh`, `fmt` y
+- Hybrid BitTorrent amplification: UDP trackers (BEP 15 `connect`/`announce`,
+  compact peers, failure reasons and dispatch by scheme), `announce-list`
+  parsing/dedup into `TorrentInfo.trackers`/`HybridSpec`/sidecar, DHT peer
+  lookup through the existing librqbit session (`BtSession::dht_lookup_peers`)
+  with an injectable worker provider, and queued `attach` requests that start
+  automatically when torrent metadata becomes available. The hybrid worker
+  now binds its own non-blocking TCP seeding listener, advertises the actual
+  port, serves `Bitfield`/`Interested`/`Unchoke`/`Request`/`Piece` to incoming
+  leechers, keeps running after completion with a `Completed` tracker event,
+  and Session keeps the finalized hybrid entry in seeding state until detach,
+  stop or session close.
+- Tests: **434** total (`cargo test --workspace`, `./tests/all.sh`, `fmt` y
   `clippy -D warnings` verdes).
 
 ## 0.5.18 — 2026-12-24

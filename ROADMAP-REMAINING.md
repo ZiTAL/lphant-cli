@@ -5,8 +5,8 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 426 tests en `main` (395 en `v0.5.17`, 414 en
-`v0.5.18`; +12 en `main` por el híbrido real eDonkey+BitTorrent); versión `0.5.18` publicada en GitHub el 2026-12-24 (commit
+por el usuario el 2026-12-23; 434 tests en `main` (395 en `v0.5.17`, 414 en
+`v0.5.18`; +20 en `main` por el híbrido real eDonkey+BitTorrent y su ampliación BT); versión `0.5.18` publicada en GitHub el 2026-12-24 (commit
 `4bb3403`, CI verde run `51554850144`) y desplegada en `opi5` (ARM64), que
 incluye la cuarentena de fuentes muertas eDonkey/Kad por fichero y la cola
 justa de subida eDonkey por peer; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -538,15 +538,28 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
   `stbt`/`resubt` y `sted`/`resued` pausan/reanudan por red, finalización y
   share eDonkey, restauración desde `.hybrid.state` y `.part.met` tras
   reinicio, y progreso en la cola normal de ficheros.
-- Tests: **426** en total (+12: 8 `hybrid` con spec/cross-verify/mismatch/
-  sidecar/claims/BT worker y 4 CLI con attach BT/eDonkey, detach, restart y
-  parseo de comandos híbridos). `cargo fmt --all`, `cargo test --workspace`,
-  `./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc` en verde.
-- Limitaciones MVP: híbrido manual de un solo fichero v1, tracker HTTP/peers
-  iniciales (sin UDP/DHT/magnet en el worker híbrido), sin seeding híbrido
-  completo tras finalizar; torrents normales siguen en librqbit.
-- Siguiente candidato: validación controlada en `opi5` o ampliar el worker
-  híbrido (UDP tracker/DHT/magnet) con aprobación.
+- Tests: **434** en total (+20 en `main`; ampliación en la sección T).
+  `cargo fmt --all`, `cargo test --workspace`, `./tests/all.sh` y
+  `clippy -D warnings` con `/usr/bin/rustc` en verde.
+- Limitaciones MVP: híbrido manual de un solo fichero v1; magnet resuelto por
+  librqbit; torrents normales siguen en librqbit.
+
+## T. Post-v0.5.18 — ampliación BitTorrent del híbrido (2026-12-24) — [x]
+
+- Trackers UDP BEP 15 (`announce_udp`/`announce_tracker_with_timeout`) y
+  parseo/deduplicado de `announce-list` en `TorrentInfo`/`HybridSpec`/sidecar.
+- Lookup DHT mediante `BtSession::dht_lookup_peers` y proveedor inyectable en
+  `HybridBtConfig`; `attach` pendiente para metadatos aún no resueltos.
+- Seeding híbrido con listener TCP propio en el worker: `Bitfield`,
+  `Interested`/`Unchoke`, `Request`/`Piece` desde el `.part` verificado,
+  anuncio del puerto real y evento `Completed`; `Session` mantiene la entrada
+  finalizada sembrando hasta `detachelink`, parada o cierre.
+- Tests: **434** en total (+8: 3 UDP tracker, 1 DHT lookup, 2 worker
+  DHT/seeding, 2 CLI pending/detach), `fmt`/`tests`/`all.sh`/`clippy -D
+  warnings` y CI en verde; sin tag/release `v0.5.19` ni cambios en `opi5`.
+- Limitación: el listener de seeding del híbrido usa puerto efímero por
+  defecto (configurable en `HybridBtConfig`); para seeding entrante público
+  haría falta forward/configuración en `opi5` con aprobación.
 
 ## Criterio de terminación del bucle
 

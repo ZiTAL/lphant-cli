@@ -6,31 +6,37 @@
 //! using librqbit; this worker is only attached to hybrid files.
 
 use std::collections::{HashSet, VecDeque};
-use std::net::{SocketAddr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use lphant_bittorrent::peer::{
-    connect, read_message, write_message, Message, DEFAULT_TIMEOUT as PEER_TIMEOUT,
+    connect, read_handshake, read_message, write_handshake, write_message, Handshake, Message,
+    PeerError, DEFAULT_TIMEOUT as PEER_TIMEOUT,
 };
-use lphant_bittorrent::tracker::{announce_with_timeout, AnnounceEvent, AnnounceRequest};
+use lphant_bittorrent::tracker::{AnnounceEvent, AnnounceRequest};
+use lphant_bittorrent::udp_tracker::announce_tracker_with_timeout;
 
 use crate::file::HybridFile;
 
 const MAX_PEERS: usize = 8;
 
-#[derive(Debug, Clone)]
+pub type DhtPeerLookup = Arc<dyn Fn([u8; 20], Duration) -> Vec<SocketAddr> + Send + Sync>;
+
+#[derive(Clone)]
 pub struct HybridBtConfig {
     pub info_hash: [u8; 20],
     pub peer_id: [u8; 20],
-    pub announce: Option<String>,
+    pub trackers: Vec<String>,
     pub initial_peers: Vec<SocketAddr>,
-    pub listen_port: u16,
+    /// Bind port for the incoming seeding listener (`None` = ephemeral).
+    pub listen_port: Option<u16>,
     pub timeout: Duration,
     pub cancel: Arc<AtomicBool>,
     pub paused: Arc<AtomicBool>,
+    pub dht_lookup: Option<DhtPeerLookup>,
 }
 
 impl HybridBtConfig {
@@ -38,12 +44,13 @@ impl HybridBtConfig {
         Self {
             info_hash,
             peer_id,
-            announce: None,
+            trackers: Vec::new(),
             initial_peers: Vec::new(),
-            listen_port: 51413,
+            listen_port: None,
             timeout: PEER_TIMEOUT,
             cancel: Arc::new(AtomicBool::new(false)),
             paused: Arc::new(AtomicBool::new(false)),
+            dht_lookup: None,
         }
     }
 }
@@ -51,6 +58,7 @@ impl HybridBtConfig {
 pub struct BtHybridWorker {
     cancel: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    listen_addr: Option<SocketAddr>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -58,15 +66,27 @@ impl BtHybridWorker {
     pub fn spawn(file: Arc<HybridFile>, config: HybridBtConfig) -> Self {
         let cancel = Arc::clone(&config.cancel);
         let paused = Arc::clone(&config.paused);
+        let listener =
+            TcpListener::bind((Ipv4Addr::UNSPECIFIED, config.listen_port.unwrap_or(0))).ok();
+        if let Some(listener) = &listener {
+            let _ = listener.set_nonblocking(true);
+        }
+        let listen_addr = listener.as_ref().and_then(|l| l.local_addr().ok());
+        let announce_port = listen_addr.map(|addr| addr.port()).unwrap_or(0);
         let handle = thread::Builder::new()
             .name("lphant-hybrid-bt".to_string())
-            .spawn(move || run_worker(file, config))
+            .spawn(move || run_worker(file, config, listener, announce_port))
             .ok();
         Self {
             cancel,
             paused,
+            listen_addr,
             handle,
         }
+    }
+
+    pub fn listen_addr(&self) -> Option<SocketAddr> {
+        self.listen_addr
     }
 
     pub fn pause(&self) {
@@ -96,31 +116,58 @@ impl Drop for BtHybridWorker {
     }
 }
 
-fn run_worker(file: Arc<HybridFile>, config: HybridBtConfig) {
+fn run_worker(
+    file: Arc<HybridFile>,
+    config: HybridBtConfig,
+    listener: Option<TcpListener>,
+    announce_port: u16,
+) {
     let mut peers: VecDeque<SocketAddr> = config.initial_peers.iter().copied().collect();
     let mut known: HashSet<SocketAddr> = HashSet::new();
-    let mut handles: Vec<JoinHandle<()>> = Vec::new();
+    let mut download_handles: Vec<JoinHandle<()>> = Vec::new();
+    let mut seed_handles: Vec<JoinHandle<()>> = Vec::new();
     let mut next_announce = Instant::now();
+    let mut next_dht = Instant::now();
+    let mut started_announced = false;
+    let mut completed_announced = false;
     loop {
-        if config.cancel.load(Ordering::Relaxed) || file.is_complete() || file.error().is_some() {
+        if config.cancel.load(Ordering::Relaxed) || file.error().is_some() {
             break;
         }
+        let complete = file.is_complete();
         if !config.paused.load(Ordering::Relaxed) && Instant::now() >= next_announce {
-            next_announce = Instant::now() + Duration::from_secs(30);
-            if let Some(tracker) = &config.announce {
-                if tracker.starts_with("http://") {
-                    let mut request = AnnounceRequest::new(
-                        config.info_hash,
-                        config.peer_id,
-                        config.listen_port,
-                        file.spec().size.saturating_sub(file.progress_bytes()),
-                    );
-                    request.event = Some(AnnounceEvent::Started);
-                    if let Ok(response) =
-                        announce_with_timeout(tracker, &request, Duration::from_secs(3))
-                    {
-                        next_announce =
-                            Instant::now() + Duration::from_secs(response.interval.clamp(5, 600));
+            let event = if complete {
+                if completed_announced {
+                    None
+                } else {
+                    completed_announced = true;
+                    Some(AnnounceEvent::Completed)
+                }
+            } else if started_announced {
+                None
+            } else {
+                started_announced = true;
+                Some(AnnounceEvent::Started)
+            };
+            let left = file.spec().size.saturating_sub(file.progress_bytes());
+            let request = AnnounceRequest {
+                info_hash: config.info_hash,
+                peer_id: config.peer_id,
+                port: announce_port,
+                uploaded: 0,
+                downloaded: file.progress_bytes(),
+                left,
+                event,
+                compact: true,
+                numwant: None,
+            };
+            let mut interval = 30u64;
+            for tracker in &config.trackers {
+                if let Ok(response) =
+                    announce_tracker_with_timeout(tracker, &request, Duration::from_secs(3))
+                {
+                    interval = interval.min(response.interval.clamp(5, 600));
+                    if !complete {
                         for peer in response.peers {
                             let addr = SocketAddr::V4(SocketAddrV4::new(peer.ip, peer.port));
                             if !known.contains(&addr) && !peers.contains(&addr) {
@@ -130,42 +177,185 @@ fn run_worker(file: Arc<HybridFile>, config: HybridBtConfig) {
                     }
                 }
             }
+            next_announce = Instant::now() + Duration::from_secs(interval);
         }
-        while handles.len() < MAX_PEERS {
-            let Some(addr) = peers.pop_front() else {
-                break;
-            };
-            if !known.insert(addr) {
-                continue;
-            }
-            let worker_file = Arc::clone(&file);
-            let worker_info_hash = config.info_hash;
-            let worker_peer_id = config.peer_id;
-            let worker_timeout = config.timeout;
-            let worker_cancel = Arc::clone(&config.cancel);
-            let worker_paused = Arc::clone(&config.paused);
-            if let Ok(handle) = thread::Builder::new()
-                .name(format!("lphant-hybrid-peer-{addr}"))
-                .spawn(move || {
-                    run_peer(
-                        worker_file,
-                        addr,
-                        worker_info_hash,
-                        worker_peer_id,
-                        worker_timeout,
-                        worker_cancel,
-                        worker_paused,
-                    )
-                })
-            {
-                handles.push(handle);
+        if !complete {
+            while download_handles.len() < MAX_PEERS {
+                let Some(addr) = peers.pop_front() else {
+                    break;
+                };
+                if !known.insert(addr) {
+                    continue;
+                }
+                let worker_file = Arc::clone(&file);
+                let worker_info_hash = config.info_hash;
+                let worker_peer_id = config.peer_id;
+                let worker_timeout = config.timeout;
+                let worker_cancel = Arc::clone(&config.cancel);
+                let worker_paused = Arc::clone(&config.paused);
+                if let Ok(handle) = thread::Builder::new()
+                    .name(format!("lphant-hybrid-peer-{addr}"))
+                    .spawn(move || {
+                        run_peer(
+                            worker_file,
+                            addr,
+                            worker_info_hash,
+                            worker_peer_id,
+                            worker_timeout,
+                            worker_cancel,
+                            worker_paused,
+                        )
+                    })
+                {
+                    download_handles.push(handle);
+                }
             }
         }
+        let mut remaining = Vec::new();
+        for handle in download_handles {
+            if handle.is_finished() {
+                let _ = handle.join();
+            } else {
+                remaining.push(handle);
+            }
+        }
+        download_handles = remaining;
+        if !complete && !config.paused.load(Ordering::Relaxed) && Instant::now() >= next_dht {
+            next_dht = Instant::now() + Duration::from_secs(30);
+            if let Some(lookup) = &config.dht_lookup {
+                for addr in lookup(config.info_hash, Duration::from_secs(3)) {
+                    if !known.contains(&addr) && !peers.contains(&addr) {
+                        peers.push_back(addr);
+                    }
+                }
+            }
+        }
+
+        if let Some(listener) = &listener {
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let incoming_file = Arc::clone(&file);
+                        let info_hash = config.info_hash;
+                        let peer_id = config.peer_id;
+                        let timeout = config.timeout;
+                        let cancel = Arc::clone(&config.cancel);
+                        if let Ok(handle) = thread::Builder::new()
+                            .name("lphant-hybrid-seed".to_string())
+                            .spawn(move || {
+                                run_incoming_peer(
+                                    stream,
+                                    incoming_file,
+                                    info_hash,
+                                    peer_id,
+                                    timeout,
+                                    cancel,
+                                )
+                            })
+                        {
+                            seed_handles.push(handle);
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => break,
+                }
+            }
+        }
+        let mut remaining_seed = Vec::new();
+        for handle in seed_handles {
+            if handle.is_finished() {
+                let _ = handle.join();
+            } else {
+                remaining_seed.push(handle);
+            }
+        }
+        seed_handles = remaining_seed;
         thread::sleep(Duration::from_millis(50));
     }
     config.cancel.store(true, Ordering::Relaxed);
-    for handle in handles {
+    for handle in download_handles {
         let _ = handle.join();
+    }
+    for handle in seed_handles {
+        let _ = handle.join();
+    }
+}
+
+fn run_incoming_peer(
+    mut stream: TcpStream,
+    file: Arc<HybridFile>,
+    info_hash: [u8; 20],
+    peer_id: [u8; 20],
+    timeout: Duration,
+    cancel: Arc<AtomicBool>,
+) {
+    let _ = stream.set_read_timeout(Some(timeout.max(Duration::from_secs(1))));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let remote = match read_handshake(&mut stream) {
+        Ok(handshake) => handshake,
+        Err(_) => return,
+    };
+    if remote.info_hash != info_hash {
+        return;
+    }
+    if write_handshake(&mut stream, &Handshake::new(info_hash, peer_id)).is_err() {
+        return;
+    }
+    let piece_count = file.spec().piece_count();
+    let mut bitfield = vec![0u8; piece_count.div_ceil(8)];
+    for (index, byte) in bitfield.iter_mut().enumerate() {
+        let piece = index * 8;
+        for offset in 0..8 {
+            let piece_index = piece + offset;
+            if piece_index < piece_count && file.is_bt_piece_verified(piece_index) {
+                *byte |= 0x80 >> offset;
+            }
+        }
+    }
+    if write_message(&mut stream, &Message::Bitfield(bitfield)).is_err() {
+        return;
+    }
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+    loop {
+        if cancel.load(Ordering::Relaxed) || file.error().is_some() {
+            break;
+        }
+        match read_message(&mut stream) {
+            Ok(Message::Interested) => {
+                if write_message(&mut stream, &Message::Unchoke).is_err() {
+                    break;
+                }
+            }
+            Ok(Message::Request {
+                index,
+                begin,
+                length,
+            }) => {
+                if !serve_upload(&mut stream, &file, index, begin, length) {
+                    break;
+                }
+            }
+            Ok(Message::KeepAlive)
+            | Ok(Message::NotInterested)
+            | Ok(Message::Bitfield(_))
+            | Ok(Message::Have(_))
+            | Ok(Message::Unchoke)
+            | Ok(Message::Choke)
+            | Ok(Message::Cancel { .. })
+            | Ok(Message::Port(_))
+            | Ok(Message::Piece { .. }) => {}
+            Err(PeerError::Io(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                if write_message(&mut stream, &Message::KeepAlive).is_err() {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
     }
 }
 
@@ -397,8 +587,14 @@ mod tests {
         announce: String,
         info_hash: [u8; 20],
     ) -> TorrentInfo {
+        let announce = if announce.is_empty() {
+            None
+        } else {
+            Some(announce)
+        };
         TorrentInfo {
-            announce: Some(announce),
+            announce: announce.clone(),
+            trackers: announce.into_iter().collect(),
             info_hash,
             name: name.to_string(),
             piece_length,
@@ -528,7 +724,7 @@ mod tests {
         let path = temp_path("worker");
         let file = HybridFile::open(spec, &path).unwrap();
         let mut config = HybridBtConfig::new(info_hash, *b"-TEST01-000000000001");
-        config.announce = torrent.announce.clone();
+        config.trackers = torrent.trackers.clone();
         config.timeout = Duration::from_secs(3);
         let mut worker = BtHybridWorker::spawn(Arc::clone(&file), config);
 
@@ -545,6 +741,167 @@ mod tests {
         let _ = worker.take_handle().map(JoinHandle::join);
         tracker_handle.join().unwrap();
         peer_handle.join().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(file.state_path());
+    }
+
+    fn spawn_udp_tracker(peer: SocketAddr, info_hash: [u8; 20]) -> (String, JoinHandle<()>) {
+        use std::net::UdpSocket;
+
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let mut buffer = [0u8; 512];
+            let (size, from) = socket.recv_from(&mut buffer).unwrap();
+            assert_eq!(size, 16);
+            let tx = u32::from_be_bytes(buffer[12..16].try_into().unwrap());
+            let mut response = Vec::new();
+            response.extend_from_slice(&0u32.to_be_bytes());
+            response.extend_from_slice(&tx.to_be_bytes());
+            response.extend_from_slice(&0x1122_3344_5566_7788u64.to_be_bytes());
+            socket.send_to(&response, from).unwrap();
+
+            let (size, from) = socket.recv_from(&mut buffer).unwrap();
+            assert_eq!(size, 98);
+            assert_eq!(&buffer[16..36], &info_hash);
+            let announce_tx = u32::from_be_bytes(buffer[12..16].try_into().unwrap());
+            let SocketAddr::V4(peer_v4) = peer else {
+                panic!("IPv4 peer required");
+            };
+            let mut response = Vec::new();
+            response.extend_from_slice(&1u32.to_be_bytes());
+            response.extend_from_slice(&announce_tx.to_be_bytes());
+            response.extend_from_slice(&5u32.to_be_bytes());
+            response.extend_from_slice(&1u32.to_be_bytes());
+            response.extend_from_slice(&1u32.to_be_bytes());
+            response.extend_from_slice(&peer_v4.ip().octets());
+            response.extend_from_slice(&peer_v4.port().to_be_bytes());
+            socket.send_to(&response, from).unwrap();
+        });
+        (format!("udp://{addr}/announce"), handle)
+    }
+
+    #[test]
+    fn bt_worker_uses_udp_tracker_and_dht_provider() {
+        // UDP tracker path.
+        let data: Vec<u8> = (0..64 * 1024).map(|index| (index * 31 + 9) as u8).collect();
+        let info_hash = [0x44; 20];
+        let (peer_addr, peer_handle) = spawn_seeder(data.clone(), 16 * 1024, info_hash);
+        let (announce, tracker_handle) = spawn_udp_tracker(peer_addr, info_hash);
+        let torrent = torrent_for("udp.bin", &data, 16 * 1024, announce, info_hash);
+        let spec =
+            HybridSpec::from_parts("udp.bin".into(), data.len() as u64, md4(&data), &torrent)
+                .unwrap();
+        let path = temp_path("udp-tracker");
+        let file = HybridFile::open(spec, &path).unwrap();
+        let mut config = HybridBtConfig::new(info_hash, *b"-TEST01-000000000002");
+        config.trackers = torrent.trackers.clone();
+        config.timeout = Duration::from_secs(3);
+        let mut worker = BtHybridWorker::spawn(Arc::clone(&file), config);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < deadline && !file.is_complete() && file.error().is_none() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            file.is_complete(),
+            "udp tracker transfer failed: {:?}",
+            file.stats()
+        );
+        worker.cancel();
+        let _ = worker.take_handle().map(JoinHandle::join);
+        tracker_handle.join().unwrap();
+        peer_handle.join().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(file.state_path());
+
+        // DHT provider path (no tracker at all).
+        let data: Vec<u8> = (0..64 * 1024).map(|index| (index * 17 + 3) as u8).collect();
+        let info_hash = [0x45; 20];
+        let (peer_addr, peer_handle) = spawn_seeder(data.clone(), 16 * 1024, info_hash);
+        let torrent = torrent_for("dht.bin", &data, 16 * 1024, String::new(), info_hash);
+        let spec =
+            HybridSpec::from_parts("dht.bin".into(), data.len() as u64, md4(&data), &torrent)
+                .unwrap();
+        let path = temp_path("dht");
+        let file = HybridFile::open(spec, &path).unwrap();
+        let mut config = HybridBtConfig::new(info_hash, *b"-TEST01-000000000003");
+        config.timeout = Duration::from_secs(3);
+        config.dht_lookup = Some(Arc::new(move |hash, _| {
+            if hash == info_hash {
+                vec![peer_addr]
+            } else {
+                Vec::new()
+            }
+        }));
+        let mut worker = BtHybridWorker::spawn(Arc::clone(&file), config);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < deadline && !file.is_complete() && file.error().is_none() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            file.is_complete(),
+            "dht transfer failed: {:?}",
+            file.stats()
+        );
+        worker.cancel();
+        let _ = worker.take_handle().map(JoinHandle::join);
+        peer_handle.join().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(file.state_path());
+    }
+
+    #[test]
+    fn completed_worker_seeds_through_own_listener() {
+        let data: Vec<u8> = (0..64 * 1024).map(|index| (index * 13 + 5) as u8).collect();
+        let info_hash = [0x46; 20];
+        let torrent = torrent_for("seed.bin", &data, 16 * 1024, String::new(), info_hash);
+        let spec =
+            HybridSpec::from_parts("seed.bin".into(), data.len() as u64, md4(&data), &torrent)
+                .unwrap();
+        let path = temp_path("seed");
+        let file = HybridFile::open(spec, &path).unwrap();
+        file.write_source(crate::HybridSource::Edk, 0, &data)
+            .unwrap();
+        assert!(file.is_complete());
+        let config = HybridBtConfig::new(info_hash, *b"-TEST01-000000000004");
+        let mut worker = BtHybridWorker::spawn(Arc::clone(&file), config);
+        let addr = worker.listen_addr().expect("hybrid listener");
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        write_handshake(&mut stream, &Handshake::new(info_hash, [0x77; 20])).unwrap();
+        let handshake = read_handshake(&mut stream).unwrap();
+        assert_eq!(handshake.info_hash, info_hash);
+        let bitfield = match peer_read_message(&mut stream).unwrap() {
+            Message::Bitfield(bytes) => bytes,
+            other => panic!("expected bitfield, got {other:?}"),
+        };
+        assert_eq!(bitfield.len(), 1);
+        assert_eq!(bitfield[0], 0xF0); // four verified pieces
+        peer_write_message(&mut stream, &Message::Interested).unwrap();
+        assert_eq!(peer_read_message(&mut stream).unwrap(), Message::Unchoke);
+        peer_write_message(
+            &mut stream,
+            &Message::Request {
+                index: 0,
+                begin: 0,
+                length: 16 * 1024,
+            },
+        )
+        .unwrap();
+        let packet = peer_read_message(&mut stream).unwrap();
+        assert_eq!(
+            packet,
+            Message::Piece {
+                index: 0,
+                begin: 0,
+                data: data[..16 * 1024].to_vec(),
+            }
+        );
+        drop(stream);
+        worker.cancel();
+        let _ = worker.take_handle().map(JoinHandle::join);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(file.state_path());
     }

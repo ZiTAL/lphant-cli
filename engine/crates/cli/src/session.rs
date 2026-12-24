@@ -111,6 +111,8 @@ pub struct Session {
     hybrids: HashMap<[u8; 16], HybridDownload>,
     /// Torrent id -> hybrid eDonkey file hash.
     bt_hybrids: HashMap<usize, [u8; 16]>,
+    /// Attach requests waiting for librqbit to resolve magnet metadata.
+    pending_hybrid_attachments: Vec<(usize, String)>,
     pub kad: Option<Arc<KadService>>,
     pub kad_error: Option<String>,
     pub bittorrent: Option<Arc<BtSession>>,
@@ -183,6 +185,7 @@ struct HybridDownload {
     worker: Option<BtHybridWorker>,
     edk_active: bool,
     stopped: bool,
+    finalized: bool,
 }
 
 const BT_STATE_MAGIC: &[u8] = b"LPHBT1\n";
@@ -375,6 +378,7 @@ impl Session {
             bt_attachments: HashMap::new(),
             hybrids: HashMap::new(),
             bt_hybrids: HashMap::new(),
+            pending_hybrid_attachments: Vec::new(),
             kad: None,
             kad_error: None,
             bittorrent: None,
@@ -1061,6 +1065,7 @@ impl Session {
                     worker: None,
                     edk_active: false,
                     stopped: false,
+                    finalized: false,
                 },
             );
         }
@@ -2552,7 +2557,20 @@ impl Session {
             return "attach: torrent already attached\n".to_string();
         }
         let Some(bytes) = session.torrent_bytes(torrent_id) else {
-            return "attach: torrent metadata is not resolved yet\n".to_string();
+            if let Err(error) = lphant_core::ed2k::parse_link(link) {
+                return format!("attach: {error}\n");
+            }
+            if !self
+                .pending_hybrid_attachments
+                .iter()
+                .any(|(id, pending)| *id == torrent_id && pending == link)
+            {
+                self.pending_hybrid_attachments
+                    .push((torrent_id, link.to_string()));
+            }
+            return format!(
+                "attach: waiting for torrent {torrent_id} metadata; hybrid will start automatically\n"
+            );
         };
         let torrent = match TorrentInfo::parse(&bytes) {
             Ok(torrent) => torrent,
@@ -2615,6 +2633,7 @@ impl Session {
             worker: None,
             edk_active: false,
             stopped: false,
+            finalized: false,
         };
         match self.start_hybrid_transfer(&download, &mut entry) {
             Ok(_) => {
@@ -2639,17 +2658,31 @@ impl Session {
                 .bt_attachments
                 .remove(&torrent_id)
                 .is_some_and(|links| !links.is_empty());
+            let mut remove_entry = false;
             if let Some(entry) = self.hybrids.get_mut(&hash) {
                 if let Some(worker) = &entry.worker {
                     worker.cancel();
                 }
                 entry.worker = None;
+                remove_entry = entry.finalized;
+            }
+            if remove_entry {
+                self.hybrids.remove(&hash);
             }
             return if had_links {
                 format!("detached links from torrent {torrent_id}\n")
             } else {
                 "detachelink: no links attached to that torrent\n".to_string()
             };
+        }
+        if self
+            .pending_hybrid_attachments
+            .iter()
+            .any(|(id, _)| *id == torrent_id)
+        {
+            self.pending_hybrid_attachments
+                .retain(|(id, _)| *id != torrent_id);
+            return format!("detached pending links from torrent {torrent_id}\n");
         }
         match self.bt_attachments.get_mut(&torrent_id) {
             Some(links) if !links.is_empty() => {
@@ -2660,6 +2693,29 @@ impl Session {
         }
     }
 
+    fn poll_pending_hybrid_attachments(&mut self) {
+        if self.pending_hybrid_attachments.is_empty() {
+            return;
+        }
+        let Some(bittorrent) = self.bittorrent.clone() else {
+            self.pending_hybrid_attachments.clear();
+            return;
+        };
+        let pending = std::mem::take(&mut self.pending_hybrid_attachments);
+        let mut remaining = Vec::new();
+        for (torrent_id, link) in pending {
+            if bittorrent.get(torrent_id).is_none() {
+                continue;
+            }
+            if bittorrent.torrent_bytes(torrent_id).is_some() {
+                let _ = self.attach_link(torrent_id, &link);
+            } else {
+                remaining.push((torrent_id, link));
+            }
+        }
+        self.pending_hybrid_attachments = remaining;
+    }
+
     fn start_hybrid_transfer(
         &self,
         download: &Download,
@@ -2667,7 +2723,12 @@ impl Session {
     ) -> Result<usize, String> {
         let mut config =
             HybridBtConfig::new(entry.spec.bt_info_hash, hybrid_peer_id(&download.file_hash));
-        config.announce = entry.spec.announce.clone();
+        config.trackers = entry.spec.trackers.clone();
+        if let Some(bittorrent) = self.bittorrent.clone() {
+            config.dht_lookup = Some(Arc::new(move |info_hash, timeout| {
+                bittorrent.dht_lookup_peers(info_hash, timeout)
+            }));
+        }
         entry.worker = Some(BtHybridWorker::spawn(Arc::clone(&entry.file), config));
         self.start_hybrid_edk(download, entry)
     }
@@ -2731,13 +2792,18 @@ impl Session {
     }
 
     fn finish_hybrid(&mut self, hash: &[u8; 16]) {
-        let Some(mut entry) = self.hybrids.remove(hash) else {
+        let Some(entry) = self.hybrids.get(hash) else {
             return;
         };
-        if let Some(worker) = &entry.worker {
-            worker.cancel();
+        if entry.finalized {
+            return;
         }
-        entry.worker = None;
+        let part_path = entry.part_path.clone();
+        let state_path = entry.file.state_path();
+        if let Some(entry) = self.hybrids.get_mut(hash) {
+            entry.finalized = true;
+            entry.edk_active = false;
+        }
         if let Some(service) = &self.ed2k {
             service.cancel_transfer(hash);
         }
@@ -2747,10 +2813,11 @@ impl Session {
             .and_then(|index| self.downloads.get(index))
             .cloned()
         else {
-            self.remove_hybrid_mappings(hash);
             return;
         };
-        entry.file.sync_download_state(&mut download);
+        if let Some(entry) = self.hybrids.get(hash) {
+            entry.file.sync_download_state(&mut download);
+        }
         download.state = STATE_COMPLETE;
         if let Some(index) = self.downloads.find_by_hash(hash) {
             if let Some(existing) = self.downloads.get_mut(index) {
@@ -2759,17 +2826,16 @@ impl Session {
                 existing.state = STATE_COMPLETE;
             }
         }
-        if let Ok(final_path) = self.finalize_part_file(&download, &entry.part_path) {
+        if let Ok(final_path) = self.finalize_part_file(&download, &part_path) {
             self.completed_paths.insert(*hash, final_path.clone());
             if let Some(service) = &self.ed2k {
                 let _ = service.share_download(&download, final_path);
             }
         }
-        let _ = std::fs::remove_file(entry.file.state_path());
+        let _ = std::fs::remove_file(state_path);
         self.transfer_errors.remove(hash);
         self.pending_transfers.remove(hash);
         self.download_speeds.remove(hash);
-        self.remove_hybrid_mappings(hash);
     }
 
     fn poll_hybrids(&mut self) {
@@ -2797,7 +2863,10 @@ impl Session {
                 continue;
             }
             if complete {
-                self.finish_hybrid(&hash);
+                let finalized = self.hybrids.get(&hash).is_some_and(|entry| entry.finalized);
+                if !finalized {
+                    self.finish_hybrid(&hash);
+                }
             }
         }
     }
@@ -2870,6 +2939,7 @@ impl Session {
     /// web snapshot so pages/API stay live without a CLI command. Called by
     /// the foreground loop and the daemon accept loop while idle.
     pub fn tick(&mut self) {
+        self.poll_pending_hybrid_attachments();
         self.poll_hybrids();
         self.drain_transfer_events();
         self.poll_kad_source_queries();
@@ -3723,6 +3793,8 @@ impl Session {
                 match session.remove(id, delete_files) {
                     Ok(()) => {
                         self.bt_attachments.remove(&id);
+                        self.pending_hybrid_attachments
+                            .retain(|(pending, _)| *pending != id);
                         if let Some(hash) = self.bt_hybrids.remove(&id) {
                             if let Some(entry) = self.hybrids.get_mut(&hash) {
                                 if let Some(worker) = &entry.worker {

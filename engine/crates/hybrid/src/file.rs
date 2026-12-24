@@ -30,7 +30,7 @@ pub struct HybridSpec {
     pub bt_info_hash: [u8; 20],
     pub piece_length: u64,
     pub piece_hashes: Vec<[u8; 20]>,
-    pub announce: Option<String>,
+    pub trackers: Vec<String>,
 }
 
 impl HybridSpec {
@@ -73,7 +73,7 @@ impl HybridSpec {
             bt_info_hash: torrent.info_hash,
             piece_length: torrent.piece_length,
             piece_hashes: torrent.pieces.clone(),
-            announce: torrent.announce.clone(),
+            trackers: torrent.trackers.clone(),
         })
     }
 
@@ -505,21 +505,22 @@ impl HybridFile {
             .iter()
             .map(|hash| hex(hash))
             .collect();
-        let announce = self
+        let trackers = self
             .spec
-            .announce
-            .as_deref()
+            .trackers
+            .iter()
             .map(|value| hex(value.as_bytes()))
-            .unwrap_or_default();
+            .collect::<Vec<_>>()
+            .join(",");
         let body = format!(
-            "LPHHYB2\nname={}\nsize={}\nedk={}\nbt={}\npiece_length={}\npiece_hashes={}\nannounce={}\nchunks={}\npieces={}\n",
+            "LPHHYB2\nname={}\nsize={}\nedk={}\nbt={}\npiece_length={}\npiece_hashes={}\ntrackers={}\nchunks={}\npieces={}\n",
             hex(self.spec.name.as_bytes()),
             self.spec.size,
             hex(&self.spec.ed2k_hash),
             hex(&self.spec.bt_info_hash),
             self.spec.piece_length,
             piece_hashes,
-            announce,
+            trackers,
             chunks,
             pieces
         );
@@ -666,12 +667,20 @@ fn parse_state(body: &str) -> Option<ParsedState> {
         piece_hashes.push(<[u8; 20]>::try_from(decoded).ok()?);
         cursor += 40;
     }
-    let announce_hex = fields.get("announce")?;
-    let announce = if announce_hex.is_empty() {
-        None
-    } else {
-        Some(String::from_utf8(hex_decode(announce_hex)?).ok()?)
-    };
+    let mut trackers = Vec::new();
+    if let Some(encoded) = fields.get("trackers") {
+        if !encoded.is_empty() {
+            for entry in encoded.split(',') {
+                if !entry.is_empty() {
+                    trackers.push(String::from_utf8(hex_decode(entry)?).ok()?);
+                }
+            }
+        }
+    } else if let Some(encoded) = fields.get("announce") {
+        if !encoded.is_empty() {
+            trackers.push(String::from_utf8(hex_decode(encoded)?).ok()?);
+        }
+    }
     let chunks = fields.get("chunks")?.clone();
     let pieces = fields.get("pieces")?.clone();
     Some(ParsedState {
@@ -682,7 +691,7 @@ fn parse_state(body: &str) -> Option<ParsedState> {
             bt_info_hash,
             piece_length,
             piece_hashes,
-            announce,
+            trackers,
         },
         chunks,
         pieces,
@@ -739,6 +748,10 @@ mod tests {
         let piece_hashes: Vec<[u8; 20]> = data.chunks(piece_length as usize).map(sha1).collect();
         TorrentInfo {
             announce: announce.map(str::to_string),
+            trackers: announce
+                .filter(|value| !value.is_empty())
+                .map(|value| vec![value.to_string()])
+                .unwrap_or_default(),
             info_hash: [0x42; 20],
             name: name.to_string(),
             piece_length,

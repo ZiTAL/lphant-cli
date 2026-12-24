@@ -9,6 +9,7 @@ pub mod session;
 pub mod sha1;
 pub mod torrent;
 pub mod tracker;
+pub mod udp_tracker;
 
 pub use bencode::Value;
 pub use peer::{
@@ -23,3 +24,4 @@ pub use tracker::{
     announce, announce_url, announce_with_timeout, AnnounceEvent, AnnounceRequest,
     AnnounceResponse, TrackerError, TrackerPeer,
 };
+pub use udp_tracker::{announce_tracker_with_timeout, announce_udp, announce_udp_with_timeout};
