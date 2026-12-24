@@ -40,8 +40,8 @@ use crate::server::{
     SearchResultItem, ServerIdent, ServerListEntry,
 };
 use crate::tags::{TagId, TagValue};
-use crate::upload::{CreditLedger, UploadPeer, UploadQueue, UploadSlot};
-use crate::uploader::upload_file_to_peer_shared;
+use crate::upload::{CreditLedger, UploadFairQueue, UploadPeer, UploadQueue, UploadSlot};
+use crate::uploader::upload_block_to_peer_shared;
 
 /// Configuration of the background server connection.
 #[derive(Debug, Clone)]
@@ -211,6 +211,7 @@ pub struct Ed2kService {
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
     shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
     uploads: Arc<Mutex<UploadQueue>>,
+    fair_uploads: Arc<Mutex<UploadFairQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
     file_uploaded: Arc<Mutex<HashMap<[u8; 16], u64>>>,
     listen_addr: Option<SocketAddr>,
@@ -235,6 +236,7 @@ impl Ed2kService {
         let workers = Arc::new(Mutex::new(HashMap::new()));
         let shared = Arc::new(Mutex::new(HashMap::new()));
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
+        let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
         let file_uploaded = Arc::new(Mutex::new(
             config
@@ -259,6 +261,7 @@ impl Ed2kService {
                 let listener_shared = Arc::clone(&shared);
                 let listener_sources = Arc::clone(&sources);
                 let listener_uploads = Arc::clone(&uploads);
+                let listener_fair_uploads = Arc::clone(&fair_uploads);
                 let listener_credits = Arc::clone(&credits);
                 let listener_file_uploaded = Arc::clone(&file_uploaded);
                 listener_thread = Some(
@@ -272,6 +275,7 @@ impl Ed2kService {
                                 listener_shared,
                                 listener_sources,
                                 listener_uploads,
+                                listener_fair_uploads,
                                 listener_credits,
                                 listener_file_uploaded,
                             )
@@ -319,6 +323,7 @@ impl Ed2kService {
             workers,
             shared,
             uploads,
+            fair_uploads,
             credits,
             file_uploaded,
             listen_addr,
@@ -366,10 +371,13 @@ impl Ed2kService {
         !lock(&self.transfers).is_empty() || !lock(&self.active_sources).is_empty()
     }
 
-    /// Whether any upload slot is active or waiting for service.
+    /// Whether any upload slot or queued block is active or waiting for service.
     pub fn has_upload_activity(&self) -> bool {
-        let uploads = lock(&self.uploads);
-        !uploads.active().is_empty() || !uploads.waiting().is_empty()
+        let has_slots = {
+            let uploads = lock(&self.uploads);
+            !uploads.active().is_empty() || !uploads.waiting().is_empty()
+        };
+        has_slots || !lock(&self.fair_uploads).is_empty()
     }
 
     /// Registers a completed file for uploads (at `PRIORITY_NORMAL`).
@@ -706,6 +714,7 @@ fn upload_listener(
     shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     uploads: Arc<Mutex<UploadQueue>>,
+    fair_uploads: Arc<Mutex<UploadFairQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
     file_uploaded: Arc<Mutex<HashMap<[u8; 16], u64>>>,
 ) {
@@ -716,6 +725,7 @@ fn upload_listener(
                 let shared = Arc::clone(&shared);
                 let sources = Arc::clone(&sources);
                 let uploads = Arc::clone(&uploads);
+                let fair_uploads = Arc::clone(&fair_uploads);
                 let credits = Arc::clone(&credits);
                 let file_uploaded = Arc::clone(&file_uploaded);
                 let _ = thread::Builder::new()
@@ -727,6 +737,7 @@ fn upload_listener(
                             &shared,
                             &sources,
                             &uploads,
+                            &fair_uploads,
                             &credits,
                             &file_uploaded,
                         )
@@ -788,12 +799,14 @@ fn hashset_answer_packet(shared: &SharedFile) -> io::Result<Packet> {
     Ok(Packet::new(ClientCommand::HashSetAnswer as u8, payload))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_upload_peer(
     stream: std::net::TcpStream,
     config: &Ed2kConfig,
     shared: &Mutex<HashMap<[u8; 16], SharedFile>>,
     sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
     uploads: &Mutex<UploadQueue>,
+    fair_uploads: &Mutex<UploadFairQueue>,
     credits: &Mutex<CreditLedger>,
     file_uploaded: &Mutex<HashMap<[u8; 16], u64>>,
 ) {
@@ -802,7 +815,7 @@ fn handle_upload_peer(
         config.download_limiter.clone(),
         config.upload_limiter.clone(),
     );
-    let _ = connection.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = connection.set_read_timeout(Some(UPLOAD_IDLE_TIMEOUT));
 
     let hello = match connection.recv() {
         Ok(packet) if packet.command == ClientCommand::Hello as u8 => {
@@ -842,7 +855,58 @@ fn handle_upload_peer(
         .unwrap_or_else(|| "peer".to_string());
     let mut requested: Option<[u8; 16]> = None;
 
-    while let Ok(packet) = connection.recv() {
+    loop {
+        let next_block = { lock(fair_uploads).try_next_block(&user_hash) };
+        if let Some(block) = next_block {
+            let shared_file = { lock(shared).get(&block.file_hash).cloned() };
+            let result = match shared_file {
+                Some(shared_file) => match File::open(&shared_file.path) {
+                    Ok(mut file) => upload_block_to_peer_shared(
+                        &mut connection,
+                        uploads,
+                        credits,
+                        &user_hash,
+                        &mut file,
+                        block,
+                    ),
+                    Err(error) => Err(error),
+                },
+                None => Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "shared upload file is no longer registered",
+                )),
+            };
+            match result {
+                Ok(sent) => {
+                    lock(fair_uploads).complete_block(&user_hash);
+                    if sent > 0 {
+                        let mut counters = lock(file_uploaded);
+                        let entry = counters.entry(block.file_hash).or_insert(0);
+                        *entry = entry.saturating_add(sent);
+                        if let Some(path) = &config.upload_stats_path {
+                            let _ = save_upload_stats(path, &counters);
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+
+        let pending = lock(fair_uploads).has_pending(&user_hash);
+        let timeout = if pending {
+            UPLOAD_POLL_INTERVAL
+        } else {
+            UPLOAD_IDLE_TIMEOUT
+        };
+        if connection.set_read_timeout(Some(timeout)).is_err() {
+            break;
+        }
+        let packet = match connection.recv() {
+            Ok(packet) => packet,
+            Err(error) if is_timeout(&error) => continue,
+            Err(_) => break,
+        };
+
         if packet.protocol == ProtocolType::EMule
             && packet.command == ClientCommandExt::SourcesRequest as u8
         {
@@ -898,9 +962,11 @@ fn handle_upload_peer(
             let Some(shared_file) = lock(shared).get(&file_hash).cloned() else {
                 break;
             };
-            let Ok(mut file) = File::open(&shared_file.path) else {
+            let enqueued =
+                lock(fair_uploads).enqueue(&user_hash, file_hash, shared_file.size, &blocks);
+            if enqueued.is_err() {
                 break;
-            };
+            }
             {
                 let mut uploads = lock(uploads);
                 uploads.enqueue_with_priority(
@@ -909,28 +975,6 @@ fn handle_upload_peer(
                     shared_file.priority,
                 );
                 uploads.grant_next();
-            }
-            let result = upload_file_to_peer_shared(
-                &mut connection,
-                uploads,
-                credits,
-                &user_hash,
-                file_hash,
-                &mut file,
-                shared_file.size,
-                &blocks,
-            );
-            match result {
-                Ok(sent) if sent > 0 => {
-                    let mut counters = lock(file_uploaded);
-                    let entry = counters.entry(file_hash).or_insert(0);
-                    *entry = entry.saturating_add(sent);
-                    if let Some(path) = &config.upload_stats_path {
-                        let _ = save_upload_stats(path, &counters);
-                    }
-                }
-                Ok(_) => {}
-                Err(_) => break,
             }
             continue;
         }
@@ -1007,6 +1051,7 @@ fn handle_upload_peer(
         }
     }
 
+    lock(fair_uploads).cancel(&user_hash);
     lock(uploads).complete(&user_hash);
 }
 
@@ -1722,6 +1767,12 @@ fn push_event(events: &Mutex<Vec<TransferEvent>>, event: TransferEvent) {
 
 #[allow(clippy::too_many_arguments)]
 const MAX_PEERS_PER_FILE: usize = 3;
+
+/// Short socket read timeout while an upload peer still has queued blocks,
+/// so cancellation/control packets and round-robin turns are serviced even
+/// while a peer is blocked sending.
+const UPLOAD_POLL_INTERVAL: Duration = Duration::from_millis(5);
+const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct TransferProgress {
     download: Download,
@@ -2549,13 +2600,17 @@ mod tests {
     #![allow(clippy::while_let_loop)]
 
     use super::*;
-    use crate::client::{BlockRequest, ClientHello, FileStatus, HashSetResponse, SendingPart};
+    use crate::client::{
+        BlockRequest, BlockRequestI64, CancelTransfer, ClientHello, FileStatus, HashSetResponse,
+        SendingPart, SendingPartI64,
+    };
     use crate::packet::Packet;
     use crate::protocol::{
         ClientCommand, ClientCommandExt, ProtocolType, ServerCommand, BLOCK_SIZE,
     };
     use crate::server::SearchRequest;
     use crate::tags::{Tag, TagId, TagValue};
+    use crate::upload::MAX_BLOCK_REQUESTS;
     use std::net::TcpListener;
 
     fn accept_download_peer(stream: &mut std::net::TcpStream, hash: [u8; 16]) {
@@ -2609,6 +2664,48 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         false
+    }
+
+    fn upload_test_path(prefix: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "lphant-{prefix}-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    fn start_upload_test_service() -> (Ed2kService, SocketAddr) {
+        let mut config = Ed2kConfig::new("127.0.0.1:1".parse().unwrap());
+        config.listen_port = Some(0);
+        config.reconnect_delay = Duration::from_millis(50);
+        let service = Ed2kService::start(config).unwrap();
+        let addr = service.listen_addr().expect("upload listener");
+        (service, addr)
+    }
+
+    fn accept_upload_client(addr: SocketAddr, user_hash: [u8; 16]) -> Connection {
+        let stream = std::net::TcpStream::connect(addr).unwrap();
+        let mut connection = Connection::from_stream(stream);
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let hello = ClientHello {
+            user_hash,
+            user_id: 0,
+            tcp_port: 5000,
+            user_name: format!("peer-{:02x}", user_hash[0]),
+            udp_port: 0,
+            server_ip: 0,
+            server_port: 0,
+            response: false,
+        };
+        connection.send(&hello.to_packet()).unwrap();
+        let answer = connection.recv().unwrap();
+        assert_eq!(answer.command, ClientCommand::HelloAnswer as u8);
+        connection
     }
 
     fn ident_payload(name: &str) -> Vec<u8> {
@@ -3358,6 +3455,7 @@ mod tests {
             vec![Source::plain(requester_ip, requester_port), known],
         )])));
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
+        let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
         let file_uploaded = Arc::new(Mutex::new(HashMap::new()));
         let worker = thread::spawn(move || {
@@ -3368,6 +3466,7 @@ mod tests {
                 &shared,
                 &sources,
                 &uploads,
+                &fair_uploads,
                 &credits,
                 &file_uploaded,
             );
@@ -3755,6 +3854,378 @@ mod tests {
         drop(service);
         let _ = std::fs::remove_file(path);
         let _ = std::fs::remove_file(stats_path);
+    }
+
+    #[test]
+    fn two_upload_peers_complete_with_fair_shared_queue() {
+        let hash = [0x91; 16];
+        let block = BLOCK_SIZE as usize;
+        let data: Vec<u8> = (0..block * 2 + 321).map(|i| (i * 29 + 7) as u8).collect();
+        let path = upload_test_path("fair-upload");
+        std::fs::write(&path, &data).unwrap();
+        let (service, addr) = start_upload_test_service();
+        service
+            .share_file(hash, "fair.bin", data.len() as u64, path.clone())
+            .unwrap();
+
+        let expected = data[..block * 2].to_vec();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let mut peers = Vec::new();
+        for id in 0u8..2 {
+            let expected = expected.clone();
+            let barrier = Arc::clone(&barrier);
+            peers.push(thread::spawn(move || {
+                let mut connection = accept_upload_client(addr, [id + 1; 16]);
+                connection
+                    .send(&StartUploadRequest { file_hash: hash }.to_packet())
+                    .unwrap();
+                assert_eq!(
+                    connection.recv().unwrap().command,
+                    ClientCommand::AcceptUploadRequest as u8
+                );
+                let request = BlockRequest {
+                    file_hash: hash,
+                    blocks: vec![(0, (block * 2) as u32)],
+                }
+                .to_packet();
+                barrier.wait();
+                connection.send(&request).unwrap();
+                let mut received = Vec::new();
+                let mut blocks = 0usize;
+                while received.len() < expected.len() {
+                    let packet = connection.recv().unwrap();
+                    if packet.command != ClientCommand::SendingPart as u8 {
+                        continue;
+                    }
+                    let part = SendingPart::parse(&packet.payload).unwrap();
+                    assert_eq!(part.file_hash, hash);
+                    blocks += 1;
+                    received.extend_from_slice(&part.data);
+                }
+                assert_eq!(received, expected);
+                assert_eq!(blocks, 2);
+            }));
+        }
+        for peer in peers {
+            peer.join().unwrap();
+        }
+        let total = (block * 2) as u64;
+        assert!(wait_for(|| service.uploaded_bytes() == total * 2));
+        assert!(wait_for(|| service.uploaded_for_file(&hash) == total * 2));
+        assert_eq!(service.uploaded_bytes(), total * 2);
+        assert_eq!(service.uploaded_for_file(&hash), total * 2);
+        drop(service);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn cancel_transfer_clears_queued_upload_blocks() {
+        let hash = [0x92; 16];
+        let total_blocks = 40u64;
+        let size = total_blocks * BLOCK_SIZE;
+        let path = upload_test_path("cancel-upload");
+        let file = File::create(&path).unwrap();
+        file.set_len(size).unwrap();
+        drop(file);
+        let (service, addr) = start_upload_test_service();
+        service
+            .share_file(hash, "cancel.bin", size, path.clone())
+            .unwrap();
+
+        let mut connection = accept_upload_client(addr, [0x55; 16]);
+        connection
+            .send(&StartUploadRequest { file_hash: hash }.to_packet())
+            .unwrap();
+        assert_eq!(
+            connection.recv().unwrap().command,
+            ClientCommand::AcceptUploadRequest as u8
+        );
+        connection
+            .send(
+                &BlockRequest {
+                    file_hash: hash,
+                    blocks: vec![(0, size as u32)],
+                }
+                .to_packet(),
+            )
+            .unwrap();
+        connection.send(&CancelTransfer.to_packet()).unwrap();
+
+        let mut received_blocks = 0usize;
+        let mut received_bytes = 0u64;
+        loop {
+            match connection.recv() {
+                Ok(packet) if packet.command == ClientCommand::SendingPart as u8 => {
+                    let part = SendingPart::parse(&packet.payload).unwrap();
+                    received_blocks += 1;
+                    received_bytes += part.data.len() as u64;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        assert!(
+            received_blocks < total_blocks as usize,
+            "cancel did not stop remaining blocks ({received_blocks})"
+        );
+        assert!(
+            received_blocks <= 2,
+            "too many blocks sent after queued cancel ({received_blocks})"
+        );
+        assert!(wait_for(|| !service.has_upload_activity()));
+        assert_eq!(service.uploaded_bytes(), received_bytes);
+        assert_eq!(service.uploaded_for_file(&hash), received_bytes);
+        drop(service);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn upload_peer_request_over_256_blocks_is_rejected() {
+        let hash = [0x93; 16];
+        let size = (MAX_BLOCK_REQUESTS as u64 + 1) * BLOCK_SIZE;
+        let path = upload_test_path("cap-upload");
+        let file = File::create(&path).unwrap();
+        file.set_len(size).unwrap();
+        drop(file);
+        let (service, addr) = start_upload_test_service();
+        service
+            .share_file(hash, "cap.bin", size, path.clone())
+            .unwrap();
+
+        let mut connection = accept_upload_client(addr, [0x56; 16]);
+        connection
+            .send(&StartUploadRequest { file_hash: hash }.to_packet())
+            .unwrap();
+        assert_eq!(
+            connection.recv().unwrap().command,
+            ClientCommand::AcceptUploadRequest as u8
+        );
+        connection
+            .send(
+                &BlockRequest {
+                    file_hash: hash,
+                    blocks: vec![(0, size as u32)],
+                }
+                .to_packet(),
+            )
+            .unwrap();
+        if let Ok(packet) = connection.recv() {
+            panic!(
+                "oversized upload request unexpectedly got packet 0x{:02x}",
+                packet.command
+            );
+        }
+        assert!(wait_for(|| !service.has_upload_activity()));
+        assert_eq!(service.uploaded_bytes(), 0);
+        assert_eq!(service.uploaded_for_file(&hash), 0);
+        drop(service);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn multiple_request_parts_accumulate_and_complete_in_order() {
+        let hash = [0x94; 16];
+        let block = BLOCK_SIZE as usize;
+        let data: Vec<u8> = (0..block * 2).map(|i| (i * 11 + 3) as u8).collect();
+        let path = upload_test_path("multi-upload");
+        std::fs::write(&path, &data).unwrap();
+        let (service, addr) = start_upload_test_service();
+        service
+            .share_file(hash, "multi.bin", data.len() as u64, path.clone())
+            .unwrap();
+
+        let mut connection = accept_upload_client(addr, [0x57; 16]);
+        connection
+            .send(&StartUploadRequest { file_hash: hash }.to_packet())
+            .unwrap();
+        assert_eq!(
+            connection.recv().unwrap().command,
+            ClientCommand::AcceptUploadRequest as u8
+        );
+        for (start, end) in [(0u32, block as u32), (block as u32, (block * 2) as u32)] {
+            connection
+                .send(
+                    &BlockRequest {
+                        file_hash: hash,
+                        blocks: vec![(start, end)],
+                    }
+                    .to_packet(),
+                )
+                .unwrap();
+        }
+        let mut received = Vec::new();
+        while received.len() < data.len() {
+            let packet = connection.recv().unwrap();
+            if packet.command != ClientCommand::SendingPart as u8 {
+                continue;
+            }
+            let part = SendingPart::parse(&packet.payload).unwrap();
+            received.extend_from_slice(&part.data);
+        }
+        assert_eq!(received, data);
+        assert!(wait_for(
+            || service.uploaded_for_file(&hash) == data.len() as u64
+        ));
+        assert_eq!(service.uploaded_bytes(), data.len() as u64);
+        drop(service);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn upload_peer_above_four_gib_uses_i64_request_and_part() {
+        use std::io::{Seek, SeekFrom, Write as _};
+
+        let hash = [0x95; 16];
+        let start = u32::MAX as u64 + 4_096;
+        let block_len = 4_096u64;
+        let end = start + block_len;
+        let path = upload_test_path("i64-upload");
+        let mut file = File::create(&path).unwrap();
+        file.set_len(end).unwrap();
+        file.seek(SeekFrom::Start(start)).unwrap();
+        file.write_all(b"far-away").unwrap();
+        drop(file);
+        let (service, addr) = start_upload_test_service();
+        service
+            .share_file(hash, "i64.bin", end, path.clone())
+            .unwrap();
+
+        let mut connection = accept_upload_client(addr, [0x58; 16]);
+        connection
+            .send(&StartUploadRequest { file_hash: hash }.to_packet())
+            .unwrap();
+        assert_eq!(
+            connection.recv().unwrap().command,
+            ClientCommand::AcceptUploadRequest as u8
+        );
+        connection
+            .send(
+                &BlockRequestI64 {
+                    file_hash: hash,
+                    blocks: vec![(start, end)],
+                }
+                .to_packet(),
+            )
+            .unwrap();
+        let packet = connection.recv().unwrap();
+        assert_eq!(packet.protocol, ProtocolType::EMule);
+        assert_eq!(packet.command, ClientCommandExt::SendingPartI64 as u8);
+        let part = SendingPartI64::parse(&packet.payload).unwrap();
+        assert_eq!(part.file_hash, hash);
+        assert_eq!(part.start, start);
+        assert_eq!(part.end, end);
+        assert_eq!(&part.data[..8], b"far-away");
+        assert!(part.data[8..].iter().all(|&byte| byte == 0));
+        assert!(wait_for(|| service.uploaded_for_file(&hash) == block_len));
+        assert_eq!(service.uploaded_bytes(), block_len);
+        drop(connection);
+        drop(service);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn stalled_upload_peer_does_not_block_another_peer_or_locks() {
+        let file_a_hash = [0x96; 16];
+        let file_b_hash = [0x97; 16];
+        let block = BLOCK_SIZE;
+        let size_a = 200 * block;
+        let data_b: Vec<u8> = (0..block).map(|i| (i * 3 + 1) as u8).collect();
+        let path_a = upload_test_path("stalled-a");
+        let path_b = upload_test_path("stalled-b");
+        let file = File::create(&path_a).unwrap();
+        file.set_len(size_a).unwrap();
+        drop(file);
+        std::fs::write(&path_b, &data_b).unwrap();
+        let (service, addr) = start_upload_test_service();
+        service
+            .share_file(file_a_hash, "a.bin", size_a, path_a.clone())
+            .unwrap();
+        service
+            .share_file(file_b_hash, "b.bin", data_b.len() as u64, path_b.clone())
+            .unwrap();
+
+        let (release_tx, release_rx) = mpsc::channel();
+        let stalled = thread::spawn(move || {
+            let mut connection = accept_upload_client(addr, [0x61; 16]);
+            connection
+                .send(
+                    &StartUploadRequest {
+                        file_hash: file_a_hash,
+                    }
+                    .to_packet(),
+                )
+                .unwrap();
+            assert_eq!(
+                connection.recv().unwrap().command,
+                ClientCommand::AcceptUploadRequest as u8
+            );
+            connection
+                .send(
+                    &BlockRequest {
+                        file_hash: file_a_hash,
+                        blocks: vec![(0, size_a as u32)],
+                    }
+                    .to_packet(),
+                )
+                .unwrap();
+            // Never read the SendingPart stream until the other peer finishes.
+            let _ = release_rx.recv_timeout(Duration::from_secs(10));
+            drop(connection);
+        });
+
+        assert!(wait_for(|| service.uploaded_for_file(&file_a_hash) > 0));
+        thread::sleep(Duration::from_millis(200));
+        assert!(
+            service.uploads.try_lock().is_ok(),
+            "upload queue lock held during stalled send"
+        );
+        assert!(
+            service.credits.try_lock().is_ok(),
+            "credit ledger lock held during stalled send"
+        );
+
+        let mut connection = accept_upload_client(addr, [0x62; 16]);
+        connection
+            .send(
+                &StartUploadRequest {
+                    file_hash: file_b_hash,
+                }
+                .to_packet(),
+            )
+            .unwrap();
+        assert_eq!(
+            connection.recv().unwrap().command,
+            ClientCommand::AcceptUploadRequest as u8
+        );
+        connection
+            .send(
+                &BlockRequest {
+                    file_hash: file_b_hash,
+                    blocks: vec![(0, data_b.len() as u32)],
+                }
+                .to_packet(),
+            )
+            .unwrap();
+        let mut received = Vec::new();
+        while received.len() < data_b.len() {
+            let packet = connection.recv().unwrap();
+            if packet.command != ClientCommand::SendingPart as u8 {
+                continue;
+            }
+            let part = SendingPart::parse(&packet.payload).unwrap();
+            received.extend_from_slice(&part.data);
+        }
+        assert_eq!(received, data_b);
+        assert!(wait_for(
+            || service.uploaded_for_file(&file_b_hash) == data_b.len() as u64
+        ));
+        let _ = release_tx.send(());
+        stalled.join().unwrap();
+        drop(connection);
+        assert!(wait_for(|| !service.has_upload_activity()));
+        drop(service);
+        let _ = std::fs::remove_file(path_a);
+        let _ = std::fs::remove_file(path_b);
     }
 
     #[test]

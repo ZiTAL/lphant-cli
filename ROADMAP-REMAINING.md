@@ -5,7 +5,7 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 403 tests en `main` (395 en `v0.5.17`);
+por el usuario el 2026-12-23; 414 tests en `main` (395 en `v0.5.17`);
 versión `0.5.17` publicada en GitHub el 2026-12-23 (commit `6600a23`, CI verde
 run `51448717833`), que incluye subida eDonkey sin bloquear los locks globales
 durante E/S, caché persistente de hashes de `SharedFolders`, diagnóstico
@@ -466,6 +466,31 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.18` solo con aprobación):
   `--config 'build.rustc="/usr/bin/rustc"'`) en verde.
 - Siguiente candidato: cola/pipeline de subida eDonkey o diagnóstico de
   trackers/DHT BT.
+
+## Q. Post-v0.5.17 — cola de subida eDonkey por peer (2026-12-24) — [x]
+
+Trabajo local sobre `main` (sin tag ni release; `v0.5.18` solo con aprobación):
+
+- Nuevo `UploadFairQueue` en `engine/crates/ed2k/src/upload.rs`: bloques
+  `UploadBlock` de hasta `BLOCK_SIZE`, tope `MAX_BLOCK_REQUESTS=256` por peer
+  (pendientes + en vuelo), validación de rangos antes de mutar, reparto
+  round-robin saltando peers con bloque en vuelo, cancelación por peer y API
+  de diagnóstico (`pending`, `pending_total`, `in_flight`, `is_empty`).
+- `uploader.rs`: `upload_block_to_peer_shared` envía un bloque por vez,
+  registrando grant/crédito bajo locks breves tras el `send` y usando
+  `SendingPartI64` por encima de 4 GiB.
+- `service.rs`: `handle_upload_peer` encola cada `RequestParts`/`I64`, alterna
+  envío de un bloque con sondeo de control (timeout corto de 5 ms mientras hay
+  cola; 30 s en idle), atiende `CancelTransfer`/SourceExchange entre bloques y
+  libera la cola y el slot al cerrar. `has_upload_activity` incluye la cola
+  justa.
+- Tests: **414** en total (+11: cola justa, límite/cancelación, dos peers
+  concurrentes, varias `RequestParts`, `I64` >4 GiB y peer bloqueado sin
+  retener locks); `cargo fmt --all`, `cargo test --workspace`, `./tests/all.sh`
+  y `clippy -D warnings` (con
+  `--config 'build.rustc="/usr/bin/rustc"'`) en verde.
+- Siguiente candidato: diagnóstico de trackers/DHT BitTorrent o publicar
+  `v0.5.18` con aprobación explícita.
 
 ## Criterio de terminación del bucle
 

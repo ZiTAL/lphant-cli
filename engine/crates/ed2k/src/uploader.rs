@@ -17,7 +17,7 @@ use crate::client::{
 };
 use crate::connection::Connection;
 use crate::protocol::{ClientCommand, BLOCK_SIZE};
-use crate::upload::{CreditLedger, UploadQueue};
+use crate::upload::{CreditLedger, UploadBlock, UploadQueue};
 
 /// Serves a single block request from `data` to the peer identified by
 /// `user_hash`.
@@ -51,6 +51,53 @@ fn validate_upload_blocks(file_size: u64, blocks: &[(u64, u64)]) -> io::Result<(
     Ok(())
 }
 
+fn send_upload_block(
+    connection: &mut Connection,
+    file: &mut File,
+    block: UploadBlock,
+) -> io::Result<u64> {
+    if block.end < block.start {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "requested block [{}, {}) ends before it starts",
+                block.start, block.end
+            ),
+        ));
+    }
+    let len = block.end - block.start;
+    if len > BLOCK_SIZE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("upload block of {len} bytes exceeds BLOCK_SIZE"),
+        ));
+    }
+    if len == 0 {
+        return Ok(0);
+    }
+    let mut data = vec![0u8; len as usize];
+    file.seek(SeekFrom::Start(block.start))?;
+    file.read_exact(&mut data)?;
+    if block.end > u32::MAX as u64 {
+        let part = SendingPartI64 {
+            file_hash: block.file_hash,
+            start: block.start,
+            end: block.end,
+            data,
+        };
+        connection.send(&part.to_packet())?;
+    } else {
+        let part = SendingPart {
+            file_hash: block.file_hash,
+            start: block.start as u32,
+            end: block.end as u32,
+            data,
+        };
+        connection.send(&part.to_packet())?;
+    }
+    Ok(len)
+}
+
 fn upload_file_blocks(
     connection: &mut Connection,
     file: &mut File,
@@ -62,31 +109,24 @@ fn upload_file_blocks(
     for &(start, end) in blocks {
         let mut cursor = start;
         while cursor < end {
-            let next = (cursor + BLOCK_SIZE).min(end);
-            let len = (next - cursor) as usize;
-            let mut data = vec![0u8; len];
-            file.seek(SeekFrom::Start(cursor))?;
-            file.read_exact(&mut data)?;
-            if next > u32::MAX as u64 {
-                let part = SendingPartI64 {
+            let next = if end - cursor > BLOCK_SIZE {
+                cursor + BLOCK_SIZE
+            } else {
+                end
+            };
+            let bytes = send_upload_block(
+                connection,
+                file,
+                UploadBlock {
                     file_hash,
                     start: cursor,
                     end: next,
-                    data,
-                };
-                connection.send(&part.to_packet())?;
-            } else {
-                let part = SendingPart {
-                    file_hash,
-                    start: cursor as u32,
-                    end: next as u32,
-                    data,
-                };
-                connection.send(&part.to_packet())?;
+                },
+            )?;
+            if bytes > 0 {
+                on_sent(bytes);
+                sent += bytes;
             }
-            let bytes = next - cursor;
-            on_sent(bytes);
-            sent += bytes;
             cursor = next;
         }
     }
@@ -157,6 +197,41 @@ pub fn upload_file_to_peer_shared(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .record_upload(bytes);
     })
+}
+
+/// Sends one already-split upload block from `file`, recording its grant and
+/// credit under short-lived locks after the send succeeds.
+pub fn upload_block_to_peer_shared(
+    connection: &mut Connection,
+    queue: &Mutex<UploadQueue>,
+    ledger: &Mutex<CreditLedger>,
+    user_hash: &[u8; 16],
+    file: &mut File,
+    block: UploadBlock,
+) -> io::Result<u64> {
+    {
+        let queue = queue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !queue.is_active(user_hash) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "peer has no active upload slot",
+            ));
+        }
+    }
+    let bytes = send_upload_block(connection, file, block)?;
+    if bytes > 0 {
+        queue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .record_granted(user_hash, bytes);
+        ledger
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .record_upload(bytes);
+    }
+    Ok(bytes)
 }
 
 pub fn upload_to_peer(
@@ -609,5 +684,71 @@ mod tests {
         // this test needs once lock availability has been observed.
         peer.join().unwrap();
         let _ = uploader.join().unwrap();
+    }
+
+    #[test]
+    fn shared_upload_block_uses_i64_parts_above_four_gib() {
+        use crate::protocol::{ClientCommandExt, ProtocolType};
+        use std::io::Write as _;
+
+        let file_hash = [0x71; 16];
+        let user_hash = [6; 16];
+        let start = u32::MAX as u64 + 4_096;
+        let end = start + 4_096;
+        let path = std::env::temp_dir().join(format!(
+            "lphant-upload-i64-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut file = File::create(&path).unwrap();
+        file.set_len(end).unwrap();
+        file.seek(SeekFrom::Start(start)).unwrap();
+        file.write_all(b"far-away").unwrap();
+        drop(file);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let packet = Packet::read(&mut stream).unwrap();
+            assert_eq!(packet.protocol, ProtocolType::EMule);
+            assert_eq!(packet.command, ClientCommandExt::SendingPartI64 as u8);
+            let part = SendingPartI64::parse(&packet.payload).unwrap();
+            assert_eq!(part.file_hash, file_hash);
+            assert_eq!(part.start, start);
+            assert_eq!(part.end, end);
+            assert_eq!(&part.data[..8], b"far-away");
+            assert!(part.data[8..].iter().all(|&byte| byte == 0));
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        let queue = Mutex::new(granted_queue(user_hash, end - start));
+        let ledger = Mutex::new(CreditLedger::default());
+        let mut file = File::open(&path).unwrap();
+        let sent = upload_block_to_peer_shared(
+            &mut connection,
+            &queue,
+            &ledger,
+            &user_hash,
+            &mut file,
+            UploadBlock {
+                file_hash,
+                start,
+                end,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(sent, 4_096);
+        assert_eq!(queue.lock().unwrap().active()[0].granted, 4_096);
+        assert_eq!(ledger.lock().unwrap().uploaded, 4_096);
+        peer.join().unwrap();
+        let _ = std::fs::remove_file(path);
     }
 }

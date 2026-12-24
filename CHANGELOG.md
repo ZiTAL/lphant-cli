@@ -14,7 +14,20 @@
   until the next expiry instead of tight-retrying. Service diagnostics expose
   `source_health(file_hash, ip, port)`, `dead_source_count` and
   `next_source_retry`.
-- Tests: **403** total (`./tests/all.sh`, `fmt` and `clippy -D warnings`
+- eDonkey upload fairness: added a per-peer `UploadFairQueue`
+  (`engine/crates/ed2k/src/upload.rs`) capped at 256 pending/in-flight blocks
+  per peer. Request ranges are validated and split at `BLOCK_SIZE` before any
+  queue mutation, and blocks are handed out round-robin while skipping peers
+  that already have a block in flight. `handle_upload_peer` now alternates
+  between sending one queued block and polling control packets with a short
+  timeout while work remains (30 s when idle), so `CancelTransfer` drains the
+  peer queue, sources requests stay responsive, and a stalled sender does not
+  hold `UploadQueue`, `CreditLedger`, or the shared-file map across disk reads
+  or socket writes. Added `upload_block_to_peer_shared` with 64-bit
+  `SendingPartI64` support above 4 GiB; tests cover range validation, the
+  256-block cap, round-robin fairness, cancellation, concurrent peers,
+  >4 GiB requests, and stalled-peer lock availability.
+- Tests: **414** total (`./tests/all.sh`, `fmt` and `clippy -D warnings`
   verdes).
 
 ## 0.5.17 — 2026-12-23

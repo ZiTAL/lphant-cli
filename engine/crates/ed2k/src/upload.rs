@@ -1,9 +1,228 @@
 //! Upload queue and credits model (M4).
 
+use std::collections::{HashMap, VecDeque};
+
 use crate::download::{
     PRIORITY_AUTO, PRIORITY_HIGH, PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_VERY_HIGH,
     PRIORITY_VERY_LOW,
 };
+use crate::protocol::BLOCK_SIZE;
+
+/// Maximum number of queued upload blocks (including one in flight) per peer.
+pub const MAX_BLOCK_REQUESTS: usize = 256;
+
+/// One block of at most [`BLOCK_SIZE`] bytes queued for upload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UploadBlock {
+    pub file_hash: [u8; 16],
+    pub start: u64,
+    pub end: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UploadFairQueueError {
+    InvalidBlock {
+        start: u64,
+        end: u64,
+        file_size: u64,
+    },
+    TooManyRequests {
+        requested: usize,
+        max: usize,
+    },
+}
+
+impl std::fmt::Display for UploadFairQueueError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidBlock {
+                start,
+                end,
+                file_size,
+            } => write!(
+                formatter,
+                "requested block [{start}, {end}) outside {file_size} bytes"
+            ),
+            Self::TooManyRequests { requested, max } => write!(
+                formatter,
+                "peer requested {requested} upload blocks (maximum {max})"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UploadFairQueueError {}
+
+#[derive(Debug, Default)]
+struct FairPeerState {
+    pending: VecDeque<UploadBlock>,
+    in_flight: Option<UploadBlock>,
+}
+
+/// Round-robin queue of upload blocks split across peers.
+///
+/// Each peer may have at most [`MAX_BLOCK_REQUESTS`] blocks pending or in
+/// flight. A peer is handed at most one block per turn; peers with no work or
+/// with an in-flight block do not block the others.
+#[derive(Debug, Default)]
+pub struct UploadFairQueue {
+    peers: HashMap<[u8; 16], FairPeerState>,
+    order: VecDeque<[u8; 16]>,
+}
+
+impl UploadFairQueue {
+    /// Splits every requested range at [`BLOCK_SIZE`] and queues the blocks
+    /// for `user_hash` after validating all ranges and the per-peer cap.
+    /// Nothing is queued if any range or the total size is rejected.
+    pub fn enqueue(
+        &mut self,
+        user_hash: &[u8; 16],
+        file_hash: [u8; 16],
+        file_size: u64,
+        blocks: &[(u64, u64)],
+    ) -> Result<usize, UploadFairQueueError> {
+        let mut expanded = Vec::new();
+        for &(start, end) in blocks {
+            if end < start || end > file_size {
+                return Err(UploadFairQueueError::InvalidBlock {
+                    start,
+                    end,
+                    file_size,
+                });
+            }
+            let mut cursor = start;
+            while cursor < end {
+                let next = if end - cursor > BLOCK_SIZE {
+                    cursor + BLOCK_SIZE
+                } else {
+                    end
+                };
+                expanded.push(UploadBlock {
+                    file_hash,
+                    start: cursor,
+                    end: next,
+                });
+                cursor = next;
+            }
+        }
+        let added = expanded.len();
+        let requested = self.pending(user_hash) + added;
+        if requested > MAX_BLOCK_REQUESTS {
+            return Err(UploadFairQueueError::TooManyRequests {
+                requested,
+                max: MAX_BLOCK_REQUESTS,
+            });
+        }
+        if added == 0 {
+            return Ok(0);
+        }
+        let state = self.peers.entry(*user_hash).or_default();
+        let was_empty = state.pending.is_empty();
+        state.pending.extend(expanded);
+        if was_empty {
+            self.order.push_back(*user_hash);
+        }
+        Ok(added)
+    }
+
+    /// Returns the next block for `user_hash` if it currently holds the
+    /// round-robin turn, marking the block in flight.
+    pub fn try_next_block(&mut self, user_hash: &[u8; 16]) -> Option<UploadBlock> {
+        let turns = self.order.len();
+        for _ in 0..turns {
+            let front = *self.order.front()?;
+            let ready = self
+                .peers
+                .get(&front)
+                .is_some_and(|state| !state.pending.is_empty() && state.in_flight.is_none());
+            if ready {
+                if front != *user_hash {
+                    return None;
+                }
+                let block = {
+                    let state = self.peers.get_mut(&front)?;
+                    let block = state.pending.pop_front()?;
+                    state.in_flight = Some(block);
+                    block
+                };
+                self.order.pop_front();
+                if self
+                    .peers
+                    .get(&front)
+                    .is_some_and(|state| !state.pending.is_empty())
+                {
+                    self.order.push_back(front);
+                }
+                return Some(block);
+            }
+            self.order.pop_front();
+            let keep = self
+                .peers
+                .get(&front)
+                .is_some_and(|state| !state.pending.is_empty());
+            if keep {
+                self.order.push_back(front);
+            } else if self
+                .peers
+                .get(&front)
+                .is_some_and(|state| state.in_flight.is_none())
+            {
+                self.peers.remove(&front);
+            }
+        }
+        None
+    }
+
+    /// Marks the block handed to `user_hash` as sent.
+    pub fn complete_block(&mut self, user_hash: &[u8; 16]) {
+        let remove = if let Some(state) = self.peers.get_mut(user_hash) {
+            state.in_flight = None;
+            state.pending.is_empty()
+        } else {
+            false
+        };
+        if remove {
+            self.peers.remove(user_hash);
+            self.order.retain(|queued| queued != user_hash);
+        }
+    }
+
+    /// Drops all pending and in-flight work for `user_hash`, returning how
+    /// many blocks were discarded.
+    pub fn cancel(&mut self, user_hash: &[u8; 16]) -> usize {
+        let cancelled = self.peers.remove(user_hash).map_or(0, |state| {
+            state.pending.len() + usize::from(state.in_flight.is_some())
+        });
+        self.order.retain(|queued| queued != user_hash);
+        cancelled
+    }
+
+    /// Pending plus in-flight block count for one peer.
+    pub fn pending(&self, user_hash: &[u8; 16]) -> usize {
+        self.peers.get(user_hash).map_or(0, |state| {
+            state.pending.len() + usize::from(state.in_flight.is_some())
+        })
+    }
+
+    pub fn has_pending(&self, user_hash: &[u8; 16]) -> bool {
+        self.pending(user_hash) > 0
+    }
+
+    pub fn in_flight(&self, user_hash: &[u8; 16]) -> Option<UploadBlock> {
+        self.peers.get(user_hash).and_then(|state| state.in_flight)
+    }
+
+    pub fn pending_total(&self) -> usize {
+        self.peers
+            .values()
+            .map(|state| state.pending.len() + usize::from(state.in_flight.is_some()))
+            .sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pending_total() == 0
+    }
+}
 
 /// Semantic rank of a `Constants.Priority` value for upload-slot order.
 ///
@@ -310,6 +529,182 @@ mod tests {
         assert_eq!(queue.grant_next().unwrap().peer.user_hash, [2; 16]);
         queue.complete(&[2; 16]).unwrap();
         assert_eq!(queue.grant_next().unwrap().peer.user_hash, [3; 16]);
+    }
+
+    #[test]
+    fn fair_queue_validates_ranges_before_mutating() {
+        let mut queue = UploadFairQueue::default();
+        let peer = [0x10; 16];
+        let file = [0x20; 16];
+        assert_eq!(
+            queue.enqueue(&peer, file, 1_000, &[(0, 2_000)]),
+            Err(UploadFairQueueError::InvalidBlock {
+                start: 0,
+                end: 2_000,
+                file_size: 1_000,
+            })
+        );
+        assert!(queue.is_empty());
+        // A valid range alongside an invalid one must not be accepted partially.
+        assert_eq!(
+            queue.enqueue(&peer, file, 1_000, &[(0, 100), (900, 1_001)]),
+            Err(UploadFairQueueError::InvalidBlock {
+                start: 900,
+                end: 1_001,
+                file_size: 1_000,
+            })
+        );
+        assert!(queue.is_empty());
+        assert!(queue.enqueue(&peer, file, 1_000, &[(200, 100)]).is_err());
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn fair_queue_accumulates_requests_splits_blocks_and_enforces_cap() {
+        let mut queue = UploadFairQueue::default();
+        let peer = [0x11; 16];
+        let file = [0x21; 16];
+        let file_size = BLOCK_SIZE * 2 + 10;
+        assert_eq!(
+            queue.enqueue(&peer, file, file_size, &[(0, BLOCK_SIZE + 5)]),
+            Ok(2)
+        );
+        assert_eq!(
+            queue.enqueue(&peer, file, file_size, &[(BLOCK_SIZE + 5, file_size)]),
+            Ok(2)
+        );
+        assert_eq!(queue.pending(&peer), 4);
+        assert_eq!(queue.pending_total(), 4);
+        assert_eq!(
+            queue.try_next_block(&peer),
+            Some(UploadBlock {
+                file_hash: file,
+                start: 0,
+                end: BLOCK_SIZE,
+            })
+        );
+        assert!(queue.try_next_block(&peer).is_none());
+        queue.complete_block(&peer);
+        assert_eq!(
+            queue.try_next_block(&peer),
+            Some(UploadBlock {
+                file_hash: file,
+                start: BLOCK_SIZE,
+                end: BLOCK_SIZE + 5,
+            })
+        );
+        queue.complete_block(&peer);
+        assert_eq!(
+            queue.try_next_block(&peer),
+            Some(UploadBlock {
+                file_hash: file,
+                start: BLOCK_SIZE + 5,
+                end: BLOCK_SIZE * 2 + 5,
+            })
+        );
+        queue.complete_block(&peer);
+        assert_eq!(
+            queue.try_next_block(&peer),
+            Some(UploadBlock {
+                file_hash: file,
+                start: BLOCK_SIZE * 2 + 5,
+                end: BLOCK_SIZE * 2 + 10,
+            })
+        );
+
+        let mut capped = UploadFairQueue::default();
+        let range_end = MAX_BLOCK_REQUESTS as u64 * BLOCK_SIZE;
+        assert_eq!(
+            capped.enqueue(&peer, file, range_end, &[(0, range_end)]),
+            Ok(MAX_BLOCK_REQUESTS)
+        );
+        assert_eq!(capped.pending_total(), MAX_BLOCK_REQUESTS);
+        assert_eq!(
+            capped.enqueue(&peer, file, range_end, &[(0, 1)]),
+            Err(UploadFairQueueError::TooManyRequests {
+                requested: MAX_BLOCK_REQUESTS + 1,
+                max: MAX_BLOCK_REQUESTS,
+            })
+        );
+        assert_eq!(capped.pending_total(), MAX_BLOCK_REQUESTS);
+        assert_eq!(capped.try_next_block(&peer).unwrap().start, 0);
+        // The in-flight block still counts against the cap.
+        assert_eq!(
+            capped.enqueue(&peer, file, range_end, &[(0, 1)]),
+            Err(UploadFairQueueError::TooManyRequests {
+                requested: MAX_BLOCK_REQUESTS + 1,
+                max: MAX_BLOCK_REQUESTS,
+            })
+        );
+        capped.complete_block(&peer);
+        assert_eq!(capped.enqueue(&peer, file, range_end, &[(0, 1)]), Ok(1));
+        assert_eq!(capped.pending(&peer), MAX_BLOCK_REQUESTS);
+    }
+
+    #[test]
+    fn fair_queue_round_robins_and_skips_in_flight_peers() {
+        let mut queue = UploadFairQueue::default();
+        let file = [0x30; 16];
+        let a = [1; 16];
+        let b = [2; 16];
+        let c = [3; 16];
+        for (peer, start) in [(&a, 0u64), (&b, 400_000), (&c, 800_000)] {
+            assert_eq!(
+                queue.enqueue(peer, file, 2_000_000, &[(start, start + BLOCK_SIZE + 100)]),
+                Ok(2)
+            );
+        }
+        assert_eq!(queue.try_next_block(&a).unwrap().start, 0);
+        assert!(queue.try_next_block(&a).is_none());
+        assert_eq!(queue.try_next_block(&b).unwrap().start, 400_000);
+        assert_eq!(queue.try_next_block(&c).unwrap().start, 800_000);
+        // All three have one block in flight and another pending.
+        assert!(queue.try_next_block(&a).is_none());
+        assert!(queue.try_next_block(&b).is_none());
+
+        // Complete B and C but leave A stalled in flight: they must not wait
+        // for A to finish its turn.
+        queue.complete_block(&b);
+        queue.complete_block(&c);
+        assert_eq!(
+            queue.try_next_block(&b).unwrap().start,
+            400_000 + BLOCK_SIZE
+        );
+        assert_eq!(
+            queue.try_next_block(&c).unwrap().start,
+            800_000 + BLOCK_SIZE
+        );
+        queue.complete_block(&a);
+        assert_eq!(queue.try_next_block(&a).unwrap().start, BLOCK_SIZE);
+    }
+
+    #[test]
+    fn fair_queue_cancel_clears_only_target_and_advances_turn() {
+        let mut queue = UploadFairQueue::default();
+        let file = [0x40; 16];
+        let a = [1; 16];
+        let b = [2; 16];
+        assert_eq!(queue.enqueue(&a, file, 1_000, &[(0, 200)]), Ok(1));
+        assert_eq!(queue.enqueue(&a, file, 1_000, &[(200, 400)]), Ok(1));
+        assert_eq!(
+            queue.enqueue(&b, file, 1_000, &[(400, 600), (600, 800)]),
+            Ok(2)
+        );
+        assert_eq!(queue.try_next_block(&a).unwrap().start, 0);
+        assert_eq!(queue.cancel(&a), 2);
+        assert_eq!(queue.pending(&a), 0);
+        assert!(queue.in_flight(&a).is_none());
+        assert_eq!(queue.pending(&b), 2);
+        assert_eq!(queue.try_next_block(&b).unwrap().start, 400);
+        queue.complete_block(&b);
+        // A new request after cancellation joins at the back; B finishes first.
+        assert_eq!(queue.enqueue(&a, file, 1_000, &[(800, 1_000)]), Ok(1));
+        assert_eq!(queue.try_next_block(&b).unwrap().start, 600);
+        queue.complete_block(&b);
+        assert_eq!(queue.try_next_block(&a).unwrap().start, 800);
+        assert_eq!(queue.pending_total(), 1);
+        queue.complete_block(&a);
+        assert!(queue.is_empty());
     }
 
     #[test]
