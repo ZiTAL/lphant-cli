@@ -93,6 +93,19 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   `bt trackers 0` informa de que el torrent no tiene trackers configurados y
   usa DHT. Sin cambios en config/torrent/ISO ni `opencode.sh`.
 
+### Post-v0.5.19 — pulido UI web nueva (2026-12-24)
+- Auditoría Cimientos UI/UX sobre Home/BitTorrent y Search: badges semánticos
+  (`ok`/`neutral`/`danger`), ayuda contextual del diagnóstico y del matcher,
+  estados vacíos más claros (DHT activo/desactivado), tablas DHT/trackers
+  envueltas para móvil, URLs/errores/nombres largos con salto seguro, acciones
+  de búsqueda con separación y celda de controles BitTorrent más ancha con
+  ajuste en varias filas para evitar recortes.
+- **Check trackers** se omite en torrents sin trackers configurados (solo DHT)
+  para no ofrecer una acción sin efecto; los torrents GTA/DHT-only muestran
+  solo **Find eDonkey** y el diagnóstico explica que usan DHT.
+- Pendiente: desplegar este pulido en `opi5` cuando se apruebe (el binario
+  desplegado sigue siendo `v0.5.19` sin estos ajustes); sin nueva release.
+
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,
   paquete `lphant-engine-20261224.tar.gz`, SHA-256

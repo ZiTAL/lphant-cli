@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Web UI polish for the new BitTorrent workflows: semantic badges for
+  OK/Error/Configured tracker states and High/Medium match confidence,
+  contextual help and empty-state copy in BitTorrent diagnostics, mobile-safe
+  table wrappers for DHT/tracker data, wrapping for long tracker URLs, errors
+  and match names, spacing between search result actions, and a widened
+  wrapping BitTorrent controls cell so Resume/Pause/Remove, Find eDonkey and
+  Check trackers do not clip. Check trackers is omitted for torrents without
+  configured trackers (DHT-only torrents) to avoid a dead action.
+
 ## 0.5.19 — 2026-12-24
 
 Release con el híbrido real eDonkey + BitTorrent, su ampliación BitTorrent,

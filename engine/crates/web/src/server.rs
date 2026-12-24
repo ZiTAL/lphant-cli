@@ -2098,15 +2098,18 @@ tr:last-child td{border-bottom:0}
 .forms-grid .card{margin:0}
 .badge{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:14px;font-weight:600;white-space:nowrap}
 .badge.ok{background:var(--ok-soft);color:var(--ok)}
+.badge.neutral{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
+.badge.danger{background:var(--danger-soft);color:var(--danger)}
 .data-table th.num,.data-table td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .downloads-table{table-layout:fixed;min-width:1040px}
 .downloads-table .col-name{width:auto}
-.downloads-table .col-network{width:120px}
-.downloads-table .col-size{width:120px}
-.downloads-table .col-progress{width:250px}
-.downloads-table .col-speed{width:124px}
-.downloads-table .col-peers{width:76px}
-.downloads-table .col-controls{width:184px}
+.downloads-table .col-network{width:104px}
+.downloads-table .col-size{width:100px}
+.downloads-table .col-progress{width:220px}
+.downloads-table .col-speed{width:110px}
+.downloads-table .col-peers{width:72px}
+.downloads-table .col-controls{width:280px}
+.bt-controls{flex-wrap:wrap;justify-content:flex-end;align-content:center;width:252px}
 .downloads-table td{padding:12px}
 .downloads-table td:first-child,.downloads-table th:first-child{padding-left:16px}
 .downloads-table td:last-child,.downloads-table th:last-child{padding-right:16px}
@@ -2114,6 +2117,14 @@ tr:last-child td{border-bottom:0}
 .data-table .search-name{min-width:220px;overflow-wrap:anywhere}
 .data-table .search-network{white-space:nowrap}
 .data-table .search-hash{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
+.search-actions{white-space:nowrap}
+.search-actions .control+.control{margin-left:8px}
+.bt-diagnostics code,.match-table code{overflow-wrap:anywhere;white-space:normal}
+.bt-dht-table{min-width:720px}
+.bt-trackers-table{min-width:960px}
+.bt-trackers-table .tracker-url{min-width:220px}
+.bt-trackers-table .tracker-error{min-width:180px}
+.match-table .match-name{min-width:180px;overflow-wrap:anywhere}
 .search-controls{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin:0 0 24px}
 .search-controls .filters{margin:0}
 .search-results{margin-top:24px}
@@ -2675,8 +2686,8 @@ fn download_controls(index: usize, name: &str, stopped: bool, complete: bool) ->
     )
 }
 
-/// `Resume`/`Pause`/`Remove` buttons for torrent `id`.
-fn bt_controls(id: usize, name: &str, paused: bool) -> String {
+/// `Resume`/`Pause`/`Remove` buttons and torrent actions for torrent `id`.
+fn bt_controls(id: usize, name: &str, paused: bool, has_trackers: bool) -> String {
     let confirm = format!("Remove torrent \"{name}\"?");
     let resume_title = if paused {
         "Resume — paused"
@@ -2688,8 +2699,15 @@ fn bt_controls(id: usize, name: &str, paused: bool) -> String {
     } else {
         "Pause — active"
     };
+    let probe = if has_trackers {
+        format!(
+            " <form method=\"post\" action=\"/bt-probe\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><button type=\"submit\" class=\"secondary\" title=\"Probe configured trackers for this torrent\">Check trackers</button></form>"
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "<div class=\"controls\">{} {} {} <form method=\"post\" action=\"/bt-match\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><button type=\"submit\" class=\"secondary\">Find eDonkey</button></form> <form method=\"post\" action=\"/bt-probe\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><button type=\"submit\" class=\"secondary\">Check trackers</button></form></div>",
+        "<div class=\"controls bt-controls\">{} {} {} <form method=\"post\" action=\"/bt-match\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><button type=\"submit\" class=\"secondary\" title=\"Search eDonkey and Kad for this torrent\">Find eDonkey</button></form>{probe}</div>",
         control_form_with(
             "bt-resume",
             id,
@@ -2801,35 +2819,49 @@ fn render_bt_diagnostics(state: &WebState) -> String {
         return String::new();
     }
     let mut body = String::new();
+    body.push_str(
+        "<p class=\"muted\">DHT stats reported by librqbit. Tracker probes run only when you choose Check trackers.</p>",
+    );
     if state.bt_probe_pending {
         body.push_str("<p class=\"muted\" role=\"status\">Checking trackers…</p><script>setTimeout(function(){window.location.reload();}, 2000);</script>");
     }
     if let Some(dht) = &state.bt_dht {
         if dht.enabled {
-            body.push_str(&format!(
-                "<table class=\"data-table\"><thead><tr><th>DHT</th><th>Listen</th><th>ID</th><th class=\"num\">IPv4 nodes</th><th class=\"num\">IPv6 nodes</th><th class=\"num\">Outstanding</th></tr></thead><tbody><tr><td><span class=\"badge ok\">Enabled</span></td><td><code>{}</code></td><td><code>{}</code></td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr></tbody></table>",
-                escape(&dht.listen_addr),
-                escape(&dht.id),
-                dht.ipv4_nodes,
-                dht.ipv6_nodes,
-                dht.outstanding_requests
+            body.push_str(&table_wrap(
+                "data-table bt-dht-table",
+                &format!(
+                    "<thead><tr><th>DHT</th><th>Listen</th><th>ID</th><th class=\"num\">IPv4 nodes</th><th class=\"num\">IPv6 nodes</th><th class=\"num\">Outstanding</th></tr></thead><tbody><tr><td><span class=\"badge ok\">Enabled</span></td><td><code>{}</code></td><td><code>{}</code></td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr></tbody>",
+                    escape(&dht.listen_addr),
+                    escape(&dht.id),
+                    dht.ipv4_nodes,
+                    dht.ipv6_nodes,
+                    dht.outstanding_requests
+                ),
             ));
         } else {
-            body.push_str("<p class=\"muted\">BitTorrent DHT is disabled.</p>");
+            body.push_str(
+                "<p class=\"muted\">BitTorrent DHT is disabled. Enable DHT or add trackers to the torrent to discover peers.</p>",
+            );
         }
     }
     if !state.bt_trackers_enabled && state.bt_dht.is_some() {
         body.push_str("<p class=\"muted\">Tracker announces are disabled for this session.</p>");
     }
     if state.bt_trackers.is_empty() {
-        body.push_str("<p class=\"muted\">No trackers configured.</p>");
+        if state.bt_dht.as_ref().is_some_and(|dht| dht.enabled) {
+            body.push_str(
+                "<p class=\"muted\">No trackers configured; peer discovery uses DHT.</p>",
+            );
+        } else {
+            body.push_str("<p class=\"muted\">No trackers configured.</p>");
+        }
     } else {
         let mut rows = String::new();
         for tracker in &state.bt_trackers {
             let status = match tracker.status.as_str() {
                 "ok" => "<span class=\"badge ok\">OK</span>".to_string(),
-                "error" => "<span class=\"badge\">Error</span>".to_string(),
-                "configured" => "Configured".to_string(),
+                "error" => "<span class=\"badge danger\">Error</span>".to_string(),
+                "configured" => "<span class=\"badge neutral\">Configured</span>".to_string(),
                 other => escape(other),
             };
             let checked = tracker
@@ -2842,7 +2874,7 @@ fn render_bt_diagnostics(state: &WebState) -> String {
                 .map(escape)
                 .unwrap_or_else(|| "—".to_string());
             rows.push_str(&format!(
-                "<tr><td>{}</td><td><code>{}</code></td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td>{}</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td class=\"tracker-url\"><code>{}</code></td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td>{}</td><td class=\"tracker-error\">{}</td></tr>",
                 escape(&tracker.torrent_name),
                 escape(&tracker.url),
                 status,
@@ -2900,9 +2932,13 @@ fn render_home(state: &WebState) -> String {
     for torrent in &state.bittorrent {
         let paused = torrent.state == "paused";
         let actions = if controls {
+            let has_trackers = state
+                .bt_trackers
+                .iter()
+                .any(|tracker| tracker.torrent_id == torrent.id);
             format!(
                 "<td>{}</td>",
-                bt_controls(torrent.id, &torrent.name, paused)
+                bt_controls(torrent.id, &torrent.name, paused, has_trackers)
             )
         } else {
             String::new()
@@ -3426,7 +3462,9 @@ fn render_matches(state: &WebState) -> String {
     {
         return String::new();
     }
-    let mut body = String::new();
+    let mut body = String::from(
+        "<p class=\"muted\">Candidates require exact size and a normalized-name match. Nothing is attached until you choose Attach.</p>",
+    );
     if state.match_pending {
         body.push_str("<p class=\"muted\" role=\"status\">Matching…</p><script>setTimeout(function(){window.location.reload();}, 2000);</script>");
     }
@@ -3463,13 +3501,18 @@ fn render_matches(state: &WebState) -> String {
                 .as_deref()
                 .map(|link| format!("<div class=\"muted\"><code>{}</code></div>", escape(link)))
                 .unwrap_or_default();
+            let confidence = match candidate.confidence.as_str() {
+                "High" => "<span class=\"badge ok\">High</span>".to_string(),
+                "Medium" => "<span class=\"badge neutral\">Medium</span>".to_string(),
+                other => escape(other),
+            };
             rows.push_str(&format!(
-                "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td>{}</td><td><code>{}</code>{}</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td class=\"match-name\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td>{}</td><td><code>{}</code>{}</td><td>{}</td></tr>",
                 escape(&candidate.source),
                 escape(&candidate.name),
                 candidate.size,
                 format_size(candidate.size),
-                escape(&candidate.confidence),
+                confidence,
                 if candidate.attachable { "yes" } else { "no" },
                 escape(&candidate.hash),
                 ed2k,

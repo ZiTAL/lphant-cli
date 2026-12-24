@@ -3230,7 +3230,7 @@ fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
     assert!(complete
         .contains("class=\"icon-button danger\" aria-label=\"Cancel\" title=\"Cancel download\">"));
 
-    let live = bt_controls(2, "torrent.bin", false);
+    let live = bt_controls(2, "torrent.bin", false, true);
     for (action, label, tone) in [
         ("bt-resume", "Resume", "success"),
         ("bt-pause", "Pause", "accent"),
@@ -3259,7 +3259,7 @@ fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
         .contains("class=\"icon-button danger\" aria-label=\"Remove\" title=\"Remove torrent\">"));
     assert!(live.contains("data-confirm=\"Remove torrent &quot;torrent.bin&quot;?\""));
 
-    let paused = bt_controls(3, "torrent.bin", true);
+    let paused = bt_controls(3, "torrent.bin", true, true);
     assert!(paused.contains(
         "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — paused\">"
     ));
@@ -3393,7 +3393,18 @@ fn pages_share_accessible_responsive_shell() {
     assert!(downloads.contains("--row-hover:#eef3f8"));
     assert!(downloads.find("tr:nth-child(even)").unwrap() < downloads.find("tr:hover").unwrap());
     assert!(downloads.contains(".downloads-table{table-layout:fixed;min-width:1040px}"));
-    assert!(downloads.contains(".downloads-table .col-speed{width:124px}"));
+    assert!(downloads.contains(".downloads-table .col-speed{width:110px}"));
+    assert!(downloads.contains(".downloads-table .col-controls{width:280px}"));
+    assert!(downloads.contains(".bt-dht-table{min-width:720px}"));
+    assert!(downloads.contains(".bt-trackers-table{min-width:960px}"));
+    assert!(downloads.contains(
+        ".bt-controls{flex-wrap:wrap;justify-content:flex-end;align-content:center;width:252px}"
+    ));
+    assert!(downloads.contains(".search-actions .control+.control{margin-left:8px}"));
+    assert!(downloads.contains(".badge.danger{background:var(--danger-soft);color:var(--danger)}"));
+    assert!(downloads.contains(
+        ".badge.neutral{background:var(--bg);color:var(--muted);border:1px solid var(--line)}"
+    ));
     assert!(downloads.contains(
             "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
         ));
@@ -3987,7 +3998,7 @@ fn match_controls_render_candidates_and_find_buttons() {
     assert!(search.contains("name=\"engine\" value=\"kad\""));
     assert!(search.contains("name=\"index\" value=\"0\""));
 
-    let live = bt_controls(2, "movie.bin", false);
+    let live = bt_controls(2, "movie.bin", false, true);
     assert!(live.contains("action=\"/bt-match\""));
     assert!(live.contains("name=\"id\" value=\"2\""));
     assert!(live.contains(">Find eDonkey</button>"));
@@ -4021,12 +4032,14 @@ fn match_controls_render_candidates_and_find_buttons() {
     ];
     let search_html = render_search(&state, SearchOrder::default());
     assert!(search_html.contains("Cross-network matches"));
+    assert!(search_html.contains("Nothing is attached until you choose Attach."));
+    assert!(search_html.contains("<span class=\"badge ok\">High</span>"));
+    assert!(search_html.contains("<span class=\"badge neutral\">Medium</span>"));
     assert!(search_html.contains("Last match query: <strong>Movie 2024</strong>"));
     assert!(search_html.contains("Movie&lt;2024&gt;.mkv"));
     assert!(search_html.contains("action=\"/match-attach\""));
     assert!(search_html.contains("name=\"index\" value=\"0\""));
     assert!(search_html.contains(">Attach</button>"));
-    assert!(search_html.contains(">Medium</td>"));
     assert!(search_html.contains("multi-file torrent not supported yet"));
     assert!(search_html.contains("ed2k://|file|Movie&lt;2024&gt;.mkv|2048|AA|/"));
 
@@ -4259,8 +4272,13 @@ fn bt_diagnostics_render_and_status_json() {
     assert!(home.contains("udp://tracker.example:80/announce"));
     assert!(home.contains("https://tracker.example/announce"));
     assert!(home.contains("<span class=\"badge ok\">OK</span>"));
-    assert!(home.contains("<span class=\"badge\">Error</span>"));
-    assert!(home.contains(">Configured</td>"));
+    assert!(home.contains("<span class=\"badge danger\">Error</span>"));
+    assert!(home.contains("<span class=\"badge neutral\">Configured</span>"));
+    assert!(home.contains("DHT stats reported by librqbit."));
+    assert!(home.contains("<div class=\"table-wrap\"><table class=\"data-table bt-dht-table\">"));
+    assert!(
+        home.contains("<div class=\"table-wrap\"><table class=\"data-table bt-trackers-table\">")
+    );
     assert!(home.contains("42 ms"));
     assert!(home.contains("1800 s"));
     assert!(home.contains("tracker timed out &lt;x&gt;"));
@@ -4300,10 +4318,33 @@ fn bt_diagnostics_render_disabled_and_pending_states() {
     assert!(pending.contains("window.location.reload()"));
     let default_home = render_home(&WebState::default());
     assert!(!default_home.contains("<h2>BitTorrent diagnostics</h2>"));
-    let controls = bt_controls(4, "payload.bin", false);
+    let controls = bt_controls(4, "payload.bin", false, true);
+    assert!(controls.contains("class=\"controls bt-controls\""));
     assert!(controls.contains("action=\"/bt-probe\""));
     assert!(controls.contains("name=\"id\" value=\"4\""));
     assert!(controls.contains(">Check trackers</button>"));
+    let without_trackers = bt_controls(4, "payload.bin", false, false);
+    assert!(!without_trackers.contains("action=\"/bt-probe\""));
+    assert!(!without_trackers.contains("Check trackers"));
+    let mut enabled_empty = WebState {
+        bt_dht: Some(BtDhtRow {
+            enabled: true,
+            ..BtDhtRow::default()
+        }),
+        ..WebState::default()
+    };
+    assert!(render_home(&enabled_empty).contains("peer discovery uses DHT"));
+    enabled_empty.bittorrent.push(BtRow {
+        id: 5,
+        name: "dht-only.bin".into(),
+        state: "live".into(),
+        ..BtRow::default()
+    });
+    let dht_only = render_home(&enabled_empty);
+    assert!(dht_only.contains("dht-only.bin"));
+    assert!(dht_only.contains("action=\"/bt-match\""));
+    assert!(!dht_only.contains("action=\"/bt-probe\""));
+    assert!(!dht_only.contains(">Check trackers</button>"));
 }
 
 #[test]
