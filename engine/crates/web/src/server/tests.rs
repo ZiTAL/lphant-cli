@@ -298,12 +298,14 @@ fn downloads_page_shows_table_and_addlink_form() {
 
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     // Unified link form and torrent upload form.
-    assert!(response.contains("<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">"));
+    assert!(response.contains(
+        "<form id=\"add-link-form\" class=\"quick-add-link\" method=\"post\" action=\"/add-link\">"
+    ));
     assert!(response.contains("name=\"link\""));
-    assert!(response.contains("<form id=\"bt-upload-form\" method=\"post\" action=\"/bt-upload\">"));
+    assert!(response.contains("<form id=\"bt-upload-form\" class=\"quick-add-upload\" method=\"post\" action=\"/bt-upload\">"));
     assert!(response.contains("type=\"file\""));
     assert!(response.contains(">Add</button>"));
-    assert!(response.contains(">Upload torrent</button>"));
+    assert!(response.contains(">Upload</button>"));
     // Listing table: name / network / size / progress columns.
     assert!(response.contains("<tr><th class=\"details-cell\">Info</th><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th></tr>"));
     assert!(!response.contains("<th>Speed</th><th>Uploaded</th>"));
@@ -525,9 +527,7 @@ fn kad_and_bittorrent_pages_and_json() {
     let response = http_request(address, "GET", "/KadPage.asp", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Home</title>"));
-    assert!(response.contains("<h2>Add</h2>"));
-    assert!(response.contains("<summary>Add by link</summary>"));
-    assert!(response.contains("<summary>Upload .torrent file</summary>"));
+    assert!(response.contains("<div class=\"quick-add\">"));
     assert!(!response.contains("Kad network"));
 
     let response = http_request(address, "GET", "/bittorrent", None, "");
@@ -568,9 +568,11 @@ fn downloads_page_empty_still_shows_form() {
     worker.join().unwrap().unwrap();
 
     assert!(response.starts_with("HTTP/1.1 200 OK"));
-    assert!(response.contains("<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">"));
+    assert!(response.contains(
+        "<form id=\"add-link-form\" class=\"quick-add-link\" method=\"post\" action=\"/add-link\">"
+    ));
     assert!(response.contains("name=\"link\""));
-    assert!(response.contains("<form id=\"bt-upload-form\" method=\"post\" action=\"/bt-upload\">"));
+    assert!(response.contains("<form id=\"bt-upload-form\" class=\"quick-add-upload\" method=\"post\" action=\"/bt-upload\">"));
     assert!(response.contains("<tr><td class=\"empty\" colspan=\"8\">Empty — add an eDonkey link or a torrent above.</td></tr>"));
 }
 
@@ -2154,9 +2156,7 @@ fn amuleweb_login_and_welcome_parity() {
     assert_nav(&response, "/logout", "normal", "Logout");
     assert!(!response.contains("aria-label=\"Network filter\""));
     assert!(!response.contains("?network="));
-    assert!(response.contains("<h2>Add</h2>"));
-    assert!(response.contains("<summary>Add by link</summary>"));
-    assert!(response.contains("<summary>Upload .torrent file</summary>"));
+    assert!(response.contains("<div class=\"quick-add\">"));
     assert!(
         response.contains("<td class=\"cell-name\" data-label=\"Name\">file.bin</td>"),
         "{response}"
@@ -2275,7 +2275,9 @@ fn amuleweb_pages_render_real_state() {
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Home</title>"));
     assert_nav(&response, "/", "normal active", "Home");
-    assert!(response.contains("<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">"));
+    assert!(response.contains(
+        "<form id=\"add-link-form\" class=\"quick-add-link\" method=\"post\" action=\"/add-link\">"
+    ));
     assert!(response.contains("<td class=\"cell-name\" data-label=\"Name\">file.bin</td>"));
     assert!(response.contains("aria-valuetext=\"25.0% (50 B / 200 B)\""));
 
@@ -2862,16 +2864,19 @@ fn home_filters_and_search_workflows() {
     assert!(!home.contains("aria-label=\"Network filter\""));
     assert!(!home.contains("?network="));
     assert!(!home.contains("Kad network"));
-    assert!(home.contains("<h2>Add</h2>"));
-    assert!(home.contains("<summary>Add by link</summary>"));
-    assert!(home.contains("<summary>Upload .torrent file</summary>"));
+    assert!(home.contains("<div class=\"quick-add\">"));
+    assert!(!home.contains("<details"));
     assert!(!home.contains("Add link"));
     assert!(!home.contains("Add torrent"));
     assert_eq!(
         home.matches("<button type=\"submit\">Add</button>").count(),
         1
     );
-    assert!(home.contains("<button type=\"submit\">Upload torrent</button>"));
+    assert_eq!(
+        home.matches("<button type=\"submit\">Upload</button>")
+            .count(),
+        1
+    );
     assert!(home.contains("ed2k.bin"));
     assert!(home.contains("kad.bin"));
     assert!(home.contains("torrent.bin"));
@@ -2895,11 +2900,7 @@ fn home_filters_and_search_workflows() {
         assert!(page.contains("torrent.bin"), "{path}: {page}");
         assert!(page.contains("peer-ed2k"), "{path}: {page}");
         assert!(page.contains("peer-kad"), "{path}: {page}");
-        assert!(page.contains("<h2>Add</h2>"), "{path}: {page}");
-        assert!(
-            page.contains("<summary>Upload .torrent file</summary>"),
-            "{path}: {page}"
-        );
+        assert!(page.contains("<div class=\"quick-add\">"), "{path}: {page}");
         assert!(
             !page.contains("aria-label=\"Network filter\""),
             "{path}: {page}"
@@ -3593,10 +3594,11 @@ fn pages_share_accessible_responsive_shell() {
     assert!(downloads.contains("button.icon-button.success{border-color:var(--ok-line)"));
     assert!(downloads.contains("button.icon-button.accent{border-color:var(--accent)"));
     assert!(downloads.contains("role=\"progressbar\""));
-    assert!(
-        downloads.contains("<label for=\"add-link\">eDonkey link, magnet or .torrent URL</label>")
-    );
-    assert!(downloads.contains("<label for=\"torrent-file\">Torrent file (.torrent)</label>"));
+    assert!(downloads.contains(
+        "<label class=\"sr-only\" for=\"add-link\">eDonkey link, magnet or .torrent URL</label>"
+    ));
+    assert!(downloads
+        .contains("<label class=\"sr-only\" for=\"torrent-file\">Torrent file (.torrent)</label>"));
     assert!(downloads
         .contains("class=\"icon-button accent\" aria-label=\"Stop\" title=\"Stop — active\""));
     assert!(downloads.contains(
@@ -3616,13 +3618,14 @@ fn pages_share_accessible_responsive_shell() {
     assert!(config.contains("data-config-control"));
 
     let bittorrent = http_request(address, "GET", "/bittorrent", None, "");
-    assert!(
-        bittorrent.contains("<label for=\"add-link\">eDonkey link, magnet or .torrent URL</label>")
-    );
-    assert!(bittorrent.contains("<summary>Upload .torrent file</summary>"));
-    assert!(bittorrent.contains("<label for=\"torrent-file\">Torrent file (.torrent)</label>"));
+    assert!(bittorrent.contains(
+        "<label class=\"sr-only\" for=\"add-link\">eDonkey link, magnet or .torrent URL</label>"
+    ));
+    assert!(bittorrent.contains("<div class=\"quick-add\">"));
+    assert!(bittorrent
+        .contains("<label class=\"sr-only\" for=\"torrent-file\">Torrent file (.torrent)</label>"));
     assert!(bittorrent.contains(">Add</button>"));
-    assert!(bittorrent.contains(">Upload torrent</button>"));
+    assert!(bittorrent.contains(">Upload</button>"));
 
     let servers = http_request(address, "GET", "/servers", None, "");
     assert!(servers.contains("No servers loaded yet."));
@@ -3887,9 +3890,8 @@ fn feedback_scripts_cover_working_done_and_error_states() {
 fn home_forms_report_inline_feedback_and_refresh_state() {
     let home = render_home(&WebState::default());
     let page = page_shell_with_logout("Home", "Home", None, true, &home);
-    assert!(home.contains("id=\"add-link-status\""));
-    assert!(home.contains("role=\"status\" aria-live=\"polite\""));
-    assert!(home.contains("id=\"bt-upload-status\""));
+    assert!(!home.contains("<details"));
+    assert!(home.contains("class=\"quick-add\""));
     assert!(home.contains("window.enhanceForm"));
     assert!(home.contains("endpoint: '/add-link'"));
     assert!(home.contains("endpoint: '/bt-upload'"));
@@ -3914,14 +3916,17 @@ fn home_forms_report_inline_feedback_and_refresh_state() {
     assert!(home.contains("function formatSpeed"));
     assert!(home.contains("document.hidden"));
     assert!(!home.contains("progress-peers"));
-    assert!(home.contains("<h2>Add</h2>"));
-    assert!(home.contains("<summary>Add by link</summary>"));
-    assert!(home.contains("<summary>Upload .torrent file</summary>"));
+    assert!(home.contains("<div class=\"quick-add\">"));
+    assert!(!home.contains("<details"));
     assert_eq!(
         home.matches("<button type=\"submit\">Add</button>").count(),
         1
     );
-    assert!(home.contains("<button type=\"submit\">Upload torrent</button>"));
+    assert_eq!(
+        home.matches("<button type=\"submit\">Upload</button>")
+            .count(),
+        1
+    );
     assert!(!home.contains("aria-label=\"Network filter\""));
     assert!(!home.contains("Kad network"));
 }
@@ -4290,19 +4295,21 @@ fn pages_localize_to_configured_language() {
     assert!(es.contains("<html lang=\"es-ES\">"), "{es}");
     assert!(es.contains("window.LPHANT_I18N"), "{es}");
     assert!(es.contains("Inicio"), "{es}");
-    assert!(es.contains("<h2>Añadir</h2>"), "{es}");
-    assert!(es.contains("Añadir por enlace"), "{es}");
-    assert!(es.contains("Subir archivo .torrent"), "{es}");
+    assert!(es.contains(">Añadir</button>"), "{es}");
+    assert!(es.contains("Enlace eDonkey, magnet o URL .torrent"), "{es}");
+    assert!(es.contains("Archivo torrent (.torrent)"), "{es}");
+    assert!(es.contains(">Subir</button>"), "{es}");
     assert!(es.contains("Descargas"), "{es}");
     assert!(es.contains("Subidas"), "{es}");
     assert!(es.contains("Configuración"), "{es}");
     assert!(es.contains("\"Added\":\"Añadido\""), "{es}");
-    assert!(!es.contains("<h2>Add</h2>"), "{es}");
+    assert!(!es.contains(">Add</button>"), "{es}");
 
     let eu = localize_html(Lang::Eu, &render_home(&state_for("eu-ES")));
     assert!(eu.contains("<html lang=\"eu-ES\">"), "{eu}");
     assert!(eu.contains("Hasiera"), "{eu}");
     assert!(eu.contains("Gehitu"), "{eu}");
+    assert!(eu.contains(">Gehitu</button>"), "{eu}");
     assert!(eu.contains("Deskargak"), "{eu}");
     assert!(eu.contains("Bilaketa"), "{eu}");
 
@@ -4315,7 +4322,8 @@ fn pages_localize_to_configured_language() {
 
     let en = localize_html(Lang::En, &render_home(&state_for("en-US")));
     assert!(en.contains("<html lang=\"en-US\">"), "{en}");
-    assert!(en.contains("<h2>Add</h2>"), "{en}");
+    assert!(en.contains("<div class=\"quick-add\">"), "{en}");
+    assert!(en.contains(">Add</button>"), "{en}");
     assert!(en.contains("Downloads"), "{en}");
     assert!(en.contains("window.tr=function(key){return key;}"), "{en}");
 
@@ -4389,7 +4397,7 @@ fn http_pages_apply_configured_language_and_js_catalog() {
     assert!(es.starts_with("HTTP/1.1 200 OK"), "{es}");
     assert!(es.contains("<html lang=\"es-ES\">"), "{es}");
     assert!(es.contains("Inicio"), "{es}");
-    assert!(es.contains("<h2>Añadir</h2>"), "{es}");
+    assert!(es.contains(">Añadir</button>"), "{es}");
     assert!(es.contains("Descargas"), "{es}");
     assert!(es.contains("window.LPHANT_I18N"), "{es}");
     assert!(es.contains("\"Home\":\"Inicio\""), "{es}");
@@ -4402,6 +4410,7 @@ fn http_pages_apply_configured_language_and_js_catalog() {
     assert!(eu.contains("<html lang=\"eu-ES\">"), "{eu}");
     assert!(eu.contains("Hasiera"), "{eu}");
     assert!(eu.contains("Gehitu"), "{eu}");
+    assert!(eu.contains(">Gehitu</button>"), "{eu}");
     assert!(eu.contains("\"Home\":\"Hasiera\""), "{eu}");
     worker.join().unwrap();
 
@@ -4512,13 +4521,15 @@ fn home_details_toggle_and_panels_render() {
         ..WebState::default()
     };
     let html = render_home(&state);
-    assert!(html.contains("<h2>Add</h2>"));
-    assert!(html.contains("<details class=\"add-drawer\"><summary>Add by link</summary>"));
-    assert!(html.contains("<details class=\"add-drawer\"><summary>Upload .torrent file</summary>"));
-    assert!(html.contains("<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">"));
-    assert!(html.contains("<form id=\"bt-upload-form\" method=\"post\" action=\"/bt-upload\">"));
+    assert!(html.contains("<div class=\"quick-add\">"));
+    assert!(!html.contains("<details"));
+    assert!(html.contains(
+        "<form id=\"add-link-form\" class=\"quick-add-link\" method=\"post\" action=\"/add-link\">"
+    ));
+    assert!(html.contains(
+        "<form id=\"bt-upload-form\" class=\"quick-add-upload\" method=\"post\" action=\"/bt-upload\">"
+    ));
     assert!(html.contains("type=\"file\""));
-    assert!(!html.contains("<details class=\"add-drawer\" open>"));
     assert!(html.contains("<h2>Downloads</h2>"));
     assert!(html.contains("<h2>Uploads</h2>"));
     assert!(html.contains(

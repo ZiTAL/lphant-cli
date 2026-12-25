@@ -1,3 +1,27 @@
+## 0.5.28 — 2026-12-25
+
+Release que simplifica la Home quitando los desplegables de **Add** y deja los
+dos controles de alta siempre visibles en una barra compacta (publicada en
+GitHub el 2026-12-25).
+
+### Changed
+- Home: eliminada la tarjeta **Add** con los dos `<details>` (`Add by link` y
+  `Upload .torrent file`); ya no hay secciones colapsables. En su lugar hay una
+  barra `.quick-add` con el formulario de enlace unificado (`ed2k://`,
+  `magnet:` o URL `.torrent`) y el formulario de subida `.torrent` directamente
+  visibles (en una fila en escritorio y apilados en móvil).
+- Los botones pasan a **Add** y **Upload**; las etiquetas de los campos quedan
+  como `sr-only` para mantener la accesibilidad y el mínimo ruido visual. Se
+  conservan los mismos IDs (`#add-link-form`, `#add-link`, `#bt-upload-form`,
+  `#torrent-file`), endpoints (`/add-link`, `/bt-upload`), validaciones,
+  feedback por toast y traducciones en inglés/español/euskara/francés.
+- Tests: **472** (actualizados los asserts de render i18n/shell al nuevo
+  marcado sin `<details>`); Playwright Home **39/39** y i18n **26/26** checks.
+- Release: `v0.5.28` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `41824b1d185cd721508c214cad0db8e28e9ca0a885845cf1e0baa11c0b7e303e`).
+  Tests: **472** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+
 # Changelog
 
 ## 0.5.27 — 2026-12-25

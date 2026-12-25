@@ -24,9 +24,10 @@ y la cross-network automática, `v0.5.23` publicada el 2026-12-25 con el
 botón de info al inicio de cada fila y scroll al detalle, `v0.5.24`
 publicada el 2026-12-25 con la Home responsive sin scroll horizontal y
 `v0.5.25` publicada el 2026-12-25 con alta unificada por enlace y subida de
-`.torrent`, `v0.5.26` publicada el 2026-12-25 con i18n completa (en/es/eu/fr)
-y `v0.5.27` publicada el 2026-12-25 con Uploaded eDonkey+BitTorrent persistente
-en Files;
+`.torrent`, `v0.5.26` publicada el 2026-12-25 con i18n completa (en/es/eu/fr),
+`v0.5.27` publicada el 2026-12-25 con Uploaded eDonkey+BitTorrent persistente
+en Files y `v0.5.28` publicada el 2026-12-25 con la Home **Add** sin
+desplegables;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -905,6 +906,20 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto (`557aa5...7f814d7cbe`,
   backup `config.xml.bak-0.5.26-prev36`), torrent GTA 100% en seeding
   (`uploaded=0` recién reiniciado; el sidecar se crea al reanudar subida).
+
+## AH. Release v0.5.28 (2026-12-25) — [x]
+
+- Home: eliminados los dos `<details class="add-drawer">` de **Add** (y su
+  tarjeta) y sustituidos por `.quick-add` con los formularios de enlace y
+  subida `.torrent` siempre visibles; botones **Add** / **Upload**, etiquetas
+  `sr-only`, mismos IDs/endpoints/toasts/i18n. CSS compacto responsive.
+- Bump a `0.5.28`; **472 tests**; `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` con `/usr/bin/rustc` verdes; Playwright Home 39/39 + i18n 26/26.
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `41824b1d185cd721508c214cad0db8e28e9ca0a885845cf1e0baa11c0b7e303e`);
+  release `v0.5.28` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.28`; verificación de servicio/web/config y
+  backup del binario anterior.
 
 ## Criterio de terminación del bucle
 

@@ -2499,13 +2499,12 @@ tr:last-child td{border-bottom:0}
 .filter.active{border-color:var(--accent);background:var(--accent);color:var(--surface)}
 .forms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 24px}
 .forms-grid .card{margin:0}
-.add-card{margin-bottom:24px}
-.add-drawer{margin:8px 0 0;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle)}
-.add-drawer summary{display:flex;align-items:center;min-height:44px;color:var(--ink);font-weight:600;cursor:pointer;list-style:none}
-.add-drawer summary::-webkit-details-marker{display:none}
-.add-drawer summary::after{margin-left:auto;color:var(--muted);content:"+"}
-.add-drawer[open] summary::after{content:"−"}
-.add-drawer form{margin:12px 0 16px}
+.quick-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 24px}
+.quick-add form{display:flex;flex:1 1 420px;align-items:center;gap:8px;min-width:0;margin:0}
+.quick-add form.quick-add-upload{flex:1 1 300px}
+.quick-add input{flex:1 1 0;width:0;min-width:0}
+.quick-add input[type="file"]{padding:8px;font-size:14px}
+.quick-add button{flex:none;white-space:nowrap}
 .details-toggle{display:inline-flex;align-items:center;justify-content:center;width:44px;min-width:44px;height:44px;padding:0;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink)}
 .details-toggle:hover,.details-toggle[aria-expanded="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .details-info{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -3220,11 +3219,10 @@ fn bt_controls(lang: Lang, id: usize, name: &str, paused: bool) -> String {
 }
 
 fn render_addlink_form() -> &'static str {
-    "<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">\
-     <div class=\"field\"><label for=\"add-link\">eDonkey link, magnet or .torrent URL</label>\
-     <input id=\"add-link\" name=\"link\" type=\"text\" placeholder=\"ed2k://... | magnet:... | https://.../file.torrent\" required></div>\
-     <button type=\"submit\">Add</button>\
-     <p id=\"add-link-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form>"
+    "<form id=\"add-link-form\" class=\"quick-add-link\" method=\"post\" action=\"/add-link\">\
+     <label class=\"sr-only\" for=\"add-link\">eDonkey link, magnet or .torrent URL</label>\
+     <input id=\"add-link\" name=\"link\" type=\"text\" placeholder=\"ed2k://... | magnet:... | https://.../file.torrent\" required>\
+     <button type=\"submit\">Add</button></form>"
 }
 
 fn stat(label: &str, value: &str) -> String {
@@ -3907,9 +3905,7 @@ fn render_home(state: &WebState) -> String {
     );
 
     let forms = format!(
-        "<section class=\"card add-card\"><h2>Add</h2>\
-         <details class=\"add-drawer\"><summary>Add by link</summary>{}</details>\
-         <details class=\"add-drawer\"><summary>Upload .torrent file</summary>{}</details></section>",
+        "<div class=\"quick-add\">{}{}</div>",
         render_addlink_form(),
         render_torrent_upload_form()
     );
@@ -5047,11 +5043,10 @@ const FILES_SCRIPT: &str = r#"<script>
 </script>"#;
 
 fn render_torrent_upload_form() -> &'static str {
-    "<form id=\"bt-upload-form\" method=\"post\" action=\"/bt-upload\">\
-     <div class=\"field\"><label for=\"torrent-file\">Torrent file (.torrent)</label>\
-     <input id=\"torrent-file\" name=\"file\" type=\"file\" accept=\".torrent,application/x-bittorrent\" required></div>\
-     <button type=\"submit\">Upload torrent</button>\
-     <p id=\"bt-upload-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form>"
+    "<form id=\"bt-upload-form\" class=\"quick-add-upload\" method=\"post\" action=\"/bt-upload\">\
+     <label class=\"sr-only\" for=\"torrent-file\">Torrent file (.torrent)</label>\
+     <input id=\"torrent-file\" name=\"file\" type=\"file\" accept=\".torrent,application/x-bittorrent\" required>\
+     <button type=\"submit\">Upload</button></form>"
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

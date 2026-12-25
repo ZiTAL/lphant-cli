@@ -106,6 +106,7 @@ const ENTRIES: &[Entry] = &[
     ("eDonkey link, magnet or .torrent URL", "Enlace eDonkey, magnet o URL .torrent", "eDonkey esteka, magnet edo .torrent URLa", "Lien eDonkey, magnet ou URL .torrent"),
     ("Torrent file (.torrent)", "Archivo torrent (.torrent)", "Torrent fitxategia (.torrent)", "Fichier torrent (.torrent)"),
     ("Upload torrent", "Subir torrent", "Igo torrenta", "Importer le torrent"),
+    ("Upload", "Subir", "Igo", "Téléverser"),
     ("Downloads", "Descargas", "Deskargak", "Téléchargements"),
     ("Uploads", "Subidas", "Igoketak", "Téléversements"),
     ("Info", "Info", "Infoa", "Infos"),

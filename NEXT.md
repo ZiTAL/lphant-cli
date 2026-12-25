@@ -5,10 +5,11 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-25): **472 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.27`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con Files Uploaded sumando eDonkey + BitTorrent y acumulado persistente
-(`v0.5.26` añadió i18n completa en/es/eu/fr; `v0.5.25` el alta unificada por
-enlace y la subida de `.torrent`; `v0.5.24`
+completas; **`v0.5.28`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con la Home **Add** sin desplegables y los controles de enlace/subida
+siempre visibles (`v0.5.27` sumó en Files Uploaded eDonkey + BitTorrent
+persistente; `v0.5.26` añadió i18n completa en/es/eu/fr; `v0.5.25` el alta
+unificada por enlace y la subida de `.torrent`; `v0.5.24`
 añadió la Home responsive sin scroll horizontal; `v0.5.23` el botón de info
 con scroll; `v0.5.22` `HybridListenPort` / `--hybrid-port`, 42 claves, la Home
 simplificada y la cross-network automática)
