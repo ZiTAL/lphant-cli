@@ -2341,7 +2341,7 @@ fn respond(stream: &mut TcpStream, code: u16, content_type: &str, body: &str) ->
         _ => "OK",
     };
     let response = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(response.as_bytes())?;
@@ -5019,7 +5019,7 @@ fn render_files(state: &WebState) -> String {
     let rows_empty = rows.is_empty();
     if rows_empty {
         rows.push_str(
-            "<tr><td class=\"empty\" colspan=\"7\">No shared files yet. Completed downloads are shared automatically when an eDonkey service is running; change folders in Config → Files / Sharing.</td></tr>",
+            "<tr><td class=\"empty\" colspan=\"7\">No shared files yet. Files placed in Shared folders and completed downloads are shared automatically when an eDonkey service is running; change folders in Config → Files / Sharing.</td></tr>",
         );
     }
     let rows_class = data_table_class(rows_empty, "");
@@ -5044,7 +5044,7 @@ fn render_files(state: &WebState) -> String {
     page_shell_with_logout(
         "Files",
         "Files",
-        Some((20, "/files")),
+        Some((5, "/files")),
         web_password_configured(state),
         &content,
     )

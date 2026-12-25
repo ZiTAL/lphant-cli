@@ -943,6 +943,53 @@ fn shared_folders_refresh_without_restart_on_config_change() {
 }
 
 #[test]
+fn own_file_in_shared_folder_appears_in_web_files_snapshot() {
+    let dir = unique_path("shared-web");
+    let shared = dir.join("shared");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("mine.bin"), b"my own shared file").unwrap();
+
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    let mut session = Session::new(config, Vec::new());
+    session.start_web(0, None).unwrap();
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+        ..ServiceConfig::default()
+    });
+    run_shared_folder_scan(&mut session);
+    session.tick();
+    {
+        let state = session.web_state.as_ref().unwrap().read().unwrap();
+        assert_eq!(state.shared_files.len(), 1, "{:?}", state.shared_files);
+        assert_eq!(state.shared_files[0].name, "mine.bin");
+        assert_eq!(state.shared_files[0].path, shared.join("mine.bin"));
+    }
+
+    std::fs::write(shared.join("later.bin"), b"added later").unwrap();
+    run_shared_folder_scan(&mut session);
+    session.tick();
+    let state = session.web_state.as_ref().unwrap().read().unwrap();
+    assert_eq!(state.shared_files.len(), 2, "{:?}", state.shared_files);
+    assert!(state.shared_files.iter().any(|row| row.name == "later.bin"));
+
+    drop(state);
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn shared_folders_refresh_automatically_when_entries_move() {
     let dir = unique_path("shared-watch");
     let shared = dir.join("shared");

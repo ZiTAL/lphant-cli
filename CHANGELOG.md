@@ -1,3 +1,26 @@
+## 0.5.31 — 2026-12-25
+
+Release que asegura que los ficheros propios en `SharedFolders` aparezcan
+siempre en **Files** y refresca la vista sin caché (publicada en GitHub el
+2026-12-25).
+
+### Fixed
+- Files: las respuestas HTML dinámicas llevan `Cache-Control: no-store` y la
+  página **Files** se auto-refresca cada 5 s (antes 20 s) para que un fichero
+  añadido a `SharedFolders` aparezca pronto aunque se hubiera visto el estado
+  vacío tras un reinicio.
+- El estado vacío de **Files** ahora explica que se comparten automáticamente
+  tanto los ficheros colocados en **Shared folders** como las descargas
+  completadas (traducción actualizada en es/eu/fr).
+- Tests: **473** (+1 de sesión: un fichero propio en `SharedFolders` aparece en
+  el snapshot web de **Files**, y otro añadido después también tras el
+  escaneo); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes;
+  Playwright verifica que un fichero nuevo aparece por auto-refresh en <5 s
+  sin overflow ni errores.
+- Release: `v0.5.31` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `cef633e4bf19b8a9f307769ba268a491f0b69ec0d63e7127bdee7d89043b6aec`).
+
 ## 0.5.30 — 2026-12-25
 
 Release que muestra iconos de dirección en los controles de ordenación de

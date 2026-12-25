@@ -29,8 +29,10 @@ publicada el 2026-12-25 con la Home responsive sin scroll horizontal y
 en Files, `v0.5.28` publicada el 2026-12-25 con la Home **Add** sin
 desplegables, `v0.5.29` publicada el 2026-12-25 con **Search** sin texto de
 ayuda, sin placeholder `ubuntu`, sin botón **Apply** y **Results per page**
-auto-aplicado y `v0.5.30` publicada el 2026-12-25 con iconos de flecha para
-ascendente/descendente en los controles de orden de **Search**;
+auto-aplicado, `v0.5.30` publicada el 2026-12-25 con iconos de flecha para
+ascendente/descendente en los controles de orden de **Search** y `v0.5.31`
+publicada el 2026-12-25 con **Files** sin caché y auto-refrescada cada 5 s para
+mostrar ficheros propios en `SharedFolders`;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -966,6 +968,23 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   web 302 `/login` en `:4711`, `/home/pi/lphant/src` sincronizado/recompilado,
   `config.xml` intacto (`557aa5...7f814d7cbe`,
   backup `config.xml.bak-0.5.29-prev39`), torrent GTA 100% en seeding.
+
+## AK. Release v0.5.31 (2026-12-25) — [x]
+
+- Files: respuestas HTML con `Cache-Control: no-store`; auto-refresco de
+  **Files** de 20 s a 5 s para reflejar pronto ficheros añadidos a
+  `SharedFolders`; mensaje vacío aclarado para mencionar ficheros propios en
+  **Shared folders** además de descargas completadas (es/eu/fr actualizados).
+- Nuevo test de sesión: un fichero propio en `SharedFolders` (y otro añadido
+  después) aparece en `WebState.shared_files` tras el escaneo y `tick`.
+- Bump a `0.5.31`; **473 tests**; `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` con `/usr/bin/rustc` verdes; Playwright confirma auto-refresco del
+  fichero nuevo sin overflow ni errores.
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `cef633e4bf19b8a9f307769ba268a491f0b69ec0d63e7127bdee7d89043b6aec`);
+  release `v0.5.31` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.31`; verificación de servicio/web/config y
+  backup de binario/config previos.
 
 ## Criterio de terminación del bucle
 

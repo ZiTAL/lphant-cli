@@ -710,6 +710,7 @@ fn files_page_renders_shared_files_and_priority_controls() {
     });
     let response = http_request(address, "GET", "/files", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
+    assert!(response.contains("Cache-Control: no-store"));
     assert!(response.contains("<title>Files</title>"));
     assert_nav(&response, "/files", "normal active", "Files");
     assert!(response.contains("<span class=\"stat-label\">Shared files</span><strong>1</strong>"));
@@ -744,6 +745,8 @@ fn files_page_renders_shared_files_and_priority_controls() {
 
     let empty = render_files(&WebState::default());
     assert!(empty.contains("No shared files yet."));
+    assert!(empty.contains("Files placed in Shared folders"));
+    assert!(empty.contains("<meta http-equiv=\"Refresh\" content=\"5;URL=/files\">"));
     assert!(empty.contains("Not configured"));
 }
 
