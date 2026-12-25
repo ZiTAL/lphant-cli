@@ -208,8 +208,9 @@ ejecución.
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
 - **Pendiente de release (2026-12-25):** puerto de seeding híbrido
   configurable con `HybridListenPort` (0 = efímero) y `--hybrid-port`;
-  `config.xml` pasa a 42 claves y `attach` informa del listener o del error de
-  bind. **457 tests**.
+  `config.xml` pasa a 42 claves, `attach` informa del listener o del error de
+  bind y Home/diagnóstico + `/api/status` exponen `hybrid_listeners`.
+  **458 tests**.
 - **Release `v0.5.21`:** publicada en GitHub el 2026-12-24 y desplegada en
   `opi5` (ARM64) con el pulido UI/UX del resto de páginas web (estados vacíos
   accionables, badges neutros, tablas y acciones adaptables y error de login

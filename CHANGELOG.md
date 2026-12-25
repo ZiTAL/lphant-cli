@@ -13,9 +13,14 @@
 - `BtHybridWorker::listen_error()` exposes bind failures while outgoing
   hybrid transfers continue; `attach`/`match-attach` reports
   `hybrid bt listener: <addr>` or `hybrid bt listener disabled: <bind error>`.
-- Tests: fixed-port bind and occupied-port conflict in the hybrid worker, plus
-  CLI/config port resolution, migration and attach diagnostics (**457 tests**
-  total; +2).
+- Web/API hybrid seeding diagnostics: `WebState`/`/api/status` now include
+  `hybrid_listeners` (`name`, `address`, `error`), and the Home/BitTorrent
+  **BitTorrent diagnostics** card renders a **Hybrid seeding listeners** table
+  with `Listening`/`Bind error`/`Disabled` badges and sanitized bind errors,
+  even when DHT/trackers are absent.
+- Tests: fixed-port bind and occupied-port conflict in the hybrid worker,
+  CLI/config port resolution and migration, attach diagnostics and web
+  listener table/JSON (**458 tests** total; +3).
 
 ## 0.5.21 — 2026-12-24
 

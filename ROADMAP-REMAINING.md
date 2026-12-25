@@ -5,10 +5,11 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 457 tests en `main` (395 en `v0.5.17`, 414 en
+por el usuario el 2026-12-23; 458 tests en `main` (395 en `v0.5.17`, 414 en
 `v0.5.18`, 455 en `v0.5.21`; +41 por el híbrido real eDonkey+BitTorrent, su
 ampliación BT, el matcher cruzado manual y el diagnóstico de trackers/DHT
-BitTorrent, +2 por el puerto de seeding híbrido configurable);
+BitTorrent, +2 por el puerto de seeding híbrido configurable y +1 por el
+diagnóstico web/API del listener híbrido);
 versión `0.5.19` publicada en GitHub el 2026-12-24 y desplegada en `opi5`
 (ARM64) con el híbrido real, la ampliación BT, el matcher cruzado manual y el
 diagnóstico de trackers/DHT; `v0.5.20` publicada y desplegada en `opi5`
@@ -698,6 +699,23 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.22` solo con aprobación):
 - **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
   explícita (el deploy migraría `config.xml` a 42 claves). Seguimiento
   read-only del torrent GTA en curso (92.6% al iniciar la sesión).
+
+## Y. Post-v0.5.21 — diagnóstico web/API del listener de seeding híbrido (2026-12-25) — [x]
+
+- `lphant-web::HybridListenerRow` y `WebState.hybrid_listeners` (`name`,
+  `address`, `error`); `Session::web_snapshot` los calcula desde los workers
+  híbridos activos y `copy_snapshot` los refresca.
+- Home/BitTorrent: la tarjeta **BitTorrent diagnostics** incluye la tabla
+  **Hybrid seeding listeners** con badges `Listening`/`Bind error`/`Disabled`
+  y errores saneados, incluso sin DHT/trackers configurados.
+- `/api/status` añade `hybrid_listeners` (array JSON con `name`/`address`/
+  `error`), manteniendo intactos `bittorrent` y el resto de campos.
+- Tests: **458** en total (+1 test web de render/JSON; aserciones de snapshot
+  en el test de attach híbrido). `cargo fmt --all --check`,
+  `cargo test --workspace`, `./tests/all.sh` y `clippy -D warnings` con
+  `/usr/bin/rustc` en verde.
+- **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
+  explícita; seguimiento read-only del torrent GTA en curso.
 
 ## Criterio de terminación del bucle
 

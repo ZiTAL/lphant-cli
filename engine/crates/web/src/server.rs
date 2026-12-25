@@ -353,6 +353,14 @@ pub struct BtDhtRow {
     pub outstanding_requests: usize,
 }
 
+/// One active hybrid download's incoming BitTorrent seeding listener.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HybridListenerRow {
+    pub name: String,
+    pub address: String,
+    pub error: Option<String>,
+}
+
 /// One configured or probed BitTorrent tracker.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BtTrackerRow {
@@ -394,6 +402,8 @@ pub struct WebState {
     pub bt_dht: Option<BtDhtRow>,
     pub bt_trackers_enabled: bool,
     pub bt_trackers: Vec<BtTrackerRow>,
+    /// Incoming seeding listeners of attached hybrid downloads.
+    pub hybrid_listeners: Vec<HybridListenerRow>,
     /// A foreground probe command is queued for the REPL loop.
     pub bt_probe_pending: bool,
     pub ed2k_search_query: String,
@@ -438,6 +448,7 @@ impl Default for WebState {
             bt_dht: None,
             bt_trackers_enabled: false,
             bt_trackers: Vec::new(),
+            hybrid_listeners: Vec::new(),
             bt_probe_pending: false,
             ed2k_search_query: String::new(),
             ed2k_search_results: Vec::new(),
@@ -2827,15 +2838,52 @@ fn render_bt_option(value: Option<u64>, suffix: &str) -> String {
 }
 
 fn render_bt_diagnostics(state: &WebState) -> String {
-    if state.bt_dht.is_none() && state.bt_trackers.is_empty() {
+    if state.bt_dht.is_none() && state.bt_trackers.is_empty() && state.hybrid_listeners.is_empty() {
         return String::new();
     }
     let mut body = String::new();
     body.push_str(
-        "<p class=\"muted\">DHT stats reported by librqbit. Tracker probes run only when you choose Check trackers.</p>",
+        "<p class=\"muted\">DHT stats reported by librqbit. Incoming seeding listeners of hybrid downloads are shown below; tracker probes run only when you choose Check trackers.</p>",
     );
     if state.bt_probe_pending {
         body.push_str("<p class=\"muted\" role=\"status\">Checking trackers…</p><script>setTimeout(function(){window.location.reload();}, 2000);</script>");
+    }
+    if !state.hybrid_listeners.is_empty() {
+        let mut rows = String::new();
+        for listener in &state.hybrid_listeners {
+            let (status, address) = match (&listener.error, listener.address.is_empty()) {
+                (Some(_), _) => (
+                    "<span class=\"badge danger\">Bind error</span>",
+                    "—".to_string(),
+                ),
+                (None, false) => (
+                    "<span class=\"badge ok\">Listening</span>",
+                    format!("<code>{}</code>", escape(&listener.address)),
+                ),
+                (None, true) => (
+                    "<span class=\"badge neutral\">Disabled</span>",
+                    "—".to_string(),
+                ),
+            };
+            let error = listener
+                .error
+                .as_deref()
+                .map(escape)
+                .unwrap_or_else(|| "—".to_string());
+            rows.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td class=\"tracker-error\">{}</td></tr>",
+                escape(&listener.name),
+                status,
+                address,
+                error
+            ));
+        }
+        body.push_str(&table_wrap(
+            "data-table hybrid-listeners-table",
+            &format!(
+                "<thead><tr><th>Hybrid download</th><th>Seeding listener</th><th>Listen address</th><th>Bind error</th></tr></thead><tbody>{rows}</tbody>"
+            ),
+        ));
     }
     if let Some(dht) = &state.bt_dht {
         if dht.enabled {
@@ -4742,6 +4790,19 @@ fn render_json(state: &WebState) -> String {
         })
         .collect();
 
+    let hybrid_listeners: Vec<String> = state
+        .hybrid_listeners
+        .iter()
+        .map(|listener| {
+            format!(
+                "{{\"name\":\"{}\",\"address\":\"{}\",\"error\":{}}}",
+                escape_json(&listener.name),
+                escape_json(&listener.address),
+                json_optional_string(listener.error.as_deref())
+            )
+        })
+        .collect();
+
     let connection = &state.ed2k_connection;
     let ed2k_connection = format!(
         "{{\"active\":{},\"connected\":{},\"server_name\":{},\"server_address\":{},\"high_id\":{},\"client_id\":{},\"reconnects\":{},\"last_error\":{}}}",
@@ -4777,7 +4838,7 @@ fn render_json(state: &WebState) -> String {
         .collect();
 
     format!(
-        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"ed2k_connection\":{},\"shared\":[{}]}}",
+        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"hybrid_listeners\":[{}],\"ed2k_connection\":{},\"shared\":[{}]}}",
         escape_json(&state.version),
         downloads.join(","),
         servers.join(","),
@@ -4790,6 +4851,7 @@ fn render_json(state: &WebState) -> String {
         bt_dht,
         state.bt_trackers_enabled,
         bt_trackers.join(","),
+        hybrid_listeners.join(","),
         ed2k_connection,
         shared_files.join(",")
     )

@@ -915,6 +915,30 @@ impl Session {
                 .unwrap_or_default()
         });
         state.bt_trackers = self.bt_tracker_rows();
+        state.hybrid_listeners = self
+            .hybrids
+            .iter()
+            .filter_map(|(hash, entry)| {
+                let worker = entry.worker.as_ref()?;
+                let name = self
+                    .downloads
+                    .find_by_hash(hash)
+                    .and_then(|index| self.downloads.get(index))
+                    .map(|download| download.name.clone())
+                    .unwrap_or_else(|| entry.spec.name.clone());
+                Some(lphant_web::HybridListenerRow {
+                    name,
+                    address: worker
+                        .listen_addr()
+                        .map(|addr| addr.to_string())
+                        .unwrap_or_default(),
+                    error: worker.listen_error().map(str::to_string),
+                })
+            })
+            .collect();
+        state
+            .hybrid_listeners
+            .sort_by(|left, right| left.name.cmp(&right.name));
         state.ed2k_search_results = self
             .search_results
             .iter()
@@ -5285,6 +5309,7 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.bt_dht = snapshot.bt_dht;
     target.bt_trackers_enabled = snapshot.bt_trackers_enabled;
     target.bt_trackers = snapshot.bt_trackers;
+    target.hybrid_listeners = snapshot.hybrid_listeners;
     target.ed2k_search_results = snapshot.ed2k_search_results;
     target.ed2k_search_error = snapshot.ed2k_search_error;
     target.kad_search_results = snapshot.kad_search_results;

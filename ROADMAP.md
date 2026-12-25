@@ -1,9 +1,10 @@
 # Roadmap — lphant-cli
 
 > Estado actual (2026-12-25): release `v0.5.21` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **457 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
+> desplegada en `opi5` (ARM64); **458 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
 > cambios pendientes de release `v0.5.22`: puerto de seeding híbrido
-> configurable con `HybridListenPort` / `--hybrid-port`, 42 claves;
+> configurable con `HybridListenPort` / `--hybrid-port`, 42 claves, y
+> diagnóstico web/API del listener híbrido (`hybrid_listeners`);
 > `0.5.19` añade el híbrido real
 > eDonkey + BitTorrent con `.part` compartido, verificación cruzada MD4/SHA-1,
 > persistencia, matcher cruzado manual CLI+web con confirmación explícita y
@@ -544,7 +545,10 @@ verde).
 - **Diagnóstico**: `BtHybridWorker::listen_error()` reporta fallos de bind sin
   detener descargas salientes; `attach`/`match-attach` imprimen
   `hybrid bt listener: <addr>` o `hybrid bt listener disabled: <error>`.
-- **Tests**: **457** en `main`; `fmt`, `cargo test --workspace`,
+- **Diagnóstico web/API**: `hybrid_listeners` en `WebState`/`/api/status` y
+  tabla **Hybrid seeding listeners** en la tarjeta **BitTorrent diagnostics**
+  (badges `Listening`/`Bind error`/`Disabled`, dirección y error saneado).
+- **Tests**: **458** en `main`; `fmt`, `cargo test --workspace`,
   `./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc` en verde.
 - **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
   explícita (el deploy migraría `config.xml` a 42 claves). Torrent GTA en

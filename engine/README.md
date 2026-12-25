@@ -154,8 +154,9 @@ reenvían por `/control`.
 La web actual sirve una shell con navegación **Home**, **Search**, **Files**,
 **Servers**, **Config**, **Status** y **Logout**, manteniendo los alias `.asp`
 heredados (`/KadPage.asp`, `/BittorrentPage.asp`, etc.) y exponiendo estado en
-`/api/status` (con `network`, `config`, búsqueda eDonkey/Kad, `shared`, y
-`bt_dht`/`bt_trackers_enabled`/`bt_trackers` además de los campos previos):
+`/api/status` (con `network`, `config`, búsqueda eDonkey/Kad, `shared`,
+`bt_dht`/`bt_trackers_enabled`/`bt_trackers` y `hybrid_listeners` con
+`name`/`address`/`error` además de los campos previos):
 
 - `/server` (alias `/servers`): estado de conexión eDonkey, ID/HighID/LowID,
   reconexiones y último error; tabla `server.met` con usuarios, ficheros, ping,
@@ -200,7 +201,9 @@ heredados (`/KadPage.asp`, `/BittorrentPage.asp`, etc.) y exponiendo estado en
   primer plano recarga mientras el REPL procesa la cola. Home/BitTorrent
   muestra además **BitTorrent diagnostics** (stats DHT, trackers configurados
   con URL saneada, estado/error/latencia/intervalo/seeders/leechers/peers de la
-  última sonda y botón **Check trackers** vía `POST /bt-probe`).
+  última sonda y botón **Check trackers** vía `POST /bt-probe`), y la tabla
+  **Hybrid seeding listeners** con estado/badge (`Listening`/`Bind error`/
+  `Disabled`), dirección y error de bind de cada descarga híbrida.
 - `/assets/lphant-logo.svg`: logo/favicon servido sin login; el pulido
   Cimientos UI/UX añade jerarquía en Status, badges semánticos y feedback
   Working/Done/Error en formularios y acciones de servidor.

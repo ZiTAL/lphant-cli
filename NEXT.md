@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-25): **457 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2026-12-25): **458 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
 completas; **`v0.5.21`** está publicada en GitHub y desplegada en `opi5`
 (ARM64) con el pulido UI/UX del resto de páginas web, y en `main` queda
@@ -162,6 +162,18 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Sin tag/release ni cambios en `opi5`. Seguimiento read-only del torrent GTA
   en marcha (92.6% al iniciar la sesión del 2026-12-25); release `v0.5.22` y
   despliegue pendientes de aprobación explícita.
+
+### Post-v0.5.21 — diagnóstico web/API del listener híbrido (2026-12-25)
+- `HybridListenerRow`/`hybrid_listeners` en `WebState` y `/api/status`
+  (`name`/`address`/`error`), calculado desde los workers híbridos activos.
+- Tabla **Hybrid seeding listeners** en la tarjeta **BitTorrent diagnostics**
+  (Home/BitTorrent) con badges `Listening`/`Bind error`/`Disabled`, dirección
+  y error saneado, visible incluso sin DHT/trackers.
+- Tests: **458** (+1 web; snapshot en attach híbrido); `fmt`,
+  `cargo test --workspace`, `./tests/all.sh` y `clippy -D warnings` con
+  `/usr/bin/rustc` en verde.
+- Sin tag/release ni cambios en `opi5`; release `v0.5.22` y despliegue
+  pendientes de aprobación explícita.
 
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,

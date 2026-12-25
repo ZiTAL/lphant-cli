@@ -3326,6 +3326,13 @@ fn match_attach_local_torrent_starts_hybrid_download() {
     });
     assert!(attached.contains("attached"), "{attached}");
     assert!(attached.contains("hybrid bt listener:"), "{attached}");
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.hybrid_listeners.len(), 1);
+    assert!(snapshot.hybrid_listeners[0]
+        .name
+        .contains("matched.local.bin"));
+    assert!(!snapshot.hybrid_listeners[0].address.is_empty());
+    assert_eq!(snapshot.hybrid_listeners[0].error, None);
     let hash = md4(&data);
     assert!(session.hybrids.contains_key(&hash));
     assert!(session.downloads.find_by_hash(&hash).is_some());

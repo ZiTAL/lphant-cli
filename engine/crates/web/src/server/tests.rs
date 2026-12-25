@@ -4375,6 +4375,42 @@ fn bt_diagnostics_render_disabled_and_pending_states() {
 }
 
 #[test]
+fn bt_diagnostics_render_hybrid_seeding_listeners_and_json() {
+    let state = WebState {
+        hybrid_listeners: vec![
+            HybridListenerRow {
+                name: "hybrid<1>.bin".into(),
+                address: "0.0.0.0:51414".into(),
+                error: None,
+            },
+            HybridListenerRow {
+                name: "blocked.bin".into(),
+                address: String::new(),
+                error: Some("bind 0.0.0.0:51414: Address already in use".into()),
+            },
+        ],
+        ..WebState::default()
+    };
+    let html = render_home(&state);
+    assert!(html.contains("<h2>BitTorrent diagnostics</h2>"));
+    assert!(html.contains("hybrid&lt;1&gt;.bin"));
+    assert!(html.contains("<span class=\"badge ok\">Listening</span>"));
+    assert!(html.contains("0.0.0.0:51414"));
+    assert!(html.contains("<span class=\"badge danger\">Bind error</span>"));
+    assert!(html.contains("blocked.bin"));
+    assert!(html.contains("bind 0.0.0.0:51414: Address already in use"));
+    assert!(html
+        .contains("<div class=\"table-wrap\"><table class=\"data-table hybrid-listeners-table\">"));
+    let json = render_json(&state);
+    assert!(
+        json.contains(
+            "\"hybrid_listeners\":[{\"name\":\"hybrid<1>.bin\",\"address\":\"0.0.0.0:51414\",\"error\":null},{\"name\":\"blocked.bin\",\"address\":\"\",\"error\":\"bind 0.0.0.0:51414: Address already in use\"}]"
+        ),
+        "{json}"
+    );
+}
+
+#[test]
 fn bt_probe_handler_queues_foreground_and_reports_bad_input() {
     let server = WebServer::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();
