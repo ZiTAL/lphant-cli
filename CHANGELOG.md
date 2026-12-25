@@ -1,3 +1,24 @@
+## 0.5.29 — 2026-12-25
+
+Release que limpia la página **Search** y aplica automáticamente el tamaño de
+página (publicada en GitHub el 2026-12-25).
+
+### Changed
+- Search: eliminado el texto de ayuda
+  `Runs eDonkey local + global server search and Kad keyword search together.`
+  y el `placeholder="ubuntu"` del campo de consulta.
+- Search: eliminado el botón **Apply** de **Results per page**; al cambiar el
+  `<select>` se envía automáticamente el formulario GET a `/search`
+  conservando `sort`/`dir` y volviendo a la página 1.
+- i18n: retiradas las entradas sin uso de `Apply` y del texto de ayuda;
+  actualizados los tests de render/localización.
+- Tests: **472**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes;
+  Playwright Search (escritorio/móvil: sin texto ni placeholder, sin Apply,
+  auto-submit a `per_page=50`, sin overflow ni errores de consola).
+- Release: `v0.5.29` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `1ae2b7603bc081d52b4d4a2801e74b7ccb52c854b1cb76562adb77352c82ce5b`).
+
 ## 0.5.28 — 2026-12-25
 
 Release que simplifica la Home quitando los desplegables de **Add** y deja los

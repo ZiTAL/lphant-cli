@@ -4219,8 +4219,7 @@ fn render_search_page_size_control(order: SearchOrder) -> String {
     format!(
         "<form method=\"get\" action=\"/search\" class=\"per-page-form\">\
          <div class=\"field\"><label for=\"search-per-page\">Results per page</label>\
-         <select id=\"search-per-page\" name=\"per_page\">{options}</select></div>{hidden}\
-         <button type=\"submit\" class=\"secondary\">Apply</button></form>"
+         <select id=\"search-per-page\" name=\"per_page\">{options}</select></div>{hidden}</form>"
     )
 }
 
@@ -4551,10 +4550,10 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
     let content = format!(
         "<h1>Search</h1><div class=\"search-controls\">{sort_controls}{page_size_control}</div>\
          <section class=\"card\"><h2>Search eDonkey + Kad</h2>\
-         <p class=\"muted\">Runs eDonkey local + global server search and Kad keyword search together.</p>{kad_note}\
+         {kad_note}\
          <form method=\"post\" action=\"/search\">\
          <div class=\"field\"><label for=\"search-query\">File name or keyword</label>\
-         <input id=\"search-query\" name=\"query\" type=\"text\" value=\"{}\" placeholder=\"ubuntu\" required></div>\
+         <input id=\"search-query\" name=\"query\" type=\"text\" value=\"{}\" required></div>\
          <button type=\"submit\">Search</button></form>\
          {results_block}</section>{matches}{SEARCH_SCRIPT}",
         escape(query)
@@ -4570,6 +4569,12 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
 
 const SEARCH_SCRIPT: &str = r#"<script>
 (function () {
+  var perPage = document.getElementById('search-per-page');
+  if (perPage) {
+    perPage.addEventListener('change', function () {
+      if (perPage.form) perPage.form.submit();
+    });
+  }
   document.querySelectorAll('form[action="/search-download"]').forEach(function (form) {
     window.enhanceForm(form, {
       endpoint: '/search-download',

@@ -210,6 +210,10 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.29`:** publicada en GitHub el 2026-12-25 y desplegada en
+  `opi5` (ARM64) con la página **Search** simplificada: sin texto de ayuda ni
+  placeholder, sin botón **Apply** y con **Results per page** aplicado
+  automáticamente al cambiar el valor. **472 tests**.
 - **Release `v0.5.28`:** publicada en GitHub el 2026-12-25 y desplegada en
   `opi5` (ARM64) con la Home simplificada: **Add** sin desplegables y los
   controles de enlace y subida `.torrent` siempre visibles en una barra

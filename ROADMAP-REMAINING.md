@@ -26,8 +26,10 @@ publicada el 2026-12-25 con la Home responsive sin scroll horizontal y
 `v0.5.25` publicada el 2026-12-25 con alta unificada por enlace y subida de
 `.torrent`, `v0.5.26` publicada el 2026-12-25 con i18n completa (en/es/eu/fr),
 `v0.5.27` publicada el 2026-12-25 con Uploaded eDonkey+BitTorrent persistente
-en Files y `v0.5.28` publicada el 2026-12-25 con la Home **Add** sin
-desplegables;
+en Files, `v0.5.28` publicada el 2026-12-25 con la Home **Add** sin
+desplegables y `v0.5.29` publicada el 2026-12-25 con **Search** sin texto de
+ayuda, sin placeholder `ubuntu`, sin botón **Apply** y **Results per page**
+auto-aplicado;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -925,6 +927,20 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   web 302 `/login` en `:4711`, `/home/pi/lphant/src` sincronizado/recompilado,
   `config.xml` intacto (`557aa5...7f814d7cbe`,
   backup `config.xml.bak-0.5.27-prev37`), torrent GTA 100% en seeding.
+
+## AI. Release v0.5.29 (2026-12-25) — [x]
+
+- Search: quitados el párrafo de ayuda, el `placeholder="ubuntu"` y el botón
+  **Apply** de **Results per page**; el `<select>` envía el formulario GET a
+  `/search` automáticamente al cambiar de valor conservando `sort`/`dir`.
+  Retiradas las entradas i18n sin uso y actualizados los tests de render.
+- Bump a `0.5.29`; **472 tests**; `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` con `/usr/bin/rustc` verdes; Playwright Search escritorio/móvil OK.
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `1ae2b7603bc081d52b4d4a2801e74b7ccb52c854b1cb76562adb77352c82ce5b`);
+  release `v0.5.29` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.29`; verificación de servicio/web/config y
+  backup de binario/config previos.
 
 ## Criterio de terminación del bucle
 

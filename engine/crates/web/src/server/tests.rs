@@ -3210,6 +3210,14 @@ fn search_pagination_keeps_order_and_original_download_index() {
     assert!(html.contains("href=\"/search?sort=size&amp;dir=desc&amp;page=3\" rel=\"next\""));
     assert!(html.contains("aria-current=\"page\">2</span>"));
     assert!(html.contains("id=\"search-per-page\""));
+    assert!(
+        html.contains("const perPage = document.getElementById('search-per-page')")
+            || html.contains("var perPage = document.getElementById('search-per-page')")
+    );
+    assert!(html.contains("perPage.form.submit()"));
+    assert!(!html.contains(">Apply</button>"));
+    assert!(!html.contains("placeholder=\"ubuntu\""));
+    assert!(!html.contains("Runs eDonkey local + global server search"));
     assert!(html.contains("<option value=\"25\" selected>25</option>"));
     assert!(html.contains("href=\"/search?sort=size&amp;dir=asc\""));
     assert!(html.contains("href=\"/search?sort=size&amp;dir=desc\""));
@@ -4345,7 +4353,8 @@ fn pages_localize_to_configured_language() {
         "{search}"
     );
     assert!(search.contains("Resultados por página"), "{search}");
-    assert!(search.contains("Aplicar"), "{search}");
+    assert!(!search.contains("Aplicar"), "{search}");
+    assert!(!search.contains("Runs eDonkey local"), "{search}");
 
     let servers = localize_html(Lang::Fr, &render_server(&state_for("fr-FR")));
     assert!(
