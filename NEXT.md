@@ -205,6 +205,34 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.34 (2026-12-25)
+- Release `v0.5.34` publicada en GitHub (commit `f14709f`, tag anotado
+  `v0.5.34`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `5d9afe958311bc6851398f6477872f6226e8cdbb80476acd9456d7c17f522473`, CI
+  verde run `51860473526`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `00fe58ee05e66af923191d8241584a9ca8e8cabe87bb89b670e7ded79b6520cf`,
+  backup `/home/pi/lphant-engine.bak-0.5.33-prev43`).
+- `SharedFolders`: caché de hashes acepta cambios de `mtime` en una ventana
+  de gracia alrededor del arranque (misma ruta/tamaño) para no rehashear el
+  GTA ISO de 206 GB cuando librqbit lo toca al reiniciar; la caché guardada
+  conserva los 4 hashes (`2ecc77...1999` para GTA ISO) y `shared` muestra los
+  4 ficheros a los ~2 s. **473 tests**.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.33-prev43`), torrent GTA
+  100% en seeding.
+
+### Cierre v0.5.33 (2026-12-25)
+- Release `v0.5.33` publicada en GitHub (commit `d6082ce`, tag anotado
+  `v0.5.33`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `59c6338a71c58bd7863a68f1c37918936201de4c7746dcffb122e5ef7002553c`, CI
+  verde run `51860166469`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `6025c0116c1c7ef11cf340d71c59392f13f6c1259a8ceaeb6f5af47ef380477c`,
+  backup `/home/pi/lphant-engine.bak-0.5.32-prev42`).
+- **Config** simplificada (sin códigos crudos, badges de tipo, títulos
+  duplicados ni descripción larga de contraseña); Playwright Config e i18n
+  26/26. **473 tests**. El reinicio mostró que librqbit actualiza el `mtime`
+  del GTA ISO, resuelto en `v0.5.34`.
+
 ### Cierre v0.5.32 (2026-12-25)
 - Release `v0.5.32` publicada en GitHub (commit `1720307`, tag anotado
   `v0.5.32`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
