@@ -1,7 +1,9 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-24): release `v0.5.21` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **455 tests** en `main` (414 en `v0.5.18`;
+> Estado actual (2026-12-25): release `v0.5.21` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **457 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
+> cambios pendientes de release `v0.5.22`: puerto de seeding híbrido
+> configurable con `HybridListenPort` / `--hybrid-port`, 42 claves;
 > `0.5.19` añade el híbrido real
 > eDonkey + BitTorrent con `.part` compartido, verificación cruzada MD4/SHA-1,
 > persistencia, matcher cruzado manual CLI+web con confirmación explícita y
@@ -532,6 +534,21 @@ verde).
 - **Red**: IP pública `91.116.161.248`; eDonkey `ed2k-rust`
   (`85.17.116.222:6082`, único servidor con fuentes); Kad ~80 nodos;
   BitTorrent `51413` con port-forward `51413 → 192.168.2.25` y T41g validado.
+
+## Post-v0.5.21 en `main` — puerto de seeding híbrido configurable (2026-12-25)
+
+- **Implementado sin release**: `HybridListenPort` (`ushort`, `0` = efímero,
+  42 claves y migración de configs existentes), `--hybrid-port PORT`
+  (reenviado por `--daemon`), resolución CLI > config en
+  `Session::start_services` y paso a `HybridBtConfig::listen_port`.
+- **Diagnóstico**: `BtHybridWorker::listen_error()` reporta fallos de bind sin
+  detener descargas salientes; `attach`/`match-attach` imprimen
+  `hybrid bt listener: <addr>` o `hybrid bt listener disabled: <error>`.
+- **Tests**: **457** en `main`; `fmt`, `cargo test --workspace`,
+  `./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc` en verde.
+- **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
+  explícita (el deploy migraría `config.xml` a 42 claves). Torrent GTA en
+  `opi5` al 92.6% al iniciar la sesión (seguimiento read-only en curso).
 
 ## Handoff post-v0.5.21 — estado para el siguiente agente (2026-12-24)
 

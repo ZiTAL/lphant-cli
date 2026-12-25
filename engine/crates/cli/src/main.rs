@@ -28,6 +28,7 @@ fn main() {
     let mut socket = None;
     let mut kad_port = None;
     let mut bt_port = None;
+    let mut hybrid_port = None;
     let mut bt_dir = None;
     let mut web_port = None;
     let mut web_password = None;
@@ -47,6 +48,7 @@ fn main() {
             "--socket" => socket = args.next().map(PathBuf::from),
             "--kad-port" => kad_port = Some(parse_port(&mut args, "--kad-port")),
             "--bt-port" => bt_port = Some(parse_port(&mut args, "--bt-port")),
+            "--hybrid-port" => hybrid_port = Some(parse_port(&mut args, "--hybrid-port")),
             "--bt-dir" => bt_dir = args.next().map(PathBuf::from),
             "--web-port" => web_port = Some(parse_port(&mut args, "--web-port")),
             "--web-password" => web_password = args.next(),
@@ -75,6 +77,7 @@ fn main() {
     let services = ServiceConfig {
         kad_port,
         bt_port,
+        hybrid_port,
         bt_dir,
         web_port,
         web_password,
@@ -284,7 +287,7 @@ fn parse_port(args: &mut impl Iterator<Item = String>, flag: &str) -> u16 {
 }
 
 fn print_usage() {
-    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--download-dir PATH] [--kad-port PORT] [--bt-port PORT] [--bt-dir PATH] [--web-port PORT] [--web-password PASS] [--ed2k-server IP:PORT] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
+    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--download-dir PATH] [--kad-port PORT] [--bt-port PORT] [--hybrid-port PORT] [--bt-dir PATH] [--web-port PORT] [--web-password PASS] [--ed2k-server IP:PORT] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
     println!();
     println!("  --config PATH      config.xml to load or create (default: $XDG_CONFIG_HOME/lphant/config.xml or ~/.config/lphant/config.xml)");
     println!("  --server-met PATH  server.met to load (optional)");
@@ -292,6 +295,9 @@ fn print_usage() {
     println!("  --kad-port PORT    start the Kad UDP node on PORT (0 = random)");
     println!(
         "  --bt-port PORT     override BitTorrent listen port (default: config BTListenPort = 51413; 0 = outgoing only)"
+    );
+    println!(
+        "  --hybrid-port PORT override hybrid seeding listener port (default: config HybridListenPort = 0 = ephemeral; keep it different from --bt-port)"
     );
     println!("  --bt-dir PATH      BitTorrent download folder (default: --download-dir or .)");
     println!("  --web-port PORT    serve the web UI on PORT (0 = random)");

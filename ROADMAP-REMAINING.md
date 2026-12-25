@@ -5,9 +5,10 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 455 tests en `main` (395 en `v0.5.17`, 414 en
-`v0.5.18`; +41 en `main` por el híbrido real eDonkey+BitTorrent, su ampliación
-BT, el matcher cruzado manual y el diagnóstico de trackers/DHT BitTorrent);
+por el usuario el 2026-12-23; 457 tests en `main` (395 en `v0.5.17`, 414 en
+`v0.5.18`, 455 en `v0.5.21`; +41 por el híbrido real eDonkey+BitTorrent, su
+ampliación BT, el matcher cruzado manual y el diagnóstico de trackers/DHT
+BitTorrent, +2 por el puerto de seeding híbrido configurable);
 versión `0.5.19` publicada en GitHub el 2026-12-24 y desplegada en `opi5`
 (ARM64) con el híbrido real, la ampliación BT, el matcher cruzado manual y el
 diagnóstico de trackers/DHT; `v0.5.20` publicada y desplegada en `opi5`
@@ -674,6 +675,29 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
   (`123,215,216,640 / 206,358,904,832` bytes, `uploaded=46,628,864`), DHT
   habilitado (`[::]:33355`, `ipv4_nodes=1248`, `outstanding=0`) y web 302
   `/login`.
+
+## X. Post-v0.5.21 — puerto de seeding híbrido configurable (2026-12-25) — [x]
+
+Trabajo local sobre `main` (sin tag ni release; `v0.5.22` solo con aprobación):
+
+- Nueva clave de config `HybridListenPort` (`ushort`, `0` = efímero, 42 claves
+  por defecto), migrada a configs existentes junto a `BTListenPort`; flag CLI
+  `--hybrid-port PORT` (0 = efímero), reenviado por `--daemon`; resolución
+  CLI > config en `Session::start_services` y paso a
+  `HybridBtConfig::listen_port` en `start_hybrid_transfer`.
+- Web Config: clave agrupada en la pestaña **BitTorrent** como **Hybrid
+  Seeding Listen Port**, con controles numéricos 0–65535; catálogo de 42
+  claves actualizado.
+- Diagnóstico de bind: `BtHybridWorker::listen_error()` expone el fallo de
+  bind sin cancelar descargas salientes; `attach`/`match-attach` muestran
+  `hybrid bt listener: <addr>` o `hybrid bt listener disabled: <error>`.
+- Tests: **457** en total (+2: bind en puerto fijo y conflicto ocupado en
+  `hybrid/bt`; resolución CLI/config, migración a 42 claves y diagnóstico en
+  `attach`). `cargo fmt --all --check`, `cargo test --workspace`,
+  `./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc` en verde.
+- **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
+  explícita (el deploy migraría `config.xml` a 42 claves). Seguimiento
+  read-only del torrent GTA en curso (92.6% al iniciar la sesión).
 
 ## Criterio de terminación del bucle
 

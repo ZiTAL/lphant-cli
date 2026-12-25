@@ -4174,6 +4174,7 @@ fn config_group(key: &str) -> ConfigGroup {
         | "UpdateServerListFromServer"
         | "UserName" => ConfigGroup::Ed2k,
         "BTListenPort"
+        | "HybridListenPort"
         | "BTMaxConnectionsTotal"
         | "BTMaxConnectionsPerFile"
         | "BTAutoaddTorrents"
@@ -4224,6 +4225,9 @@ fn config_label(key: &str) -> String {
     if key == "BTListenPort" {
         return "BitTorrent Listen Port".to_string();
     }
+    if key == "HybridListenPort" {
+        return "Hybrid Seeding Listen Port".to_string();
+    }
     let chars: Vec<char> = key.chars().collect();
     let mut out = String::with_capacity(key.len() + 4);
     for (index, character) in chars.iter().enumerate() {
@@ -4272,7 +4276,7 @@ fn config_numeric_bounds(
 ) -> (Option<&'static str>, Option<&'static str>, &'static str) {
     if matches!(
         key,
-        "TCPPort" | "UDPPort" | "BTListenPort" | "WebInterfacePort"
+        "TCPPort" | "UDPPort" | "BTListenPort" | "HybridListenPort" | "WebInterfacePort"
     ) {
         return (Some("0"), Some("65535"), "1");
     }

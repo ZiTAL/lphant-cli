@@ -1637,9 +1637,9 @@ fn config_page_groups_keys_and_uses_typed_controls() {
 }
 
 #[test]
-fn config_catalog_covers_all_41_default_keys() {
+fn config_catalog_covers_all_default_keys() {
     let config = lphant_core::config::Config::lphant_defaults();
-    assert_eq!(config.properties.len(), 41);
+    assert_eq!(config.properties.len(), 42);
     assert!(config.get("StartNextStoppedFile").is_none());
     for property in &config.properties {
         assert!(
@@ -1659,6 +1659,12 @@ fn config_catalog_covers_all_41_default_keys() {
     assert_eq!(config_group("BTListenPort"), ConfigGroup::BitTorrent);
     assert_eq!(config_unit("BTListenPort"), None);
     assert_eq!(config_label("BTListenPort"), "BitTorrent Listen Port");
+    assert_eq!(config_group("HybridListenPort"), ConfigGroup::BitTorrent);
+    assert_eq!(config_unit("HybridListenPort"), None);
+    assert_eq!(
+        config_label("HybridListenPort"),
+        "Hybrid Seeding Listen Port"
+    );
     assert_eq!(config_group("MaxConnections"), ConfigGroup::Ed2k);
     assert_eq!(config_group("AutoReconnectKad"), ConfigGroup::Ed2k);
     assert_eq!(config_group("AutoReconnect"), ConfigGroup::Ed2k);

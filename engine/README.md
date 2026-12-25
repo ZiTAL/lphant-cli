@@ -3,8 +3,10 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2026-12-24): port completado en la versión `0.5.21` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.21` pule el
+(2026-12-25): port completado en la versión `0.5.21` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde; en `main`
+(pendiente de release) el listener de seeding híbrido es configurable con
+`HybridListenPort` / `--hybrid-port`. `0.5.21` pule el
 resto de páginas web (estados vacíos accionables, badges neutros, tablas y
 acciones adaptables y error de login asociado al campo); `0.5.20` pule la
 UI web de Home/BitTorrent y Search (badges semánticos, ayuda contextual,
@@ -93,7 +95,7 @@ que se le pidan y responde a `help`, `status`, `config`, `servers` (y
 # Kad + BitTorrent + web, en primer plano
 cargo run -p lphant-cli-engine --bin lphant-engine -- \
   --config /path/config.xml --server-met /path/server.met \
-  --kad-port 4672 --bt-port 6881 --bt-dir /path/downloads \
+  --kad-port 4672 --bt-port 6881 --hybrid-port 51414 --bt-dir /path/downloads \
   --ed2k-server 1.2.3.4:4661 \
   --web-port 8080 --web-password secret
 
@@ -119,6 +121,9 @@ match-torrent ed2k 0 --torrent /path/file.torrent
 match-torrent kad 1
 match-attach 0                     # adjunta el candidato 0 vía híbrido
 match-attach 0 0                   # forma explícita torrent_id + candidato
+# attach/match-attach informan del listener BT híbrido:
+#   hybrid bt listener: 0.0.0.0:51414
+#   hybrid bt listener disabled: bind 0.0.0.0:51414: Address already in use (...)
 
 # Servidores y ficheros compartidos
 servers refresh
@@ -172,9 +177,13 @@ heredados (`/KadPage.asp`, `/BittorrentPage.asp`, etc.) y exponiendo estado en
   El CLI
   usa siempre un `config.xml`: `--config PATH` o por defecto
   `$XDG_CONFIG_HOME/lphant/config.xml` (`~/.config/lphant/config.xml`); si no
-  existe se crea con las 41 claves por defecto (claves estándar vigentes +
-  `BTListenPort`, puerto BitTorrent por defecto 51413; las opciones obsoletas
-  legadas se eliminan al migrar configs existentes). Las
+  existe se crea con las 42 claves por defecto (claves estándar vigentes +
+  `BTListenPort`, puerto BitTorrent por defecto 51413, y `HybridListenPort`,
+  puerto del listener de seeding híbrido, 0 = efímero y configurable con
+  `--hybrid-port` o `setconfig HybridListenPort <puerto>`; debe ser distinto
+  de `BTListenPort`; las opciones obsoletas
+  legadas se eliminan al migrar configs existentes, que reciben
+  `HybridListenPort=0` si faltaba). Las
   **eDonkey Username** (`UserName`) se edita en **Config → eDonkey / Kad**
   (auto-save; `POST /status/username` queda como alias legacy). En la tarjeta
   **Runtime** de `/status` las claves `ID`, `UserName`, `KadID` y `KadIP` se

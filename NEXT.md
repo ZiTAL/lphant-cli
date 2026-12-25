@@ -3,9 +3,12 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-24): **455 tests** en `main` (414 en `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas
-(T20–T44) están completas; **`v0.5.21`** está publicada en GitHub y desplegada
-en `opi5` (ARM64) con el pulido UI/UX del resto de páginas web
+Estado actual (2026-12-25): **457 tests** en `main` (455 en `v0.5.21`, 414 en
+`v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
+completas; **`v0.5.21`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con el pulido UI/UX del resto de páginas web, y en `main` queda
+pendiente de release el puerto de seeding híbrido configurable (`HybridListenPort`
+/ `--hybrid-port`, 42 claves)
 (híbrido real eDonkey + BitTorrent, ampliación BitTorrent con UDP/DHT/seeding,
 matcher cruzado manual CLI+web y diagnóstico de trackers/DHT BitTorrent;
 incluye la cuarentena de fuentes muertas eDonkey/Kad y la cola justa de subida
@@ -143,6 +146,22 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Mantiene intactas rutas legacy, nombres de campos y flujos existentes;
   **455 tests** (`./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc`
   verdes).
+
+### Post-v0.5.21 — puerto de seeding híbrido configurable (2026-12-25)
+- Nueva clave `HybridListenPort` (`ushort`, default `0` = efímero, 42 claves
+  con migración de configs existentes) y flag CLI `--hybrid-port PORT`
+  (reenviado por `--daemon`), con resolución CLI > config en
+  `Session::start_services` hacia `HybridBtConfig::listen_port`.
+- Web Config agrupa la clave en **BitTorrent** como **Hybrid Seeding Listen
+  Port** con límites 0–65535; `BtHybridWorker::listen_error()` reporta fallos
+  de bind y `attach`/`match-attach` muestran `hybrid bt listener: <addr>` o
+  `hybrid bt listener disabled: <error>`.
+- Tests: **457** (+2: bind fijo/conflicto en híbrido; resolución, migración y
+  diagnóstico en attach); `fmt`, `cargo test --workspace`, `./tests/all.sh` y
+  `clippy -D warnings` con `/usr/bin/rustc` en verde.
+- Sin tag/release ni cambios en `opi5`. Seguimiento read-only del torrent GTA
+  en marcha (92.6% al iniciar la sesión del 2026-12-25); release `v0.5.22` y
+  despliegue pendientes de aprobación explícita.
 
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,

@@ -278,6 +278,9 @@ pub fn spawn_daemon_with_services(
     if let Some(port) = services.bt_port {
         command.arg("--bt-port").arg(port.to_string());
     }
+    if let Some(port) = services.hybrid_port {
+        command.arg("--hybrid-port").arg(port.to_string());
+    }
     if let Some(dir) = &services.bt_dir {
         command.arg("--bt-dir").arg(dir);
     }

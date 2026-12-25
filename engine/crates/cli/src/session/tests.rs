@@ -3325,6 +3325,7 @@ fn match_attach_local_torrent_starts_hybrid_download() {
         index: 0,
     });
     assert!(attached.contains("attached"), "{attached}");
+    assert!(attached.contains("hybrid bt listener:"), "{attached}");
     let hash = md4(&data);
     assert!(session.hybrids.contains_key(&hash));
     assert!(session.downloads.find_by_hash(&hash).is_some());
@@ -3563,7 +3564,7 @@ fn web_snapshot_maps_server_priority_and_connection_defaults() {
 #[test]
 fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
     let mut session = Session::load(None, None);
-    assert_eq!(session.config.properties.len(), 41);
+    assert_eq!(session.config.properties.len(), 42);
     assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
     assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
     // `AutoReconnectKad` defaults to True, so loading starts Kad on
@@ -3605,8 +3606,8 @@ fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
 
     session.start_web(0, None).unwrap();
     let snapshot = session.web_snapshot();
-    assert_eq!(snapshot.config.len(), 41);
-    assert_eq!(snapshot.config_types.len(), 41);
+    assert_eq!(snapshot.config.len(), 42);
+    assert_eq!(snapshot.config_types.len(), 42);
     assert!(snapshot
         .config_types
         .iter()
@@ -3647,7 +3648,7 @@ fn config_file_is_created_with_defaults_when_missing() {
     assert_eq!(session.config_error, None);
     assert!(path.exists());
     let created = Config::parse_file(&path).unwrap();
-    assert_eq!(created.properties.len(), 41);
+    assert_eq!(created.properties.len(), 42);
     assert_eq!(created.get_ushort("TCPPort"), Some(4662));
     assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
 
@@ -3676,6 +3677,7 @@ fn existing_config_file_is_loaded_and_migrated_without_overwrite() {
     let migrated = Config::parse_file(&path).unwrap();
     assert_eq!(migrated.get_int("MaxConnections"), Some(111));
     assert_eq!(migrated.get_ushort("BTListenPort"), Some(51413));
+    assert_eq!(migrated.get_ushort("HybridListenPort"), Some(0));
     for key in OBSOLETE_CONFIG_KEYS {
         assert!(migrated.get(key).is_none(), "obsolete key {key} kept");
     }
@@ -3683,6 +3685,7 @@ fn existing_config_file_is_loaded_and_migrated_without_overwrite() {
     assert_eq!(session.config_error, None);
     assert_eq!(session.config.get_int("MaxConnections"), Some(111));
     assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
+    assert_eq!(session.config.get_ushort("HybridListenPort"), Some(0));
     for key in OBSOLETE_CONFIG_KEYS {
         assert!(session.config.get(key).is_none());
     }
@@ -3738,6 +3741,34 @@ fn bit_torrent_listen_port_resolution_prefers_cli_then_config() {
 }
 
 #[test]
+fn hybrid_listen_port_resolution_prefers_cli_then_config() {
+    assert_eq!(resolve_hybrid_listen_port(None, None), None);
+    assert_eq!(resolve_hybrid_listen_port(None, Some(0)), None);
+    assert_eq!(resolve_hybrid_listen_port(None, Some(51414)), Some(51414));
+    assert_eq!(
+        resolve_hybrid_listen_port(Some(51500), Some(51414)),
+        Some(51500)
+    );
+    assert_eq!(resolve_hybrid_listen_port(Some(0), Some(51414)), None);
+
+    let mut config = Config::new("0.02");
+    config.set("HybridListenPort", "ushort", Value::UShort(51414));
+    let mut session = Session::new(config, Vec::new());
+    session.start_services(&ServiceConfig::default());
+    assert_eq!(session.hybrid_listen_port, Some(51414));
+    session.start_services(&ServiceConfig {
+        hybrid_port: Some(51500),
+        ..ServiceConfig::default()
+    });
+    assert_eq!(session.hybrid_listen_port, Some(51500));
+    session.start_services(&ServiceConfig {
+        hybrid_port: Some(0),
+        ..ServiceConfig::default()
+    });
+    assert_eq!(session.hybrid_listen_port, None);
+}
+
+#[test]
 fn corrupt_config_file_is_reported_and_preserved() {
     let dir = unique_path("config-corrupt");
     std::fs::create_dir_all(&dir).unwrap();
@@ -3754,7 +3785,7 @@ fn corrupt_config_file_is_reported_and_preserved() {
         .config_error
         .as_deref()
         .is_some_and(|message| message.contains("load")));
-    assert_eq!(session.config.properties.len(), 41);
+    assert_eq!(session.config.properties.len(), 42);
     assert_eq!(std::fs::read(&path).unwrap(), broken);
     let _ = std::fs::remove_dir_all(dir);
 }

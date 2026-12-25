@@ -59,6 +59,7 @@ pub struct BtHybridWorker {
     cancel: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     listen_addr: Option<SocketAddr>,
+    listen_error: Option<String>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -66,11 +67,14 @@ impl BtHybridWorker {
     pub fn spawn(file: Arc<HybridFile>, config: HybridBtConfig) -> Self {
         let cancel = Arc::clone(&config.cancel);
         let paused = Arc::clone(&config.paused);
-        let listener =
-            TcpListener::bind((Ipv4Addr::UNSPECIFIED, config.listen_port.unwrap_or(0))).ok();
-        if let Some(listener) = &listener {
-            let _ = listener.set_nonblocking(true);
-        }
+        let socket = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.listen_port.unwrap_or(0)));
+        let (listener, listen_error) = match TcpListener::bind(socket) {
+            Ok(listener) => {
+                let _ = listener.set_nonblocking(true);
+                (Some(listener), None)
+            }
+            Err(error) => (None, Some(format!("bind {socket}: {error}"))),
+        };
         let listen_addr = listener.as_ref().and_then(|l| l.local_addr().ok());
         let announce_port = listen_addr.map(|addr| addr.port()).unwrap_or(0);
         let handle = thread::Builder::new()
@@ -81,12 +85,17 @@ impl BtHybridWorker {
             cancel,
             paused,
             listen_addr,
+            listen_error,
             handle,
         }
     }
 
     pub fn listen_addr(&self) -> Option<SocketAddr> {
         self.listen_addr
+    }
+
+    pub fn listen_error(&self) -> Option<&str> {
+        self.listen_error.as_deref()
     }
 
     pub fn pause(&self) {
@@ -902,6 +911,51 @@ mod tests {
         drop(stream);
         worker.cancel();
         let _ = worker.take_handle().map(JoinHandle::join);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(file.state_path());
+    }
+
+    #[test]
+    fn worker_binds_configured_port_and_reports_bind_conflict() {
+        let data: Vec<u8> = (0..16 * 1024).map(|index| (index * 5 + 1) as u8).collect();
+        let info_hash = [0x47; 20];
+        let torrent = torrent_for("port.bin", &data, 16 * 1024, String::new(), info_hash);
+        let spec =
+            HybridSpec::from_parts("port.bin".into(), data.len() as u64, md4(&data), &torrent)
+                .unwrap();
+        let path = temp_path("port");
+        let file = HybridFile::open(spec, &path).unwrap();
+
+        let probe = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let mut config = HybridBtConfig::new(info_hash, *b"-TEST01-000000000005");
+        config.listen_port = Some(port);
+        let mut worker = BtHybridWorker::spawn(Arc::clone(&file), config);
+        assert_eq!(
+            worker.listen_addr().map(|addr| addr.port()),
+            Some(port),
+            "bind error: {:?}",
+            worker.listen_error()
+        );
+        assert_eq!(worker.listen_error(), None);
+        worker.cancel();
+        let _ = worker.take_handle().map(JoinHandle::join);
+
+        let blocker = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let blocked_port = blocker.local_addr().unwrap().port();
+        let mut config = HybridBtConfig::new(info_hash, *b"-TEST01-000000000006");
+        config.listen_port = Some(blocked_port);
+        let mut blocked = BtHybridWorker::spawn(Arc::clone(&file), config);
+        assert_eq!(blocked.listen_addr(), None);
+        let error = blocked.listen_error().expect("bind conflict reported");
+        assert!(
+            error.contains("bind") && error.contains(&blocked_port.to_string()),
+            "{error}"
+        );
+        blocked.cancel();
+        let _ = blocked.take_handle().map(JoinHandle::join);
+        drop(blocker);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(file.state_path());
     }

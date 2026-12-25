@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Configurable hybrid BitTorrent seeding listener: new `HybridListenPort`
+  config key (`ushort`, default `0` = ephemeral) and CLI `--hybrid-port PORT`
+  (forwarded by `--daemon`), resolved CLI > config in `Session::start_services`
+  and passed to `HybridBtConfig::listen_port`. The key is grouped in the
+  BitTorrent config tab as **Hybrid Seeding Listen Port** with port bounds;
+  config migration adds `HybridListenPort=0` to existing `config.xml` files
+  (default schema now has **42 keys**).
+- `BtHybridWorker::listen_error()` exposes bind failures while outgoing
+  hybrid transfers continue; `attach`/`match-attach` reports
+  `hybrid bt listener: <addr>` or `hybrid bt listener disabled: <bind error>`.
+- Tests: fixed-port bind and occupied-port conflict in the hybrid worker, plus
+  CLI/config port resolution, migration and attach diagnostics (**457 tests**
+  total; +2).
+
 ## 0.5.21 — 2026-12-24
 
 Release de pulido UI/UX de la web para el resto de páginas (publicada en

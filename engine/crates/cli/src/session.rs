@@ -74,6 +74,9 @@ pub struct ServiceConfig {
     pub kad_port: Option<u16>,
     /// BitTorrent TCP listen port (`None` = decide from config).
     pub bt_port: Option<u16>,
+    /// Incoming seeding listener port for hybrid downloads (`None` = decide
+    /// from config `HybridListenPort`; `Some(0)` forces an ephemeral port).
+    pub hybrid_port: Option<u16>,
     /// BitTorrent download folder (defaults to `--download-dir` or `.`).
     pub bt_dir: Option<PathBuf>,
     /// Web interface port (`None` = decide from config).
@@ -118,6 +121,9 @@ pub struct Session {
     bt_hybrids: HashMap<usize, [u8; 16]>,
     /// Attach requests waiting for librqbit to resolve magnet metadata.
     pending_hybrid_attachments: Vec<(usize, String)>,
+    /// Resolved incoming seeding port for hybrid BitTorrent workers
+    /// (`None` = bind an ephemeral port).
+    hybrid_listen_port: Option<u16>,
     /// Last cross-network candidate query and results.
     match_query: String,
     match_candidates: Vec<MatchCandidate>,
@@ -359,6 +365,10 @@ pub fn load_or_create_config(path: &Path) -> Result<Config, String> {
             config.set("BTListenPort", "ushort", Value::UShort(port));
             changed = true;
         }
+        if config.get("HybridListenPort").is_none() {
+            config.set("HybridListenPort", "ushort", Value::UShort(0));
+            changed = true;
+        }
         if changed {
             write_config_file(path, &config)?;
         }
@@ -377,6 +387,14 @@ fn resolve_bt_listen_port(override_port: Option<u16>, configured: Option<u16>) -
             0 => None,
             port => Some(port),
         },
+    }
+}
+
+fn resolve_hybrid_listen_port(override_port: Option<u16>, configured: Option<u16>) -> Option<u16> {
+    match override_port {
+        Some(0) => None,
+        Some(port) => Some(port),
+        None => configured.filter(|port| *port != 0),
     }
 }
 
@@ -410,6 +428,7 @@ impl Session {
             hybrids: HashMap::new(),
             bt_hybrids: HashMap::new(),
             pending_hybrid_attachments: Vec::new(),
+            hybrid_listen_port: None,
             match_query: String::new(),
             match_candidates: Vec::new(),
             match_error: None,
@@ -501,6 +520,10 @@ impl Session {
     /// `kad_error`/`bt_error` and reported by `kad status`/`bt list`
     /// instead of preventing the engine from running.
     pub fn start_services(&mut self, services: &ServiceConfig) {
+        self.hybrid_listen_port = resolve_hybrid_listen_port(
+            services.hybrid_port,
+            self.config.get_ushort("HybridListenPort"),
+        );
         let edk_download_limiter = Arc::clone(&self.rate.edk_download_limiter);
         let edk_upload_limiter = Arc::clone(&self.rate.edk_upload_limiter);
         let bt_download_bps = self.rate.bt_download_bps;
@@ -2739,13 +2762,26 @@ impl Session {
                 self.transfer_errors.insert(hash, error);
             }
         }
+        let listen_note = entry
+            .worker
+            .as_ref()
+            .map(
+                |worker| match (worker.listen_addr(), worker.listen_error()) {
+                    (Some(addr), _) => format!("hybrid bt listener: {addr}\n"),
+                    (None, Some(error)) => {
+                        format!("hybrid bt listener disabled: {error}\n")
+                    }
+                    (None, None) => "hybrid bt listener: disabled\n".to_string(),
+                },
+            )
+            .unwrap_or_default();
         self.hybrids.insert(hash, entry);
         self.bt_attachments
             .entry(torrent_id)
             .or_default()
             .push(link.to_string());
         self.bt_hybrids.insert(torrent_id, hash);
-        format!("attached {link} to torrent {torrent_id} (hybrid)\n")
+        format!("attached {link} to torrent {torrent_id} (hybrid)\n{listen_note}")
     }
 
     pub fn detach_link(&mut self, torrent_id: usize) -> String {
@@ -2819,6 +2855,7 @@ impl Session {
     ) -> Result<usize, String> {
         let mut config =
             HybridBtConfig::new(entry.spec.bt_info_hash, hybrid_peer_id(&download.file_hash));
+        config.listen_port = self.hybrid_listen_port;
         config.trackers = entry.spec.trackers.clone();
         if let Some(bittorrent) = self.bittorrent.clone() {
             config.dht_lookup = Some(Arc::new(move |info_hash, timeout| {
