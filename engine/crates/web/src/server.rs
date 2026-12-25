@@ -135,7 +135,10 @@ pub struct SharedRow {
     pub path: String,
     pub uploading: u32,
     pub waiting: u32,
+    /// Total uploaded bytes (eDonkey + matching BitTorrent file).
     pub uploaded: u64,
+    pub edk_uploaded: u64,
+    pub bt_uploaded: u64,
 }
 
 /// eDonkey connection summary shown on the Server page.
@@ -4952,6 +4955,7 @@ fn shared_priority_select(lang: Lang, hash: &str, priority: u8, name: &str) -> S
 }
 
 fn render_files(state: &WebState) -> String {
+    let lang = state.lang();
     let total_size: u64 = state.shared_files.iter().map(|file| file.size).sum();
     let shared_folders = state
         .config
@@ -4977,13 +4981,20 @@ fn render_files(state: &WebState) -> String {
         } else {
             escape(&file.path)
         };
+        let uploaded_title = format!(
+            "{} {} · eDonkey: {} · BitTorrent: {}",
+            file.uploaded,
+            tr(lang, "bytes"),
+            format_size(file.edk_uploaded),
+            format_size(file.bt_uploaded)
+        );
         rows.push_str(&format!(
-            "<tr><td class=\"num\">{index}</td><td class=\"file-name\">{}</td><td class=\"num\" title=\"{size} bytes\">{}</td><td class=\"file-hash\">{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"file-path\">{path}</td></tr>",
+            "<tr><td class=\"num\">{index}</td><td class=\"file-name\">{}</td><td class=\"num\" title=\"{size} bytes\">{}</td><td class=\"file-hash\">{}</td><td>{}</td><td class=\"num\" title=\"{}\">{}</td><td class=\"file-path\">{path}</td></tr>",
             escape(&file.name),
             format_size(file.size),
             escape(&file.hash),
-            shared_priority_select(state.lang(), &file.hash, file.priority, &file.name),
-            file.uploaded,
+            shared_priority_select(lang, &file.hash, file.priority, &file.name),
+            escape(&uploaded_title),
             format_size(file.uploaded),
             size = file.size
         ));

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.5.27 — 2026-12-25
+
+Release que corrige la columna Uploaded de Files sumando también las subidas
+BitTorrent y persiste el acumulado entre reinicios (publicada en GitHub el
+2026-12-25).
+
+### Fixed
+- Files → Shared files now aggregates uploaded bytes across networks for each
+  shared file: eDonkey per-file counters plus the cumulative BitTorrent
+  uploaded bytes of the matching torrent file. Matching uses the exact file
+  size and normalized basename against every file entry of the torrent
+  (`TorrentInfo.files`, so multi-file torrents such as GTA work), with a
+  single-file fallback. The cell tooltip shows the breakdown
+  (`N bytes · eDonkey: X · BitTorrent: Y`).
+- BitTorrent uploaded counters are persisted across restarts in
+  `<bt persistence dir>/uploaded.stats` (`info_hash cumulative last_raw`,
+  atomic rewrite). Incremental deltas are accumulated and raw-counter resets
+  after restart are handled without losing the historical total; state is
+  refreshed/persisted from `Session::tick`/command handling.
+- Tests: **472** (+3: reset/persistence helpers, snapshot aggregation with a
+  matching torrent, multi-file file-entry matching); existing Files test now
+  checks the eDonkey/BitTorrent tooltip breakdown.
+- Release: `v0.5.27` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `236fce375c5d5260170fdb44520c1e6c705135ced5868c7e9d8415699430accd`).
+  Tests: **472** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+
 ## 0.5.26 — 2026-12-25
 
 Release de internacionalización completa de la web, con inglés por defecto y

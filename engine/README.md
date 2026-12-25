@@ -3,8 +3,10 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2026-12-25): port completado en la versión `0.5.26` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.26` añade
+(2026-12-25): port completado en la versión `0.5.27` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.27` suma
+en Files las subidas eDonkey + BitTorrent por fichero con acumulado BitTorrent
+persistente; `0.5.26` añade
 i18n completa de la web (inglés por defecto, `es-ES`, `eu-ES`, `fr-FR` desde
 `Language`); `0.5.25` unifica
 el alta por enlace (eDonkey/magnet/URL `.torrent`) y añade subida de `.torrent`

@@ -690,6 +690,8 @@ fn files_page_renders_shared_files_and_priority_controls() {
             uploading: 1,
             waiting: 2,
             uploaded: 1536,
+            edk_uploaded: 512,
+            bt_uploaded: 1024,
         }];
         state.uploads.push(UploadRow {
             peer_name: "peer-1".into(),
@@ -726,7 +728,8 @@ fn files_page_renders_shared_files_and_priority_controls() {
     assert!(!response.contains("Uploading peers"));
     assert!(response.contains("<td class=\"file-name\">shared&lt;&amp;&gt;.bin</td>"));
     assert!(response.contains("<td class=\"num\" title=\"123 bytes\">123 B</td>"));
-    assert!(response.contains("title=\"1536 bytes\">1.50 KB</td>"));
+    assert!(response
+        .contains("title=\"1536 bytes · eDonkey: 512 B · BitTorrent: 1.00 KB\">1.50 KB</td>"));
     assert!(response.contains(
         "<span class=\"stat-label\">Total size</span><strong title=\"123 bytes\">123 B</strong>"
     ));

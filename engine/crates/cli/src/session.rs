@@ -124,6 +124,13 @@ pub struct Session {
     /// Resolved incoming seeding port for hybrid BitTorrent workers
     /// (`None` = bind an ephemeral port).
     hybrid_listen_port: Option<u16>,
+    /// Directory holding librqbit persistence and the cumulative BitTorrent
+    /// uploaded-bytes sidecar.
+    bt_persistence_dir: Option<PathBuf>,
+    /// Cumulative uploaded bytes per BitTorrent info hash, surviving restart.
+    bt_uploaded_totals: HashMap<String, BtUploadedTotal>,
+    bt_uploaded_dirty: bool,
+    bt_uploaded_last_save: Instant,
     /// Last cross-network candidate query and results.
     match_query: String,
     match_candidates: Vec<MatchCandidate>,
@@ -225,6 +232,12 @@ struct AutoMatchResult {
     torrent_id: usize,
     ed2k: Result<Vec<SearchResultItem>, String>,
     kad: Result<Vec<KadKeyword>, String>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct BtUploadedTotal {
+    cumulative: u64,
+    last_raw: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -452,6 +465,10 @@ impl Session {
             bt_hybrids: HashMap::new(),
             pending_hybrid_attachments: Vec::new(),
             hybrid_listen_port: None,
+            bt_persistence_dir: None,
+            bt_uploaded_totals: HashMap::new(),
+            bt_uploaded_dirty: false,
+            bt_uploaded_last_save: Instant::now(),
             match_query: String::new(),
             match_candidates: Vec::new(),
             match_error: None,
@@ -629,6 +646,11 @@ impl Session {
                 .or_else(|| self.download_dir.clone())
                 .unwrap_or_else(|| PathBuf::from("."));
             let persistence_dir = self.bt_persistence_dir(&dir);
+            let stats_path = persistence_dir.join("uploaded.stats");
+            self.bt_uploaded_totals = load_bt_uploaded_stats(&stats_path);
+            self.bt_uploaded_dirty = false;
+            self.bt_uploaded_last_save = Instant::now();
+            self.bt_persistence_dir = Some(persistence_dir.clone());
             let per_file_limit = self
                 .config
                 .get_int("BTMaxConnectionsPerFile")
@@ -1456,6 +1478,8 @@ impl Session {
             other => format!("not implemented yet: {other:?}\n"),
         };
         self.poll_auto_matches();
+        self.update_bt_uploaded_totals();
+        self.persist_bt_uploaded_totals_if_due(false);
         self.refresh_web();
         output
     }
@@ -3661,21 +3685,27 @@ impl Session {
             return service
                 .shared_files()
                 .into_iter()
-                .map(|file| SharedRow {
-                    name: file.name,
-                    size: file.size,
-                    hash: hex(&file.file_hash),
-                    priority: file.priority,
-                    path: file.path.to_string_lossy().into_owned(),
-                    uploading: active
-                        .iter()
-                        .filter(|slot| slot.peer.file_hash == Some(file.file_hash))
-                        .count() as u32,
-                    waiting: waiting
-                        .iter()
-                        .filter(|peer| peer.file_hash == Some(file.file_hash))
-                        .count() as u32,
-                    uploaded: service.uploaded_for_file(&file.file_hash),
+                .map(|file| {
+                    let edk_uploaded = service.uploaded_for_file(&file.file_hash);
+                    let bt_uploaded = self.bt_uploaded_for_shared(&file.name, file.size);
+                    SharedRow {
+                        name: file.name,
+                        size: file.size,
+                        hash: hex(&file.file_hash),
+                        priority: file.priority,
+                        path: file.path.to_string_lossy().into_owned(),
+                        uploading: active
+                            .iter()
+                            .filter(|slot| slot.peer.file_hash == Some(file.file_hash))
+                            .count() as u32,
+                        waiting: waiting
+                            .iter()
+                            .filter(|peer| peer.file_hash == Some(file.file_hash))
+                            .count() as u32,
+                        uploaded: edk_uploaded.saturating_add(bt_uploaded),
+                        edk_uploaded,
+                        bt_uploaded,
+                    }
                 })
                 .collect();
         }
@@ -3686,6 +3716,7 @@ impl Session {
             .filter(|download| download.is_complete())
             .map(|download| {
                 let file_hash = download.file_hash;
+                let bt_uploaded = self.bt_uploaded_for_shared(&download.name, download.size);
                 let path = self
                     .completed_paths
                     .get(&file_hash)
@@ -3713,10 +3744,69 @@ impl Session {
                         .iter()
                         .filter(|peer| peer.file_hash == Some(file_hash))
                         .count() as u32,
-                    uploaded: 0,
+                    uploaded: bt_uploaded,
+                    edk_uploaded: 0,
+                    bt_uploaded,
                 }
             })
             .collect()
+    }
+
+    fn bt_uploaded_for_shared(&self, name: &str, size: u64) -> u64 {
+        let Some(bittorrent) = &self.bittorrent else {
+            return 0;
+        };
+        let mut total = 0u64;
+        for torrent in bittorrent.list() {
+            let cumulative = self
+                .bt_uploaded_totals
+                .get(&torrent.info_hash)
+                .map(|entry| entry.cumulative)
+                .unwrap_or(torrent.uploaded_bytes);
+            if cumulative == 0 {
+                continue;
+            }
+            let Some(bytes) = bittorrent.torrent_bytes(torrent.id) else {
+                continue;
+            };
+            let Ok(info) = TorrentInfo::parse(&bytes) else {
+                continue;
+            };
+            if bt_info_matches_shared_file(&info, name, size) {
+                total = total.saturating_add(cumulative);
+            }
+        }
+        total
+    }
+
+    fn update_bt_uploaded_totals(&mut self) {
+        let Some(bittorrent) = self.bittorrent.clone() else {
+            return;
+        };
+        for torrent in bittorrent.list() {
+            let entry = self
+                .bt_uploaded_totals
+                .entry(torrent.info_hash.clone())
+                .or_default();
+            if update_bt_uploaded_entry(entry, torrent.uploaded_bytes) {
+                self.bt_uploaded_dirty = true;
+            }
+        }
+    }
+
+    fn persist_bt_uploaded_totals_if_due(&mut self, force: bool) {
+        if !self.bt_uploaded_dirty {
+            return;
+        }
+        if !force && self.bt_uploaded_last_save.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        if let Some(dir) = &self.bt_persistence_dir {
+            let path = dir.join("uploaded.stats");
+            let _ = save_bt_uploaded_stats(&path, &self.bt_uploaded_totals);
+        }
+        self.bt_uploaded_dirty = false;
+        self.bt_uploaded_last_save = Instant::now();
     }
 
     /// Periodic idle work: drain transfer worker events and refresh the
@@ -3732,6 +3822,8 @@ impl Session {
         self.refresh_shared_folders_if_changed();
         self.sample_rate_usage();
         self.apply_rate_limits();
+        self.update_bt_uploaded_totals();
+        self.persist_bt_uploaded_totals_if_due(false);
         self.refresh_web();
     }
 
@@ -4946,6 +5038,88 @@ fn state_name(state: u8) -> &'static str {
 /// Filters eDonkey and Kad search results down to exact-size candidates for
 /// one single-file torrent, deduplicating by MD4 and keeping only High/Medium
 /// normalized-name matches.
+fn bt_info_matches_shared_file(info: &TorrentInfo, name: &str, size: u64) -> bool {
+    if info.files.is_empty() {
+        return info.single_file
+            && info.total_length == size
+            && match_confidence(name, size, &info.name, info.total_length).is_some();
+    }
+    info.files.iter().any(|file| {
+        if file.length != size {
+            return false;
+        }
+        let basename = file
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(file.path.as_str());
+        match_confidence(name, size, basename, file.length).is_some()
+    })
+}
+
+fn update_bt_uploaded_entry(entry: &mut BtUploadedTotal, raw: u64) -> bool {
+    if raw == entry.last_raw {
+        return false;
+    }
+    let delta = if raw >= entry.last_raw {
+        raw - entry.last_raw
+    } else {
+        // librqbit counters can restart from zero after a service restart.
+        raw
+    };
+    entry.cumulative = entry.cumulative.saturating_add(delta);
+    entry.last_raw = raw;
+    true
+}
+
+fn load_bt_uploaded_stats(path: &Path) -> HashMap<String, BtUploadedTotal> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let mut totals = HashMap::new();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(info_hash), Some(cumulative), Some(last_raw)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let (Ok(cumulative), Ok(last_raw)) = (cumulative.parse::<u64>(), last_raw.parse::<u64>())
+        else {
+            continue;
+        };
+        totals.insert(
+            info_hash.to_string(),
+            BtUploadedTotal {
+                cumulative,
+                last_raw,
+            },
+        );
+    }
+    totals
+}
+
+fn save_bt_uploaded_stats(
+    path: &Path,
+    totals: &HashMap<String, BtUploadedTotal>,
+) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut lines: Vec<String> = totals
+        .iter()
+        .map(|(info_hash, entry)| format!("{info_hash} {} {}", entry.cumulative, entry.last_raw))
+        .collect();
+    lines.sort();
+    let mut body = lines.join("\n");
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let tmp = path.with_extension("stats.tmp");
+    fs::write(&tmp, body)?;
+    fs::rename(&tmp, path)
+}
+
 fn match_row(index: usize, candidate: &MatchCandidate) -> MatchRow {
     MatchRow {
         index,

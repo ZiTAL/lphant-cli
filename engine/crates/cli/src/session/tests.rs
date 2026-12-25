@@ -3497,6 +3497,101 @@ fn auto_cross_match_skips_multifile_torrents() {
 }
 
 #[test]
+fn bt_uploaded_totals_survive_restarts_and_resets() {
+    let mut entry = BtUploadedTotal::default();
+    assert!(update_bt_uploaded_entry(&mut entry, 100));
+    assert_eq!(entry.cumulative, 100);
+    assert_eq!(entry.last_raw, 100);
+    assert!(!update_bt_uploaded_entry(&mut entry, 100));
+    assert!(update_bt_uploaded_entry(&mut entry, 150));
+    assert_eq!(entry.cumulative, 150);
+    // Simulated restart where librqbit restarts its raw counter at zero.
+    assert!(update_bt_uploaded_entry(&mut entry, 20));
+    assert_eq!(entry.cumulative, 170);
+    assert_eq!(entry.last_raw, 20);
+    assert!(update_bt_uploaded_entry(&mut entry, 30));
+    assert_eq!(entry.cumulative, 180);
+    assert_eq!(entry.last_raw, 30);
+
+    let dir = unique_path("bt-uploaded-stats");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("uploaded.stats");
+    let mut totals = HashMap::new();
+    totals.insert("abc123".to_string(), entry);
+    save_bt_uploaded_stats(&path, &totals).unwrap();
+    let loaded = load_bt_uploaded_stats(&path);
+    assert_eq!(
+        loaded.get("abc123").map(|entry| entry.cumulative),
+        Some(180)
+    );
+    assert_eq!(loaded.get("abc123").map(|entry| entry.last_raw), Some(30));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn shared_snapshot_includes_matching_bittorrent_uploaded_bytes() {
+    let dir = unique_path("shared-bt-uploaded");
+    std::fs::create_dir_all(&dir).unwrap();
+    let data: Vec<u8> = (0..16 * 1024).map(|index| (index * 11 + 3) as u8).collect();
+    let bytes = hybrid_torrent_bytes("shared-file.bin", &data, 4096, None);
+    let info = TorrentInfo::parse(&bytes).unwrap();
+    let bt = BtSession::new(BtConfig {
+        download_dir: dir.clone(),
+        disable_trackers: true,
+        enable_dht: false,
+        ..BtConfig::default()
+    })
+    .unwrap();
+    let torrent_id = bt.add_torrent_file(bytes).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && bt.torrent_bytes(torrent_id).is_none() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let hash = md4(&data);
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.bittorrent = Some(Arc::new(bt));
+    session.bt_uploaded_totals.insert(
+        hex(&info.info_hash),
+        BtUploadedTotal {
+            cumulative: 12_345,
+            last_raw: 12_345,
+        },
+    );
+    let mut download = Download::new(hash, data.len() as u64, vec![]);
+    download.name = "shared-file.bin".into();
+    download.receive(0, data.len() as u64);
+    session.downloads.add(download);
+
+    let rows = session.shared_snapshot_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].uploaded, 12_345);
+    assert_eq!(rows[0].bt_uploaded, 12_345);
+    assert_eq!(rows[0].edk_uploaded, 0);
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn multifile_torrent_files_match_shared_files_by_name_and_size() {
+    let total = 2048u64;
+    let bytes = hybrid_torrent_bytes("Bundle.2024", &vec![0u8; total as usize], total, None);
+    let single = TorrentInfo::parse(&bytes).unwrap();
+    assert!(bt_info_matches_shared_file(&single, "Bundle.2024", total));
+    assert!(!bt_info_matches_shared_file(
+        &single,
+        "Bundle.2024",
+        total + 1
+    ));
+
+    let multi_bytes = multifile_torrent_bytes("Bundle.2024", total);
+    let multi = TorrentInfo::parse(&multi_bytes).unwrap();
+    assert!(bt_info_matches_shared_file(&multi, "part1.bin", total / 2));
+    assert!(bt_info_matches_shared_file(&multi, "part2.bin", total / 2));
+    assert!(!bt_info_matches_shared_file(&multi, "part1.bin", total));
+}
+
+#[test]
 fn match_attach_local_torrent_starts_hybrid_download() {
     let dir = unique_path("match-attach-local");
     std::fs::create_dir_all(&dir).unwrap();
