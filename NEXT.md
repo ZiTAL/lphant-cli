@@ -197,6 +197,21 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.28 (2026-12-25)
+- Release `v0.5.28` publicada en GitHub (commit `9a26a2c`, tag anotado
+  `v0.5.28`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `41824b1d185cd721508c214cad0db8e28e9ca0a885845cf1e0baa11c0b7e303e`, CI
+  verde run `51832066568`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `6b80e8a184d93739458d1c106d0e5e967a005403c9759a295d63fe43c081038a`,
+  backup `/home/pi/lphant-engine.bak-0.5.27-prev37`).
+- Home: eliminados los `<details>` de **Add** y sustituidos por la barra
+  compacta `.quick-add` con enlace unificado y subida `.torrent` siempre
+  visibles; botones **Add** / **Upload**, mismas rutas/validaciones/toasts e
+  i18n. **472 tests**; Playwright Home 39/39 e i18n 26/26.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.27-prev37`), torrent GTA
+  100% en seeding.
+
 ### Cierre v0.5.27 (2026-12-25)
 - Release `v0.5.27` publicada en GitHub (commit `8cbf174`, tag anotado
   `v0.5.27`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
