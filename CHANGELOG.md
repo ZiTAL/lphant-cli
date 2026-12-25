@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.25 — 2026-12-25
+
+Release con el alta unificada por enlace y subida de `.torrent` (publicada en
+GitHub el 2026-12-25).
+
+### Added
+- Unified **Añadir por enlace** form: a single input accepts eDonkey links
+  (`ed2k://`), magnet links (`magnet:`) and HTTP(S) `.torrent` URLs; new
+  `POST /add-link` validates and dispatches `addlink <elink>` or
+  `bt add <link>` through the daemon socket/REPL queue, rejecting unsupported
+  or malformed links with 400.
+- **Subir archivo .torrent** form (`POST /bt-upload`): browser file input
+  uploads raw `.torrent` bytes (up to 8 MiB), validates with
+  `lphant_bittorrent::TorrentInfo::parse`, stages a temporary file and
+  dispatches `bt add <path>`; JS uses `enhanceForm` with
+  `application/octet-stream`, inline/toast feedback and `/` redirect.
+- Tests: **465** (+2 web route tests for unified links and torrent upload);
+  `fmt`/`cargo test --workspace`/`./tests/all.sh`/`clippy -D warnings` with
+  `/usr/bin/rustc` verdes; Playwright 39/39 checks escritorio/móvil
+  (formularios nuevos, subida real de `.torrent` y alta por enlace).
+- Release: `v0.5.25` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `d1a71f56ae6baacf63b221f87069643f61e78f62e8b007beb4bb6fc4564faf82`).
+  Tests: **465** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+
 ## 0.5.24 — 2026-12-25
 
 Release de reorganización responsive de Home sin scroll horizontal (publicada

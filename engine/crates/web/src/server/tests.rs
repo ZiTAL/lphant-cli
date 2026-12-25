@@ -297,18 +297,21 @@ fn downloads_page_shows_table_and_addlink_form() {
     worker.join().unwrap().unwrap();
 
     assert!(response.starts_with("HTTP/1.1 200 OK"));
-    // Integrated addlink form posting to /addlink with the elink field.
-    assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
-    assert!(response.contains("name=\"elink\""));
+    // Unified link form and torrent upload form.
+    assert!(response.contains("<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">"));
+    assert!(response.contains("name=\"link\""));
+    assert!(response.contains("<form id=\"bt-upload-form\" method=\"post\" action=\"/bt-upload\">"));
+    assert!(response.contains("type=\"file\""));
     assert!(response.contains(">Add</button>"));
-    assert!(!response.contains("Add link"));
-    assert!(!response.contains("Add torrent"));
+    assert!(response.contains(">Upload torrent</button>"));
     // Listing table: name / network / size / progress columns.
-    assert!(response.contains("<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th><th>Details</th></tr>"));
+    assert!(response.contains("<tr><th class=\"details-cell\">Info</th><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th></tr>"));
     assert!(!response.contains("<th>Speed</th><th>Uploaded</th>"));
-    assert!(response.contains("<td>file.bin</td>"));
-    assert!(response.contains("<td class=\"num\" title=\"200 bytes\">200 B</td>"));
-    assert!(response.contains("<td class=\"num download-speed\" title=\"0 bytes/s\">0 B/s</td>"));
+    assert!(response.contains("<td class=\"cell-name\" data-label=\"Name\">file.bin</td>"));
+    assert!(response.contains(
+        "<td class=\"cell-size num\" data-label=\"Size\" title=\"200 bytes\">200 B</td>"
+    ));
+    assert!(response.contains("<td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"0 bytes/s\">0 B/s</td>"));
     assert!(response.contains(
             "aria-valuenow=\"25.0\" aria-valuetext=\"25.0% (50 B / 200 B)\"><span class=\"progress-fill\" style=\"width:25.0%\"></span>"
         ));
@@ -316,7 +319,7 @@ fn downloads_page_shows_table_and_addlink_form() {
             "<span class=\"progress-percent\">25.0%</span><span class=\"progress-bytes\" title=\"50 / 200 bytes\">50 B / 200 B</span>"
         ));
     // Zero-size download renders 100% and the name is HTML-escaped.
-    assert!(response.contains("<td>a&lt;b&gt;.iso</td>"));
+    assert!(response.contains("<td class=\"cell-name\" data-label=\"Name\">a&lt;b&gt;.iso</td>"));
     assert!(response.contains(
             "aria-valuenow=\"100.0\" aria-valuetext=\"100% (0 B / 0 B)\"><span class=\"progress-fill\" style=\"width:100.0%\"></span>"
         ));
@@ -523,22 +526,26 @@ fn kad_and_bittorrent_pages_and_json() {
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Home</title>"));
     assert!(response.contains("<h2>Añadir</h2>"));
-    assert!(response.contains("<summary>Añadir enlace eDonkey / Kad</summary>"));
-    assert!(response.contains("<summary>Añadir torrent</summary>"));
+    assert!(response.contains("<summary>Añadir por enlace</summary>"));
+    assert!(response.contains("<summary>Subir archivo .torrent</summary>"));
     assert!(!response.contains("Kad network"));
 
     let response = http_request(address, "GET", "/bittorrent", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
-    assert!(response.contains("<td>payload.bin</td>"));
+    assert!(response.contains("<td class=\"cell-name\" data-label=\"Name\">payload.bin</td>"));
     assert!(response.contains(
             "aria-valuenow=\"50.0\" aria-valuetext=\"50.0% (6 B / 12 B)\"><span class=\"progress-fill\" style=\"width:50.0%\"></span>"
         ));
     assert!(response.contains(
             "<span class=\"progress-percent\">50.0%</span><span class=\"progress-bytes\" title=\"6 / 12 bytes\">6 B / 12 B</span>"
         ));
-    assert!(response.contains("<td class=\"num\" title=\"2048 bytes\">2.00 KB</td>"));
-    assert!(response.contains("<td class=\"num\" title=\"12 bytes\">12 B</td>"));
-    assert!(response.contains("<td>Uploading</td>"));
+    assert!(response.contains(
+        "<td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"2048 bytes\">2.00 KB</td>"
+    ));
+    assert!(response.contains(
+        "<td class=\"cell-meta num\" data-label=\"File size\" title=\"12 bytes\">12 B</td>"
+    ));
+    assert!(response.contains("<td class=\"cell-meta\" data-label=\"Status\">Uploading</td>"));
 
     let response = http_request(address, "GET", "/api/status", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
@@ -561,9 +568,106 @@ fn downloads_page_empty_still_shows_form() {
     worker.join().unwrap().unwrap();
 
     assert!(response.starts_with("HTTP/1.1 200 OK"));
-    assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
-    assert!(response.contains("name=\"elink\""));
+    assert!(response.contains("<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">"));
+    assert!(response.contains("name=\"link\""));
+    assert!(response.contains("<form id=\"bt-upload-form\" method=\"post\" action=\"/bt-upload\">"));
     assert!(response.contains("<tr><td class=\"empty\" colspan=\"8\">Empty — add an eDonkey link or a torrent above.</td></tr>"));
+}
+
+#[test]
+fn add_link_route_dispatches_ed2k_magnet_url_and_rejects_invalid() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    let worker = std::thread::spawn(move || {
+        for _ in 0..7 {
+            let _ = server.serve_once();
+        }
+    });
+    let ed2k = "ed2k://|file|foo.bin|10|0123456789ABCDEF0123456789ABCDEF|/";
+    let magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+    let url = "https://example.com/files/foo.torrent";
+    for (body, expected_location) in [
+        (format!("link={ed2k}"), "/"),
+        (format!("link={magnet}"), "/"),
+        (format!("link={url}"), "/"),
+    ] {
+        let response = http_request(address, "POST", "/add-link", None, &body);
+        assert!(
+            response.starts_with("HTTP/1.1 302 Found"),
+            "{body}: {response}"
+        );
+        assert!(
+            response.contains(&format!("Location: {expected_location}\r\n")),
+            "{response}"
+        );
+    }
+    for body in [
+        "link=ftp%3A%2F%2Fexample.com%2Ffile",
+        "link=ed2k%3A%2F%2Fbad",
+        "link=magnet%3A%3Fxt%3Dbad%20space",
+        "link=",
+    ] {
+        let response = http_request(address, "POST", "/add-link", None, body);
+        assert!(response.starts_with("HTTP/1.1 400"), "{body}: {response}");
+    }
+    worker.join().unwrap();
+    let state = state.read().unwrap();
+    assert_eq!(
+        state.pending_commands,
+        vec![
+            ed2k.to_string(),
+            format!("bt add {magnet}"),
+            format!("bt add {url}"),
+        ]
+    );
+}
+
+#[test]
+fn bt_upload_route_validates_and_dispatches_torrent_file() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    let worker = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let _ = server.serve_once();
+        }
+    });
+    let empty = http_request(address, "POST", "/bt-upload", None, "");
+    assert!(empty.starts_with("HTTP/1.1 400"), "{empty}");
+    assert!(empty.contains("empty torrent file"), "{empty}");
+    let invalid = http_raw_request(
+        address,
+        "POST",
+        "/bt-upload",
+        None,
+        "application/octet-stream",
+        b"not a torrent",
+    );
+    assert!(invalid.starts_with("HTTP/1.1 400"), "{invalid}");
+    assert!(invalid.contains("invalid torrent file"), "{invalid}");
+
+    let mut torrent = b"d4:infod6:lengthi4e4:name8:test.bin12:piece lengthi4e6:pieces20:".to_vec();
+    torrent.extend_from_slice(&[0xAA; 20]);
+    torrent.extend_from_slice(b"ee");
+    let valid = http_raw_request(
+        address,
+        "POST",
+        "/bt-upload",
+        None,
+        "application/octet-stream",
+        &torrent,
+    );
+    assert!(valid.starts_with("HTTP/1.1 302 Found"), "{valid}");
+    assert!(valid.contains("Location: /\r\n"), "{valid}");
+    worker.join().unwrap();
+    let state = state.read().unwrap();
+    assert_eq!(state.pending_commands.len(), 1);
+    let command = &state.pending_commands[0];
+    let path = command.strip_prefix("bt add ").expect("bt add command");
+    assert!(path.ends_with(".torrent"), "{path}");
+    assert_eq!(std::fs::read(path).unwrap(), torrent);
+    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -1874,21 +1978,57 @@ fn uploads_page_renders_queue_state() {
         .split("<h2>Uploads</h2>")
         .nth(1)
         .expect("uploads section");
-    assert!(uploads_html.contains(
-            "<td>peer-1</td><td><span class=\"badge\">eDonkey</span></td><td class=\"num\" title=\"0 bytes\">0 B</td><td class=\"num\" title=\"1000 bytes\">1000 B</td><td>Waiting</td>"
-        ));
-    assert!(uploads_html.contains(
-            "<td>a&lt;b&gt;</td><td><span class=\"badge\">eDonkey</span></td><td class=\"num\" title=\"250 bytes\">250 B</td><td class=\"num\" title=\"5000 bytes\">4.88 KB</td><td>Uploading</td>"
-        ));
-    assert!(uploads_html.contains(
-            "<td>idle-seed.bin</td><td><span class=\"badge\">Torrent</span></td><td class=\"num\" title=\"9000 bytes\">8.79 KB</td><td class=\"num\" title=\"8192 bytes\">8.00 KB</td><td>Seeding</td>"
-        ));
-    assert!(uploads_html.contains(
-            "<td>active-seed.bin</td><td><span class=\"badge\">Torrent</span></td><td class=\"num\" title=\"2048 bytes\">2.00 KB</td><td class=\"num\" title=\"4096 bytes\">4.00 KB</td><td>Uploading</td>"
-        ));
-    assert!(uploads_html.contains(
-            "<td>checking.bin</td><td><span class=\"badge\">Torrent</span></td><td class=\"num\" title=\"0 bytes\">0 B</td><td class=\"num\" title=\"2048 bytes\">2.00 KB</td><td>Checking</td>"
-        ));
+    for (name, network, uploaded, uploaded_title, size, size_title, status) in [
+        (
+            "peer-1",
+            "eDonkey",
+            "0 B",
+            "0 bytes",
+            "1000 B",
+            "1000 bytes",
+            "Waiting",
+        ),
+        (
+            "a&lt;b&gt;",
+            "eDonkey",
+            "250 B",
+            "250 bytes",
+            "4.88 KB",
+            "5000 bytes",
+            "Uploading",
+        ),
+        (
+            "idle-seed.bin",
+            "Torrent",
+            "8.79 KB",
+            "9000 bytes",
+            "8.00 KB",
+            "8192 bytes",
+            "Seeding",
+        ),
+        (
+            "active-seed.bin",
+            "Torrent",
+            "2.00 KB",
+            "2048 bytes",
+            "4.00 KB",
+            "4096 bytes",
+            "Uploading",
+        ),
+        (
+            "checking.bin",
+            "Torrent",
+            "0 B",
+            "0 bytes",
+            "2.00 KB",
+            "2048 bytes",
+            "Checking",
+        ),
+    ] {
+        assert!(uploads_html.contains(&format!(
+            "<td class=\"cell-name\" data-label=\"Peer / Torrent\">{name}</td><td class=\"cell-network\" data-label=\"Network\"><span class=\"badge\">{network}</span></td><td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"{uploaded_title}\">{uploaded}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{size_title}\">{size}</td><td class=\"cell-meta\" data-label=\"Status\">{status}</td>"
+        )), "{name}");
+    }
 
     let response = http_request(address, "GET", "/api/status", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
@@ -2012,9 +2152,12 @@ fn amuleweb_login_and_welcome_parity() {
     assert!(!response.contains("aria-label=\"Network filter\""));
     assert!(!response.contains("?network="));
     assert!(response.contains("<h2>Añadir</h2>"));
-    assert!(response.contains("<summary>Añadir enlace eDonkey / Kad</summary>"));
-    assert!(response.contains("<summary>Añadir torrent</summary>"));
-    assert!(response.contains("<td>file.bin</td>"), "{response}");
+    assert!(response.contains("<summary>Añadir por enlace</summary>"));
+    assert!(response.contains("<summary>Subir archivo .torrent</summary>"));
+    assert!(
+        response.contains("<td class=\"cell-name\" data-label=\"Name\">file.bin</td>"),
+        "{response}"
+    );
 
     // Legacy welcome routes redirect to `/`.
     let response = http_request(address, "GET", "/WelcomePage.asp", Some(&cookie), "");
@@ -2129,8 +2272,8 @@ fn amuleweb_pages_render_real_state() {
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Home</title>"));
     assert_nav(&response, "/", "normal active", "Home");
-    assert!(response.contains("<input type=\"hidden\" name=\"op\" value=\"addelink\">"));
-    assert!(response.contains("<td>file.bin</td>"));
+    assert!(response.contains("<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">"));
+    assert!(response.contains("<td class=\"cell-name\" data-label=\"Name\">file.bin</td>"));
     assert!(response.contains("aria-valuetext=\"25.0% (50 B / 200 B)\""));
 
     // ServersPage.asp renders the dedicated Server tab with the table.
@@ -2145,9 +2288,9 @@ fn amuleweb_pages_render_real_state() {
     let response = http_request(address, "GET", "/UploadsPage.asp", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Home</title>"));
-    assert!(response.contains("<td>peer-1</td>"));
+    assert!(response.contains("<td class=\"cell-name\" data-label=\"Peer / Torrent\">peer-1</td>"));
     assert!(response.contains(
-            "<td class=\"num\" title=\"250 bytes\">250 B</td><td class=\"num\" title=\"1000 bytes\">1000 B</td><td>Uploading</td>"
+            "<td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"250 bytes\">250 B</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"1000 bytes\">1000 B</td><td class=\"cell-meta\" data-label=\"Status\">Uploading</td>"
         ));
 
     // ConfigurationPage.asp renders the editable config state.
@@ -2377,7 +2520,8 @@ fn foreground_control_queues_commands_for_the_repl() {
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(!response.contains("only available in daemon mode"));
     assert!(response.contains("action=\"/control\""));
-    assert!(response.contains("name=\"target\""));
+    assert!(response.contains("action=\"/bt-upload\""));
+    assert!(response.contains("name=\"link\""));
 
     // Foreground POST is queued and redirected back.
     let response = http_request(
@@ -2503,8 +2647,9 @@ fn control_post_forwards_commands_to_daemon_socket() {
     assert!(response.contains("name=\"action\" value=\"bt-pause\""));
     assert!(response.contains("name=\"action\" value=\"bt-resume\""));
     assert!(response.contains("name=\"action\" value=\"bt-remove\""));
-    assert!(response.contains("name=\"action\" value=\"bt-add\""));
-    assert!(response.contains("name=\"target\""));
+    assert!(response.contains("action=\"/add-link\""));
+    assert!(response.contains("action=\"/bt-upload\""));
+    assert!(response.contains("name=\"link\""));
     assert!(!response.contains("only available in daemon mode"));
 
     // Structured button POST: forwarded verbatim, redirects back.
@@ -2715,14 +2860,15 @@ fn home_filters_and_search_workflows() {
     assert!(!home.contains("?network="));
     assert!(!home.contains("Kad network"));
     assert!(home.contains("<h2>Añadir</h2>"));
-    assert!(home.contains("<summary>Añadir enlace eDonkey / Kad</summary>"));
-    assert!(home.contains("<summary>Añadir torrent</summary>"));
+    assert!(home.contains("<summary>Añadir por enlace</summary>"));
+    assert!(home.contains("<summary>Subir archivo .torrent</summary>"));
     assert!(!home.contains("Add link"));
     assert!(!home.contains("Add torrent"));
     assert_eq!(
         home.matches("<button type=\"submit\">Add</button>").count(),
-        2
+        1
     );
+    assert!(home.contains("<button type=\"submit\">Upload torrent</button>"));
     assert!(home.contains("ed2k.bin"));
     assert!(home.contains("kad.bin"));
     assert!(home.contains("torrent.bin"));
@@ -2748,7 +2894,7 @@ fn home_filters_and_search_workflows() {
         assert!(page.contains("peer-kad"), "{path}: {page}");
         assert!(page.contains("<h2>Añadir</h2>"), "{path}: {page}");
         assert!(
-            page.contains("<summary>Añadir torrent</summary>"),
+            page.contains("<summary>Subir archivo .torrent</summary>"),
             "{path}: {page}"
         );
         assert!(
@@ -3002,9 +3148,9 @@ fn speeds_are_human_readable_with_exact_title() {
         ..WebState::default()
     };
     let html = render_home(&state);
-    assert!(
-        html.contains("<td class=\"num download-speed\" title=\"1572864 bytes/s\">1.50 MB/s</td>")
-    );
+    assert!(html.contains(
+        "<td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"1572864 bytes/s\">1.50 MB/s</td>"
+    ));
 }
 
 #[test]
@@ -3318,7 +3464,7 @@ fn torrent_initializing_shows_checking_in_speed_column() {
     });
     let html = render_home(&state);
     assert!(html.contains(
-        "<td class=\"num download-speed\" title=\"Verifying existing files\">Checking…</td>"
+        "<td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"Verifying existing files\">Checking…</td>"
     ));
     assert!(html.contains("Checking 50.0%"));
     assert!(html.contains("Verifying existing files"));
@@ -3341,14 +3487,19 @@ fn torrent_initializing_shows_checking_in_speed_column() {
         fetched_bytes: 4096,
     }];
     let html = render_home(&state);
-    assert!(html.contains("<td class=\"num download-speed\" title=\"2048 bytes/s\">2.00 KB/s</td>"));
+    assert!(html.contains(
+        "<td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"2048 bytes/s\">2.00 KB/s</td>"
+    ));
     assert!(html.contains("aria-valuetext=\"50.0% (50 B / 100 B)\""));
     assert!(html.contains("50 B / 100 B"));
     assert!(html.contains("title=\"2 live peers (1 seeders, 1 connecting, 3 queued)\">2</span>"));
     assert!(html.contains("<h3>Torrent peers</h3>"));
-    assert!(html.contains(
-        "<td>203.0.113.5:51413</td><td>qBittorrent</td><td>live</td><td class=\"num\" title=\"4096 bytes\">4.00 KB</td><td class=\"num\" title=\"512 bytes\">512 B</td>"
-    ));
+    assert!(html.contains("<ul class=\"detail-list peer-list\">"));
+    assert!(html.contains("<code>203.0.113.5:51413</code>"));
+    assert!(html.contains("<span class=\"badge neutral\">live</span>"));
+    assert!(html.contains("<dt>Client</dt><dd>qBittorrent</dd>"));
+    assert!(html.contains("<dt>Fetched</dt><dd><code title=\"4096 bytes\">4.00 KB</code></dd>"));
+    assert!(html.contains("<dt>Uploaded</dt><dd><code title=\"512 bytes\">512 B</code></dd>"));
     assert!(!html.contains("Checking 50.0%"));
     let json = render_json(&state);
     assert!(json.contains(
@@ -3412,14 +3563,16 @@ fn pages_share_accessible_responsive_shell() {
         .contains(".data-table tbody tr:nth-child(even){background:var(--surface-subtle)}"));
     assert!(downloads.contains("--row-hover:#eef3f8"));
     assert!(downloads.find("tr:nth-child(even)").unwrap() < downloads.find("tr:hover").unwrap());
-    assert!(downloads.contains(".downloads-table{table-layout:fixed;min-width:1120px}"));
-    assert!(downloads.contains(".downloads-table .col-speed{width:110px}"));
+    assert!(downloads
+        .contains(".downloads-table,.uploads-table{table-layout:fixed;min-width:0;width:100%}"));
+    assert!(downloads.contains(".downloads-table .col-speed{width:96px}"));
     assert!(
-        downloads.contains(".downloads-table .col-controls{width:196px}")
-            && downloads.contains(".downloads-table .col-details{width:124px}")
+        downloads.contains(".downloads-table .col-controls{width:176px}")
+            && downloads.contains(".downloads-table .col-info{width:68px}")
     );
-    assert!(downloads.contains(".bt-dht-table{min-width:720px}"));
-    assert!(downloads.contains(".bt-trackers-table{min-width:960px}"));
+    assert!(downloads.contains("@media(max-width:1024px){"));
+    assert!(downloads.contains(".detail-panel{display:grid;gap:16px;min-width:0;max-width:100%"));
+    assert!(!downloads.contains(".bt-trackers-table{min-width:960px}"));
     assert!(downloads.contains(
         ".bt-controls{flex-wrap:nowrap;justify-content:flex-end;align-content:center;width:auto}"
     ));
@@ -3429,7 +3582,7 @@ fn pages_share_accessible_responsive_shell() {
         ".badge.neutral{background:var(--bg);color:var(--muted);border:1px solid var(--line)}"
     ));
     assert!(downloads.contains(
-            "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"><col class=\"col-details\"></colgroup>"
+            "<colgroup><col class=\"col-info\"><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
         ));
     assert!(downloads.contains(
             ".controls .icon-button:disabled,.controls .icon-button:disabled:hover{opacity:.25;filter:grayscale(1)"
@@ -3437,7 +3590,10 @@ fn pages_share_accessible_responsive_shell() {
     assert!(downloads.contains("button.icon-button.success{border-color:var(--ok-line)"));
     assert!(downloads.contains("button.icon-button.accent{border-color:var(--accent)"));
     assert!(downloads.contains("role=\"progressbar\""));
-    assert!(downloads.contains("<label for=\"elink\">eDonkey link</label>"));
+    assert!(
+        downloads.contains("<label for=\"add-link\">eDonkey link, magnet or .torrent URL</label>")
+    );
+    assert!(downloads.contains("<label for=\"torrent-file\">Torrent file (.torrent)</label>"));
     assert!(downloads
         .contains("class=\"icon-button accent\" aria-label=\"Stop\" title=\"Stop — active\""));
     assert!(downloads.contains(
@@ -3458,11 +3614,12 @@ fn pages_share_accessible_responsive_shell() {
 
     let bittorrent = http_request(address, "GET", "/bittorrent", None, "");
     assert!(
-        bittorrent.contains("<label for=\"bt-target\">Magnet link, .torrent URL or path</label>")
+        bittorrent.contains("<label for=\"add-link\">eDonkey link, magnet or .torrent URL</label>")
     );
-    assert!(bittorrent.contains("<summary>Añadir torrent</summary>"));
+    assert!(bittorrent.contains("<summary>Subir archivo .torrent</summary>"));
+    assert!(bittorrent.contains("<label for=\"torrent-file\">Torrent file (.torrent)</label>"));
     assert!(bittorrent.contains(">Add</button>"));
-    assert!(!bittorrent.contains("Add torrent"));
+    assert!(bittorrent.contains(">Upload torrent</button>"));
 
     let servers = http_request(address, "GET", "/servers", None, "");
     assert!(servers.contains("No servers loaded yet."));
@@ -3725,15 +3882,18 @@ fn feedback_scripts_cover_working_done_and_error_states() {
 fn home_forms_report_inline_feedback_and_refresh_state() {
     let home = render_home(&WebState::default());
     let page = page_shell_with_logout("Home", "Home", None, true, &home);
-    assert!(home.contains("id=\"addlink-status\""));
+    assert!(home.contains("id=\"add-link-status\""));
     assert!(home.contains("role=\"status\" aria-live=\"polite\""));
-    assert!(home.contains("id=\"bt-add-status\""));
+    assert!(home.contains("id=\"bt-upload-status\""));
     assert!(home.contains("window.enhanceForm"));
-    assert!(home.contains("endpoint: '/addlink'"));
-    assert!(home.contains("endpoint: '/control'"));
+    assert!(home.contains("endpoint: '/add-link'"));
+    assert!(home.contains("endpoint: '/bt-upload'"));
     assert!(home.contains("saving: 'Sending…'"));
     assert!(home.contains("successMessage: 'Added'"));
-    assert!(home.contains("successUrl: '/downloads'"));
+    assert!(home.contains("successUrl: '/'"));
+    assert!(home.contains("contentType: 'application/octet-stream'"));
+    assert!(home.contains("Choose a .torrent file"));
+    assert!(home.contains("input[type=\"file\"]"));
     assert!(!home.contains("button.textContent"));
     assert!(page.contains("fetch(options.endpoint"));
     assert!(page.contains("window.showToast(options.saving || 'Saving…', 'saving')"));
@@ -3747,15 +3907,14 @@ fn home_forms_report_inline_feedback_and_refresh_state() {
     assert!(home.contains("function formatSpeed"));
     assert!(home.contains("document.hidden"));
     assert!(!home.contains("progress-peers"));
-    assert!(home.contains("'/downloads'"));
-    assert!(home.contains("32-character hash"));
     assert!(home.contains("<h2>Añadir</h2>"));
-    assert!(home.contains("<summary>Añadir enlace eDonkey / Kad</summary>"));
-    assert!(home.contains("<summary>Añadir torrent</summary>"));
+    assert!(home.contains("<summary>Añadir por enlace</summary>"));
+    assert!(home.contains("<summary>Subir archivo .torrent</summary>"));
     assert_eq!(
         home.matches("<button type=\"submit\">Add</button>").count(),
-        2
+        1
     );
+    assert!(home.contains("<button type=\"submit\">Upload torrent</button>"));
     assert!(!home.contains("aria-label=\"Network filter\""));
     assert!(!home.contains("Kad network"));
 }
@@ -3765,7 +3924,7 @@ fn empty_tables_use_mobile_friendly_layout_class() {
     let empty_home = render_home(&WebState::default());
     assert!(empty_home.contains("<table class=\"data-table empty-table downloads-table\">"));
     assert!(empty_home.contains(
-            "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"><col class=\"col-details\"></colgroup>"
+            "<colgroup><col class=\"col-info\"><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
         ));
     assert!(empty_home.contains(
         "<td class=\"empty\" colspan=\"8\">Empty — add an eDonkey link or a torrent above.</td>"
@@ -4167,7 +4326,7 @@ fn home_details_toggle_and_panels_render() {
         bt_trackers: vec![BtTrackerRow {
             torrent_id: 7,
             torrent_name: "torrent.bin".into(),
-            url: "http://tracker.example/announce".into(),
+            url: "http://tracker.example/announce?passkey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
             status: "ok".into(),
             latency_ms: Some(12),
             ..BtTrackerRow::default()
@@ -4202,9 +4361,13 @@ fn home_details_toggle_and_panels_render() {
     };
     let html = render_home(&state);
     assert!(html.contains("<h2>Añadir</h2>"));
-    assert!(html
-        .contains("<details class=\"add-drawer\"><summary>Añadir enlace eDonkey / Kad</summary>"));
-    assert!(html.contains("<details class=\"add-drawer\"><summary>Añadir torrent</summary>"));
+    assert!(html.contains("<details class=\"add-drawer\"><summary>Añadir por enlace</summary>"));
+    assert!(
+        html.contains("<details class=\"add-drawer\"><summary>Subir archivo .torrent</summary>")
+    );
+    assert!(html.contains("<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">"));
+    assert!(html.contains("<form id=\"bt-upload-form\" method=\"post\" action=\"/bt-upload\">"));
+    assert!(html.contains("type=\"file\""));
     assert!(!html.contains("<details class=\"add-drawer\" open>"));
     assert!(html.contains("<h2>Downloads</h2>"));
     assert!(html.contains("<h2>Uploads</h2>"));
@@ -4212,6 +4375,25 @@ fn home_details_toggle_and_panels_render() {
         "class=\"details-toggle\" aria-expanded=\"false\" aria-controls=\"download-detail-0\""
     ));
     assert!(html.contains("<tr class=\"detail-row\" id=\"download-detail-0\" hidden>"));
+    assert!(html.contains("<th class=\"details-cell\">Info</th>"));
+    assert!(!html.contains("<th>Details</th>"));
+    assert!(html.contains("aria-label=\"Ver detalles de file.bin\""));
+    assert!(html.contains("title=\"Detalles\""));
+    assert!(html.contains("<circle cx=\"12\" cy=\"12\" r=\"9\"/>"));
+    assert!(html.contains("<path d=\"M12 11v5\"/>"));
+    assert!(html.contains("<path d=\"M12 7.5h.01\"/>"));
+    assert!(!html.contains("details-chevron"));
+    assert!(!html.contains("details-label"));
+    assert!(
+        html.find("<td class=\"details-cell\"><button").unwrap()
+            < html
+                .find("<td class=\"cell-name\" data-label=\"Name\">file.bin</td>")
+                .unwrap()
+    );
+    assert!(html.contains("target.scrollIntoView({ behavior: behavior, block: 'nearest' })"));
+    assert!(html.contains("prefers-reduced-motion: reduce"));
+    assert!(html.contains("window.requestAnimationFrame(reveal)"));
+    assert!(html.contains("setDetailOpen(button, open, open)"));
     assert!(html.contains("<dt>Error</dt><dd><span class=\"detail-error\">boom</span></dd>"));
     assert!(html.contains("<dt>Known sources</dt><dd>3</dd>"));
     assert!(html.contains("<dt>Retry pending</dt><dd>Yes</dd>"));
@@ -4220,6 +4402,17 @@ fn home_details_toggle_and_panels_render() {
     ));
     assert!(html.contains("<tr class=\"detail-row\" id=\"torrent-detail-7\" hidden>"));
     assert!(html.contains("<h3>Torrent peers</h3>"));
+    assert!(html.contains("<ul class=\"detail-list peer-list\">"));
+    assert!(html.contains("<ul class=\"detail-list tracker-list\">"));
+    assert!(html.contains("<code class=\"detail-link tracker-url\">http://tracker.example/announce?passkey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef</code>"));
+    assert!(html.contains("<ul class=\"detail-list match-list\">"));
+    assert!(!html.contains("bt-trackers-table"));
+    assert!(html.contains(".detail-panel code,.detail-panel summary,.detail-panel a{overflow-wrap:anywhere;word-break:break-word;white-space:normal}"));
+    assert!(html.contains(".detail-item{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle)}"));
+    assert!(html.contains("@media(max-width:1024px){"));
+    assert!(html.contains(
+        ".downloads-table,.uploads-table{display:block;width:100%;min-width:0;table-layout:auto}"
+    ));
     assert!(html.contains("<h3>BitTorrent diagnostics</h3>"));
     assert!(html.contains("0.0.0.0:33355"));
     assert!(html.contains("Hybrid seeding listener"));
@@ -4482,9 +4675,11 @@ fn bt_diagnostics_render_and_status_json() {
     assert!(home.contains("<span class=\"badge danger\">Error</span>"));
     assert!(home.contains("<span class=\"badge neutral\">Configured</span>"));
     assert!(home.contains("· IPv4 8 · IPv6 2 · outstanding 1"));
-    assert!(
-        home.contains("<div class=\"table-wrap\"><table class=\"data-table bt-trackers-table\">")
-    );
+    assert!(home.contains("<ul class=\"detail-list tracker-list\">"));
+    assert!(home.contains("<li class=\"detail-item tracker-item\">"));
+    assert!(home.contains(
+        "<code class=\"detail-link tracker-url\">http://tracker.example/announce</code>"
+    ));
     assert!(home.contains("42 ms"));
     assert!(home.contains("1800 s"));
     assert!(home.contains("tracker timed out &lt;x&gt;"));

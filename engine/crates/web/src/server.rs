@@ -10,10 +10,12 @@ const MAX_HEADER_LINE: usize = 8 * 1024;
 const MAX_HEADERS: usize = 100;
 const MAX_REQUEST_BODY: usize = 1024 * 1024;
 const MAX_SERVER_MET_BYTES: usize = MAX_REQUEST_BODY;
+const MAX_TORRENT_BYTES: usize = 8 * 1024 * 1024;
 const SESSION_COOKIE: &str = "lphant_session";
 const MAX_SESSIONS: usize = 64;
 const MAX_USERNAME_LEN: usize = 256;
 static SERVER_MET_UPLOAD_COUNTER: AtomicU64 = AtomicU64::new(0);
+static TORRENT_UPLOAD_COUNTER: AtomicU64 = AtomicU64::new(0);
 const LPHANT_LOGO_SVG: &str = include_str!("../assets/lphant-logo.svg");
 
 /// Extracts a named cookie value from the raw `Cookie` header.
@@ -663,6 +665,13 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         return handle_status_password(&mut stream, &request, state);
     }
 
+    if request.path == "/add-link" && request.method == "POST" {
+        return handle_add_link(&mut stream, &request, state);
+    }
+    if request.path == "/bt-upload" && request.method == "POST" {
+        return handle_bt_upload(&mut stream, &request, state);
+    }
+
     // Add link: `POST /addlink` (clean form), `POST /DownloadsPage.asp`
     // with `op=addelink&elink=...` (3.51), or the 1.09 GET query form.
     let is_addelink =
@@ -867,6 +876,151 @@ fn dispatch_web_command(
                 .pending_commands
                 .push(command.to_string());
             Ok(None)
+        }
+    }
+}
+
+/// Handles `POST /add-link`: unified single-input form for eDonkey links,
+/// magnet links and HTTP(S) `.torrent` URLs.
+fn handle_add_link(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    const MAX_LINK_LEN: usize = 4096;
+    let link = request_param(request, &["link"]).unwrap_or_default();
+    let link = link.trim();
+    if link.is_empty() || link.len() > MAX_LINK_LEN || link.chars().any(char::is_control) {
+        return respond(stream, 400, "text/plain; charset=utf-8", "invalid link\n");
+    }
+    let lower = link.to_ascii_lowercase();
+    if lower.starts_with("ed2k://") {
+        if lphant_core::ed2k::parse_link(link).is_err() {
+            return respond(
+                stream,
+                400,
+                "text/plain; charset=utf-8",
+                "invalid eDonkey link\n",
+            );
+        }
+        match dispatch_web_command(state, link) {
+            Ok(Some(reply)) if reply.starts_with("addlink:") => {
+                return respond(stream, 400, "text/plain; charset=utf-8", &reply);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                return respond(
+                    stream,
+                    502,
+                    "text/plain; charset=utf-8",
+                    &format!("addlink failed: {error}\n"),
+                );
+            }
+        }
+        return redirect(stream, "/", None);
+    }
+    if lower.starts_with("magnet:") || lower.starts_with("http://") || lower.starts_with("https://")
+    {
+        if link.chars().any(char::is_whitespace) {
+            return respond(
+                stream,
+                400,
+                "text/plain; charset=utf-8",
+                "invalid torrent link\n",
+            );
+        }
+        match dispatch_web_command(state, &format!("bt add {link}")) {
+            Ok(Some(reply)) if reply.starts_with("bt add:") => {
+                return respond(stream, 400, "text/plain; charset=utf-8", &reply);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                return respond(
+                    stream,
+                    502,
+                    "text/plain; charset=utf-8",
+                    &format!("torrent add failed: {error}\n"),
+                );
+            }
+        }
+        return redirect(stream, "/", None);
+    }
+    respond(
+        stream,
+        400,
+        "text/plain; charset=utf-8",
+        "unsupported link: use ed2k://, magnet: or http(s)://\n",
+    )
+}
+
+/// Handles `POST /bt-upload`: raw `.torrent` bytes sent by the file input
+/// form after client-side validation; validates and stages the torrent then
+/// dispatches `bt add <path>` through the daemon socket or REPL queue.
+fn handle_bt_upload(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    if request.body.is_empty() {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "empty torrent file\n",
+        );
+    }
+    if request.body.len() > MAX_TORRENT_BYTES {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "torrent file too large\n",
+        );
+    }
+    if let Err(error) = lphant_bittorrent::TorrentInfo::parse(&request.body) {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            &format!("invalid torrent file: {error}\n"),
+        );
+    }
+    let counter = TORRENT_UPLOAD_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "lphant-torrent-{}-{counter}.torrent",
+        std::process::id()
+    ));
+    if let Err(error) = std::fs::write(&path, &request.body) {
+        return respond(
+            stream,
+            500,
+            "text/plain; charset=utf-8",
+            &format!("cannot stage torrent: {error}\n"),
+        );
+    }
+    match dispatch_web_command(state, &format!("bt add {}", path.display())) {
+        Ok(Some(reply)) if reply.starts_with("bt add:") => {
+            let _ = std::fs::remove_file(&path);
+            let message = if reply.ends_with('\n') {
+                reply
+            } else {
+                format!("{reply}\n")
+            };
+            respond(stream, 400, "text/plain; charset=utf-8", &message)
+        }
+        Ok(Some(_)) => {
+            let _ = std::fs::remove_file(&path);
+            redirect(stream, "/", None)
+        }
+        Ok(None) => redirect(stream, "/", None),
+        Err(error) => {
+            let _ = std::fs::remove_file(&path);
+            respond(
+                stream,
+                502,
+                "text/plain; charset=utf-8",
+                &format!("torrent upload failed: {error}\n"),
+            )
         }
     }
 }
@@ -1762,7 +1916,12 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
                     "conflicting content-length",
                 ));
             }
-            if parsed > MAX_REQUEST_BODY {
+            let max_body = if path == "/bt-upload" {
+                MAX_TORRENT_BYTES
+            } else {
+                MAX_REQUEST_BODY
+            };
+            if parsed > max_body {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "request body too large",
@@ -2091,7 +2250,7 @@ button.icon-button.accent{border-color:var(--accent);background:var(--accent-sof
 button.icon-button.accent:hover{border-color:var(--accent-strong);background:var(--accent);color:var(--surface)}
 .controls .icon-button:disabled,.controls .icon-button:disabled:hover{opacity:.25;filter:grayscale(1);border-color:var(--line);background:transparent;color:var(--muted);cursor:not-allowed}
 .control-icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.progress-cell{display:flex;min-width:180px;flex-direction:column;gap:6px}
+.progress-cell{display:flex;min-width:0;width:100%;flex-direction:column;gap:6px}
 .progress-track{height:8px;overflow:hidden;border-radius:999px;background:var(--accent-soft)}
 .progress-fill{display:block;height:100%;border-radius:inherit;background:var(--accent)}
 .progress-meta{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -2104,8 +2263,8 @@ button.icon-button.accent:hover{border-color:var(--accent-strong);background:var
 .modal{width:min(100%,420px);padding:24px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:0 18px 48px rgba(16,24,40,.25)}
 .modal h2{margin:0 0 20px;overflow-wrap:anywhere;font-size:20px}
 .modal-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
-table{width:100%;min-width:640px;border-collapse:collapse;font-size:14px}
+.table-wrap{max-width:100%;min-width:0;overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
+table{width:100%;min-width:0;border-collapse:collapse;font-size:14px}
 th,td{padding:12px 16px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
 th{background:var(--surface-subtle);color:var(--muted);font-size:14px;font-weight:600;white-space:nowrap}
 tr:last-child td{border-bottom:0}
@@ -2134,22 +2293,33 @@ tr:last-child td{border-bottom:0}
 .add-drawer summary::after{margin-left:auto;color:var(--muted);content:"+"}
 .add-drawer[open] summary::after{content:"−"}
 .add-drawer form{margin:12px 0 16px}
-.details-toggle{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font-size:14px;font-weight:600;white-space:nowrap}
-.details-toggle:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
-.details-chevron{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s ease}
-.details-toggle[aria-expanded="true"] .details-chevron{transform:rotate(180deg)}
-.detail-row[hidden]{display:none}
+.details-toggle{display:inline-flex;align-items:center;justify-content:center;width:44px;min-width:44px;height:44px;padding:0;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink)}
+.details-toggle:hover,.details-toggle[aria-expanded="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.details-info{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.details-cell{width:68px;padding-right:0}
+td.details-cell,th.details-cell{padding-right:0}
+.detail-row[hidden]{display:none!important}
 .detail-row td{padding:0 16px 16px;background:var(--surface-subtle)}
 .data-table tbody tr.detail-row:nth-child(even),.data-table tbody tr.detail-row:hover{background:transparent}
-.detail-panel{display:grid;gap:16px;padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
-.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px 16px;margin:0}
-.detail-grid div{display:grid;gap:4px}
+.detail-panel{display:grid;gap:16px;min-width:0;max-width:100%;padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+.detail-panel>*{min-width:0;max-width:100%}
+.detail-panel code,.detail-panel summary,.detail-panel a{overflow-wrap:anywhere;word-break:break-word;white-space:normal}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px 16px;margin:0;min-width:0}
+.detail-grid>div{display:grid;gap:4px;min-width:0}
 .detail-grid dt{color:var(--muted);font-size:13px;font-weight:600}
-.detail-grid dd{margin:0;overflow-wrap:anywhere}
-.detail-grid code{overflow-wrap:anywhere}
-.detail-section{display:grid;gap:8px}
+.detail-grid dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.detail-grid-compact{grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px 12px}
+.detail-section{display:grid;gap:8px;min-width:0}
 .detail-section h3{margin:0;font-size:16px}
 .detail-section .muted{margin:0}
+.detail-list{display:grid;gap:10px;margin:0;padding:0;list-style:none;min-width:0}
+.detail-item{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle)}
+.detail-item-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.detail-item-title{min-width:0;overflow-wrap:anywhere}
+.detail-item-badges{display:flex;flex-wrap:wrap;gap:6px}
+.detail-item-meta{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.detail-link{display:block;max-width:100%;overflow-wrap:anywhere;word-break:break-word;white-space:normal}
+.detail-item-actions{display:flex;flex-wrap:wrap;gap:8px}
 .detail-actions{display:flex;flex-wrap:wrap;gap:8px}
 .detail-error{color:var(--danger);font-weight:600;overflow-wrap:anywhere}
 .badge{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:14px;font-weight:600;white-space:nowrap}
@@ -2157,15 +2327,15 @@ tr:last-child td{border-bottom:0}
 .badge.neutral{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
 .badge.danger{background:var(--danger-soft);color:var(--danger)}
 .data-table th.num,.data-table td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.downloads-table{table-layout:fixed;min-width:1120px}
+.downloads-table,.uploads-table{table-layout:fixed;min-width:0;width:100%}
 .downloads-table .col-name{width:auto}
-.downloads-table .col-network{width:104px}
-.downloads-table .col-size{width:100px}
-.downloads-table .col-progress{width:220px}
-.downloads-table .col-speed{width:110px}
-.downloads-table .col-peers{width:72px}
-.downloads-table .col-controls{width:196px}
-.downloads-table .col-details{width:124px}
+.downloads-table .col-network{width:92px}
+.downloads-table .col-size{width:90px}
+.downloads-table .col-progress{width:190px}
+.downloads-table .col-speed{width:96px}
+.downloads-table .col-peers{width:64px}
+.downloads-table .col-controls{width:176px}
+.downloads-table .col-info{width:68px}
 .bt-controls{flex-wrap:nowrap;justify-content:flex-end;align-content:center;width:auto}
 .downloads-table td{padding:12px}
 .downloads-table td:first-child,.downloads-table th:first-child{padding-left:16px}
@@ -2176,11 +2346,7 @@ tr:last-child td{border-bottom:0}
 .data-table .search-hash{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
 .search-actions{white-space:nowrap}
 .search-actions .control+.control{margin-left:8px}
-.bt-diagnostics code,.match-table code{overflow-wrap:anywhere;white-space:normal}
-.bt-dht-table{min-width:720px}
-.bt-trackers-table{min-width:960px}
-.bt-trackers-table .tracker-url{min-width:220px}
-.bt-trackers-table .tracker-error{min-width:180px}
+.match-table code{overflow-wrap:anywhere;white-space:normal}
 .match-table .match-name{min-width:180px;overflow-wrap:anywhere}
 .shared-folders{display:flex;flex-wrap:wrap;gap:8px;margin:0}
 .shared-folders code{overflow-wrap:anywhere}
@@ -2213,6 +2379,28 @@ tr:last-child td{border-bottom:0}
 .login-card .field{flex:none}
 .login-card button{width:100%}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:1024px){
+.downloads-table,.uploads-table{display:block;width:100%;min-width:0;table-layout:auto}
+.downloads-table colgroup,.downloads-table thead,.uploads-table thead{display:none}
+.downloads-table tbody,.uploads-table tbody{display:flex;flex-direction:column;width:100%}
+.downloads-table tr:not(.detail-row),.uploads-table tr:not(.detail-row){display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 16px;padding:12px;border-bottom:1px solid var(--line)}
+.downloads-table tr:not(.detail-row)>td,.uploads-table tr:not(.detail-row)>td{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;padding:0;border:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.downloads-table tr:not(.detail-row)>td::before,.uploads-table tr:not(.detail-row)>td::before{content:attr(data-label);color:var(--muted);font-size:12px;font-weight:600;line-height:1.2}
+.downloads-table td.details-cell,.uploads-table td.details-cell{flex:0 0 44px}
+.downloads-table td.details-cell::before,.uploads-table td.details-cell::before,.downloads-table td.cell-name::before,.uploads-table td.cell-name::before,.downloads-table td.cell-controls::before{content:none}
+.downloads-table td.cell-name,.uploads-table td.cell-name{flex:1 1 160px;font-size:16px;font-weight:600}
+.downloads-table td.cell-network,.downloads-table td.cell-size,.downloads-table td.cell-speed,.downloads-table td.cell-peers,.uploads-table td.cell-meta{flex:1 1 84px}
+.downloads-table td.cell-progress{flex:1 1 100%}
+.downloads-table td.cell-controls{flex:1 1 100%;align-items:flex-end}
+.downloads-table .progress-cell{min-width:0;width:100%}
+.downloads-table .progress-meta{flex-wrap:wrap;gap:4px 12px;white-space:normal}
+.downloads-table tr.detail-row,.uploads-table tr.detail-row{display:block;border-bottom:1px solid var(--line)}
+.downloads-table tr.detail-row>td,.uploads-table tr.detail-row>td{display:block;width:100%;padding:12px;border:0;background:transparent}
+.downloads-table td.details-cell,.uploads-table td.details-cell{padding-right:0}
+.empty-table tbody{display:block}
+.empty-table tr>td{display:block;width:100%}
+.empty-table tr>td::before{content:none}
+}
 @media(max-width:720px){.toolbar{padding:8px 16px;flex-wrap:nowrap}.toolbar .brand{margin-right:0;padding-left:0}.nav-toggle{display:inline-flex}.toolbar nav{display:none;position:absolute;left:0;right:0;top:100%;z-index:900;flex-direction:column;align-items:stretch;gap:4px;padding:8px 16px 12px;background:var(--surface);border-bottom:1px solid var(--line);box-shadow:0 8px 16px rgba(16,24,40,.08)}.toolbar.nav-open nav{display:flex}.toolbar nav .normal{width:100%;justify-content:flex-start;min-height:44px;padding:8px 12px}.toolbar a[href='/logout']{margin-left:0}}
 @media(max-width:640px){.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:minmax(0,1fr)}.empty-table{display:block;min-width:0;width:100%}.empty-table thead{display:none}.empty-table tbody,.empty-table tr{display:block}.empty-table td.empty{display:block;width:100%;text-align:left;overflow-wrap:anywhere}.detail-grid{grid-template-columns:1fr}.detail-row td{padding:0 12px 12px}}
 </style>"#;
@@ -2801,12 +2989,11 @@ fn bt_controls(id: usize, name: &str, paused: bool) -> String {
 }
 
 fn render_addlink_form() -> &'static str {
-    "<form method=\"post\" action=\"/addlink\">\
-     <input type=\"hidden\" name=\"op\" value=\"addelink\">\
-     <div class=\"field\"><label for=\"elink\">eDonkey link</label>\
-     <input id=\"elink\" name=\"elink\" type=\"text\" placeholder=\"ed2k://|file|...\"></div>\
+    "<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">\
+     <div class=\"field\"><label for=\"add-link\">eDonkey link, magnet or .torrent URL</label>\
+     <input id=\"add-link\" name=\"link\" type=\"text\" placeholder=\"ed2k://... | magnet:... | https://.../file.torrent\" required></div>\
      <button type=\"submit\">Add</button>\
-     <p id=\"addlink-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form>"
+     <p id=\"add-link-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form>"
 }
 
 fn stat(label: &str, value: &str) -> String {
@@ -2876,10 +3063,11 @@ fn render_bt_option(value: Option<u64>, suffix: &str) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
-fn details_toggle(detail_id: &str) -> String {
+fn details_toggle(detail_id: &str, name: &str) -> String {
     format!(
-        "<button type=\"button\" class=\"details-toggle\" aria-expanded=\"false\" aria-controls=\"{detail_id}\" data-details-toggle><span class=\"details-label\">Detalles</span><svg class=\"details-chevron\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M6 9l6 6 6-6\"/></svg></button>",
-        detail_id = escape(detail_id)
+        "<button type=\"button\" class=\"details-toggle\" aria-expanded=\"false\" aria-controls=\"{detail_id}\" aria-label=\"Ver detalles de {name}\" title=\"Detalles\" data-details-toggle><svg class=\"details-info\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5\"/><path d=\"M12 7.5h.01\"/></svg></button>",
+        detail_id = escape(detail_id),
+        name = escape(name)
     )
 }
 
@@ -3043,7 +3231,7 @@ fn render_auto_match_candidates(torrent_id: usize, state: &WebState) -> String {
         ));
     }
     if !row.candidates.is_empty() {
-        let mut rows = String::new();
+        let mut items = String::new();
         for candidate in &row.candidates {
             let confidence = match candidate.confidence.as_str() {
                 "High" => "<span class=\"badge ok\">High</span>",
@@ -3053,8 +3241,13 @@ fn render_auto_match_candidates(torrent_id: usize, state: &WebState) -> String {
             let target = candidate
                 .ed2k_link
                 .as_deref()
-                .map(|link| format!("<code>{}</code>", escape(link)))
-                .unwrap_or_else(|| format!("<code>{}</code>", escape(&candidate.hash)));
+                .map(|link| format!("<code class=\"detail-link\">{}</code>", escape(link)))
+                .unwrap_or_else(|| {
+                    format!(
+                        "<code class=\"detail-link\">{}</code>",
+                        escape(&candidate.hash)
+                    )
+                });
             let action = if candidate.attachable {
                 format!(
                     "<form method=\"post\" action=\"/match-attach\" class=\"control\"><input type=\"hidden\" name=\"torrent_id\" value=\"{torrent_id}\"><input type=\"hidden\" name=\"index\" value=\"{}\"><input type=\"hidden\" name=\"return_to\" value=\"/\"><button type=\"submit\" class=\"secondary\">Attach</button></form>",
@@ -3066,22 +3259,18 @@ fn render_auto_match_candidates(torrent_id: usize, state: &WebState) -> String {
                     escape(candidate.note.as_deref().unwrap_or("not attachable"))
                 )
             };
-            rows.push_str(&format!(
-                "<tr><td>{}</td><td class=\"match-name\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                escape(&candidate.source),
+            items.push_str(&format!(
+                "<li class=\"detail-item match-item\"><div class=\"detail-item-head\"><strong class=\"detail-item-title match-name\">{}</strong><span class=\"detail-item-badges\"><span class=\"badge neutral\">{}</span>{}</span></div><div class=\"detail-item-meta\"><span title=\"{} bytes\">{}</span> · {}</div>{target}<div class=\"detail-item-actions\">{action}</div></li>",
                 escape(&candidate.name),
+                escape(&candidate.source),
+                confidence,
                 candidate.size,
                 format_size(candidate.size),
-                confidence,
-                target,
-                action
+                escape(&candidate.hash)
             ));
         }
-        body.push_str(&table_wrap(
-            "data-table match-table",
-            &format!(
-                "<thead><tr><th>Source</th><th>Name</th><th class=\"num\">Size</th><th>Confidence</th><th>Link</th><th>Action</th></tr></thead><tbody>{rows}</tbody>"
-            ),
+        body.push_str(&format!(
+            "<ul class=\"detail-list match-list\">{items}</ul>"
         ));
     } else if row.status == "done" {
         body.push_str("<p class=\"muted\">Sin coincidencias compatibles.</p>");
@@ -3134,13 +3323,13 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
     ]);
 
     if !torrent.peers.is_empty() {
-        let mut rows = String::new();
+        let mut items = String::new();
         for peer in &torrent.peers {
-            rows.push_str(&format!(
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td></tr>",
+            items.push_str(&format!(
+                "<li class=\"detail-item peer-item\"><div class=\"detail-item-head\"><strong class=\"detail-item-title\"><code>{}</code></strong><span class=\"detail-item-badges\"><span class=\"badge neutral\">{}</span></span></div><dl class=\"detail-grid detail-grid-compact\"><div><dt>Client</dt><dd>{}</dd></div><div><dt>Fetched</dt><dd><code title=\"{} bytes\">{}</code></dd></div><div><dt>Uploaded</dt><dd><code title=\"{} bytes\">{}</code></dd></div></dl></li>",
                 escape(&peer.address),
-                escape(if peer.client.is_empty() { "—" } else { &peer.client }),
                 escape(&peer.state),
+                escape(if peer.client.is_empty() { "—" } else { &peer.client }),
                 peer.fetched_bytes,
                 format_size(peer.fetched_bytes),
                 peer.uploaded_bytes,
@@ -3148,13 +3337,7 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
             ));
         }
         body.push_str(&format!(
-            "<div class=\"detail-section\"><h3>Torrent peers</h3>{}</div>",
-            table_wrap(
-                "data-table",
-                &format!(
-                    "<thead><tr><th>Peer</th><th>Client</th><th>Peer state</th><th class=\"num\" title=\"Bytes received from peer\">Fetched</th><th class=\"num\" title=\"Bytes uploaded to peer\">Uploaded</th></tr></thead><tbody>{rows}</tbody>"
-                )
-            )
+            "<div class=\"detail-section\"><h3>Torrent peers</h3><ul class=\"detail-list peer-list\">{items}</ul></div>"
         ));
     }
 
@@ -3219,7 +3402,7 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
             diagnostics.push_str("<p class=\"muted\">No trackers configured.</p>");
         }
     } else {
-        let mut rows = String::new();
+        let mut items = String::new();
         for tracker in &trackers {
             let status = match tracker.status.as_str() {
                 "ok" => "<span class=\"badge ok\">OK</span>".to_string(),
@@ -3236,8 +3419,8 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
                 .as_deref()
                 .map(escape)
                 .unwrap_or_else(|| "—".to_string());
-            rows.push_str(&format!(
-                "<tr><td class=\"tracker-url\"><code>{}</code></td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td>{}</td><td class=\"tracker-error\">{}</td></tr>",
+            items.push_str(&format!(
+                "<li class=\"detail-item tracker-item\"><div class=\"detail-item-head\"><code class=\"detail-link tracker-url\">{}</code><span class=\"detail-item-badges\">{}</span></div><dl class=\"detail-grid detail-grid-compact\"><div><dt>Latency</dt><dd>{}</dd></div><div><dt>Interval</dt><dd>{}</dd></div><div><dt>Seeders</dt><dd>{}</dd></div><div><dt>Leechers</dt><dd>{}</dd></div><div><dt>Peers</dt><dd>{}</dd></div><div><dt>Last check</dt><dd>{}</dd></div><div><dt>Error</dt><dd class=\"tracker-error\">{}</dd></div></dl></li>",
                 escape(&tracker.url),
                 status,
                 render_bt_option(tracker.latency_ms, " ms"),
@@ -3249,11 +3432,8 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
                 error
             ));
         }
-        diagnostics.push_str(&table_wrap(
-            "data-table bt-trackers-table",
-            &format!(
-                "<thead><tr><th>Tracker</th><th>Status</th><th class=\"num\">Latency</th><th class=\"num\">Interval</th><th class=\"num\">Seeders</th><th class=\"num\">Leechers</th><th class=\"num\">Peers</th><th>Last check</th><th>Error</th></tr></thead><tbody>{rows}</tbody>"
-            ),
+        diagnostics.push_str(&format!(
+            "<ul class=\"detail-list tracker-list\">{items}</ul>"
         ));
     }
     let mut actions = format!(
@@ -3281,7 +3461,7 @@ fn render_home(state: &WebState) -> String {
         let complete = download.size > 0 && download.progress >= download.size;
         let actions = if controls {
             format!(
-                "<td>{}</td>",
+                "<td class=\"cell-controls\">{}</td>",
                 download_controls(index, &download.name, download.stopped, complete)
             )
         } else {
@@ -3293,7 +3473,8 @@ fn render_home(state: &WebState) -> String {
         );
         let detail_id = format!("download-detail-{index}");
         downloads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{} bytes/s\">{}</td><td class=\"num\"><span class=\"peer-count\" title=\"{} downloading / {} connected\">{}/{}</span></td>{actions}<td>{}</td></tr>",
+            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Name\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-size num\" data-label=\"Size\" title=\"{} bytes\">{}</td><td class=\"cell-progress\" data-label=\"Progress\">{}</td><td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"{} bytes/s\">{}</td><td class=\"cell-peers num\" data-label=\"Peers\"><span class=\"peer-count\" title=\"{} downloading / {} connected\">{}/{}</span></td>{actions}</tr>",
+            details_toggle(&detail_id, &download.name),
             escape(&download.name),
             network_badge(download.network),
             download.size,
@@ -3304,8 +3485,7 @@ fn render_home(state: &WebState) -> String {
             download.peers_downloading,
             download.peers_connected,
             download.peers_downloading,
-            download.peers_connected,
-            details_toggle(&detail_id)
+            download.peers_connected
         ));
         downloads.push_str(&format!(
             "<tr class=\"detail-row\" id=\"{detail_id}\" hidden><td colspan=\"{download_colspan}\"><div class=\"detail-panel\">{}</div></td></tr>",
@@ -3316,7 +3496,7 @@ fn render_home(state: &WebState) -> String {
         let paused = torrent.state == "paused";
         let actions = if controls {
             format!(
-                "<td>{}</td>",
+                "<td class=\"cell-controls\">{}</td>",
                 bt_controls(torrent.id, &torrent.name, paused)
             )
         } else {
@@ -3350,7 +3530,8 @@ fn render_home(state: &WebState) -> String {
         };
         let detail_id = format!("torrent-detail-{}", torrent.id);
         downloads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{}\">{}</td><td class=\"num\"><span class=\"peer-count\" title=\"{} live peers ({} seeders, {} connecting, {} queued)\">{}</span></td>{actions}<td>{}</td></tr>",
+            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Name\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-size num\" data-label=\"Size\" title=\"{} bytes\">{}</td><td class=\"cell-progress\" data-label=\"Progress\">{}</td><td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"{}\">{}</td><td class=\"cell-peers num\" data-label=\"Peers\"><span class=\"peer-count\" title=\"{} live peers ({} seeders, {} connecting, {} queued)\">{}</span></td>{actions}</tr>",
+            details_toggle(&detail_id, &torrent.name),
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.total_bytes,
@@ -3362,8 +3543,7 @@ fn render_home(state: &WebState) -> String {
             torrent.seeders,
             torrent.connecting_peers,
             torrent.queued_peers,
-            torrent.live_peers,
-            details_toggle(&detail_id)
+            torrent.live_peers
         ));
         downloads.push_str(&format!(
             "<tr class=\"detail-row\" id=\"{detail_id}\" hidden><td colspan=\"{download_colspan}\"><div class=\"detail-panel\">{}</div></td></tr>",
@@ -3378,14 +3558,14 @@ fn render_home(state: &WebState) -> String {
     }
     let downloads_class = data_table_class(downloads_empty, "downloads-table");
     let download_header = if controls {
-        "<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th><th>Details</th></tr>"
+        "<tr><th class=\"details-cell\">Info</th><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th></tr>"
     } else {
-        "<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Details</th></tr>"
+        "<tr><th class=\"details-cell\">Info</th><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th></tr>"
     };
     let downloads_colgroup = if controls {
-        "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"><col class=\"col-details\"></colgroup>"
+        "<colgroup><col class=\"col-info\"><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
     } else {
-        "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-details\"></colgroup>"
+        "<colgroup><col class=\"col-info\"><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"></colgroup>"
     };
     let downloads_table = table_wrap(
         &downloads_class,
@@ -3398,15 +3578,15 @@ fn render_home(state: &WebState) -> String {
         let detail_id = format!("upload-detail-{upload_index}");
         let detail = render_upload_detail(&upload.peer_name, upload);
         uploads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"{} bytes\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
+            details_toggle(&detail_id, &upload.peer_name),
             escape(&upload.peer_name),
             network_badge(upload.network),
             upload.granted,
             format_size(upload.granted),
             upload.requested,
             format_size(upload.requested),
-            upload_status_label(&upload.status),
-            details_toggle(&detail_id)
+            upload_status_label(&upload.status)
         ));
         uploads.push_str(&format!(
             "<tr class=\"detail-row\" id=\"{detail_id}\" hidden><td colspan=\"6\"><div class=\"detail-panel\">{detail}</div></td></tr>"
@@ -3424,15 +3604,15 @@ fn render_home(state: &WebState) -> String {
         };
         let detail = render_upload_detail(&torrent.name, &upload);
         uploads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"{} bytes\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
+            details_toggle(&detail_id, &torrent.name),
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.uploaded_bytes,
             format_size(torrent.uploaded_bytes),
             torrent.total_bytes,
             format_size(torrent.total_bytes),
-            torrent_upload_status(torrent),
-            details_toggle(&detail_id)
+            torrent_upload_status(torrent)
         ));
         uploads.push_str(&format!(
             "<tr class=\"detail-row\" id=\"{detail_id}\" hidden><td colspan=\"6\"><div class=\"detail-panel\">{detail}</div></td></tr>"
@@ -3443,20 +3623,20 @@ fn render_home(state: &WebState) -> String {
     if uploads_empty {
         uploads.push_str("<tr><td class=\"empty\" colspan=\"6\">Empty — uploads appear here when peers request shared files.</td></tr>");
     }
-    let uploads_class = data_table_class(uploads_empty, "");
+    let uploads_class = data_table_class(uploads_empty, "uploads-table");
     let uploads_table = table_wrap(
         &uploads_class,
         &format!(
-            "<thead><tr><th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Bytes uploaded\">Uploaded</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th><th>Details</th></tr></thead><tbody>{uploads}</tbody>"
+            "<thead><tr><th class=\"details-cell\">Info</th><th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Bytes uploaded\">Uploaded</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th></tr></thead><tbody>{uploads}</tbody>"
         ),
     );
 
     let forms = format!(
         "<section class=\"card add-card\"><h2>Añadir</h2>\
-         <details class=\"add-drawer\"><summary>Añadir enlace eDonkey / Kad</summary>{}</details>\
-         <details class=\"add-drawer\"><summary>Añadir torrent</summary>{}</details></section>",
+         <details class=\"add-drawer\"><summary>Añadir por enlace</summary>{}</details>\
+         <details class=\"add-drawer\"><summary>Subir archivo .torrent</summary>{}</details></section>",
         render_addlink_form(),
-        render_bt_add_form()
+        render_torrent_upload_form()
     );
     let auto_signature = state
         .auto_matches
@@ -3481,46 +3661,58 @@ fn render_home(state: &WebState) -> String {
 
 const HOME_SCRIPT: &str = r#"<script>
 (function () {
-  var addlinkForm = document.querySelector('form[action="/addlink"]');
+  var addlinkForm = document.getElementById('add-link-form');
   if (addlinkForm) {
     window.enhanceForm(addlinkForm, {
-      endpoint: '/addlink',
-      input: addlinkForm.querySelector('input[name="elink"]'),
+      endpoint: '/add-link',
+      input: addlinkForm.querySelector('input[name="link"]'),
       requireInput: true,
       saving: 'Sending…',
-      invalidMessage: 'Use an eDonkey link like ed2k://|file|<name>|<size>|<32-character hash>|/.',
-      successMessage: 'Added',
-      successUrl: '/downloads'
-    });
-  }
-  var btForm = document.getElementById('bt-add-form');
-  if (btForm) {
-    window.enhanceForm(btForm, {
-      endpoint: '/control',
-      input: btForm.querySelector('input[name="target"]'),
-      requireInput: true,
-      saving: 'Sending…',
-      invalidMessage: 'Enter a magnet link, a .torrent URL or a local .torrent path.',
+      invalidMessage: 'Use an ed2k:// link, a magnet: link or an http(s):// .torrent URL.',
       successMessage: 'Added',
       successUrl: '/'
+    });
+  }
+  var torrentUploadForm = document.getElementById('bt-upload-form');
+  if (torrentUploadForm) {
+    window.enhanceForm(torrentUploadForm, {
+      endpoint: '/bt-upload',
+      saving: 'Sending…',
+      invalidMessage: 'Choose a valid .torrent file.',
+      successMessage: 'Added',
+      successUrl: '/',
+      contentType: 'application/octet-stream',
+      body: function (form) {
+        var input = form.querySelector('input[type="file"]');
+        var file = input && input.files ? input.files[0] : null;
+        if (!file) throw new Error('Choose a .torrent file');
+        return file;
+      }
     });
   }
 
   var detailButtons = Array.prototype.slice.call(
     document.querySelectorAll('[data-details-toggle]')
   );
-  function setDetailOpen(button, open) {
+  function setDetailOpen(button, open, scroll) {
     var target = document.getElementById(button.getAttribute('aria-controls'));
     if (!target) return;
     button.setAttribute('aria-expanded', open ? 'true' : 'false');
     target.hidden = !open;
-    var label = button.querySelector('.details-label');
-    if (label) label.textContent = open ? 'Ocultar' : 'Detalles';
+    if (open && scroll) {
+      var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var behavior = reduced ? 'auto' : 'smooth';
+      var reveal = function () {
+        target.scrollIntoView({ behavior: behavior, block: 'nearest' });
+      };
+      if (window.requestAnimationFrame) window.requestAnimationFrame(reveal);
+      else reveal();
+    }
   }
   function closeAllDetails(except) {
     detailButtons.forEach(function (button) {
       if (button !== except && button.getAttribute('aria-expanded') === 'true') {
-        setDetailOpen(button, false);
+        setDetailOpen(button, false, false);
       }
     });
   }
@@ -3528,7 +3720,7 @@ const HOME_SCRIPT: &str = r#"<script>
     button.addEventListener('click', function () {
       var open = button.getAttribute('aria-expanded') !== 'true';
       closeAllDetails(button);
-      setDetailOpen(button, open);
+      setDetailOpen(button, open, open);
       try {
         if (open) sessionStorage.setItem('lphant-open-detail', button.getAttribute('aria-controls'));
         else sessionStorage.removeItem('lphant-open-detail');
@@ -4527,14 +4719,12 @@ const FILES_SCRIPT: &str = r#"<script>
 })();
 </script>"#;
 
-fn render_bt_add_form() -> &'static str {
-    "<form id=\"bt-add-form\" method=\"post\" action=\"/control\">\
-     <input type=\"hidden\" name=\"action\" value=\"bt-add\">\
-     <input type=\"hidden\" name=\"return_to\" value=\"/\">\
-     <div class=\"field\"><label for=\"bt-target\">Magnet link, .torrent URL or path</label>\
-     <input id=\"bt-target\" name=\"target\" type=\"text\" placeholder=\"magnet:..., https://... or .torrent path\" required></div>\
-     <button type=\"submit\">Add</button>\
-     <p id=\"bt-add-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form>"
+fn render_torrent_upload_form() -> &'static str {
+    "<form id=\"bt-upload-form\" method=\"post\" action=\"/bt-upload\">\
+     <div class=\"field\"><label for=\"torrent-file\">Torrent file (.torrent)</label>\
+     <input id=\"torrent-file\" name=\"file\" type=\"file\" accept=\".torrent,application/x-bittorrent\" required></div>\
+     <button type=\"submit\">Upload torrent</button>\
+     <p id=\"bt-upload-status\" class=\"form-status\" role=\"status\" aria-live=\"polite\"></p></form>"
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
