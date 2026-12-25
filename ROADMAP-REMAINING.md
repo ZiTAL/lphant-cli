@@ -854,6 +854,30 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto (`557aa5...7f814d7cbe`,
   backup `config.xml.bak-0.5.24-prev34`), torrent GTA 100% en seeding.
 
+## AF. Release v0.5.26 (2026-12-25) — [x]
+
+- i18n web completa (`engine/crates/web/src/i18n.rs`): inglés por defecto y
+  catálogos `es-ES`, `eu-ES`, `fr-FR` con fallback a inglés; `Language` en
+  Config muestra English/Español/Euskara/Français y recarga al guardar;
+  `localize_html` traduce nodos de texto y `aria-label`/`title`/`placeholder`/
+  `data-label`, ajusta `<html lang>` e inyecta `window.LPHANT_I18N`/`window.tr`
+  para scripts; dinámicos (paginación, errores, controles, DHT, edades,
+  títulos de peers) traducidos explícitamente.
+- Bump a `0.5.26`; **469 tests** (+4 i18n); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` con `/usr/bin/rustc` verdes; Playwright Home 39/39 e
+  i18n 26/26 checks (cambio ES/EU/FR/EN desde Config, diccionario JS, sin
+  overflow horizontal ni errores de consola).
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `ca57a472c383ba8e756f73c0d226b724e28349b0bd0d7d287c10a27d5a3d5738`);
+  release `v0.5.26` publicada en GitHub (commit `1337273`, tag anotado), CI
+  verde run `51803228199`.
+- `opi5` (ARM64) actualizado a `0.5.26` (SHA-256
+  `781365709d4d2b32b7415f23b3f2cb9ca4a7e79f5e244946f1ce281b51c8bc5a`,
+  backup `/home/pi/lphant-engine.bak-0.5.25-prev35`): `lphant.service` activo,
+  web 302 `/login`, `/home/pi/lphant/src` sincronizado/recompilado,
+  `config.xml` intacto (`557aa5...7f814d7cbe`, `Language=en-US`),
+  backup `config.xml.bak-0.5.25-prev35`; torrent GTA 100% en seeding.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

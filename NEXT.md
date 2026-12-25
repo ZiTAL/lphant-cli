@@ -196,6 +196,22 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.26 (2026-12-25)
+- Release `v0.5.26` publicada en GitHub (commit `1337273`, tag anotado
+  `v0.5.26`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `ca57a472c383ba8e756f73c0d226b724e28349b0bd0d7d287c10a27d5a3d5738`, CI
+  verde run `51803228199`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `781365709d4d2b32b7415f23b3f2cb9ca4a7e79f5e244946f1ce281b51c8bc5a`,
+  backup `/home/pi/lphant-engine.bak-0.5.25-prev35`).
+- i18n web completa: inglés por defecto; `Language` en Config selecciona
+  English/Español/Euskara/Français (recarga al guardar); catálogos `es-ES`,
+  `eu-ES`, `fr-FR` con fallback a inglés; HTML/attrs dinámicos localizados y
+  `window.LPHANT_I18N`/`window.tr` para scripts. **469 tests** (+4);
+  Playwright Home 39/39 e i18n 26/26 checks.
+- `lphant.service` activo, web 302 `/login`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, `Language=en-US`, backup `config.xml.bak-0.5.25-prev35`),
+  torrent GTA 100% en seeding.
+
 ### Cierre v0.5.25 (2026-12-25)
 - Release `v0.5.25` publicada en GitHub (commit `af6c7dd`, tag anotado
   `v0.5.25`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
