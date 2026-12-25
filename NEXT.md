@@ -590,6 +590,19 @@ disponible o hace falta una acción manual, detenerse con
 
 ## GATED — requieren supervisión explícita del usuario
 
+### v0.5.22 — Release y despliegue en `opi5` (pendiente de aprobación)
+
+- [ ] Subir versión a `0.5.22`, actualizar `CHANGELOG.md`/README/roadmap,
+  empaquetar con `./engine/scripts/package.sh`, commit + tag anotado
+  `v0.5.22`, publicar release en GitHub con el paquete y esperar CI verde.
+- Aceptación: aprobación explícita del usuario antes del bump, tag,
+  publicación o deploy. El despliegue en `opi5` (ARM64) requiere backup del
+  binario, instalación, reinicio de `lphant.service` y verificación (el
+  arranque migra `config.xml` a 42 claves añadiendo `HybridListenPort=0`).
+- Incluye: puerto de seeding híbrido configurable (`HybridListenPort` /
+  `--hybrid-port`, 42 claves) y diagnóstico web/API del listener híbrido
+  (`hybrid_listeners` + tabla en **BitTorrent diagnostics**); **458 tests**.
+
 ### T40 — Release 0.5.8 y publicación
 
 - [x] Revisión humana de los cambios pendientes, subir versión del workspace,
