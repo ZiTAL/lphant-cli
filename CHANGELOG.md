@@ -1,3 +1,25 @@
+## 0.5.30 — 2026-12-25
+
+Release que muestra iconos de dirección en los controles de ordenación de
+**Search** (publicada en GitHub el 2026-12-25).
+
+### Changed
+- Search: `ascending` / `descending` de los cuatro controles de orden se
+  sustituyen por iconos SVG de flecha arriba/abajo; visible queda **Size** y
+  **Availability** con su flecha, y se mantiene accesible el texto completo en
+  `aria-label`/`title` (`Size ascending`, `Size descending`,
+  `Availability ascending`, `Availability descending`).
+- Añadida la traducción de `Availability` (es/eu/fr) y estilos `.sort-icon`
+  alineados con el chip activo; se conservan las traducciones completas de los
+  `aria-label`/`title`.
+- Tests: **472**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes;
+  Playwright Search escritorio/móvil (4 iconos, sin texto de dirección,
+  etiquetas accesibles, orden activo, auto-submit de **Results per page**, sin
+  overflow ni errores).
+- Release: `v0.5.30` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `47c56a5f353bcbe115bd5a48272d7615d795c54301e7e04cb8df92638820f10a`).
+
 ## 0.5.29 — 2026-12-25
 
 Release que limpia la página **Search** y aplica automáticamente el tamaño de

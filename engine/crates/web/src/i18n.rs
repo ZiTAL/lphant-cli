@@ -113,6 +113,7 @@ const ENTRIES: &[Entry] = &[
     ("Name", "Nombre", "Izena", "Nom"),
     ("Network", "Red", "Sarea", "Réseau"),
     ("Size", "Tamaño", "Tamaina", "Taille"),
+    ("Availability", "Disponibilidad", "Erabilgarritasuna", "Disponibilité"),
     ("Progress", "Progreso", "Aurrerapena", "Progression"),
     ("Speed", "Velocidad", "Abiadura", "Vitesse"),
     ("Peers", "Peers", "Peers", "Pairs"),

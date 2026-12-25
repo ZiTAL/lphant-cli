@@ -2494,7 +2494,8 @@ tr:last-child td{border-bottom:0}
 .empty{padding:24px 16px;color:var(--muted);text-align:center}
 .error{margin:0 0 16px;color:var(--danger);font-weight:600}
 .filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 24px}
-.filter{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font-size:14px;font-weight:600}
+.filter{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font-size:14px;font-weight:600}
+.sort-icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .filter:hover{border-color:var(--accent);text-decoration:none}
 .filter.active{border-color:var(--accent);background:var(--accent);color:var(--surface)}
 .forms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 24px}
@@ -4158,24 +4159,37 @@ const HOME_SCRIPT: &str = r#"<script>
 })();
 </script>"#;
 
+fn sort_direction_icon(dir: SortDir) -> &'static str {
+    match dir {
+        SortDir::Asc => {
+            r#"<svg class="sort-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>"#
+        }
+        SortDir::Desc => {
+            r#"<svg class="sort-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>"#
+        }
+    }
+}
+
 fn render_search_sort_controls(order: SearchOrder) -> String {
     let options = [
-        (SearchSort::Size, SortDir::Asc, "Size ascending"),
-        (SearchSort::Size, SortDir::Desc, "Size descending"),
+        (SearchSort::Size, SortDir::Asc, "Size", "Size ascending"),
+        (SearchSort::Size, SortDir::Desc, "Size", "Size descending"),
         (
             SearchSort::Availability,
             SortDir::Asc,
+            "Availability",
             "Availability ascending",
         ),
         (
             SearchSort::Availability,
             SortDir::Desc,
+            "Availability",
             "Availability descending",
         ),
     ];
     let links = options
         .iter()
-        .map(|&(sort, dir, label)| {
+        .map(|&(sort, dir, label, accessible)| {
             let active = if order.sort == Some(sort) && order.dir == dir {
                 " active"
             } else {
@@ -4190,12 +4204,14 @@ fn render_search_sort_controls(order: SearchOrder) -> String {
                 }
                 .query_string(),
             );
-            format!("<a href=\"/search{href}\" class=\"filter{active}\">{label}</a>")
+            let icon = sort_direction_icon(dir);
+            format!(
+                "<a href=\"/search{href}\" class=\"filter{active}\" aria-label=\"{accessible}\" title=\"{accessible}\"><span>{label}</span>{icon}</a>"
+            )
         })
         .collect::<String>();
     format!("<nav class=\"filters\" aria-label=\"Sort search results\">{links}</nav>")
 }
-
 fn render_search_page_size_control(order: SearchOrder) -> String {
     let options = SEARCH_PER_PAGE_OPTIONS
         .iter()

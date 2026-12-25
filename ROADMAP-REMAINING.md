@@ -27,9 +27,10 @@ publicada el 2026-12-25 con la Home responsive sin scroll horizontal y
 `.torrent`, `v0.5.26` publicada el 2026-12-25 con i18n completa (en/es/eu/fr),
 `v0.5.27` publicada el 2026-12-25 con Uploaded eDonkey+BitTorrent persistente
 en Files, `v0.5.28` publicada el 2026-12-25 con la Home **Add** sin
-desplegables y `v0.5.29` publicada el 2026-12-25 con **Search** sin texto de
+desplegables, `v0.5.29` publicada el 2026-12-25 con **Search** sin texto de
 ayuda, sin placeholder `ubuntu`, sin botón **Apply** y **Results per page**
-auto-aplicado;
+auto-aplicado y `v0.5.30` publicada el 2026-12-25 con iconos de flecha para
+ascendente/descendente en los controles de orden de **Search**;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -946,6 +947,20 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   web 302 `/login` en `:4711`, `/home/pi/lphant/src` sincronizado/recompilado,
   `config.xml` intacto (`557aa5...7f814d7cbe`,
   backup `config.xml.bak-0.5.28-prev38`), torrent GTA 100% en seeding.
+
+## AJ. Release v0.5.30 (2026-12-25) — [x]
+
+- Search: los cuatro controles de orden muestran el criterio (`Size` /
+  `Availability`) con icono SVG de flecha arriba/abajo en lugar de
+  `ascending`/`descending`; texto completo traducido en `aria-label`/`title`.
+  Añadida traducción de `Availability` y CSS `.sort-icon`.
+- Bump a `0.5.30`; **472 tests**; `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` con `/usr/bin/rustc` verdes; Playwright Search escritorio/móvil OK.
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `47c56a5f353bcbe115bd5a48272d7615d795c54301e7e04cb8df92638820f10a`);
+  release `v0.5.30` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.30`; verificación de servicio/web/config y
+  backup de binario/config previos.
 
 ## Criterio de terminación del bucle
 

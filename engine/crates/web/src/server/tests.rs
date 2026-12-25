@@ -3083,7 +3083,9 @@ fn search_results_sort_by_size_and_availability() {
 
     let asc = http_request(address, "GET", "/search?sort=size&dir=asc", None, "");
     assert_order(&asc, ["beta&lt;&amp;&gt;", "gamma", "alpha"]);
-    assert!(asc.contains("class=\"filter active\">Size ascending</a>"));
+    assert!(asc.contains("class=\"filter active\" aria-label=\"Size ascending\""));
+    assert!(!asc.contains(">Size ascending<"));
+    assert!(asc.contains("<span>Size</span><svg class=\"sort-icon\""));
     let beta_row = asc
         .split("<tr>")
         .find(|row| row.contains("beta&lt;&amp;&gt;"))
@@ -3101,7 +3103,9 @@ fn search_results_sort_by_size_and_availability() {
         desc.find("kad-big").unwrap() < desc.find("kad-small").unwrap(),
         "Kad results should follow the same ordering"
     );
-    assert!(desc.contains("class=\"filter active\">Size descending</a>"));
+    assert!(desc.contains("class=\"filter active\" aria-label=\"Size descending\""));
+    assert!(!desc.contains(">Size descending<"));
+    assert!(desc.contains("<path d=\"M12 5v14\"/>"));
 
     let avail_asc = http_request(
         address,
@@ -4353,6 +4357,12 @@ fn pages_localize_to_configured_language() {
         "{search}"
     );
     assert!(search.contains("Resultados por página"), "{search}");
+    assert!(search.contains("<span>Tamaño</span>"), "{search}");
+    assert!(search.contains("<span>Disponibilidad</span>"), "{search}");
+    assert!(
+        search.contains("aria-label=\"Tamaño ascendente\""),
+        "{search}"
+    );
     assert!(!search.contains("Aplicar"), "{search}");
     assert!(!search.contains("Runs eDonkey local"), "{search}");
 

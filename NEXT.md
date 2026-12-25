@@ -5,10 +5,11 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-25): **472 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.29`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con **Search** sin texto de ayuda, sin placeholder `ubuntu`, sin botón
-**Apply** y con **Results per page** auto-aplicado al cambiar el valor
-(`v0.5.28` dejó la Home **Add** sin desplegables; `v0.5.27` sumó en Files Uploaded eDonkey + BitTorrent
+completas; **`v0.5.30`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con los controles de orden de **Search** usando iconos de flecha
+ascendente/descendente (`v0.5.29` dejó **Search** sin texto de ayuda, sin
+placeholder `ubuntu`, sin botón **Apply** y con **Results per page**
+auto-aplicado; `v0.5.28` dejó la Home **Add** sin desplegables; `v0.5.27` sumó en Files Uploaded eDonkey + BitTorrent
 persistente; `v0.5.26` añadió i18n completa en/es/eu/fr; `v0.5.25` el alta
 unificada por enlace y la subida de `.torrent`; `v0.5.24`
 añadió la Home responsive sin scroll horizontal; `v0.5.23` el botón de info
