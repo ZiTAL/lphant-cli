@@ -804,6 +804,30 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto (`557aa5...7f814d7cbe`,
   backup `config.xml.bak-0.5.22-prev32`), torrent GTA 100% en seeding.
 
+## AD. Release v0.5.24 (2026-12-25) — [x]
+
+- Home responsive sin scroll horizontal: tablas principales fluidas
+  (`min-width:0`, `table-layout:fixed`) y tarjetas apiladas con `data-label`
+  en `≤1024px`; `.detail-panel`/`.table-wrap` con `min-width:0`/`max-width:100%`.
+- Detalles sin tablas anchas: peers, trackers y matches en
+  `detail-list`/`detail-item` con grids compactos y
+  `overflow-wrap:anywhere;word-break:break-word`; `detail-row[hidden]` con
+  `display:none!important` (corregido override responsive en móvil).
+- Bump a `0.5.24`; **463 tests**; `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` con `/usr/bin/rustc` verdes; Playwright 37/37 checks en
+  `1366×768`/`390×844` (sin overflow de página ni interno con URL larga,
+  cards apiladas, info/scroll, toggle/Esc, sin errores de consola).
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `e44c3eb7c100c5dbdda7ce683b58ae4179f424e27c30a3459a866bed89397be3`);
+  release `v0.5.24` publicada en GitHub (commit `9d61cc5`, tag anotado), CI
+  verde run `51788658657`.
+- `opi5` (ARM64) actualizado a `0.5.24` (SHA-256
+  `18483af0ba57a577b01d15848adeb209f7a3702fd85a8549de945d9a68759c4a`,
+  backup `/home/pi/lphant-engine.bak-0.5.23-prev33`): `lphant.service` activo,
+  web 302 `/login`, `/home/pi/lphant/src` sincronizado/recompilado,
+  `config.xml` intacto (`557aa5...7f814d7cbe`,
+  backup `config.xml.bak-0.5.23-prev33`), torrent GTA 100% en seeding.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin
