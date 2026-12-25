@@ -14,9 +14,11 @@ cross-network automática y sus tests de UI/sesión);
 versión `0.5.19` publicada en GitHub el 2026-12-24 y desplegada en `opi5`
 (ARM64) con el híbrido real, la ampliación BT, el matcher cruzado manual y el
 diagnóstico de trackers/DHT; `v0.5.20` publicada y desplegada en `opi5`
-(ARM64) el 2026-12-24 con el pulido UI/UX web y `v0.5.21` publicada y
+(ARM64) el 2026-12-24 con el pulido UI/UX web, `v0.5.21` publicada y
 desplegada en `opi5` (ARM64) el 2026-12-24 con el pulido UI/UX del resto de
-páginas web;
+páginas web y `v0.5.22` publicada y desplegada en `opi5` (ARM64) el
+2026-12-25 con el puerto de seeding híbrido configurable, la Home simplificada
+y la cross-network automática;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -754,8 +756,8 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.22` solo con aprobación):
   21/21 checks en escritorio `1366×768` y móvil `390×844` (drawers cerrados,
   detalles ocultos/abrir/cerrar, `aria-expanded`, `Esc`, secciones de detalle,
   sin overflow horizontal ni errores de consola).
-- **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
-  explícita.
+- Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
+  migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
 ## Criterio de terminación del bucle
 

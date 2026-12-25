@@ -1,12 +1,11 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-25): release `v0.5.21` publicada en GitHub y
+> Estado actual (2026-12-25): release `v0.5.22` publicada en GitHub y
 > desplegada en `opi5` (ARM64); **463 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
-> cambios pendientes de release `v0.5.22`: puerto de seeding híbrido
-> configurable con `HybridListenPort` / `--hybrid-port`, 42 claves,
-> diagnóstico web/API del listener híbrido (`hybrid_listeners`), Home
-> simplificada con **Detalles** por elemento y cross-network automática
-> (`auto_matches`);
+> incluye el puerto de seeding híbrido configurable con `HybridListenPort` /
+> `--hybrid-port` (42 claves), el diagnóstico web/API del listener híbrido
+> (`hybrid_listeners`), la Home simplificada con **Detalles** por elemento y la
+> cross-network automática (`auto_matches`);
 > `0.5.19` añade el híbrido real
 > eDonkey + BitTorrent con `.part` compartido, verificación cruzada MD4/SHA-1,
 > persistencia, matcher cruzado manual CLI+web con confirmación explícita y
@@ -45,7 +44,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.21>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.22>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -557,8 +556,8 @@ verde).
   `skipped`; Playwright 21/21 checks escritorio/móvil.
 - **Tests**: **463** en `main`; `fmt`, `cargo test --workspace`,
   `./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc` en verde.
-- **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
-  explícita (el deploy migraría `config.xml` a 42 claves).
+- **Release `v0.5.22`**: publicada en GitHub y desplegada en `opi5`; el
+  arranque migra `config.xml` a 42 claves con `HybridListenPort=0`.
 - **Torrent GTA completado** (2026-12-25 03:51 CET): `206,358,904,832 /
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.

@@ -5,10 +5,10 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-25): **463 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.21`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con el pulido UI/UX del resto de páginas web, y en `main` queda
-pendiente de release el puerto de seeding híbrido configurable (`HybridListenPort`
-/ `--hybrid-port`, 42 claves)
+completas; **`v0.5.22`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con el puerto de seeding híbrido configurable (`HybridListenPort` /
+`--hybrid-port`, 42 claves), la Home simplificada y la cross-network
+automática
 (híbrido real eDonkey + BitTorrent, ampliación BitTorrent con UDP/DHT/seeding,
 matcher cruzado automático CLI+web, Home simplificada con **Detalles** por
 elemento y diagnóstico de trackers/DHT BitTorrent;
@@ -173,8 +173,8 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Tests: **458** (+1 web; snapshot en attach híbrido); `fmt`,
   `cargo test --workspace`, `./tests/all.sh` y `clippy -D warnings` con
   `/usr/bin/rustc` en verde.
-- Sin tag/release ni cambios en `opi5`; release `v0.5.22` y despliegue
-  pendientes de aprobación explícita.
+- Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
+  migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
 ### Post-v0.5.21 — Home simplificada y cross-network automática (2026-12-25)
 - Home: **Añadir** en drawers colapsados, **Downloads**/**Uploads** y botón
@@ -192,8 +192,8 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   `cargo test --workspace`, `./tests/all.sh` y `clippy -D warnings` con
   `/usr/bin/rustc` en verde. Playwright 21/21 checks en `1366×768` y
   `390×844`, sin errores de consola ni overflow.
-- Sin tag/release ni cambios en `opi5`; release `v0.5.22` y despliegue
-  pendientes de aprobación explícita.
+- Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
+  migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
 ### Seguimiento torrent GTA — completado (2026-12-25)
 - Monitor read-only en `opi5` hasta 100%: `206,358,904,832 / 206,358,904,832`
@@ -617,15 +617,14 @@ disponible o hace falta una acción manual, detenerse con
 
 ## GATED — requieren supervisión explícita del usuario
 
-### v0.5.22 — Release y despliegue en `opi5` (pendiente de aprobación)
+### v0.5.22 — Release y despliegue en `opi5` — [x]
 
-- [ ] Subir versión a `0.5.22`, actualizar `CHANGELOG.md`/README/roadmap,
+- [x] Subir versión a `0.5.22`, actualizar `CHANGELOG.md`/README/roadmap,
   empaquetar con `./engine/scripts/package.sh`, commit + tag anotado
   `v0.5.22`, publicar release en GitHub con el paquete y esperar CI verde.
-- Aceptación: aprobación explícita del usuario antes del bump, tag,
-  publicación o deploy. El despliegue en `opi5` (ARM64) requiere backup del
-  binario, instalación, reinicio de `lphant.service` y verificación (el
-  arranque migra `config.xml` a 42 claves añadiendo `HybridListenPort=0`).
+- [x] Desplegar en `opi5` (ARM64) con backup del binario/config, instalación,
+  reinicio de `lphant.service` y verificación (el arranque migra `config.xml` a
+  42 claves añadiendo `HybridListenPort=0`).
 - Incluye: puerto de seeding híbrido configurable (`HybridListenPort` /
   `--hybrid-port`, 42 claves), diagnóstico web/API del listener híbrido
   (`hybrid_listeners`), Home simplificada con **Detalles** por elemento y

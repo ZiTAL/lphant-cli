@@ -26,7 +26,9 @@ globales durante E/S, en `0.5.18` la cuarentena de fuentes muertas
 eDonkey/Kad por fichero y la cola justa de subida eDonkey por peer, y en
 `0.5.19` el híbrido real eDonkey + BitTorrent, el matcher cruzado manual y el
 diagnóstico de trackers/DHT BitTorrent, y `0.5.20` el pulido UI/UX de esas
-pantallas web, y `0.5.21` el pulido del resto de páginas web.
+pantallas web, `0.5.21` el pulido del resto de páginas web, y `0.5.22` el
+listener de seeding híbrido configurable, la Home simplificada con **Detalles**
+por elemento y la cross-network automática.
 
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por
@@ -206,13 +208,11 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
-- **Pendiente de release (2026-12-25):** puerto de seeding híbrido
-  configurable con `HybridListenPort` (0 = efímero) y `--hybrid-port`;
-  `config.xml` pasa a 42 claves, `attach` informa del listener o del error de
-  bind; Home simplificada (solo **Downloads** y **Uploads**, formularios en
-  desplegables y botón **Detalles** por elemento con toda la información
-  adicional) y **cross-network automática** para torrents de un fichero con
-  candidatos por torrent en `auto_matches`/detalles (Attach manual).
+- **Release `v0.5.22`:** publicada en GitHub el 2026-12-25 con el puerto de
+  seeding híbrido configurable (`HybridListenPort` / `--hybrid-port`, 42
+  claves), el diagnóstico web/API del listener híbrido, la Home simplificada
+  con **Detalles** por elemento y la **cross-network automática** para torrents
+  de un fichero con candidatos por torrent en `auto_matches` (Attach manual).
   **463 tests**.
 - **Release `v0.5.21`:** publicada en GitHub el 2026-12-24 y desplegada en
   `opi5` (ARM64) con el pulido UI/UX del resto de páginas web (estados vacíos

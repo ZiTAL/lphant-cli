@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.5.22 — 2026-12-25
+
+Release con el puerto de seeding híbrido configurable, el diagnóstico
+web/API del listener híbrido y la Home simplificada con cross-network
+automática (publicada en GitHub el 2026-12-25).
 
 ### Added
 - Automatic cross-network matching for managed single-file torrents: on web
@@ -48,6 +52,10 @@
   `390×844`: 21/21 checks green (collapsed add drawers, hidden details, toggle
   open/close, `aria-expanded`, Escape, download/torrent detail sections,
   Add drawers, no horizontal overflow; zero console errors).
+- Release: `v0.5.22` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `e81f8965d26a51eec88fbe1424a8476217242466b8b5c3c0a500c45557054542`).
+  Tests: **463** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
 
 ## 0.5.21 — 2026-12-24
 
