@@ -1232,9 +1232,14 @@ fn shared_hash_cache_persists_across_sessions() {
             .map(|entry| entry.2),
         Some(hash)
     );
+    // Simulate a BitTorrent restart touching the completed file's mtime
+    // without changing its size: the cached hash must still be reused.
+    std::thread::sleep(Duration::from_millis(10));
+    std::fs::write(&big_path, &big_data).unwrap();
     // Cached large files are shared on the very first scan after restart
     // (no two-scan stability wait) and keep their persisted hashes.
     run_shared_folder_scan(&mut second);
+    assert!(second.shared_folder_hash_jobs.is_empty());
     assert_eq!(
         second
             .shared_folders_hashes

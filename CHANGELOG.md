@@ -1,3 +1,22 @@
+## 0.5.34 — 2026-12-25
+
+Release que evita rehashear ficheros grandes compartidos cuando un torrent
+toca su `mtime` al reiniciar el servicio (publicada en GitHub el 2026-12-25).
+
+### Fixed
+- `SharedFolders`: si un fichero tiene la misma ruta y tamaño que una entrada
+  de caché pero el `mtime` cambió dentro de una ventana de gracia alrededor del
+  arranque de la sesión (p. ej. librqbit tocando el ISO GTA de 206 GB al
+  reiniciar), se reutiliza el hash cacheado y se actualiza el `mtime` en la
+  caché en lugar de volver a hashear cientos de GB. Cambios de `mtime` fuera
+  de esa ventana o de tamaño siguen invalidando la caché.
+- Test de persistencia de caché ampliado simulando ese toque de `mtime` con
+  el mismo tamaño tras reiniciar.
+- Tests: **473**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.34` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `5d9afe958311bc6851398f6477872f6226e8cdbb80476acd9456d7c17f522473`).
+
 ## 0.5.33 — 2026-12-25
 
 Release que simplifica visualmente **Config**, quitando ruido técnico y

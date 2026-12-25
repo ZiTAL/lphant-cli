@@ -34,7 +34,9 @@ ascendente/descendente en los controles de orden de **Search** y `v0.5.31`
 publicada el 2026-12-25 con **Files** sin caché y auto-refrescada cada 5 s para
 mostrar ficheros propios en `SharedFolders` y `v0.5.32` publicada el 2026-12-25
 con `SharedFolders` usando caché en el primer escaneo y hash grande en segundo
-plano y `v0.5.33` publicada el 2026-12-25 con **Config** simplificada;
+plano, `v0.5.33` publicada el 2026-12-25 con **Config** simplificada y
+`v0.5.34` publicada el 2026-12-25 con caché de `SharedFolders` tolerante al
+`mtime` tocado al reiniciar;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1024,6 +1026,20 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
 - `opi5` (ARM64) actualizado a `0.5.33`; verificación de servicio/web/config y
   backup de binario/config previos; los 4 ficheros de `SharedFolders`
   (incluido GTA ISO ya cacheado) compartidos al instante.
+
+## AN. Release v0.5.34 (2026-12-25) — [x]
+
+- `SharedFolders`: ventana de gracia de `mtime` alrededor del arranque para
+  reutilizar el hash cacheado cuando un torrent (GTA ISO) toca el archivo al
+  reiniciar; actualiza el `mtime` cacheado sin rehashear. Cambios de tamaño o
+  `mtime` fuera de la ventana siguen invalidando.
+- Tests: **473** (test de caché persistente simula el toque de `mtime`);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `5d9afe958311bc6851398f6477872f6226e8cdbb80476acd9456d7c17f522473`);
+  release `v0.5.34` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.34`; verificación de servicio/web/config y
+  backup de binario/config previos.
 
 ## Criterio de terminación del bucle
 

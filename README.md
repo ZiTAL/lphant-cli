@@ -210,6 +210,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.34`:** publicada en GitHub el 2026-12-25 y desplegada en
+  `opi5` (ARM64) con caché de `SharedFolders` tolerante a cambios de `mtime`
+  por reinicio de torrents grandes. **473 tests**.
 - **Release `v0.5.33`:** publicada en GitHub el 2026-12-25 y desplegada en
   `opi5` (ARM64) con **Config** simplificada: sin códigos crudos de clave,
   badges de tipo ni títulos duplicados por panel. **473 tests**.

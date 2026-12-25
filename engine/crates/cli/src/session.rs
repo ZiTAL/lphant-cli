@@ -168,6 +168,9 @@ pub struct Session {
     shared_folders_stamp: Vec<(PathBuf, Option<(SystemTime, u64)>)>,
     /// Last time `shared_folders_stamp` was compared (throttles rescans).
     shared_folders_checked_at: Instant,
+    /// Session start used to accept cached large-file hashes whose mtime was
+    /// bumped by a torrent restart (same path/size, mtime near startup).
+    shared_folders_started_at: SystemTime,
     /// Background SharedFolders scan in flight (hashing runs off the main loop).
     shared_folders_scan: Option<Receiver<SharedFolderScanResult>>,
     /// Background hash jobs for large stable SharedFolders files, so one huge
@@ -504,6 +507,7 @@ impl Session {
             completed_paths: HashMap::new(),
             shared_folders_stamp: Vec::new(),
             shared_folders_checked_at: Instant::now(),
+            shared_folders_started_at: SystemTime::now(),
             shared_folders_scan: None,
             shared_folder_hash_jobs: Vec::new(),
             shared_folders_hashes: HashMap::new(),
@@ -639,6 +643,7 @@ impl Session {
                     self.shared_folders_scan = None;
                     self.shared_folder_hash_jobs.clear();
                     self.shared_folders_hashes = self.load_shared_hash_cache();
+                    self.shared_folders_started_at = SystemTime::now();
                     self.shared_folders_deferred = false;
                     self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
                 }
@@ -2173,6 +2178,7 @@ impl Session {
             // result computed with the previous folder list.
             self.shared_folders_scan = None;
             self.shared_folder_hash_jobs.clear();
+            self.shared_folders_started_at = SystemTime::now();
             self.shared_folders_deferred = false;
             self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
         }
@@ -3918,12 +3924,26 @@ impl Session {
                 continue;
             };
             let stable = previous.get(path) == Some(&Some(metadata));
-            let cached = self
-                .shared_folders_hashes
-                .get(path)
-                .is_some_and(|(modified, len, _)| {
-                    *modified == Some(metadata.0) && *len == metadata.1
-                });
+            let cached = match self.shared_folders_hashes.get(path).copied() {
+                Some((Some(cached_modified), cached_len, hash))
+                    if cached_len == metadata.1 && cached_modified == metadata.0 =>
+                {
+                    let _ = hash;
+                    true
+                }
+                Some((_, cached_len, hash))
+                    if cached_len == metadata.1
+                        && shared_mtime_within_startup_grace(
+                            metadata.0,
+                            self.shared_folders_started_at,
+                        ) =>
+                {
+                    self.shared_folders_hashes
+                        .insert(path.clone(), (Some(metadata.0), metadata.1, hash));
+                    true
+                }
+                _ => false,
+            };
             if stable || cached || metadata.1 <= SHARED_HASH_IMMEDIATE_MAX_BYTES {
                 if metadata.1 > SHARED_HASH_IMMEDIATE_MAX_BYTES && !cached {
                     let hashable = fs::metadata(path)
@@ -5440,6 +5460,21 @@ const SHARED_HASH_IMMEDIATE_MAX_BYTES: u64 = 16 * 1024 * 1024;
 /// missing most blocks) are deferred instead of hashing hundreds of GB of
 /// zero holes. They are picked up once their allocated blocks approach the
 /// logical size and metadata is stable.
+/// Some BitTorrent clients touch an already-complete shared file when the
+/// service restarts. Accept an existing cached hash for the same path/size
+/// when the mtime sits in a small window around session startup, updating the
+/// cached mtime, so multi-GB torrents are not rehashed on every restart.
+fn shared_mtime_within_startup_grace(modified: SystemTime, started: SystemTime) -> bool {
+    const BEFORE: Duration = Duration::from_secs(30);
+    const AFTER: Duration = Duration::from_secs(120);
+    match modified.duration_since(started) {
+        Ok(after) => after <= AFTER,
+        Err(_) => started
+            .duration_since(modified)
+            .is_ok_and(|before| before <= BEFORE),
+    }
+}
+
 fn is_incomplete_sparse_file(metadata: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
