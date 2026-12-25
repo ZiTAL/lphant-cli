@@ -5,13 +5,13 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 465 tests en `main` (395 en `v0.5.17`, 414 en
+por el usuario el 2026-12-23; 469 tests en `main` (395 en `v0.5.17`, 414 en
 `v0.5.18`, 455 en `v0.5.21`; +41 por el híbrido real eDonkey+BitTorrent, su
 ampliación BT, el matcher cruzado manual y el diagnóstico de trackers/DHT
 BitTorrent, +2 por el puerto de seeding híbrido configurable, +1 por el
 diagnóstico web/API del listener híbrido, +5 por Home simplificada,
-cross-network automática y sus tests de UI/sesión, y +2 por los tests de las
-rutas de alta unificada y subida `.torrent`);
+cross-network automática y sus tests de UI/sesión, +2 por los tests de las
+rutas de alta unificada y subida `.torrent`, y +4 por i18n y sus tests);
 versión `0.5.19` publicada en GitHub el 2026-12-24 y desplegada en `opi5`
 (ARM64) con el híbrido real, la ampliación BT, el matcher cruzado manual y el
 diagnóstico de trackers/DHT; `v0.5.20` publicada y desplegada en `opi5`
@@ -23,7 +23,7 @@ y la cross-network automática, `v0.5.23` publicada el 2026-12-25 con el
 botón de info al inicio de cada fila y scroll al detalle, `v0.5.24`
 publicada el 2026-12-25 con la Home responsive sin scroll horizontal y
 `v0.5.25` publicada el 2026-12-25 con alta unificada por enlace y subida de
-`.torrent`;
+`.torrent` y `v0.5.26` publicada el 2026-12-25 con i18n completa (en/es/eu/fr);
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,

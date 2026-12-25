@@ -8,6 +8,7 @@
 //! (`/`, `/login`, `/downloads`, ...); historical amuleweb `.asp` aliases
 //! (`LoginPage.asp`, `WelcomePage.asp`, ...) redirect to those routes.
 
+pub mod i18n;
 pub mod server;
 
 pub use server::*;

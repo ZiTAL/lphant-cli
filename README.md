@@ -6,7 +6,7 @@ Motor **Lphant** en Rust: cliente de consola y front-end web para eDonkey2000,
 Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
-`bittorrent`, `hybrid`, `web` y `cli`, y el binario `lphant-engine`. Incluye **465
+`bittorrent`, `hybrid`, `web` y `cli`, y el binario `lphant-engine`. Incluye **469
 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
@@ -210,6 +210,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.26`:** publicada en GitHub el 2026-12-25 con la web
+  traducida al inglés por defecto y seleccionable en español, euskara y
+  francés desde `Language` en Config. **469 tests**.
 - **Release `v0.5.25`:** publicada en GitHub el 2026-12-25 y desplegada en
   `opi5` (ARM64) con el formulario único **Añadir por enlace**
   (eDonkey/magnet/URL `.torrent`) y **Subir archivo .torrent**. **465 tests**.

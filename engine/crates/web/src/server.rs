@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use crate::i18n::{js_script, tr, tr_fmt, Lang};
+
 const MAX_REQUEST_LINE: usize = 8 * 1024;
 const MAX_HEADER_LINE: usize = 8 * 1024;
 const MAX_HEADERS: usize = 100;
@@ -484,6 +486,15 @@ impl Default for WebState {
 }
 
 impl WebState {
+    pub fn lang(&self) -> Lang {
+        Lang::from_config(
+            self.config
+                .iter()
+                .find(|(key, _)| key == "Language")
+                .map(|(_, value)| value.as_str()),
+        )
+    }
+
     /// Web controls are always available: daemon mode forwards to the
     /// control socket, foreground mode queues the command for the REPL
     /// loop (see [`WebState::take_commands`]).
@@ -607,22 +618,24 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
                 let cookie = format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict");
                 return redirect(&mut stream, "/", Some(&cookie));
             }
+            let lang = current_language(state);
             return respond(
                 &mut stream,
                 200,
                 "text/html; charset=utf-8",
-                &render_login(true),
+                &localize_html(lang, &render_login(true)),
             );
         }
         // Already validated sessions skip the form (1.09 `m_ProcessLogonScreen`).
         if request.method == "GET" && authenticated {
             return redirect(&mut stream, "/", None);
         }
+        let lang = current_language(state);
         return respond(
             &mut stream,
             200,
             "text/html; charset=utf-8",
-            &render_login(request.method == "POST"),
+            &localize_html(lang, &render_login(request.method == "POST")),
         );
     }
 
@@ -791,7 +804,15 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     let state = state
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut html = |body: String| respond(&mut stream, 200, "text/html; charset=utf-8", &body);
+    let lang = state.lang();
+    let mut html = |body: String| {
+        respond(
+            &mut stream,
+            200,
+            "text/html; charset=utf-8",
+            &localize_html(lang, &body),
+        )
+    };
     if is_search_path(&request.path) {
         html(render_search(&state, SearchOrder::from_request(&request)))
     } else if is_welcome_path(&request.path)
@@ -1978,6 +1999,195 @@ fn request_param(request: &Request, keys: &[&str]) -> Option<String> {
     None
 }
 
+fn current_language(state: &Arc<RwLock<WebState>>) -> Lang {
+    let state = state
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    state.lang()
+}
+
+fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
+    let haystack = haystack.to_ascii_lowercase();
+    haystack.find(&needle.to_ascii_lowercase())
+}
+
+fn localize_text_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn localize_tag(lang: Lang, tag: &str) -> String {
+    if lang == Lang::En || !tag.starts_with('<') {
+        return tag.to_string();
+    }
+    let mut out = String::with_capacity(tag.len() + 16);
+    let bytes = tag.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let start = index;
+        while index < bytes.len()
+            && (bytes[index].is_ascii_alphanumeric() || matches!(bytes[index], b'-' | b'_' | b':'))
+        {
+            index += 1;
+        }
+        if index == start {
+            out.push(bytes[index] as char);
+            index += 1;
+            continue;
+        }
+        let name = &tag[start..index];
+        let mut cursor = index;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor < bytes.len() && bytes[cursor] == b'=' {
+            cursor += 1;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            if cursor < bytes.len() && matches!(bytes[cursor], b'"' | b'\'') {
+                let quote = bytes[cursor];
+                let value_start = cursor + 1;
+                let Some(rel_end) = tag[value_start..].find(quote as char) else {
+                    out.push_str(&tag[start..]);
+                    break;
+                };
+                let value_end = value_start + rel_end;
+                let value = &tag[value_start..value_end];
+                let lower = name.to_ascii_lowercase();
+                let translated: String = if matches!(
+                    lower.as_str(),
+                    "aria-label" | "title" | "placeholder" | "data-label"
+                ) {
+                    let exact = tr(lang, value);
+                    if exact != value {
+                        exact.to_string()
+                    } else if lower == "title" {
+                        if let Some(prefix) = value.strip_suffix(" bytes/s") {
+                            format!("{prefix} {}/s", tr(lang, "bytes"))
+                        } else if let Some(prefix) = value.strip_suffix(" bytes") {
+                            format!("{prefix} {}", tr(lang, "bytes"))
+                        } else {
+                            value.to_string()
+                        }
+                    } else {
+                        value.to_string()
+                    }
+                } else {
+                    value.to_string()
+                };
+                out.push_str(&tag[start..value_start]);
+                if translated == value {
+                    out.push_str(value);
+                } else {
+                    out.push_str(&escape(&translated));
+                }
+                out.push(quote as char);
+                index = value_end + 1;
+                continue;
+            }
+        }
+        out.push_str(&tag[start..=index.min(tag.len() - 1)]);
+        index += 1;
+    }
+    out
+}
+
+fn localize_markup(lang: Lang, html: &str) -> String {
+    if lang == Lang::En {
+        return html.to_string();
+    }
+    let mut out = String::with_capacity(html.len() + 1024);
+    let mut position = 0usize;
+    let mut skip_tag: Option<&'static str> = None;
+    while position < html.len() {
+        let rest = &html[position..];
+        if let Some(tag) = skip_tag {
+            let close = format!("</{tag}>");
+            if let Some(found) = find_ci(rest, &close) {
+                let end = position + found + close.len();
+                out.push_str(&html[position..end]);
+                position = end;
+                skip_tag = None;
+            } else {
+                out.push_str(rest);
+                break;
+            }
+            continue;
+        }
+        if rest.starts_with("<!--") {
+            if let Some(end_rel) = rest.find("-->") {
+                let end = position + end_rel + 3;
+                out.push_str(&html[position..end]);
+                position = end;
+            } else {
+                out.push_str(rest);
+                break;
+            }
+            continue;
+        }
+        if rest.starts_with('<') {
+            let Some(end_rel) = rest.find('>') else {
+                out.push_str(rest);
+                break;
+            };
+            let end = position + end_rel + 1;
+            let tag = &html[position..end];
+            let lower = tag.to_ascii_lowercase();
+            if lower.starts_with("<script") {
+                out.push_str(tag);
+                position = end;
+                skip_tag = Some("script");
+                continue;
+            }
+            if lower.starts_with("<style") {
+                out.push_str(tag);
+                position = end;
+                skip_tag = Some("style");
+                continue;
+            }
+            out.push_str(&localize_tag(lang, tag));
+            position = end;
+            continue;
+        }
+        let end = rest
+            .find('<')
+            .map(|idx| position + idx)
+            .unwrap_or(html.len());
+        let text = &html[position..end];
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            let translated = tr(lang, trimmed);
+            if translated != trimmed {
+                let leading = text.len() - text.trim_start().len();
+                let trailing = text.trim_end().len();
+                out.push_str(&text[..leading]);
+                out.push_str(&localize_text_escape(translated));
+                out.push_str(&text[leading + trailing..]);
+            } else {
+                out.push_str(text);
+            }
+        } else {
+            out.push_str(text);
+        }
+        position = end;
+    }
+    out
+}
+
+fn localize_html(lang: Lang, html: &str) -> String {
+    let mut localized = localize_markup(lang, html);
+    localized = localized.replacen(
+        "<html lang=\"en\">",
+        &format!("<html lang=\"{}\">", lang.code()),
+        1,
+    );
+    localized = localized.replacen("<head>", &format!("<head>{}", js_script(lang)), 1);
+    localized
+}
+
 // --- amuleweb page names (1.09 templates / 3.51 `.asp` pages) ---------------
 
 /// Clean routes are canonical; historical amuleweb `.asp` URLs redirect.
@@ -2417,7 +2627,7 @@ const FORM_HELPERS_SCRIPT: &str = r#"<script>
       if (options.validate) {
         var validation = options.validate(form);
         if (validation) {
-          window.showToast('Error: ' + validation, 'error-text');
+          window.showToast(window.tr('Error') + ': ' + validation, 'error-text');
           return;
         }
       }
@@ -2428,7 +2638,7 @@ const FORM_HELPERS_SCRIPT: &str = r#"<script>
         button.setAttribute('aria-busy', 'true');
       }
       if (input) input.removeAttribute('aria-invalid');
-      window.showToast(options.saving || 'Saving…', 'saving');
+      window.showToast(options.saving || window.tr('Saving…'), 'saving');
       var bodyPromise;
       try {
         bodyPromise = Promise.resolve(
@@ -2457,8 +2667,8 @@ const FORM_HELPERS_SCRIPT: &str = r#"<script>
         return response.text();
       }).then(function (text) {
         var message = options.successFromResponse
-          ? (text.trim() || 'Done')
-          : (options.successMessage || 'Added');
+          ? (text.trim() || window.tr('Done'))
+          : (options.successMessage || window.tr('Added'));
         window.showToast(message, 'saved');
         if (options.flash !== false) window.flashToast(message, 'saved');
         if (options.reload) {
@@ -2475,7 +2685,7 @@ const FORM_HELPERS_SCRIPT: &str = r#"<script>
           button.removeAttribute('aria-busy');
         }
         if (input) input.setAttribute('aria-invalid', 'true');
-        window.showToast('Error: ' + error.message, 'error-text');
+        window.showToast(window.tr('Error') + ': ' + error.message, 'error-text');
       });
     });
   };
@@ -2491,7 +2701,7 @@ const FORM_HELPERS_SCRIPT: &str = r#"<script>
     }
     select.addEventListener('change', function () {
       var value = select.value;
-      setStatus('Saving…', 'saving');
+      setStatus(window.tr('Saving…'), 'saving');
       var body = new URLSearchParams();
       body.set('action', action);
       if (extraName) body.set(extraName, extraValue);
@@ -2508,12 +2718,12 @@ const FORM_HELPERS_SCRIPT: &str = r#"<script>
         }
         last = value;
         select.setAttribute('data-current', value);
-        setStatus('Saved', 'saved');
+        setStatus(window.tr('Saved'), 'saved');
         setTimeout(function () {
-          if (status && status.textContent === 'Saved') setStatus('', '');
+          if (status && status.textContent === window.tr('Saved')) setStatus('', '');
         }, 1500);
       }).catch(function (error) {
-        setStatus('Error: ' + error.message, 'error-text');
+        setStatus(window.tr('Error') + ': ' + error.message, 'error-text');
         select.value = last;
       });
     });
@@ -2529,7 +2739,7 @@ const FORM_BUSY_SCRIPT: &str = r#"<script>
     if (!toolbar || !navToggle) return;
     toolbar.classList.toggle('nav-open', open);
     navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    navToggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+    navToggle.setAttribute('aria-label', open ? window.tr('Close navigation') : window.tr('Open navigation'));
   }
   if (toolbar && navToggle) {
     navToggle.addEventListener('click', function (event) {
@@ -2594,16 +2804,16 @@ const FORM_BUSY_SCRIPT: &str = r#"<script>
   } catch (e) {}
   function controlMessages(action) {
     switch (action) {
-      case 'stop': return ['Stopping…', 'Stopped'];
-      case 'resume': return ['Resuming…', 'Resumed'];
-      case 'cancel': return ['Cancelling…', 'Cancelled'];
-      case 'bt-pause': return ['Pausing…', 'Paused'];
-      case 'bt-resume': return ['Resuming…', 'Resumed'];
-      case 'bt-remove': return ['Removing…', 'Removed'];
-      case 'connect': return ['Connecting…', 'Done'];
-      case 'disconnect': return ['Disconnecting…', 'Done'];
-      case 'servers-refresh': return ['Refreshing…', 'Refreshed'];
-      default: return ['Working…', 'Done'];
+      case 'stop': return [window.tr('Stopping…'), window.tr('Stopped')];
+      case 'resume': return [window.tr('Resuming…'), window.tr('Resumed')];
+      case 'cancel': return [window.tr('Cancelling…'), window.tr('Cancelled')];
+      case 'bt-pause': return [window.tr('Pausing…'), window.tr('Paused')];
+      case 'bt-resume': return [window.tr('Resuming…'), window.tr('Resumed')];
+      case 'bt-remove': return [window.tr('Removing…'), window.tr('Removed')];
+      case 'connect': return [window.tr('Connecting…'), window.tr('Done')];
+      case 'disconnect': return [window.tr('Disconnecting…'), window.tr('Done')];
+      case 'servers-refresh': return [window.tr('Refreshing…'), window.tr('Refreshed')];
+      default: return [window.tr('Working…'), window.tr('Done')];
     }
   }
   var modal = document.getElementById('confirm-modal');
@@ -2644,7 +2854,7 @@ const FORM_BUSY_SCRIPT: &str = r#"<script>
     }).catch(function (error) {
       button.disabled = false;
       button.removeAttribute('aria-busy');
-      applyToast('Error: ' + error.message, 'error-text');
+      applyToast(window.tr('Error') + ': ' + error.message, 'error-text');
     });
   }
   function openConfirm(form) {
@@ -2654,7 +2864,7 @@ const FORM_BUSY_SCRIPT: &str = r#"<script>
     }
     pendingForm = form;
     lastFocused = document.activeElement;
-    confirmTitle.textContent = form.getAttribute('data-confirm') || 'Confirm action';
+    confirmTitle.textContent = form.getAttribute('data-confirm') || window.tr('Confirm action');
     modal.hidden = false;
     if (confirmKeep) confirmKeep.focus();
   }
@@ -2895,29 +3105,41 @@ fn control_form(action: &str, index: usize, return_to: &str, label: &str) -> Str
 }
 
 /// `Resume`/`Stop`/`Cancel` buttons for the download at `index`.
-fn download_controls(index: usize, name: &str, stopped: bool, complete: bool) -> String {
-    let confirm = format!("Cancel download \"{name}\"?");
-    let resume_title = if complete {
-        "Resume — completed"
-    } else if stopped {
-        "Resume — stopped"
-    } else {
-        "Resume — already active"
-    };
-    let stop_title = if complete {
-        "Stop — completed"
-    } else if stopped {
-        "Stop — already stopped"
-    } else {
-        "Stop — active"
-    };
+fn download_controls(
+    lang: Lang,
+    index: usize,
+    name: &str,
+    stopped: bool,
+    complete: bool,
+) -> String {
+    let confirm = tr_fmt(lang, "Cancel download \"{name}\"?", &[("name", name)]);
+    let resume_title = tr(
+        lang,
+        if complete {
+            "Resume — completed"
+        } else if stopped {
+            "Resume — stopped"
+        } else {
+            "Resume — already active"
+        },
+    );
+    let stop_title = tr(
+        lang,
+        if complete {
+            "Stop — completed"
+        } else if stopped {
+            "Stop — already stopped"
+        } else {
+            "Stop — active"
+        },
+    );
     format!(
         "<div class=\"controls\">{} {} {}</div>",
         control_form_with(
             "resume",
             index,
             "/downloads",
-            "Resume",
+            tr(lang, "Resume"),
             resume_title,
             !stopped || complete,
             None
@@ -2926,7 +3148,7 @@ fn download_controls(index: usize, name: &str, stopped: bool, complete: bool) ->
             "stop",
             index,
             "/downloads",
-            "Stop",
+            tr(lang, "Stop"),
             stop_title,
             stopped || complete,
             None
@@ -2935,8 +3157,8 @@ fn download_controls(index: usize, name: &str, stopped: bool, complete: bool) ->
             "cancel",
             index,
             "/downloads",
-            "Cancel",
-            "Cancel download",
+            tr(lang, "Cancel"),
+            tr(lang, "Cancel download"),
             false,
             Some(&confirm)
         )
@@ -2944,25 +3166,31 @@ fn download_controls(index: usize, name: &str, stopped: bool, complete: bool) ->
 }
 
 /// `Resume`/`Pause`/`Remove` buttons for torrent `id`.
-fn bt_controls(id: usize, name: &str, paused: bool) -> String {
-    let confirm = format!("Remove torrent \"{name}\"?");
-    let resume_title = if paused {
-        "Resume — paused"
-    } else {
-        "Resume — already active"
-    };
-    let pause_title = if paused {
-        "Pause — already paused"
-    } else {
-        "Pause — active"
-    };
+fn bt_controls(lang: Lang, id: usize, name: &str, paused: bool) -> String {
+    let confirm = tr_fmt(lang, "Remove torrent \"{name}\"?", &[("name", name)]);
+    let resume_title = tr(
+        lang,
+        if paused {
+            "Resume — paused"
+        } else {
+            "Resume — already active"
+        },
+    );
+    let pause_title = tr(
+        lang,
+        if paused {
+            "Pause — already paused"
+        } else {
+            "Pause — active"
+        },
+    );
     format!(
         "<div class=\"controls bt-controls\">{} {} {}</div>",
         control_form_with(
             "bt-resume",
             id,
             "/bittorrent",
-            "Resume",
+            tr(lang, "Resume"),
             resume_title,
             !paused,
             None
@@ -2971,7 +3199,7 @@ fn bt_controls(id: usize, name: &str, paused: bool) -> String {
             "bt-pause",
             id,
             "/bittorrent",
-            "Pause",
+            tr(lang, "Pause"),
             pause_title,
             paused,
             None
@@ -2980,8 +3208,8 @@ fn bt_controls(id: usize, name: &str, paused: bool) -> String {
             "bt-remove",
             id,
             "/bittorrent",
-            "Remove",
-            "Remove torrent",
+            tr(lang, "Remove"),
+            tr(lang, "Remove torrent"),
             false,
             Some(&confirm)
         )
@@ -3024,13 +3252,13 @@ fn network_badge(network: Network) -> String {
     format!("<span class=\"badge\">{}</span>", escape(network.label()))
 }
 
-fn render_checking_progress(progress: u64, size: u64, row_attrs: &str) -> String {
+fn render_checking_progress(lang: Lang, progress: u64, size: u64, row_attrs: &str) -> String {
     let ratio = if size == 0 {
         0.0
     } else {
         (progress as f64 * 100.0 / size as f64).clamp(0.0, 100.0)
     };
-    let label = format!("Checking {ratio:.1}%");
+    let label = format!("{} {ratio:.1}%", tr(lang, "Checking"));
     format!(
         "<div class=\"progress-cell\"{row_attrs}><div class=\"progress-track\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"{ratio:.1}\" aria-valuetext=\"{label}\"><span class=\"progress-fill\" style=\"width:{ratio:.1}%\"></span></div><div class=\"progress-meta\"><span class=\"progress-percent\">{label}</span><span class=\"progress-bytes\" title=\"Verifying existing files\">Verifying existing files</span></div></div>"
     )
@@ -3063,11 +3291,13 @@ fn render_bt_option(value: Option<u64>, suffix: &str) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
-fn details_toggle(detail_id: &str, name: &str) -> String {
+fn details_toggle(lang: Lang, detail_id: &str, name: &str) -> String {
+    let label = tr_fmt(lang, "View details of {name}", &[("name", name)]);
     format!(
-        "<button type=\"button\" class=\"details-toggle\" aria-expanded=\"false\" aria-controls=\"{detail_id}\" aria-label=\"Ver detalles de {name}\" title=\"Detalles\" data-details-toggle><svg class=\"details-info\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5\"/><path d=\"M12 7.5h.01\"/></svg></button>",
-        detail_id = escape(detail_id),
-        name = escape(name)
+        "<button type=\"button\" class=\"details-toggle\" aria-expanded=\"false\" aria-controls=\"{detail_id}\" aria-label=\"{}\" title=\"{}\" data-details-toggle><svg class=\"details-info\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5\"/><path d=\"M12 7.5h.01\"/></svg></button>",
+        escape(&label),
+        escape(tr(lang, "Details")),
+        detail_id = escape(detail_id)
     )
 }
 
@@ -3085,6 +3315,7 @@ fn detail_grid(items: &[(&str, String)]) -> String {
 }
 
 fn render_download_detail(download: &DownloadRow, state: &WebState) -> String {
+    let lang = state.lang();
     let complete = download.size > 0 && download.progress >= download.size;
     let status = if download.stopped {
         "<span class=\"badge neutral\">Stopped</span>".to_string()
@@ -3113,10 +3344,14 @@ fn render_download_detail(download: &DownloadRow, state: &WebState) -> String {
         ),
         (
             "Peers",
-            format!(
-                "{} downloading / {} connected",
-                download.peers_downloading, download.peers_connected
-            ),
+            escape(&tr_fmt(
+                lang,
+                "{downloading} downloading / {connected} connected",
+                &[
+                    ("downloading", &download.peers_downloading.to_string()),
+                    ("connected", &download.peers_connected.to_string()),
+                ],
+            )),
         ),
         ("Known sources", download.known_sources.to_string()),
         (
@@ -3148,7 +3383,8 @@ fn render_download_detail(download: &DownloadRow, state: &WebState) -> String {
             None => "<span class=\"badge neutral\">Disabled</span>".to_string(),
         };
         body.push_str(&format!(
-            "<div class=\"detail-section\"><h3>Hybrid seeding listener</h3><p>{}</p></div>",
+            "<div class=\"detail-section\"><h3>{}</h3><p>{}</p></div>",
+            escape(tr(lang, "Hybrid seeding listener")),
             listener_line
         ));
     }
@@ -3190,13 +3426,15 @@ fn render_auto_match_candidates(torrent_id: usize, state: &WebState) -> String {
         .find(|row| row.torrent_id == torrent_id);
     let Some(row) = auto else {
         body.push_str(
-            "<p class=\"muted\" role=\"status\">Buscando coincidencias automáticamente en eDonkey / Kad…</p></div>",
+            "<p class=\"muted\" role=\"status\">Searching matches automatically on eDonkey / Kad…</p></div>",
         );
         return body;
     };
+    let lang = state.lang();
     if !row.query.is_empty() {
         body.push_str(&format!(
-            "<p class=\"muted\">Búsqueda automática: <strong>{}</strong></p>",
+            "<p class=\"muted\"><span>{}</span>: <strong>{}</strong></p>",
+            escape(tr(lang, "Automatic search")),
             escape(&row.query)
         ));
     }
@@ -3209,7 +3447,8 @@ fn render_auto_match_candidates(torrent_id: usize, state: &WebState) -> String {
             escape(
                 row.error
                     .as_deref()
-                    .unwrap_or("Este torrent no se puede emparejar automáticamente.")
+                    .map(|error| tr(lang, error))
+                    .unwrap_or_else(|| tr(lang, "This torrent cannot be matched automatically."))
             )
         )),
         _ => {}
@@ -3226,7 +3465,8 @@ fn render_auto_match_candidates(torrent_id: usize, state: &WebState) -> String {
             ""
         };
         body.push_str(&format!(
-            "<p class=\"{class}\"{role}>Match: {}</p>",
+            "<p class=\"{class}\"{role}><span>{}</span>: {}</p>",
+            escape(tr(lang, "Match error")),
             escape(error)
         ));
     }
@@ -3256,13 +3496,16 @@ fn render_auto_match_candidates(torrent_id: usize, state: &WebState) -> String {
             } else {
                 format!(
                     "<span class=\"muted\">{}</span>",
-                    escape(candidate.note.as_deref().unwrap_or("not attachable"))
+                    escape(tr(
+                        lang,
+                        candidate.note.as_deref().unwrap_or("not attachable")
+                    ))
                 )
             };
             items.push_str(&format!(
                 "<li class=\"detail-item match-item\"><div class=\"detail-item-head\"><strong class=\"detail-item-title match-name\">{}</strong><span class=\"detail-item-badges\"><span class=\"badge neutral\">{}</span>{}</span></div><div class=\"detail-item-meta\"><span title=\"{} bytes\">{}</span> · {}</div>{target}<div class=\"detail-item-actions\">{action}</div></li>",
                 escape(&candidate.name),
-                escape(&candidate.source),
+                escape(tr(lang, &candidate.source)),
                 confidence,
                 candidate.size,
                 format_size(candidate.size),
@@ -3273,13 +3516,14 @@ fn render_auto_match_candidates(torrent_id: usize, state: &WebState) -> String {
             "<ul class=\"detail-list match-list\">{items}</ul>"
         ));
     } else if row.status == "done" {
-        body.push_str("<p class=\"muted\">Sin coincidencias compatibles.</p>");
+        body.push_str("<p class=\"muted\">No compatible matches.</p>");
     }
     body.push_str("</div>");
     body
 }
 
 fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
+    let lang = state.lang();
     let mut body = detail_grid(&[
         ("State", escape(&torrent.state)),
         (
@@ -3311,10 +3555,16 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
         ),
         (
             "Peers",
-            format!(
-                "{} live ({} seeders, {} connecting, {} queued)",
-                torrent.live_peers, torrent.seeders, torrent.connecting_peers, torrent.queued_peers
-            ),
+            escape(&tr_fmt(
+                lang,
+                "{live} live ({seeders} seeders, {connecting} connecting, {queued} queued)",
+                &[
+                    ("live", &torrent.live_peers.to_string()),
+                    ("seeders", &torrent.seeders.to_string()),
+                    ("connecting", &torrent.connecting_peers.to_string()),
+                    ("queued", &torrent.queued_peers.to_string()),
+                ],
+            )),
         ),
         (
             "Finished",
@@ -3350,11 +3600,12 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
     if let Some(dht) = &state.bt_dht {
         if dht.enabled {
             diagnostics.push_str(&format!(
-                "<p class=\"muted\">DHT <span class=\"badge ok\">Enabled</span> <code>{}</code> · ID <code>{}</code> · IPv4 {} · IPv6 {} · outstanding {}</p>",
+                "<p class=\"muted\">DHT <span class=\"badge ok\">Enabled</span> <code>{}</code> · ID <code>{}</code> · IPv4 {} · IPv6 {} · <span>{}</span> {}</p>",
                 escape(&dht.listen_addr),
                 escape(&dht.id),
                 dht.ipv4_nodes,
                 dht.ipv6_nodes,
+                escape(tr(lang, "outstanding")),
                 dht.outstanding_requests
             ));
         } else {
@@ -3384,7 +3635,8 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
             None => "<span class=\"badge neutral\">Disabled</span>".to_string(),
         };
         diagnostics.push_str(&format!(
-            "<p class=\"muted\">Hybrid seeding listener: {}</p>",
+            "<p class=\"muted\"><span>{}</span>: {}</p>",
+            escape(tr(lang, "Hybrid seeding listener")),
             line
         ));
     }
@@ -3412,8 +3664,8 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
             };
             let checked = tracker
                 .checked_secs_ago
-                .map(|secs| format!("{secs}s ago"))
-                .unwrap_or_else(|| "never".to_string());
+                .map(|secs| tr_fmt(lang, "{secs}s ago", &[("secs", &secs.to_string())]))
+                .unwrap_or_else(|| tr(lang, "never").to_string());
             let error = tracker
                 .error
                 .as_deref()
@@ -3437,7 +3689,7 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
         ));
     }
     let mut actions = format!(
-        "<form method=\"post\" action=\"/bt-match\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{}\"><button type=\"submit\" class=\"secondary\">Buscar coincidencias</button></form>",
+        "<form method=\"post\" action=\"/bt-match\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{}\"><button type=\"submit\" class=\"secondary\">Search matches</button></form>",
         torrent.id
     );
     if !trackers.is_empty() {
@@ -3455,6 +3707,7 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
 
 fn render_home(state: &WebState) -> String {
     let controls = state.control_enabled();
+    let lang = state.lang();
     let download_colspan = if controls { 8 } else { 7 };
     let mut downloads = String::new();
     for (index, download) in state.downloads.iter().enumerate() {
@@ -3462,7 +3715,7 @@ fn render_home(state: &WebState) -> String {
         let actions = if controls {
             format!(
                 "<td class=\"cell-controls\">{}</td>",
-                download_controls(index, &download.name, download.stopped, complete)
+                download_controls(lang, index, &download.name, download.stopped, complete)
             )
         } else {
             String::new()
@@ -3472,9 +3725,17 @@ fn render_home(state: &WebState) -> String {
             escape(&download.name)
         );
         let detail_id = format!("download-detail-{index}");
+        let peers_title = tr_fmt(
+            lang,
+            "{downloading} downloading / {connected} connected",
+            &[
+                ("downloading", &download.peers_downloading.to_string()),
+                ("connected", &download.peers_connected.to_string()),
+            ],
+        );
         downloads.push_str(&format!(
-            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Name\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-size num\" data-label=\"Size\" title=\"{} bytes\">{}</td><td class=\"cell-progress\" data-label=\"Progress\">{}</td><td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"{} bytes/s\">{}</td><td class=\"cell-peers num\" data-label=\"Peers\"><span class=\"peer-count\" title=\"{} downloading / {} connected\">{}/{}</span></td>{actions}</tr>",
-            details_toggle(&detail_id, &download.name),
+            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Name\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-size num\" data-label=\"Size\" title=\"{} bytes\">{}</td><td class=\"cell-progress\" data-label=\"Progress\">{}</td><td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"{} bytes/s\">{}</td><td class=\"cell-peers num\" data-label=\"Peers\"><span class=\"peer-count\" title=\"{}\">{}/{}</span></td>{actions}</tr>",
+            details_toggle(lang, &detail_id, &download.name),
             escape(&download.name),
             network_badge(download.network),
             download.size,
@@ -3482,8 +3743,7 @@ fn render_home(state: &WebState) -> String {
             render_progress(download.progress, download.size, &row_attrs, download.error.as_deref()),
             download.speed,
             speed_label(download.speed),
-            download.peers_downloading,
-            download.peers_connected,
+            escape(&peers_title),
             download.peers_downloading,
             download.peers_connected
         ));
@@ -3497,7 +3757,7 @@ fn render_home(state: &WebState) -> String {
         let actions = if controls {
             format!(
                 "<td class=\"cell-controls\">{}</td>",
-                bt_controls(torrent.id, &torrent.name, paused)
+                bt_controls(lang, torrent.id, &torrent.name, paused)
             )
         } else {
             String::new()
@@ -3519,7 +3779,12 @@ fn render_home(state: &WebState) -> String {
             speed_label(torrent.download_bytes_per_sec)
         };
         let progress_html = if checking {
-            render_checking_progress(torrent.progress_bytes, torrent.total_bytes, &row_attrs)
+            render_checking_progress(
+                lang,
+                torrent.progress_bytes,
+                torrent.total_bytes,
+                &row_attrs,
+            )
         } else {
             render_progress(
                 torrent.progress_bytes,
@@ -3529,9 +3794,19 @@ fn render_home(state: &WebState) -> String {
             )
         };
         let detail_id = format!("torrent-detail-{}", torrent.id);
+        let peers_title = tr_fmt(
+            lang,
+            "{live} live peers ({seeders} seeders, {connecting} connecting, {queued} queued)",
+            &[
+                ("live", &torrent.live_peers.to_string()),
+                ("seeders", &torrent.seeders.to_string()),
+                ("connecting", &torrent.connecting_peers.to_string()),
+                ("queued", &torrent.queued_peers.to_string()),
+            ],
+        );
         downloads.push_str(&format!(
-            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Name\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-size num\" data-label=\"Size\" title=\"{} bytes\">{}</td><td class=\"cell-progress\" data-label=\"Progress\">{}</td><td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"{}\">{}</td><td class=\"cell-peers num\" data-label=\"Peers\"><span class=\"peer-count\" title=\"{} live peers ({} seeders, {} connecting, {} queued)\">{}</span></td>{actions}</tr>",
-            details_toggle(&detail_id, &torrent.name),
+            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Name\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-size num\" data-label=\"Size\" title=\"{} bytes\">{}</td><td class=\"cell-progress\" data-label=\"Progress\">{}</td><td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"{}\">{}</td><td class=\"cell-peers num\" data-label=\"Peers\"><span class=\"peer-count\" title=\"{}\">{}</span></td>{actions}</tr>",
+            details_toggle(lang, &detail_id, &torrent.name),
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.total_bytes,
@@ -3539,10 +3814,7 @@ fn render_home(state: &WebState) -> String {
             progress_html,
             escape(&speed_title),
             escape(&speed_text),
-            torrent.live_peers,
-            torrent.seeders,
-            torrent.connecting_peers,
-            torrent.queued_peers,
+            escape(&peers_title),
             torrent.live_peers
         ));
         downloads.push_str(&format!(
@@ -3579,7 +3851,7 @@ fn render_home(state: &WebState) -> String {
         let detail = render_upload_detail(&upload.peer_name, upload);
         uploads.push_str(&format!(
             "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"{} bytes\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
-            details_toggle(&detail_id, &upload.peer_name),
+            details_toggle(lang, &detail_id, &upload.peer_name),
             escape(&upload.peer_name),
             network_badge(upload.network),
             upload.granted,
@@ -3605,7 +3877,7 @@ fn render_home(state: &WebState) -> String {
         let detail = render_upload_detail(&torrent.name, &upload);
         uploads.push_str(&format!(
             "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"{} bytes\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
-            details_toggle(&detail_id, &torrent.name),
+            details_toggle(lang, &detail_id, &torrent.name),
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.uploaded_bytes,
@@ -3632,9 +3904,9 @@ fn render_home(state: &WebState) -> String {
     );
 
     let forms = format!(
-        "<section class=\"card add-card\"><h2>Añadir</h2>\
-         <details class=\"add-drawer\"><summary>Añadir por enlace</summary>{}</details>\
-         <details class=\"add-drawer\"><summary>Subir archivo .torrent</summary>{}</details></section>",
+        "<section class=\"card add-card\"><h2>Add</h2>\
+         <details class=\"add-drawer\"><summary>Add by link</summary>{}</details>\
+         <details class=\"add-drawer\"><summary>Upload .torrent file</summary>{}</details></section>",
         render_addlink_form(),
         render_torrent_upload_form()
     );
@@ -3667,9 +3939,9 @@ const HOME_SCRIPT: &str = r#"<script>
       endpoint: '/add-link',
       input: addlinkForm.querySelector('input[name="link"]'),
       requireInput: true,
-      saving: 'Sending…',
-      invalidMessage: 'Use an ed2k:// link, a magnet: link or an http(s):// .torrent URL.',
-      successMessage: 'Added',
+      saving: window.tr('Sending…'),
+      invalidMessage: window.tr('Use an ed2k:// link, a magnet: link or an http(s):// .torrent URL.'),
+      successMessage: window.tr('Added'),
       successUrl: '/'
     });
   }
@@ -3677,15 +3949,15 @@ const HOME_SCRIPT: &str = r#"<script>
   if (torrentUploadForm) {
     window.enhanceForm(torrentUploadForm, {
       endpoint: '/bt-upload',
-      saving: 'Sending…',
-      invalidMessage: 'Choose a valid .torrent file.',
-      successMessage: 'Added',
+      saving: window.tr('Sending…'),
+      invalidMessage: window.tr('Choose a valid .torrent file.'),
+      successMessage: window.tr('Added'),
       successUrl: '/',
       contentType: 'application/octet-stream',
       body: function (form) {
         var input = form.querySelector('input[type="file"]');
         var file = input && input.files ? input.files[0] : null;
-        if (!file) throw new Error('Choose a .torrent file');
+        if (!file) throw new Error(window.tr('Choose a .torrent file'));
         return file;
       }
     });
@@ -3767,20 +4039,20 @@ const HOME_SCRIPT: &str = r#"<script>
     var track = marker.querySelector('.progress-track');
     if (track) {
       track.setAttribute('aria-valuenow', ratio.toFixed(1));
-      track.setAttribute('aria-valuetext', checking ? 'Checking ' + pct : pct + ' (' + progressLabel + ' / ' + sizeLabel + ')');
+      track.setAttribute('aria-valuetext', checking ? window.tr('Checking') + ' ' + pct : pct + ' (' + progressLabel + ' / ' + sizeLabel + ')');
     }
     var fill = marker.querySelector('.progress-fill');
     if (fill) fill.style.width = ratio.toFixed(1) + '%';
     var percent = marker.querySelector('.progress-percent');
-    if (percent) percent.textContent = checking ? 'Checking ' + pct : pct;
+    if (percent) percent.textContent = checking ? window.tr('Checking') + ' ' + pct : pct;
     var bytes = marker.querySelector('.progress-bytes');
     if (bytes) {
       if (checking) {
-        bytes.textContent = 'Verifying existing files';
-        bytes.title = 'Verifying existing files';
+        bytes.textContent = window.tr('Verifying existing files');
+        bytes.title = window.tr('Verifying existing files');
       } else {
         bytes.textContent = progressLabel + ' / ' + sizeLabel;
-        bytes.title = progress + ' / ' + size + ' bytes';
+        bytes.title = progress + ' / ' + size + ' ' + window.tr('bytes');
       }
     }
   }
@@ -3837,7 +4109,7 @@ const HOME_SCRIPT: &str = r#"<script>
           var downloading = Number(download.peers_downloading) || 0;
           var connected = Number(download.peers_connected) || 0;
           peer.textContent = downloading + '/' + connected;
-          peer.title = downloading + ' downloading / ' + connected + ' connected';
+          peer.title = downloading + ' ' + window.tr('downloading') + ' / ' + connected + ' ' + window.tr('connected');
         }
         var error = row.querySelector('.download-error');
         if (error) {
@@ -3847,8 +4119,10 @@ const HOME_SCRIPT: &str = r#"<script>
           error.hidden = !errorText;
         }
         var complete = Number(download.size) > 0 && Number(download.progress) >= Number(download.size);
-        var resume = row.querySelector('button[aria-label="Resume"]');
-        var stop = row.querySelector('button[aria-label="Stop"]');
+        var resumeInput = row.querySelector('input[name="action"][value="resume"]');
+        var stopInput = row.querySelector('input[name="action"][value="stop"]');
+        var resume = resumeInput ? resumeInput.closest('form').querySelector('button') : null;
+        var stop = stopInput ? stopInput.closest('form').querySelector('button') : null;
         if (resume) resume.disabled = !download.stopped || complete;
         if (stop) stop.disabled = download.stopped || complete;
       }
@@ -3867,8 +4141,8 @@ const HOME_SCRIPT: &str = r#"<script>
           if (tSpeed) {
             var tSpeedValue = Number(torrent.download_bytes_per_sec) || 0;
             if (torrent.state === 'initializing') {
-              tSpeed.textContent = 'Checking…';
-              tSpeed.title = 'Verifying existing files';
+              tSpeed.textContent = window.tr('Checking…');
+              tSpeed.title = window.tr('Verifying existing files');
             } else {
               tSpeed.textContent = formatSpeed(tSpeedValue);
               tSpeed.title = tSpeedValue + ' bytes/s';
@@ -3964,16 +4238,23 @@ fn render_search_feedback(state: &WebState) -> String {
     if state.search_pending {
         out.push_str("<p class=\"muted\" role=\"status\">Searching eDonkey + Kad…</p>");
     }
+    let lang = state.lang();
     if let Some(error) = &state.ed2k_search_error {
+        let escaped = escape(error);
         out.push_str(&format!(
-            "<p class=\"error\" role=\"alert\">eDonkey search error: {}</p>",
-            escape(error)
+            "<p class=\"error\" role=\"alert\">{}</p>",
+            tr_fmt(
+                lang,
+                "eDonkey search error: {error}",
+                &[("error", &escaped)]
+            )
         ));
     }
     if let Some(error) = &state.kad_search_error {
+        let escaped = escape(error);
         out.push_str(&format!(
-            "<p class=\"error\" role=\"alert\">Kad search error: {}</p>",
-            escape(error)
+            "<p class=\"error\" role=\"alert\">{}</p>",
+            tr_fmt(lang, "Kad search error: {error}", &[("error", &escaped)])
         ));
     }
     out
@@ -4024,13 +4305,25 @@ fn search_page_items(current: usize, total_pages: usize) -> Vec<SearchPageItem> 
     items
 }
 
-fn render_search_pagination(total: usize, order: SearchOrder, start: usize, end: usize) -> String {
+fn render_search_pagination(
+    lang: Lang,
+    total: usize,
+    order: SearchOrder,
+    start: usize,
+    end: usize,
+) -> String {
     let total_pages = total.div_ceil(order.per_page).max(1);
     let summary = format!(
-        "<p class=\"pagination-summary\">Showing {}–{} of {}</p>",
-        start + 1,
-        end,
-        total
+        "<p class=\"pagination-summary\">{}</p>",
+        escape(&tr_fmt(
+            lang,
+            "Showing {start}–{end} of {total}",
+            &[
+                ("start", &(start + 1).to_string()),
+                ("end", &end.to_string()),
+                ("total", &total.to_string()),
+            ]
+        ))
     );
     if total_pages <= 1 {
         return format!("<div class=\"pagination\">{summary}</div>");
@@ -4094,16 +4387,19 @@ fn render_matches(state: &WebState) -> String {
     if state.match_pending {
         body.push_str("<p class=\"muted\" role=\"status\">Matching…</p><script>setTimeout(function(){window.location.reload();}, 2000);</script>");
     }
+    let lang = state.lang();
     if !state.match_query.is_empty() {
         body.push_str(&format!(
-            "<p class=\"muted\">Last match query: <strong>{}</strong></p>",
+            "<p class=\"muted\"><span>{}</span>: <strong>{}</strong></p>",
+            escape(tr(lang, "Last match query")),
             escape(&state.match_query)
         ));
     }
     if let Some(error) = &state.match_error {
+        let escaped = escape(error);
         body.push_str(&format!(
-            "<p class=\"error\" role=\"alert\">Match error: {}</p>",
-            escape(error)
+            "<p class=\"error\" role=\"alert\">{}</p>",
+            tr_fmt(lang, "Match error: {error}", &[("error", &escaped)])
         ));
     }
     if state.match_candidates.is_empty() {
@@ -4211,7 +4507,13 @@ fn render_search_results(state: &WebState, order: SearchOrder) -> String {
             engine = network.key()
         ));
     }
-    let pagination = render_search_pagination(total, SearchOrder { page, ..order }, start, end);
+    let pagination = render_search_pagination(
+        state.lang(),
+        total,
+        SearchOrder { page, ..order },
+        start,
+        end,
+    );
     let results_table = table_wrap(
         "data-table",
         &format!(
@@ -4225,9 +4527,16 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
     let refresh_url = format!("/search{}", order.query_string());
     let refresh = state.search_pending.then_some((2, refresh_url.as_str()));
     let kad_note = if state.kad.is_none() {
-        "<p class=\"muted\">Kad is disabled. Start lphant-engine with <code>--kad-port</code> to use Kad search; eDonkey search still runs.</p>"
+        format!(
+            "<p class=\"muted\">{}</p>",
+            tr_fmt(
+                state.lang(),
+                "Kad is disabled. Start lphant-engine with {flag} to use Kad search; eDonkey search still runs.",
+                &[("flag", "<code>--kad-port</code>")]
+            )
+        )
     } else {
-        ""
+        String::new()
     };
     let sort_controls = render_search_sort_controls(order);
     let page_size_control = render_search_page_size_control(order);
@@ -4265,8 +4574,8 @@ const SEARCH_SCRIPT: &str = r#"<script>
   document.querySelectorAll('form[action="/search-download"]').forEach(function (form) {
     window.enhanceForm(form, {
       endpoint: '/search-download',
-      saving: 'Downloading…',
-      successMessage: 'Added',
+      saving: window.tr('Downloading…'),
+      successMessage: window.tr('Added'),
       flash: false,
       reenableOnSuccess: true
     });
@@ -4281,7 +4590,7 @@ fn json_optional_string(value: Option<&str>) -> String {
     }
 }
 
-fn server_priority_select(index: usize, priority: u8, name: &str) -> String {
+fn server_priority_select(lang: Lang, index: usize, priority: u8, name: &str) -> String {
     const OPTIONS: [(u8, &str); 5] = [
         (0, "Low"),
         (1, "Normal"),
@@ -4295,8 +4604,9 @@ fn server_priority_select(index: usize, priority: u8, name: &str) -> String {
         let selected = value == priority;
         matched |= selected;
         options.push_str(&format!(
-            "<option value=\"{value}\"{}>{label}</option>",
-            if selected { " selected" } else { "" }
+            "<option value=\"{value}\"{}>{}</option>",
+            if selected { " selected" } else { "" },
+            escape(tr(lang, label))
         ));
     }
     if !matched {
@@ -4306,9 +4616,9 @@ fn server_priority_select(index: usize, priority: u8, name: &str) -> String {
     }
     format!(
         "<div class=\"priority-cell\">\
-         <select class=\"priority-select\" data-server-priority data-index=\"{index}\" data-current=\"{priority}\" aria-label=\"Priority for {}\">{options}</select>\
+         <select class=\"priority-select\" data-server-priority data-index=\"{index}\" data-current=\"{priority}\" aria-label=\"{}\">{options}</select>\
          <span class=\"config-status\" aria-live=\"polite\"></span></div>",
-        escape(name)
+        escape(&tr_fmt(lang, "Priority for {name}", &[("name", name)]))
     )
 }
 
@@ -4413,15 +4723,20 @@ fn render_server(state: &WebState) -> String {
             escape(&server.address),
             server.users,
             server.files,
-            server_priority_select(index, server.priority, &server.name),
-            control_form("connect", index, "/server", "Connect")
+            server_priority_select(state.lang(), index, server.priority, &server.name),
+            control_form("connect", index, "/server", tr(state.lang(), "Connect"))
         ));
     }
     let server_rows_empty = server_rows.is_empty();
     if server_rows_empty {
-        server_rows.push_str(
-            "<tr><td class=\"empty\" colspan=\"10\">No servers loaded yet. Load a server.met from URL or file above, or start with <code>--server-met PATH</code>.</td></tr>",
-        );
+        server_rows.push_str(&format!(
+            "<tr><td class=\"empty\" colspan=\"10\">{}</td></tr>",
+            tr_fmt(
+                state.lang(),
+                "No servers loaded yet. Load a server.met from URL or file above, or start with {flag}.",
+                &[("flag", "<code>--server-met PATH</code>")]
+            )
+        ));
     }
     let server_rows_class = data_table_class(server_rows_empty, "");
     let details_table = table_wrap("status-table", &format!("<tbody>{details}</tbody>"));
@@ -4472,7 +4787,7 @@ const SERVER_SCRIPT: &str = r#"<script>
   if (loadUrlForm) {
     window.enhanceForm(loadUrlForm, {
       endpoint: '/servers/load-url',
-      saving: 'Working…',
+      saving: window.tr('Working…'),
       successFromResponse: true,
       reload: true,
       body: function (form) {
@@ -4487,14 +4802,14 @@ const SERVER_SCRIPT: &str = r#"<script>
   if (loadFileForm) {
     window.enhanceForm(loadFileForm, {
       endpoint: '/servers/load-file',
-      saving: 'Working…',
+      saving: window.tr('Working…'),
       successFromResponse: true,
       reload: true,
       contentType: 'application/octet-stream',
       body: function (form) {
         var input = form.querySelector('input[type="file"]');
         var file = input && input.files ? input.files[0] : null;
-        if (!file) throw new Error('Choose a server.met file');
+        if (!file) throw new Error(window.tr('Choose a server.met file'));
         return file;
       }
     });
@@ -4603,7 +4918,7 @@ fn torrent_upload_status(torrent: &BtRow) -> &'static str {
     }
 }
 
-fn shared_priority_select(hash: &str, priority: u8, name: &str) -> String {
+fn shared_priority_select(lang: Lang, hash: &str, priority: u8, name: &str) -> String {
     const OPTIONS: [(u8, &str); 5] = [
         (0, "Low"),
         (1, "Normal"),
@@ -4617,8 +4932,9 @@ fn shared_priority_select(hash: &str, priority: u8, name: &str) -> String {
         let selected = value == priority;
         matched |= selected;
         options.push_str(&format!(
-            "<option value=\"{value}\"{}>{label}</option>",
-            if selected { " selected" } else { "" }
+            "<option value=\"{value}\"{}>{}</option>",
+            if selected { " selected" } else { "" },
+            escape(tr(lang, label))
         ));
     }
     if !matched {
@@ -4628,10 +4944,10 @@ fn shared_priority_select(hash: &str, priority: u8, name: &str) -> String {
     }
     format!(
         "<div class=\"priority-cell\">\
-         <select class=\"priority-select\" data-shared-priority data-hash=\"{}\" data-current=\"{priority}\" aria-label=\"Upload priority for {}\">{options}</select>\
+         <select class=\"priority-select\" data-shared-priority data-hash=\"{}\" data-current=\"{priority}\" aria-label=\"{}\">{options}</select>\
          <span class=\"config-status\" aria-live=\"polite\"></span></div>",
         escape(hash),
-        escape(name)
+        escape(&tr_fmt(lang, "Upload priority for {name}", &[("name", name)]))
     )
 }
 
@@ -4666,7 +4982,7 @@ fn render_files(state: &WebState) -> String {
             escape(&file.name),
             format_size(file.size),
             escape(&file.hash),
-            shared_priority_select(&file.hash, file.priority, &file.name),
+            shared_priority_select(state.lang(), &file.hash, file.priority, &file.name),
             file.uploaded,
             format_size(file.uploaded),
             size = file.size
@@ -4858,6 +5174,34 @@ fn config_label(key: &str) -> String {
     out
 }
 
+fn config_language_select_html(id: &str, current: &str) -> String {
+    let options = [
+        ("en-US", "English"),
+        ("es-ES", "Español"),
+        ("eu-ES", "Euskara"),
+        ("fr-FR", "Français"),
+    ];
+    let mut out = format!("<select id=\"{id}\" name=\"value\" data-config-control>");
+    let mut matched = false;
+    for (value, label) in options {
+        let selected = current.eq_ignore_ascii_case(value);
+        matched |= selected;
+        out.push_str(&format!(
+            "<option value=\"{value}\"{}>{label}</option>",
+            if selected { " selected" } else { "" }
+        ));
+    }
+    if !matched && !current.is_empty() {
+        out.push_str(&format!(
+            "<option value=\"{}\" selected>{}</option>",
+            escape(current),
+            escape(current)
+        ));
+    }
+    out.push_str("</select>");
+    out
+}
+
 fn config_select_html(id: &str, current: &str, options: &[&str]) -> String {
     let mut out = format!("<select id=\"{id}\" name=\"value\" data-config-control>");
     let mut matched = false;
@@ -4938,14 +5282,7 @@ fn config_control(id: &str, key: &str, ty: &str, value: &str, readonly: bool) ->
     match key {
         "CompressionMethod" => config_select_html(id, value, &["Zip", "GZip"]),
         "AllowViewShared" => config_select_html(id, value, &["Nobody", "Friends", "All"]),
-        "Language" => config_select_html(
-            id,
-            value,
-            &[
-                "en-US", "es-ES", "ca-ES", "de-DE", "fi-FI", "fr-FR", "gl-ES", "hu-HU", "it-IT",
-                "pl-PL", "pt-BR", "ru-RU", "zh-TW", "zh-CN",
-            ],
-        ),
+        "Language" => config_language_select_html(id, value),
         _ => match ty {
             "bool" => config_select_html(id, value, &["True", "False"]),
             "int" | "uint" | "short" | "ushort" | "float" => {
@@ -5133,7 +5470,7 @@ const CONFIG_SCRIPT: &str = r#"<script>
       timer = null;
       if (control.value === lastSaved) return;
       var value = control.value;
-      setStatus('Saving…', 'saving');
+      setStatus(window.tr('Saving…'), 'saving');
       var body = new URLSearchParams();
       body.set('key', key);
       body.set('value', value);
@@ -5148,9 +5485,12 @@ const CONFIG_SCRIPT: &str = r#"<script>
           });
         }
         lastSaved = value;
-        setStatus('Saved', 'saved');
+        setStatus(window.tr('Saved'), 'saved');
+        if (key === 'Language') {
+          setTimeout(function () { window.location.reload(); }, 300);
+        }
       }).catch(function (error) {
-        setStatus('Error: ' + error.message, 'error-text');
+        setStatus(window.tr('Error') + ': ' + error.message, 'error-text');
         control.value = lastSaved;
       });
     }
@@ -5172,12 +5512,12 @@ const CONFIG_SCRIPT: &str = r#"<script>
         var password = form.querySelector('input[name="password"]');
         var confirm = form.querySelector('input[name="confirm"]');
         if (!password || !confirm || password.value !== confirm.value) {
-          return 'Passwords do not match.';
+          return window.tr('Passwords do not match.');
         }
         return '';
       },
-      invalidMessage: 'Enter a web password between 1 and 256 characters.',
-      successMessage: 'Saved',
+      invalidMessage: window.tr('Enter a web password between 1 and 256 characters.'),
+      successMessage: window.tr('Saved'),
       successUrl: '/login'
     });
   }

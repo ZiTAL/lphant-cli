@@ -3,10 +3,12 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-25): **465 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2026-12-25): **469 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.25`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con el alta unificada por enlace y la subida de `.torrent` (`v0.5.24`
+completas; **`v0.5.26`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con la web traducida al inglés por defecto y seleccionable en español,
+euskara y francés (`v0.5.25` añadió el alta unificada por enlace y la subida
+de `.torrent`; `v0.5.24`
 añadió la Home responsive sin scroll horizontal; `v0.5.23` el botón de info
 con scroll; `v0.5.22` `HybridListenPort` / `--hybrid-port`, 42 claves, la Home
 simplificada y la cross-network automática)

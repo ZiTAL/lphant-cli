@@ -525,9 +525,9 @@ fn kad_and_bittorrent_pages_and_json() {
     let response = http_request(address, "GET", "/KadPage.asp", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Home</title>"));
-    assert!(response.contains("<h2>Añadir</h2>"));
-    assert!(response.contains("<summary>Añadir por enlace</summary>"));
-    assert!(response.contains("<summary>Subir archivo .torrent</summary>"));
+    assert!(response.contains("<h2>Add</h2>"));
+    assert!(response.contains("<summary>Add by link</summary>"));
+    assert!(response.contains("<summary>Upload .torrent file</summary>"));
     assert!(!response.contains("Kad network"));
 
     let response = http_request(address, "GET", "/bittorrent", None, "");
@@ -1474,7 +1474,7 @@ fn config_post_queues_setconfig_commands() {
     assert!(
         response.contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"140\"")
     );
-    assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
+    assert!(response.contains("<option value=\"en-US\" selected>English</option>"));
     assert!(!response.contains("Add custom setting"));
 
     // Changing an existing key redirects back to /config and queues the
@@ -1513,7 +1513,7 @@ fn config_post_queues_setconfig_commands() {
     let response = http_request(address, "GET", "/config", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("value=\"140\""));
-    assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
+    assert!(response.contains("<option value=\"en-US\" selected>English</option>"));
 
     worker.join().unwrap();
     assert_eq!(
@@ -1676,7 +1676,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     assert!(html.contains(
         "type=\"number\" step=\"1\" min=\"0\" max=\"65535\" data-config-control value=\"0\""
     ));
-    assert!(html.contains("<option value=\"en-US\" selected>en-US</option>"));
+    assert!(html.contains("<option value=\"en-US\" selected>English</option>"));
     // Runtime keys are not part of Config at all.
     assert!(!html.contains("<span class=\"badge\">Read-only</span>"));
     assert!(!html.contains("<span class=\"config-status\">Read-only</span>"));
@@ -2151,9 +2151,9 @@ fn amuleweb_login_and_welcome_parity() {
     assert_nav(&response, "/logout", "normal", "Logout");
     assert!(!response.contains("aria-label=\"Network filter\""));
     assert!(!response.contains("?network="));
-    assert!(response.contains("<h2>Añadir</h2>"));
-    assert!(response.contains("<summary>Añadir por enlace</summary>"));
-    assert!(response.contains("<summary>Subir archivo .torrent</summary>"));
+    assert!(response.contains("<h2>Add</h2>"));
+    assert!(response.contains("<summary>Add by link</summary>"));
+    assert!(response.contains("<summary>Upload .torrent file</summary>"));
     assert!(
         response.contains("<td class=\"cell-name\" data-label=\"Name\">file.bin</td>"),
         "{response}"
@@ -2299,7 +2299,7 @@ fn amuleweb_pages_render_real_state() {
     assert!(response.contains("<title>Configuration</title>"));
     assert!(response.contains("role=\"tablist\""));
     assert!(response.contains("<code>Language</code>"));
-    assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
+    assert!(response.contains("<option value=\"en-US\" selected>English</option>"));
 
     // StatusPage.asp auto-refreshes every 20 s and shows only the
     // version + server connection summary (no server table).
@@ -2321,7 +2321,7 @@ fn amuleweb_pages_render_real_state() {
     let response = http_request(address, "GET", "/config", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<code>Language</code>"));
-    assert!(response.contains("<option value=\"en-US\" selected>en-US</option>"));
+    assert!(response.contains("<option value=\"en-US\" selected>English</option>"));
 
     worker.join().unwrap();
 }
@@ -2859,9 +2859,9 @@ fn home_filters_and_search_workflows() {
     assert!(!home.contains("aria-label=\"Network filter\""));
     assert!(!home.contains("?network="));
     assert!(!home.contains("Kad network"));
-    assert!(home.contains("<h2>Añadir</h2>"));
-    assert!(home.contains("<summary>Añadir por enlace</summary>"));
-    assert!(home.contains("<summary>Subir archivo .torrent</summary>"));
+    assert!(home.contains("<h2>Add</h2>"));
+    assert!(home.contains("<summary>Add by link</summary>"));
+    assert!(home.contains("<summary>Upload .torrent file</summary>"));
     assert!(!home.contains("Add link"));
     assert!(!home.contains("Add torrent"));
     assert_eq!(
@@ -2892,9 +2892,9 @@ fn home_filters_and_search_workflows() {
         assert!(page.contains("torrent.bin"), "{path}: {page}");
         assert!(page.contains("peer-ed2k"), "{path}: {page}");
         assert!(page.contains("peer-kad"), "{path}: {page}");
-        assert!(page.contains("<h2>Añadir</h2>"), "{path}: {page}");
+        assert!(page.contains("<h2>Add</h2>"), "{path}: {page}");
         assert!(
-            page.contains("<summary>Subir archivo .torrent</summary>"),
+            page.contains("<summary>Upload .torrent file</summary>"),
             "{path}: {page}"
         );
         assert!(
@@ -2960,8 +2960,8 @@ fn home_filters_and_search_workflows() {
     assert!(results.contains("form[action=\"/search-download\"]"));
     assert!(results.contains("window.enhanceForm"));
     assert!(results.contains("endpoint: '/search-download'"));
-    assert!(results.contains("saving: 'Downloading…'"));
-    assert!(results.contains("successMessage: 'Added'"));
+    assert!(results.contains("saving: window.tr('Downloading…')"));
+    assert!(results.contains("successMessage: window.tr('Added')"));
     assert!(results.contains("reenableOnSuccess: true"));
     let response = http_request(
         address,
@@ -3352,7 +3352,7 @@ fn navigation_has_an_icon_for_each_section() {
 
 #[test]
 fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
-    let active = download_controls(3, "file.bin", false, false);
+    let active = download_controls(Lang::En, 3, "file.bin", false, false);
     for (action, label, tone) in [
         ("resume", "Resume", "success"),
         ("stop", "Stop", "accent"),
@@ -3377,7 +3377,7 @@ fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
         .contains("class=\"icon-button danger\" aria-label=\"Cancel\" title=\"Cancel download\">"));
     assert!(active.contains("data-confirm=\"Cancel download &quot;file.bin&quot;?\""));
 
-    let stopped = download_controls(4, "paused file.bin", true, false);
+    let stopped = download_controls(Lang::En, 4, "paused file.bin", true, false);
     assert!(stopped.contains(
         "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — stopped\">"
     ));
@@ -3386,7 +3386,7 @@ fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
         ));
     assert!(stopped.contains("data-confirm=\"Cancel download &quot;paused file.bin&quot;?\""));
 
-    let complete = download_controls(5, "done.bin", false, true);
+    let complete = download_controls(Lang::En, 5, "done.bin", false, true);
     assert!(complete.contains(
             "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — completed\" disabled>"
         ));
@@ -3396,7 +3396,7 @@ fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
     assert!(complete
         .contains("class=\"icon-button danger\" aria-label=\"Cancel\" title=\"Cancel download\">"));
 
-    let live = bt_controls(2, "torrent.bin", false);
+    let live = bt_controls(Lang::En, 2, "torrent.bin", false);
     for (action, label, tone) in [
         ("bt-resume", "Resume", "success"),
         ("bt-pause", "Pause", "accent"),
@@ -3425,7 +3425,7 @@ fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
         .contains("class=\"icon-button danger\" aria-label=\"Remove\" title=\"Remove torrent\">"));
     assert!(live.contains("data-confirm=\"Remove torrent &quot;torrent.bin&quot;?\""));
 
-    let paused = bt_controls(3, "torrent.bin", true);
+    let paused = bt_controls(Lang::En, 3, "torrent.bin", true);
     assert!(paused.contains(
         "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — paused\">"
     ));
@@ -3616,7 +3616,7 @@ fn pages_share_accessible_responsive_shell() {
     assert!(
         bittorrent.contains("<label for=\"add-link\">eDonkey link, magnet or .torrent URL</label>")
     );
-    assert!(bittorrent.contains("<summary>Subir archivo .torrent</summary>"));
+    assert!(bittorrent.contains("<summary>Upload .torrent file</summary>"));
     assert!(bittorrent.contains("<label for=\"torrent-file\">Torrent file (.torrent)</label>"));
     assert!(bittorrent.contains(">Add</button>"));
     assert!(bittorrent.contains(">Upload torrent</button>"));
@@ -3821,7 +3821,7 @@ fn feedback_scripts_cover_working_done_and_error_states() {
     assert!(server.contains("loadUrlForm"));
     assert!(server.contains("endpoint: '/servers/load-url'"));
     assert!(server.contains("endpoint: '/servers/load-file'"));
-    assert!(server.contains("saving: 'Working…'"));
+    assert!(server.contains("saving: window.tr('Working…')"));
     assert!(server.contains("successFromResponse: true"));
     assert!(server.contains("reload: true"));
     assert!(server.contains("contentType: 'application/octet-stream'"));
@@ -3838,9 +3838,9 @@ fn feedback_scripts_cover_working_done_and_error_states() {
     assert!(config.contains("fetch('/config'"));
     assert!(!config.contains("config-toast"));
     assert!(config.contains("window.showToast(text"));
-    assert!(config.contains("setStatus('Saving…', 'saving')"));
-    assert!(config.contains("setStatus('Saved', 'saved')"));
-    assert!(config.contains("setStatus('Error: ' + error.message, 'error-text')"));
+    assert!(config.contains("setStatus(window.tr('Saving…'), 'saving')"));
+    assert!(config.contains("setStatus(window.tr('Saved'), 'saved')"));
+    assert!(config.contains("setStatus(window.tr('Error') + ': ' + error.message, 'error-text')"));
     assert!(config.contains("control.value = lastSaved"));
     assert!(config.contains("setTimeout(save, 500)"));
 
@@ -3853,17 +3853,19 @@ fn feedback_scripts_cover_working_done_and_error_states() {
     assert!(page.contains("window.enhancePrioritySelect = function"));
     assert!(page.contains("fetch(options.endpoint"));
     assert!(page.contains("fetch('/control'"));
-    assert!(page.contains("setStatus('Saving…', 'saving')"));
-    assert!(page.contains("setStatus('Saved', 'saved')"));
-    assert!(page.contains("setStatus('Error: ' + error.message, 'error-text')"));
+    assert!(page.contains("setStatus(window.tr('Saving…'), 'saving')"));
+    assert!(page.contains("setStatus(window.tr('Saved'), 'saved')"));
+    assert!(page.contains("setStatus(window.tr('Error') + ': ' + error.message, 'error-text')"));
     assert!(page.contains("select.value = last"));
     assert!(page.contains("sessionStorage"));
     assert!(page.contains("button.setAttribute('aria-busy', 'true')"));
     assert!(!page.contains("button.textContent"));
     assert!(page.contains("form[action=\"/control\"]"));
-    assert!(page.contains("case 'stop': return ['Stopping…', 'Stopped']"));
-    assert!(page.contains("case 'resume': return ['Resuming…', 'Resumed']"));
-    assert!(page.contains("case 'cancel': return ['Cancelling…', 'Cancelled']"));
+    assert!(page.contains("case 'stop': return [window.tr('Stopping…'), window.tr('Stopped')]"));
+    assert!(page.contains("case 'resume': return [window.tr('Resuming…'), window.tr('Resumed')]"));
+    assert!(
+        page.contains("case 'cancel': return [window.tr('Cancelling…'), window.tr('Cancelled')]")
+    );
     assert!(page.contains("window.location.reload()"));
     assert!(page.contains("form.addEventListener('submit'"));
     assert!(page.contains("id=\"confirm-modal\" class=\"modal-backdrop\" hidden"));
@@ -3888,17 +3890,19 @@ fn home_forms_report_inline_feedback_and_refresh_state() {
     assert!(home.contains("window.enhanceForm"));
     assert!(home.contains("endpoint: '/add-link'"));
     assert!(home.contains("endpoint: '/bt-upload'"));
-    assert!(home.contains("saving: 'Sending…'"));
-    assert!(home.contains("successMessage: 'Added'"));
+    assert!(home.contains("saving: window.tr('Sending…')"));
+    assert!(home.contains("successMessage: window.tr('Added')"));
     assert!(home.contains("successUrl: '/'"));
     assert!(home.contains("contentType: 'application/octet-stream'"));
     assert!(home.contains("Choose a .torrent file"));
     assert!(home.contains("input[type=\"file\"]"));
     assert!(!home.contains("button.textContent"));
     assert!(page.contains("fetch(options.endpoint"));
-    assert!(page.contains("window.showToast(options.saving || 'Saving…', 'saving')"));
+    assert!(page.contains("window.showToast(options.saving || window.tr('Saving…'), 'saving')"));
     assert!(page.contains("window.flashToast(message, 'saved')"));
-    assert!(page.contains("window.showToast('Error: ' + error.message, 'error-text')"));
+    assert!(
+        page.contains("window.showToast(window.tr('Error') + ': ' + error.message, 'error-text')")
+    );
     assert!(page.contains("input.setAttribute('aria-invalid', 'true')"));
     assert!(page.contains("window.location.href = options.successUrl"));
     assert!(home.contains("setInterval(refreshStatus, 5000)"));
@@ -3907,9 +3911,9 @@ fn home_forms_report_inline_feedback_and_refresh_state() {
     assert!(home.contains("function formatSpeed"));
     assert!(home.contains("document.hidden"));
     assert!(!home.contains("progress-peers"));
-    assert!(home.contains("<h2>Añadir</h2>"));
-    assert!(home.contains("<summary>Añadir por enlace</summary>"));
-    assert!(home.contains("<summary>Subir archivo .torrent</summary>"));
+    assert!(home.contains("<h2>Add</h2>"));
+    assert!(home.contains("<summary>Add by link</summary>"));
+    assert!(home.contains("<summary>Upload .torrent file</summary>"));
     assert_eq!(
         home.matches("<button type=\"submit\">Add</button>").count(),
         1
@@ -4194,7 +4198,7 @@ fn match_controls_render_candidates_and_find_buttons() {
     assert!(search.contains("name=\"engine\" value=\"kad\""));
     assert!(search.contains("name=\"index\" value=\"0\""));
 
-    let live = bt_controls(2, "movie.bin", false);
+    let live = bt_controls(Lang::En, 2, "movie.bin", false);
     assert!(!live.contains("action=\"/bt-match\""));
     assert!(live.contains("value=\"bt-pause\""));
 
@@ -4230,7 +4234,7 @@ fn match_controls_render_candidates_and_find_buttons() {
     assert!(search_html.contains("Nothing is attached until you choose Attach."));
     assert!(search_html.contains("<span class=\"badge ok\">High</span>"));
     assert!(search_html.contains("<span class=\"badge neutral\">Medium</span>"));
-    assert!(search_html.contains("Last match query: <strong>Movie 2024</strong>"));
+    assert!(search_html.contains("<span>Last match query</span>: <strong>Movie 2024</strong>"));
     assert!(search_html.contains("Movie&lt;2024&gt;.mkv"));
     assert!(search_html.contains("action=\"/match-attach\""));
     assert!(search_html.contains("name=\"index\" value=\"0\""));
@@ -4267,6 +4271,151 @@ fn match_controls_render_candidates_and_find_buttons() {
     let searching = render_home(&home_state);
     assert!(searching.contains("Buscando coincidencias automáticamente"));
     assert!(searching.contains("data-auto-match-signature=\"2:searching:0\""));
+}
+
+#[test]
+fn pages_localize_to_configured_language() {
+    let state_for = |code: &str| WebState {
+        config: vec![
+            ("Language".into(), code.into()),
+            ("MaxConnections".into(), "100".into()),
+            ("ID".into(), "12345".into()),
+        ],
+        ..WebState::default()
+    };
+    let es = localize_html(Lang::Es, &render_home(&state_for("es-ES")));
+    assert!(es.contains("<html lang=\"es-ES\">"), "{es}");
+    assert!(es.contains("window.LPHANT_I18N"), "{es}");
+    assert!(es.contains("Inicio"), "{es}");
+    assert!(es.contains("<h2>Añadir</h2>"), "{es}");
+    assert!(es.contains("Añadir por enlace"), "{es}");
+    assert!(es.contains("Subir archivo .torrent"), "{es}");
+    assert!(es.contains("Descargas"), "{es}");
+    assert!(es.contains("Subidas"), "{es}");
+    assert!(es.contains("Configuración"), "{es}");
+    assert!(es.contains("\"Added\":\"Añadido\""), "{es}");
+    assert!(!es.contains("<h2>Add</h2>"), "{es}");
+
+    let eu = localize_html(Lang::Eu, &render_home(&state_for("eu-ES")));
+    assert!(eu.contains("<html lang=\"eu-ES\">"), "{eu}");
+    assert!(eu.contains("Hasiera"), "{eu}");
+    assert!(eu.contains("Gehitu"), "{eu}");
+    assert!(eu.contains("Deskargak"), "{eu}");
+    assert!(eu.contains("Bilaketa"), "{eu}");
+
+    let fr = localize_html(Lang::Fr, &render_home(&state_for("fr-FR")));
+    assert!(fr.contains("<html lang=\"fr-FR\">"), "{fr}");
+    assert!(fr.contains("Accueil"), "{fr}");
+    assert!(fr.contains("Ajouter"), "{fr}");
+    assert!(fr.contains("Téléchargements"), "{fr}");
+    assert!(fr.contains("Rechercher"), "{fr}");
+
+    let en = localize_html(Lang::En, &render_home(&state_for("en-US")));
+    assert!(en.contains("<html lang=\"en-US\">"), "{en}");
+    assert!(en.contains("<h2>Add</h2>"), "{en}");
+    assert!(en.contains("Downloads"), "{en}");
+    assert!(en.contains("window.tr=function(key){return key;}"), "{en}");
+
+    let login = localize_html(Lang::Es, &render_login(true));
+    assert!(login.contains("Iniciar sesión"), "{login}");
+    assert!(login.contains("Contraseña"), "{login}");
+    assert!(
+        login.contains("Contraseña incorrecta. Inténtalo de nuevo."),
+        "{login}"
+    );
+
+    let search = localize_html(
+        Lang::Es,
+        &render_search(&state_for("es-ES"), SearchOrder::default()),
+    );
+    assert!(search.contains("Buscar en eDonkey + Kad"), "{search}");
+    assert!(
+        search.contains("Nombre de archivo o palabra clave"),
+        "{search}"
+    );
+    assert!(search.contains("Resultados por página"), "{search}");
+    assert!(search.contains("Aplicar"), "{search}");
+
+    let servers = localize_html(Lang::Fr, &render_server(&state_for("fr-FR")));
+    assert!(
+        servers.contains("Charger la liste de serveurs"),
+        "{servers}"
+    );
+    assert!(servers.contains("Charger depuis une URL"), "{servers}");
+    assert!(servers.contains("Charger depuis un fichier"), "{servers}");
+    assert!(servers.contains("Serveurs eDonkey"), "{servers}");
+    assert!(servers.contains("Exporter server.met"), "{servers}");
+
+    let status = localize_html(Lang::Eu, &render_status(&state_for("eu-ES")));
+    assert!(status.contains("Zerbitzari konexioa"), "{status}");
+    assert!(status.contains("Exekuzioa"), "{status}");
+    assert!(status.contains("eDonkey erabiltzailea"), "{status}");
+
+    let files = localize_html(Lang::Eu, &render_files(&state_for("eu-ES")));
+    assert!(files.contains("Fitxategiak"), "{files}");
+    assert!(files.contains("Tamaina osoa"), "{files}");
+    assert!(files.contains("Partekatutako karpetak"), "{files}");
+    assert!(files.contains("Partekatutako fitxategiak"), "{files}");
+
+    let config = localize_html(Lang::Fr, &render_config(&state_for("fr-FR")));
+    assert!(config.contains("Configuration"), "{config}");
+    assert!(config.contains("Langue"), "{config}");
+    assert!(config.contains("Español"), "{config}");
+    assert!(config.contains("Euskara"), "{config}");
+    assert!(config.contains("Français"), "{config}");
+    assert!(config.contains("Enregistrer"), "{config}");
+    assert!(config.contains("Lecture seule"), "{config}");
+}
+
+#[test]
+fn http_pages_apply_configured_language_and_js_catalog() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    state
+        .write()
+        .unwrap()
+        .config
+        .push(("Language".into(), "es-ES".into()));
+    let worker = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let _ = server.serve_once();
+        }
+    });
+    let es = http_request(address, "GET", "/", None, "");
+    assert!(es.starts_with("HTTP/1.1 200 OK"), "{es}");
+    assert!(es.contains("<html lang=\"es-ES\">"), "{es}");
+    assert!(es.contains("Inicio"), "{es}");
+    assert!(es.contains("<h2>Añadir</h2>"), "{es}");
+    assert!(es.contains("Descargas"), "{es}");
+    assert!(es.contains("window.LPHANT_I18N"), "{es}");
+    assert!(es.contains("\"Home\":\"Inicio\""), "{es}");
+    assert!(es.contains("\"Added\":\"Añadido\""), "{es}");
+    assert!(es.contains("window.tr('Saving…')"), "{es}");
+
+    state.write().unwrap().config = vec![("Language".into(), "eu-ES".into())];
+    let eu = http_request(address, "GET", "/", None, "");
+    assert!(eu.starts_with("HTTP/1.1 200 OK"), "{eu}");
+    assert!(eu.contains("<html lang=\"eu-ES\">"), "{eu}");
+    assert!(eu.contains("Hasiera"), "{eu}");
+    assert!(eu.contains("Gehitu"), "{eu}");
+    assert!(eu.contains("\"Home\":\"Hasiera\""), "{eu}");
+    worker.join().unwrap();
+
+    let config_state = WebState {
+        config: vec![
+            ("Language".into(), "eu-ES".into()),
+            ("MaxConnections".into(), "100".into()),
+        ],
+        ..WebState::default()
+    };
+    let config = localize_html(Lang::Eu, &render_config(&config_state));
+    assert!(
+        config.contains("<option value=\"eu-ES\" selected>Euskara</option>"),
+        "{config}"
+    );
+    assert!(config.contains("Hizkuntza"), "{config}");
+    assert!(config.contains("Konfigurazioa"), "{config}");
 }
 
 #[test]
@@ -4360,11 +4509,9 @@ fn home_details_toggle_and_panels_render() {
         ..WebState::default()
     };
     let html = render_home(&state);
-    assert!(html.contains("<h2>Añadir</h2>"));
-    assert!(html.contains("<details class=\"add-drawer\"><summary>Añadir por enlace</summary>"));
-    assert!(
-        html.contains("<details class=\"add-drawer\"><summary>Subir archivo .torrent</summary>")
-    );
+    assert!(html.contains("<h2>Add</h2>"));
+    assert!(html.contains("<details class=\"add-drawer\"><summary>Add by link</summary>"));
+    assert!(html.contains("<details class=\"add-drawer\"><summary>Upload .torrent file</summary>"));
     assert!(html.contains("<form id=\"add-link-form\" method=\"post\" action=\"/add-link\">"));
     assert!(html.contains("<form id=\"bt-upload-form\" method=\"post\" action=\"/bt-upload\">"));
     assert!(html.contains("type=\"file\""));
@@ -4377,8 +4524,8 @@ fn home_details_toggle_and_panels_render() {
     assert!(html.contains("<tr class=\"detail-row\" id=\"download-detail-0\" hidden>"));
     assert!(html.contains("<th class=\"details-cell\">Info</th>"));
     assert!(!html.contains("<th>Details</th>"));
-    assert!(html.contains("aria-label=\"Ver detalles de file.bin\""));
-    assert!(html.contains("title=\"Detalles\""));
+    assert!(html.contains("aria-label=\"View details of file.bin\""));
+    assert!(html.contains("title=\"Details\""));
     assert!(html.contains("<circle cx=\"12\" cy=\"12\" r=\"9\"/>"));
     assert!(html.contains("<path d=\"M12 11v5\"/>"));
     assert!(html.contains("<path d=\"M12 7.5h.01\"/>"));
@@ -4674,7 +4821,7 @@ fn bt_diagnostics_render_and_status_json() {
     assert!(home.contains("<span class=\"badge ok\">OK</span>"));
     assert!(home.contains("<span class=\"badge danger\">Error</span>"));
     assert!(home.contains("<span class=\"badge neutral\">Configured</span>"));
-    assert!(home.contains("· IPv4 8 · IPv6 2 · outstanding 1"));
+    assert!(home.contains("· IPv4 8 · IPv6 2 · <span>outstanding</span> 1"));
     assert!(home.contains("<ul class=\"detail-list tracker-list\">"));
     assert!(home.contains("<li class=\"detail-item tracker-item\">"));
     assert!(home.contains(
@@ -4726,7 +4873,7 @@ fn bt_diagnostics_render_disabled_and_pending_states() {
     assert!(pending.contains("window.location.reload()"));
     let default_home = render_home(&WebState::default());
     assert!(!default_home.contains("<h3>BitTorrent diagnostics</h3>"));
-    let controls = bt_controls(4, "payload.bin", false);
+    let controls = bt_controls(Lang::En, 4, "payload.bin", false);
     assert!(controls.contains("class=\"controls bt-controls\""));
     assert!(!controls.contains("action=\"/bt-probe\""));
     assert!(!controls.contains("action=\"/bt-match\""));
@@ -4744,7 +4891,7 @@ fn bt_diagnostics_render_disabled_and_pending_states() {
     assert!(with_tracker.contains("name=\"id\" value=\"4\""));
     assert!(with_tracker.contains(">Check trackers</button>"));
     assert!(with_tracker.contains("action=\"/bt-match\""));
-    assert!(with_tracker.contains(">Buscar coincidencias</button>"));
+    assert!(with_tracker.contains(">Search matches</button>"));
 
     let mut enabled_empty = WebState {
         bt_dht: Some(BtDhtRow {

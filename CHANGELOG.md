@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.26 — 2026-12-25
+
+Release de internacionalización completa de la web, con inglés por defecto y
+cambio a español, euskara y francés (publicada en GitHub el 2026-12-25).
+
+### Added
+- Web UI i18n (`engine/crates/web/src/i18n.rs`): English is the source and
+  default language; full catalogs for `es-ES` (Español), `eu-ES` (Euskara) and
+  `fr-FR` (Français) selected by the existing `Language` key in `config.xml`
+  (unknown/unsupported values fall back to English). `Language` in Config now
+  lists English, Español, Euskara and Français and reloads the page after
+  saving.
+- Server-rendered HTML is localized at the response boundary (text nodes and
+  `aria-label`/`title`/`placeholder`/`data-label` attributes, `<html lang>`
+  set to the active locale, dynamic strings translated explicitly); every page
+  embeds `window.LPHANT_I18N` and `window.tr(key)` for JavaScript UI strings
+  (forms, toasts, confirmations, progress/status labels, config/password
+  validation).
+- Tests: **469** (+4: catalog completeness/fallback, localized page renders,
+  HTTP locale selection + JS catalog, language selector options). Playwright
+  validation: Home 39/39 checks and i18n 26/26 checks at desktop/mobile
+  (English default, ES/EU/FR switching from Config, JS dictionary, no
+  horizontal overflow, zero console errors).
+- Release: `v0.5.26` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `ca57a472c383ba8e756f73c0d226b724e28349b0bd0d7d287c10a27d5a3d5738`).
+  Tests: **469** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+
 ## 0.5.25 — 2026-12-25
 
 Release con el alta unificada por enlace y subida de `.torrent` (publicada en

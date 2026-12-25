@@ -1,8 +1,9 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-25): release `v0.5.25` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **465 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
-> incluye el alta unificada por enlace y la subida de `.torrent`, la Home
+> Estado actual (2026-12-25): release `v0.5.26` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **469 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
+> incluye i18n completa de la web (inglés por defecto; español/euskara/francés),
+> el alta unificada por enlace y la subida de `.torrent`, la Home
 > responsive sin scroll horizontal, el botón de info al inicio de cada fila con
 > scroll al detalle y el puerto de seeding híbrido configurable con `HybridListenPort` /
 > `--hybrid-port` (42 claves), el diagnóstico web/API del listener híbrido
@@ -46,7 +47,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.25>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.26>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
