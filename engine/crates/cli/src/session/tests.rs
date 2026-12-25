@@ -28,6 +28,21 @@ fn run_shared_folder_scan(session: &mut Session) {
     }
 }
 
+/// Waits for any large-file SharedFolders hash jobs to finish, then forces a
+/// scan so the freshly cached hash is synced into the shared list.
+fn wait_for_shared_hash_jobs(session: &mut Session) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !session.shared_folder_hash_jobs.is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "shared folder hash job did not finish"
+        );
+        thread::sleep(Duration::from_millis(5));
+        session.tick();
+    }
+    run_shared_folder_scan(session);
+}
+
 #[test]
 fn renders_config_and_status() {
     let mut config = Config::new("0.02");
@@ -1109,23 +1124,34 @@ fn growing_large_shared_file_is_deferred_until_stable() {
     assert!(session.shared_folders_hashes.is_empty());
     assert!(session.shared_folders_deferred);
 
-    // Once the file is actually allocated and stable it is hashed and shared.
+    // Once the file is actually allocated and stable it is hashed in a
+    // background job and then shared.
     let full = vec![0u8; len as usize];
     std::fs::write(&path, &full).unwrap();
     run_shared_folder_scan(&mut session);
     run_shared_folder_scan(&mut session);
+    assert!(session.shared_folders_scan.is_none());
+    assert!(!session.shared_folder_hash_jobs.is_empty());
+    // A small file added while the large hash job is running is shared
+    // without waiting for the huge file to finish hashing.
+    std::fs::write(shared.join("small-while-hash.bin"), b"small new file").unwrap();
+    run_shared_folder_scan(&mut session);
     let files = session.ed2k.as_ref().unwrap().shared_files();
-    assert_eq!(files.len(), 1, "{files:?}");
-    assert_eq!(files[0].name, "big.iso");
-    assert_eq!(files[0].path, path);
-    assert_eq!(
-        files[0].file_hash,
-        lphant_core::ed2k::hash_file(&path).unwrap()
-    );
+    assert!(files.iter().any(|file| file.name == "small-while-hash.bin"));
+    wait_for_shared_hash_jobs(&mut session);
+    let files = session.ed2k.as_ref().unwrap().shared_files();
+    assert_eq!(files.len(), 2, "{files:?}");
+    let big = files
+        .iter()
+        .find(|file| file.name == "big.iso")
+        .unwrap_or_else(|| panic!("missing big.iso: {files:?}"));
+    assert_eq!(big.path, path);
+    assert_eq!(big.file_hash, lphant_core::ed2k::hash_file(&path).unwrap());
     assert!(session.shared_folders_hashes.contains_key(&path));
     assert!(!session.shared_folders_deferred);
 
     std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(shared.join("small-while-hash.bin")).unwrap();
     run_shared_folder_scan(&mut session);
     assert!(session.ed2k.as_ref().unwrap().shared_files().is_empty());
 
@@ -1173,6 +1199,7 @@ fn shared_hash_cache_persists_across_sessions() {
     let mut first = make_session(config.clone(), &config_path);
     run_shared_folder_scan(&mut first);
     run_shared_folder_scan(&mut first);
+    wait_for_shared_hash_jobs(&mut first);
     let hash = md4(&data);
     assert_eq!(
         first
@@ -1205,8 +1232,8 @@ fn shared_hash_cache_persists_across_sessions() {
             .map(|entry| entry.2),
         Some(hash)
     );
-    // The first scan defers large files (stamp starts empty) but must keep
-    // their cached hashes instead of wiping the persisted cache.
+    // Cached large files are shared on the very first scan after restart
+    // (no two-scan stability wait) and keep their persisted hashes.
     run_shared_folder_scan(&mut second);
     assert_eq!(
         second
@@ -1219,11 +1246,11 @@ fn shared_hash_cache_persists_across_sessions() {
         decode_shared_hash_cache(&std::fs::read(&state_path).unwrap()),
         Some(second.shared_folders_hashes.clone())
     );
-    run_shared_folder_scan(&mut second);
     let files = second.ed2k.as_ref().unwrap().shared_files();
     assert_eq!(files.len(), 2, "{files:?}");
     assert!(files.iter().any(|file| file.file_hash == hash));
     assert!(files.iter().any(|file| file.file_hash == big_hash));
+    assert!(!second.shared_folders_deferred);
 
     drop(second);
     let _ = std::fs::remove_dir_all(dir);

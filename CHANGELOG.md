@@ -1,3 +1,29 @@
+## 0.5.32 — 2026-12-25
+
+Release que corrige el arranque de `SharedFolders`: los ficheros grandes ya
+cacheados se comparten en el primer escaneo y el hash de ficheros grandes
+nuevos corre en segundo plano sin bloquear al resto (publicada en GitHub el
+2026-12-25).
+
+### Fixed
+- `SharedFolders`: en el primer escaneo tras arrancar, un fichero grande con
+  hash ya cacheado (misma ruta/mtime/tamaño) se comparte inmediatamente en vez
+  de esperar dos escaneos; antes un GTA ISO de 206 GB sin caché podía dejar
+  **Files** vacío durante minutos mientras se hasheaba dentro del escaneo.
+- El hash de ficheros grandes estables sin caché se ejecuta en un trabajo en
+  segundo plano independiente (`shared_folder_hash_jobs`), de modo que un
+  fichero enorme no bloquea el escaneo ni la publicación de otros ficheros
+  pequeños añadidos mientras tanto; al terminar se persiste el hash y se
+  comparte en el siguiente escaneo. Los ficheros sparse/incompletos siguen
+  diferidos.
+- Tests: **473** (actualizados los de caché/estabilidad de `SharedFolders` y
+  añadida comprobación de que un fichero pequeño se comparte mientras el hash
+  grande sigue en marcha); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.32` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `4530b3864f975ca366e0641fe739dfae72d448cf5812ec18e3aaa0b455089400`).
+
 ## 0.5.31 — 2026-12-25
 
 Release que asegura que los ficheros propios en `SharedFolders` aparezcan

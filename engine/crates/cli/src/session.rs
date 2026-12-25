@@ -170,6 +170,9 @@ pub struct Session {
     shared_folders_checked_at: Instant,
     /// Background SharedFolders scan in flight (hashing runs off the main loop).
     shared_folders_scan: Option<Receiver<SharedFolderScanResult>>,
+    /// Background hash jobs for large stable SharedFolders files, so one huge
+    /// file never blocks sharing other files in the same folder.
+    shared_folder_hash_jobs: Vec<SharedFolderHashJob>,
     /// Hashes cached by path/metadata to avoid rehashing unchanged files.
     shared_folders_hashes: SharedFolderHashCache,
     /// Whether the last scan deferred unstable files (retry next interval).
@@ -198,6 +201,13 @@ struct SharedFolderScanResult {
     files: Vec<SharedFolderFile>,
     hashes: SharedFolderHashCache,
     deferred: Vec<PathBuf>,
+}
+
+struct SharedFolderHashJob {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    len: u64,
+    receiver: Receiver<Option<[u8; 16]>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -495,6 +505,7 @@ impl Session {
             shared_folders_stamp: Vec::new(),
             shared_folders_checked_at: Instant::now(),
             shared_folders_scan: None,
+            shared_folder_hash_jobs: Vec::new(),
             shared_folders_hashes: HashMap::new(),
             shared_folders_deferred: false,
             download_speeds: HashMap::new(),
@@ -626,6 +637,7 @@ impl Session {
                     self.ed2k = Some(service);
                     self.shared_folders_stamp.clear();
                     self.shared_folders_scan = None;
+                    self.shared_folder_hash_jobs.clear();
                     self.shared_folders_hashes = self.load_shared_hash_cache();
                     self.shared_folders_deferred = false;
                     self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
@@ -2160,6 +2172,7 @@ impl Session {
             // Reconcile asynchronously on the next tick; drop any stale scan
             // result computed with the previous folder list.
             self.shared_folders_scan = None;
+            self.shared_folder_hash_jobs.clear();
             self.shared_folders_deferred = false;
             self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
         }
@@ -3851,9 +3864,40 @@ impl Session {
         }
     }
 
+    fn poll_shared_folder_hash_jobs(&mut self) {
+        let mut remaining = Vec::new();
+        let mut completed = Vec::new();
+        for job in std::mem::take(&mut self.shared_folder_hash_jobs) {
+            match job.receiver.try_recv() {
+                Ok(Some(hash)) => {
+                    let current = fs::metadata(&job.path).ok();
+                    let modified = current
+                        .as_ref()
+                        .and_then(|metadata| metadata.modified().ok());
+                    let len = current.as_ref().map_or(0, |metadata| metadata.len());
+                    if modified == job.modified && len == job.len {
+                        completed.push((job.path, job.modified, job.len, hash));
+                    }
+                }
+                Ok(None) | Err(TryRecvError::Disconnected) => {}
+                Err(TryRecvError::Empty) => remaining.push(job),
+            }
+        }
+        self.shared_folder_hash_jobs = remaining;
+        if !completed.is_empty() {
+            for (path, modified, len, hash) in completed {
+                self.shared_folders_hashes
+                    .insert(path, (modified, len, hash));
+            }
+            let _ = self.persist_shared_hash_cache();
+            self.shared_folders_deferred = true;
+        }
+    }
+
     fn refresh_shared_folders_if_changed(&mut self) {
         const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
         self.poll_shared_folder_scan();
+        self.poll_shared_folder_hash_jobs();
         if self.shared_folders_scan.is_some()
             || self.ed2k.is_none()
             || self.shared_folders_checked_at.elapsed() < RESCAN_INTERVAL
@@ -3874,12 +3918,45 @@ impl Session {
                 continue;
             };
             let stable = previous.get(path) == Some(&Some(metadata));
-            if stable || metadata.1 <= SHARED_HASH_IMMEDIATE_MAX_BYTES {
+            let cached = self
+                .shared_folders_hashes
+                .get(path)
+                .is_some_and(|(modified, len, _)| {
+                    *modified == Some(metadata.0) && *len == metadata.1
+                });
+            if stable || cached || metadata.1 <= SHARED_HASH_IMMEDIATE_MAX_BYTES {
+                if metadata.1 > SHARED_HASH_IMMEDIATE_MAX_BYTES && !cached {
+                    let hashable = fs::metadata(path)
+                        .ok()
+                        .is_some_and(|metadata| !is_incomplete_sparse_file(&metadata));
+                    if stable
+                        && hashable
+                        && !self
+                            .shared_folder_hash_jobs
+                            .iter()
+                            .any(|job| job.path == *path)
+                    {
+                        let (sender, receiver) = mpsc::channel();
+                        let hash_path = path.clone();
+                        std::thread::spawn(move || {
+                            let _ = sender.send(lphant_core::ed2k::hash_file(&hash_path).ok());
+                        });
+                        self.shared_folder_hash_jobs.push(SharedFolderHashJob {
+                            path: path.clone(),
+                            modified: Some(metadata.0),
+                            len: metadata.1,
+                            receiver,
+                        });
+                    }
+                    deferred.push(path.clone());
+                    continue;
+                }
                 target.insert(path.clone(), metadata);
             } else {
                 // Large files being written (e.g. an active BitTorrent
                 // download) are hashed only once their size/mtime is stable
-                // across two scans, and always off the main loop.
+                // across two scans, in a separate job so other files in the
+                // folder can still be shared meanwhile.
                 deferred.push(path.clone());
             }
         }
@@ -3893,7 +3970,6 @@ impl Session {
             let _ = sender.send(result);
         });
     }
-
     fn poll_kad_source_queries(&mut self) {
         if self.kad_source_queries.is_empty() {
             return;

@@ -32,7 +32,9 @@ ayuda, sin placeholder `ubuntu`, sin botón **Apply** y **Results per page**
 auto-aplicado, `v0.5.30` publicada el 2026-12-25 con iconos de flecha para
 ascendente/descendente en los controles de orden de **Search** y `v0.5.31`
 publicada el 2026-12-25 con **Files** sin caché y auto-refrescada cada 5 s para
-mostrar ficheros propios en `SharedFolders`;
+mostrar ficheros propios en `SharedFolders` y `v0.5.32` publicada el 2026-12-25
+con `SharedFolders` usando caché en el primer escaneo y hash grande en segundo
+plano;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -985,6 +987,22 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   release `v0.5.31` publicada en GitHub (tag anotado), CI verde.
 - `opi5` (ARM64) actualizado a `0.5.31`; verificación de servicio/web/config y
   backup de binario/config previos.
+
+## AL. Release v0.5.32 (2026-12-25) — [x]
+
+- `SharedFolders`: el primer escaneo acepta ficheros grandes si su hash está
+  cacheado para ruta/mtime/tamaño; los grandes estables sin caché se hashean
+  en `shared_folder_hash_jobs` en hilos de fondo para no bloquear el escaneo
+  ni la publicación de ficheros pequeños; al completar se persiste el hash y
+  se comparte en el siguiente escaneo.
+- Tests: **473** (actualizados caché/estabilidad y añadida comprobación de
+  fichero pequeño compartido mientras el hash grande sigue en curso).
+- Bump a `0.5.32`; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `4530b3864f975ca366e0641fe739dfae72d448cf5812ec18e3aaa0b455089400`);
+  release `v0.5.32` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.32`; `shared` debe mostrar los ficheros
+  cacheados al instante y añadir el grande cuando termine su hash.
 
 ## Criterio de terminación del bucle
 

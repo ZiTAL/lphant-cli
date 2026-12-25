@@ -5,9 +5,11 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-25): **473 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.31`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con **Files** sin caché y auto-refrescada cada 5 s para mostrar los
-ficheros propios en `SharedFolders` (`v0.5.30` dejó los controles de orden de
+completas; **`v0.5.32`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con `SharedFolders` compartiendo ficheros grandes cacheados en el
+primer escaneo y hasheando los nuevos en segundo plano (`v0.5.31` dejó
+**Files** sin caché y auto-refrescada cada 5 s para mostrar los ficheros
+propios en `SharedFolders`; `v0.5.30` dejó los controles de orden de
 **Search** con iconos de flecha; `v0.5.29` dejó **Search** sin texto de ayuda, sin
 placeholder `ubuntu`, sin botón **Apply** y con **Results per page**
 auto-aplicado; `v0.5.28` dejó la Home **Add** sin desplegables; `v0.5.27` sumó en Files Uploaded eDonkey + BitTorrent
