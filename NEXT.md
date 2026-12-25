@@ -198,6 +198,21 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.29 (2026-12-25)
+- Release `v0.5.29` publicada en GitHub (commit `aa893b0`, tag anotado
+  `v0.5.29`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `1ae2b7603bc081d52b4d4a2801e74b7ccb52c854b1cb76562adb77352c82ce5b`, CI
+  verde run `51833654064`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `08376cdf1d4b22347db71e315d5dd0897fba1e91416677fd040b4bc934ed6774`,
+  backup `/home/pi/lphant-engine.bak-0.5.28-prev38`).
+- Search: sin párrafo de ayuda ni `placeholder="ubuntu"`; botón **Apply**
+  eliminado y **Results per page** aplicado automáticamente al cambiar de
+  valor (GET a `/search` conservando `sort`/`dir`). **472 tests**; Playwright
+  Search escritorio/móvil OK.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.28-prev38`), torrent GTA
+  100% en seeding.
+
 ### Cierre v0.5.28 (2026-12-25)
 - Release `v0.5.28` publicada en GitHub (commit `9a26a2c`, tag anotado
   `v0.5.28`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
