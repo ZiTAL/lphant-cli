@@ -831,6 +831,29 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto (`557aa5...7f814d7cbe`,
   backup `config.xml.bak-0.5.23-prev33`), torrent GTA 100% en seeding.
 
+## AE. Release v0.5.25 (2026-12-25) — [x]
+
+- Home: formulario único **Añadir por enlace** (`POST /add-link`) para
+  eDonkey, magnet y URLs HTTP(S) `.torrent`, más **Subir archivo .torrent**
+  (`POST /bt-upload`, cuerpo binario hasta 8 MiB, validación
+  `TorrentInfo::parse`, staging temporal y `bt add <path>`); JS `enhanceForm`
+  con feedback y redirección a `/`; se mantienen rutas legacy `/addlink` y
+  `/control`.
+- Bump a `0.5.25`; **465 tests** (+2 de rutas); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` con `/usr/bin/rustc` verdes; Playwright 39/39 checks
+  escritorio/móvil (formulario unificado, subida real `.torrent`, alta por
+  enlace, sin overflow ni errores de consola).
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `d1a71f56ae6baacf63b221f87069643f61e78f62e8b007beb4bb6fc4564faf82`);
+  release `v0.5.25` publicada en GitHub (commit `af6c7dd`, tag anotado), CI
+  verde run `51793647663`.
+- `opi5` (ARM64) actualizado a `0.5.25` (SHA-256
+  `a0819ab55940c5272fc05a228e06097731b53850fee51bb21d8ff35fcca003ed`,
+  backup `/home/pi/lphant-engine.bak-0.5.24-prev34`): `lphant.service` activo,
+  web 302 `/login`, `/home/pi/lphant/src` sincronizado/recompilado,
+  `config.xml` intacto (`557aa5...7f814d7cbe`,
+  backup `config.xml.bak-0.5.24-prev34`), torrent GTA 100% en seeding.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

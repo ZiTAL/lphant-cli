@@ -194,6 +194,21 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.25 (2026-12-25)
+- Release `v0.5.25` publicada en GitHub (commit `af6c7dd`, tag anotado
+  `v0.5.25`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `d1a71f56ae6baacf63b221f87069643f61e78f62e8b007beb4bb6fc4564faf82`, CI
+  verde run `51793647663`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `a0819ab55940c5272fc05a228e06097731b53850fee51bb21d8ff35fcca003ed`,
+  backup `/home/pi/lphant-engine.bak-0.5.24-prev34`).
+- Home: formulario único **Añadir por enlace** (eDonkey/magnet/URL
+  `.torrent`, `POST /add-link`) y **Subir archivo .torrent**
+  (`POST /bt-upload`, binario hasta 8 MiB validado con `TorrentInfo::parse`);
+  JS `enhanceForm` y rutas legacy intactas. Playwright 39/39 checks.
+- `lphant.service` activo, web 302 `/login`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.24-prev34`), torrent GTA
+  100% en seeding; **465 tests**.
+
 ### Cierre v0.5.24 (2026-12-25)
 - Release `v0.5.24` publicada en GitHub (commit `9d61cc5`, tag anotado
   `v0.5.24`, paquete `lphant-engine-20261225.tar.gz`, SHA-256

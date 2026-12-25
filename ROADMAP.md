@@ -564,6 +564,26 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.25 — estado para el siguiente agente (2026-12-25)
+
+- **Repositorio**: `main` en `af6c7dd` (release `v0.5.25`, CI verde run
+  `51793647663`) más el cierre documental; tag anotado `v0.5.25` publicado.
+- **Tests**: **465** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes; Playwright
+  39/39 checks escritorio/móvil.
+- **Release**: `v0.5.25` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `d1a71f56ae6baacf63b221f87069643f61e78f62e8b007beb4bb6fc4564faf82`);
+  incluye el alta unificada por enlace (`ed2k://`/`magnet:`/URL `.torrent`) y
+  la subida de `.torrent` en Home.
+- **`opi5`**: binario ARM64 `0.5.25` desplegado (SHA-256
+  `a0819ab55940c5272fc05a228e06097731b53850fee51bb21d8ff35fcca003ed`,
+  backup `/home/pi/lphant-engine.bak-0.5.24-prev34`), `lphant.service` activo,
+  web 302 `/login`, `config.xml` intacto (`557aa5...7f814d7cbe`, backup
+  `config.xml.bak-0.5.24-prev34`), torrent GTA 100% en seeding.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.24 — estado para el siguiente agente (2026-12-25)
 
 - **Repositorio**: `main` en `9d61cc5` (release `v0.5.24`, CI verde run
