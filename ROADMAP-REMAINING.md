@@ -682,7 +682,7 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.19` solo con aprobación):
 
 ## X. Post-v0.5.21 — puerto de seeding híbrido configurable (2026-12-25) — [x]
 
-Trabajo local sobre `main` (sin tag ni release; `v0.5.22` solo con aprobación):
+Trabajo local sobre `main` (incluido después en `v0.5.22`):
 
 - Nueva clave de config `HybridListenPort` (`ushort`, `0` = efímero, 42 claves
   por defecto), migrada a configs existentes junto a `BTListenPort`; flag CLI
@@ -699,9 +699,8 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.22` solo con aprobación):
   `hybrid/bt`; resolución CLI/config, migración a 42 claves y diagnóstico en
   `attach`). `cargo fmt --all --check`, `cargo test --workspace`,
   `./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc` en verde.
-- **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
-  explícita (el deploy migraría `config.xml` a 42 claves). Seguimiento
-  read-only del torrent GTA en curso (92.6% al iniciar la sesión).
+- Publicado y desplegado en `v0.5.22` (sección AB); el arranque migró
+  `config.xml` a 42 claves añadiendo `HybridListenPort=0`.
 
 ## Y. Post-v0.5.21 — diagnóstico web/API del listener de seeding híbrido (2026-12-25) — [x]
 
@@ -717,8 +716,7 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.22` solo con aprobación):
   en el test de attach híbrido). `cargo fmt --all --check`,
   `cargo test --workspace`, `./tests/all.sh` y `clippy -D warnings` con
   `/usr/bin/rustc` en verde.
-- **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
-  explícita; seguimiento read-only del torrent GTA en curso.
+- Publicado y desplegado en `v0.5.22` (sección AB).
 
 ## Z. Seguimiento torrent GTA hasta 100% (2026-12-25) — [x]
 
@@ -758,6 +756,27 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.22` solo con aprobación):
   sin overflow horizontal ni errores de consola).
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
+
+## AB. Release v0.5.22 (2026-12-25) — [x]
+
+- Bump a `0.5.22` (`engine/Cargo.toml`, `Cargo.lock`), **463 tests**;
+  `./tests/all.sh`, `fmt`, `cargo test --workspace` y `clippy -D warnings` con
+  `/usr/bin/rustc` verdes.
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `e81f8965d26a51eec88fbe1424a8476217242466b8b5c3c0a500c45557054542`);
+  release `v0.5.22` publicada en GitHub (commit `6c6195c`, tag anotado) y CI
+  verde run `51785277837`.
+- `opi5` (ARM64): binario `0.5.22` instalado (SHA-256
+  `99436c1de9b5c9a0c465193b270208e3e907a5f49f33e9917c59dfd73bffd802`,
+  backup `/home/pi/lphant-engine.bak-0.5.21-prev31`), `/home/pi/lphant/src`
+  sincronizado y recompilado; `lphant.service` activo, web 302 `/login`;
+  `config.xml` migrado de 41 a 42 claves añadiendo solo `HybridListenPort=0`
+  (SHA-256 `557aa5237507d00aebce42b7bd9211d0b03d0f434a8bd30414c4917f814d7cbe`,
+  backup `config.xml.bak-0.5.21-prev31`). Torrent GTA completo en seeding.
+- Incluye: puerto de seeding híbrido configurable (`HybridListenPort` /
+  `--hybrid-port`, 42 claves), diagnóstico web/API del listener híbrido
+  (`hybrid_listeners`), Home simplificada con **Detalles** por elemento y
+  cross-network automática (`auto_matches`, Attach manual).
 
 ## Criterio de terminación del bucle
 

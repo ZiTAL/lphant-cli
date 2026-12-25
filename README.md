@@ -208,7 +208,8 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
-- **Release `v0.5.22`:** publicada en GitHub el 2026-12-25 con el puerto de
+- **Release `v0.5.22`:** publicada en GitHub el 2026-12-25 y desplegada en
+  `opi5` (ARM64) con el puerto de
   seeding híbrido configurable (`HybridListenPort` / `--hybrid-port`, 42
   claves), el diagnóstico web/API del listener híbrido, la Home simplificada
   con **Detalles** por elemento y la **cross-network automática** para torrents

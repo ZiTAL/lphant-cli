@@ -160,9 +160,7 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Tests: **457** (+2: bind fijo/conflicto en híbrido; resolución, migración y
   diagnóstico en attach); `fmt`, `cargo test --workspace`, `./tests/all.sh` y
   `clippy -D warnings` con `/usr/bin/rustc` en verde.
-- Sin tag/release ni cambios en `opi5`. Seguimiento read-only del torrent GTA
-  en marcha (92.6% al iniciar la sesión del 2026-12-25); release `v0.5.22` y
-  despliegue pendientes de aprobación explícita.
+- Publicado y desplegado en `v0.5.22` (ver **Cierre v0.5.22**).
 
 ### Post-v0.5.21 — diagnóstico web/API del listener híbrido (2026-12-25)
 - `HybridListenerRow`/`hybrid_listeners` en `WebState` y `/api/status`
@@ -195,6 +193,23 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.22 (2026-12-25)
+- Release `v0.5.22` publicada en GitHub (commit `6c6195c`, tag anotado
+  `v0.5.22`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `e81f8965d26a51eec88fbe1424a8476217242466b8b5c3c0a500c45557054542`, CI
+  verde run `51785277837`).
+- `opi5` (ARM64) actualizado a `0.5.22` (SHA-256
+  `99436c1de9b5c9a0c465193b270208e3e907a5f49f33e9917c59dfd73bffd802`,
+  backup `/home/pi/lphant-engine.bak-0.5.21-prev31`): `lphant.service`
+  activo, web 302 `/login` en 4711, `/home/pi/lphant/src` sincronizado y
+  recompilado; `config.xml` migrado a 42 claves añadiendo solo
+  `HybridListenPort=0` (SHA-256
+  `557aa5237507d00aebce42b7bd9211d0b03d0f434a8bd30414c4917f814d7cbe`,
+  backup `config.xml.bak-0.5.21-prev31`); torrent GTA completo
+  (`206,358,904,832` bytes, MD5 `25b20a4783b13e76b71abc05e354ded9`) en
+  seeding.
+- **463 tests** (+5); Playwright 21/21 checks en Home simplificada.
+
 ### Seguimiento torrent GTA — completado (2026-12-25)
 - Monitor read-only en `opi5` hasta 100%: `206,358,904,832 / 206,358,904,832`
   bytes (03:51:31 CET), fichero `/home/pi/lphant/downloads/Grand Theft Auto VI.iso`
@@ -221,6 +236,10 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 
 Criterio global: `cargo fmt --all` y `cargo test --workspace` en `engine/` en
 verde. No se tocan las tareas G1–G5 ni `opencode.sh`.
+
+**Política de release/deploy (2026-12-25):** el usuario autorizó publicar
+release y desplegar siempre; no detener el bucle para pedir aprobación de
+release/tag/publicación/despliegue en `opi5`.
 
 ## Handoff para el siguiente agente (2026-12-22)
 

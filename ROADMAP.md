@@ -562,6 +562,31 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.22 — estado para el siguiente agente (2026-12-25)
+
+- **Repositorio**: `main` en `6c6195c` (release `v0.5.22`, CI verde run
+  `51785277837`) más el cierre documental; tag anotado `v0.5.22` publicado.
+- **Tests**: **463** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.22` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `e81f8965d26a51eec88fbe1424a8476217242466b8b5c3c0a500c45557054542`);
+  incluye `HybridListenPort`/`--hybrid-port` (42 claves), diagnóstico web/API
+  del listener híbrido, Home simplificada con **Detalles** y cross-network
+  automática (`auto_matches`, Attach manual).
+- **`opi5`**: binario ARM64 `0.5.22` desplegado (SHA-256
+  `99436c1de9b5c9a0c465193b270208e3e907a5f49f33e9917c59dfd73bffd802`,
+  backup `/home/pi/lphant-engine.bak-0.5.21-prev31`), `lphant.service` activo,
+  web 302 `/login` en 4711, `/home/pi/lphant/src` sincronizado y recompilado;
+  `config.xml` migrado a 42 claves añadiendo solo `HybridListenPort=0`
+  (SHA-256 `557aa5237507d00aebce42b7bd9211d0b03d0f434a8bd30414c4917f814d7cbe`,
+  backup `config.xml.bak-0.5.21-prev31`). Torrent GTA completo
+  (`206,358,904,832 / 206,358,904,832` bytes, MD5
+  `25b20a4783b13e76b71abc05e354ded9` verificado) en seeding. No tocar
+  config/ISO/estado del torrent sin confirmación.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.21 — estado para el siguiente agente (2026-12-24)
 
 - **Repositorio**: `main` en `9c6d2cb` (release `v0.5.21`, CI verde run

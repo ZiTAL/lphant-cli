@@ -7,9 +7,10 @@ Pasos obligatorios:
 1. Lee `ROADMAP-REMAINING.md` y `NEXT.md`. Elige la PRIMERA tarea sin marcar
    (`- [ ]`) de `NEXT.md`.
 2. Antes de tocar código, comprueba si esa tarea está en una sección `GATED`
-   o requiere supervisión humana (aprobación del usuario, release/tag/
-   publicación, red pública, puertos/reenvíos, decisión de producto o
-   ambigüedad que no puedas resolver con el código y la documentación):
+   o requiere supervisión humana (aprobación del usuario no cubierta por la
+   política de release/deploy, red pública, puertos/reenvíos, decisión de
+   producto o ambigüedad que no puedas resolver con el código y la
+   documentación):
    - NO modifiques ningún fichero ni hagas commit.
    - Imprime exactamente una línea `SUPERVISION_NEEDED: <id>: <motivo breve>`
      y termina.
@@ -44,7 +45,14 @@ Reglas:
 - No uses comandos git destructivos ni reescribas historia.
 - No hagas preguntas: decide lo que sea seguro y documenta; si necesitas
   supervisión, usa `SUPERVISION_NEEDED` y detente.
-- No hagas release/tag/publicación automáticamente; el bucle solo deja
-  commits normales en la rama actual.
+- Política del usuario (2026-12-25): **siempre publicar release y desplegar**.
+  No pidas aprobación para release/deploy: al terminar un bloque en verde, haz
+  bump de versión (`engine/Cargo.toml` y `Cargo.lock`), actualiza
+  `CHANGELOG.md`/README/roadmap, ejecuta `./tests/all.sh`, empaqueta con
+  `./engine/scripts/package.sh`, crea commit + tag anotado `vX.Y.Z`, publica la
+  release en GitHub con el paquete y espera CI verde, y despliega en `opi5`
+  (ARM64) con backup del binario y de `config.xml`, reinicio de
+  `lphant.service` y verificación (web 302, versión/SHA-256, torrent/estado).
+  Deja documentado el cierre en un commit normal posterior.
 - No lances otro bucle ni procesos `opencode` desde dentro de la iteración.
 - No dejes el árbol de trabajo sucio (ficheros versionados) al terminar.
