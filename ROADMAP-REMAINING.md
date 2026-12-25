@@ -779,6 +779,30 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   (`hybrid_listeners`), Home simplificada con **Detalles** por elemento y
   cross-network automática (`auto_matches`, Attach manual).
 
+## AC. Release v0.5.23 (2026-12-25) — [x]
+
+- Botón de detalles movido a icono de info en la primera columna **Info** de
+  cada fila de Downloads/Uploads (44×44, `aria-label="Ver detalles de <name>"`,
+  `title="Detalles"`, SVG info, `aria-controls`/`aria-expanded`), panel debajo
+  de la fila con `scrollIntoView({behavior:'smooth'|'auto', block:'nearest'})`
+  respetando `prefers-reduced-motion`; se mantienen `Esc`, panel único y
+  persistencia de detalle abierto.
+- Bump a `0.5.23`; **463 tests**; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes; Playwright
+  31/31 checks en `1366×768`/`390×844` (Info primera columna, icono/aria/title,
+  scroll suave y panel visible, toggle/Esc, sin overflow ni errores de
+  consola).
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `e3f98780613cb218cb0c7605c95117917aac9684b76632100a78745c9d4b125c`);
+  release `v0.5.23` publicada en GitHub (commit `d7512a3`, tag anotado) y CI
+  verde run `51787030917`.
+- `opi5` (ARM64) actualizado a `0.5.23` (SHA-256
+  `ec8bf6938d20decd6f351e17a55d8ec7e3728b5ceed0672bbb49684150c083f0`,
+  backup `/home/pi/lphant-engine.bak-0.5.22-prev32`): `lphant.service` activo,
+  web 302 `/login`, `/home/pi/lphant/src` sincronizado/recompilado,
+  `config.xml` intacto (`557aa5...7f814d7cbe`,
+  backup `config.xml.bak-0.5.22-prev32`), torrent GTA 100% en seeding.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

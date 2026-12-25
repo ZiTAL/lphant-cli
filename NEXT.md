@@ -193,6 +193,21 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.23 (2026-12-25)
+- Release `v0.5.23` publicada en GitHub (commit `d7512a3`, tag anotado
+  `v0.5.23`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `e3f98780613cb218cb0c7605c95117917aac9684b76632100a78745c9d4b125c`, CI
+  verde run `51787030917`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `ec8bf6938d20decd6f351e17a55d8ec7e3728b5ceed0672bbb49684150c083f0`,
+  backup `/home/pi/lphant-engine.bak-0.5.22-prev32`).
+- Home: botón-icono de info en primera columna **Info** de cada fila (44×44,
+  `aria-label`/`title`, SVG info) y scroll suave del panel de detalle
+  (`scrollIntoView`, `prefers-reduced-motion`); `Esc`, panel único y
+  persistencia intactos. Playwright 31/31 checks escritorio/móvil.
+- `lphant.service` activo, web 302 `/login`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.22-prev32`), torrent GTA
+  100% en seeding; **463 tests**.
+
 ### Cierre v0.5.22 (2026-12-25)
 - Release `v0.5.22` publicada en GitHub (commit `6c6195c`, tag anotado
   `v0.5.22`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
