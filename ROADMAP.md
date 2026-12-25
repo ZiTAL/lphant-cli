@@ -551,8 +551,10 @@ verde).
 - **Tests**: **458** en `main`; `fmt`, `cargo test --workspace`,
   `./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc` en verde.
 - **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
-  explícita (el deploy migraría `config.xml` a 42 claves). Torrent GTA en
-  `opi5` al 92.6% al iniciar la sesión (seguimiento read-only en curso).
+  explícita (el deploy migraría `config.xml` a 42 claves).
+- **Torrent GTA completado** (2026-12-25 03:51 CET): `206,358,904,832 /
+  206,358,904,832` bytes (100.0%), `.iso` completo en
+  `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
 ## Handoff post-v0.5.21 — estado para el siguiente agente (2026-12-24)
 

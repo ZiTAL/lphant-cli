@@ -175,6 +175,13 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Sin tag/release ni cambios en `opi5`; release `v0.5.22` y despliegue
   pendientes de aprobación explícita.
 
+### Seguimiento torrent GTA — completado (2026-12-25)
+- Monitor read-only en `opi5` hasta 100%: `206,358,904,832 / 206,358,904,832`
+  bytes (03:51:31 CET), fichero `/home/pi/lphant/downloads/Grand Theft Auto VI.iso`
+  completo, seeding con `uploaded≈604 MB` y subida ~32 KB/s, `lphant.service`
+  activo, web 302 `/login`, `config.xml` intacto (`2cc432...5e16a5f`).
+- Sin cambios en config/torrent/ISO/`opencode.sh`.
+
 ### Cierre v0.5.18 (2026-12-24)
 - Release `v0.5.18` publicada en GitHub (commit `4bb3403`, tag anotado,
   paquete `lphant-engine-20261224.tar.gz`, SHA-256

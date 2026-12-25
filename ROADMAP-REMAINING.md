@@ -717,6 +717,16 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.22` solo con aprobación):
 - **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
   explícita; seguimiento read-only del torrent GTA en curso.
 
+## Z. Seguimiento torrent GTA hasta 100% (2026-12-25) — [x]
+
+- Monitorización solo lectura del torrent GTA en `opi5`: completado el
+  2026-12-25 a las 03:51:31 CET con `206,358,904,832 / 206,358,904,832` bytes
+  (**100.0%**), fichero `/home/pi/lphant/downloads/Grand Theft Auto VI.iso` de
+  `206,358,904,832` bytes, `uploaded=604,307,456` creciendo y subida
+  `~32 KB/s` en seeding; `lphant.service` activo, web 302 `/login`.
+- `config.xml` intacto (`2cc432...5e16a5f`), sin tocar config/torrent/ISO ni
+  `opencode.sh`.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin
