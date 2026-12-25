@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Added
+- Automatic cross-network matching for managed single-file torrents: on web
+  sessions the session queues a background eDonkey/Kad search (`Ed2kService`
+  via new `Ed2kSearchHandle` plus global UDP and Kad keyword lookup) when
+  torrent metadata is available, retries transient failures up to three times
+  (30 s backoff), merges any matches from explicit Search results without a
+  new network query, and skips multi-file torrents. Results are exposed per
+  torrent as `auto_matches` in `/api/status` (`torrent_id`, `query`, `status`,
+  `error`, `candidates`) and rendered in the torrent's detail panel; **Attach**
+  remains explicit and supports `match-attach <torrent_id> <index>` against
+  that torrent's candidates.
 - Configurable hybrid BitTorrent seeding listener: new `HybridListenPort`
   config key (`ushort`, default `0` = ephemeral) and CLI `--hybrid-port PORT`
   (forwarded by `--daemon`), resolved CLI > config in `Session::start_services`
@@ -20,7 +30,24 @@
   even when DHT/trackers are absent.
 - Tests: fixed-port bind and occupied-port conflict in the hybrid worker,
   CLI/config port resolution and migration, attach diagnostics and web
-  listener table/JSON (**458 tests** total; +3).
+  listener table/JSON.
+
+### Changed
+- Simplified Home around **Downloads** and **Uploads**: add eDonkey/Kad and
+  torrent forms live in collapsed `<details>` drawers under **Añadir**, and
+  each download, torrent and upload row has a **Detalles** toggle
+  (`aria-expanded`/`aria-controls`, `Esc` closes, open panel preserved across
+  automatic refreshes) that reveals exact progress/bytes, errors, known
+  sources/retries, peers, BitTorrent diagnostics/trackers/DHT, hybrid seeding
+  listener, upload breakdown and automatic cross-network candidates. The
+  permanent **Cross-network matches**, **BitTorrent diagnostics** and
+  **Torrent peers** cards are gone from Home; manual **Buscar coincidencias**
+  and **Check trackers** actions remain inside the torrent details.
+- Tests: **463** total (+5: 2 web details/attach-scope tests and 3 automatic
+  matching session tests). Playwright validation of Home at `1366×768` and
+  `390×844`: 21/21 checks green (collapsed add drawers, hidden details, toggle
+  open/close, `aria-expanded`, Escape, download/torrent detail sections,
+  Add drawers, no horizontal overflow; zero console errors).
 
 ## 0.5.21 — 2026-12-24
 

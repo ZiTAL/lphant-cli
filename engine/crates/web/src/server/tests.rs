@@ -304,7 +304,7 @@ fn downloads_page_shows_table_and_addlink_form() {
     assert!(!response.contains("Add link"));
     assert!(!response.contains("Add torrent"));
     // Listing table: name / network / size / progress columns.
-    assert!(response.contains("<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th></tr>"));
+    assert!(response.contains("<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th><th>Details</th></tr>"));
     assert!(!response.contains("<th>Speed</th><th>Uploaded</th>"));
     assert!(response.contains("<td>file.bin</td>"));
     assert!(response.contains("<td class=\"num\" title=\"200 bytes\">200 B</td>"));
@@ -522,8 +522,9 @@ fn kad_and_bittorrent_pages_and_json() {
     let response = http_request(address, "GET", "/KadPage.asp", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Home</title>"));
-    assert!(response.contains("<h2>eDonkey / Kad</h2>"));
-    assert!(response.contains("<h2>Torrent</h2>"));
+    assert!(response.contains("<h2>Añadir</h2>"));
+    assert!(response.contains("<summary>Añadir enlace eDonkey / Kad</summary>"));
+    assert!(response.contains("<summary>Añadir torrent</summary>"));
     assert!(!response.contains("Kad network"));
 
     let response = http_request(address, "GET", "/bittorrent", None, "");
@@ -562,7 +563,7 @@ fn downloads_page_empty_still_shows_form() {
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<form method=\"post\" action=\"/addlink\">"));
     assert!(response.contains("name=\"elink\""));
-    assert!(response.contains("<tr><td class=\"empty\" colspan=\"7\">Empty — add an eDonkey link or a torrent above.</td></tr>"));
+    assert!(response.contains("<tr><td class=\"empty\" colspan=\"8\">Empty — add an eDonkey link or a torrent above.</td></tr>"));
 }
 
 #[test]
@@ -1912,7 +1913,7 @@ fn uploads_page_empty_renders_none_row() {
     worker.join().unwrap().unwrap();
 
     assert!(response.starts_with("HTTP/1.1 200 OK"));
-    assert!(response.contains("<tr><td class=\"empty\" colspan=\"5\">Empty — uploads appear here when peers request shared files.</td></tr>"));
+    assert!(response.contains("<tr><td class=\"empty\" colspan=\"6\">Empty — uploads appear here when peers request shared files.</td></tr>"));
 }
 
 #[test]
@@ -2010,8 +2011,9 @@ fn amuleweb_login_and_welcome_parity() {
     assert_nav(&response, "/logout", "normal", "Logout");
     assert!(!response.contains("aria-label=\"Network filter\""));
     assert!(!response.contains("?network="));
-    assert!(response.contains("<h2>eDonkey / Kad</h2>"));
-    assert!(response.contains("<h2>Torrent</h2>"));
+    assert!(response.contains("<h2>Añadir</h2>"));
+    assert!(response.contains("<summary>Añadir enlace eDonkey / Kad</summary>"));
+    assert!(response.contains("<summary>Añadir torrent</summary>"));
     assert!(response.contains("<td>file.bin</td>"), "{response}");
 
     // Legacy welcome routes redirect to `/`.
@@ -2712,8 +2714,9 @@ fn home_filters_and_search_workflows() {
     assert!(!home.contains("aria-label=\"Network filter\""));
     assert!(!home.contains("?network="));
     assert!(!home.contains("Kad network"));
-    assert!(home.contains("<h2>eDonkey / Kad</h2>"));
-    assert!(home.contains("<h2>Torrent</h2>"));
+    assert!(home.contains("<h2>Añadir</h2>"));
+    assert!(home.contains("<summary>Añadir enlace eDonkey / Kad</summary>"));
+    assert!(home.contains("<summary>Añadir torrent</summary>"));
     assert!(!home.contains("Add link"));
     assert!(!home.contains("Add torrent"));
     assert_eq!(
@@ -2743,8 +2746,11 @@ fn home_filters_and_search_workflows() {
         assert!(page.contains("torrent.bin"), "{path}: {page}");
         assert!(page.contains("peer-ed2k"), "{path}: {page}");
         assert!(page.contains("peer-kad"), "{path}: {page}");
-        assert!(page.contains("<h2>eDonkey / Kad</h2>"), "{path}: {page}");
-        assert!(page.contains("<h2>Torrent</h2>"), "{path}: {page}");
+        assert!(page.contains("<h2>Añadir</h2>"), "{path}: {page}");
+        assert!(
+            page.contains("<summary>Añadir torrent</summary>"),
+            "{path}: {page}"
+        );
         assert!(
             !page.contains("aria-label=\"Network filter\""),
             "{path}: {page}"
@@ -3244,7 +3250,7 @@ fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
     assert!(complete
         .contains("class=\"icon-button danger\" aria-label=\"Cancel\" title=\"Cancel download\">"));
 
-    let live = bt_controls(2, "torrent.bin", false, true);
+    let live = bt_controls(2, "torrent.bin", false);
     for (action, label, tone) in [
         ("bt-resume", "Resume", "success"),
         ("bt-pause", "Pause", "accent"),
@@ -3273,7 +3279,7 @@ fn control_buttons_use_icons_order_disabled_state_and_confirm_attrs() {
         .contains("class=\"icon-button danger\" aria-label=\"Remove\" title=\"Remove torrent\">"));
     assert!(live.contains("data-confirm=\"Remove torrent &quot;torrent.bin&quot;?\""));
 
-    let paused = bt_controls(3, "torrent.bin", true, true);
+    let paused = bt_controls(3, "torrent.bin", true);
     assert!(paused.contains(
         "class=\"icon-button success\" aria-label=\"Resume\" title=\"Resume — paused\">"
     ));
@@ -3339,9 +3345,9 @@ fn torrent_initializing_shows_checking_in_speed_column() {
     assert!(html.contains("aria-valuetext=\"50.0% (50 B / 100 B)\""));
     assert!(html.contains("50 B / 100 B"));
     assert!(html.contains("title=\"2 live peers (1 seeders, 1 connecting, 3 queued)\">2</span>"));
-    assert!(html.contains("<h2>Torrent peers</h2>"));
+    assert!(html.contains("<h3>Torrent peers</h3>"));
     assert!(html.contains(
-        "<td>203.0.113.5:51413</td><td>qBittorrent</td><td>live</td><td>checking.bin</td><td class=\"num\" title=\"4096 bytes\">4.00 KB</td><td class=\"num\" title=\"512 bytes\">512 B</td>"
+        "<td>203.0.113.5:51413</td><td>qBittorrent</td><td>live</td><td class=\"num\" title=\"4096 bytes\">4.00 KB</td><td class=\"num\" title=\"512 bytes\">512 B</td>"
     ));
     assert!(!html.contains("Checking 50.0%"));
     let json = render_json(&state);
@@ -3406,13 +3412,16 @@ fn pages_share_accessible_responsive_shell() {
         .contains(".data-table tbody tr:nth-child(even){background:var(--surface-subtle)}"));
     assert!(downloads.contains("--row-hover:#eef3f8"));
     assert!(downloads.find("tr:nth-child(even)").unwrap() < downloads.find("tr:hover").unwrap());
-    assert!(downloads.contains(".downloads-table{table-layout:fixed;min-width:1040px}"));
+    assert!(downloads.contains(".downloads-table{table-layout:fixed;min-width:1120px}"));
     assert!(downloads.contains(".downloads-table .col-speed{width:110px}"));
-    assert!(downloads.contains(".downloads-table .col-controls{width:280px}"));
+    assert!(
+        downloads.contains(".downloads-table .col-controls{width:196px}")
+            && downloads.contains(".downloads-table .col-details{width:124px}")
+    );
     assert!(downloads.contains(".bt-dht-table{min-width:720px}"));
     assert!(downloads.contains(".bt-trackers-table{min-width:960px}"));
     assert!(downloads.contains(
-        ".bt-controls{flex-wrap:wrap;justify-content:flex-end;align-content:center;width:252px}"
+        ".bt-controls{flex-wrap:nowrap;justify-content:flex-end;align-content:center;width:auto}"
     ));
     assert!(downloads.contains(".search-actions .control+.control{margin-left:8px}"));
     assert!(downloads.contains(".badge.danger{background:var(--danger-soft);color:var(--danger)}"));
@@ -3420,7 +3429,7 @@ fn pages_share_accessible_responsive_shell() {
         ".badge.neutral{background:var(--bg);color:var(--muted);border:1px solid var(--line)}"
     ));
     assert!(downloads.contains(
-            "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
+            "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"><col class=\"col-details\"></colgroup>"
         ));
     assert!(downloads.contains(
             ".controls .icon-button:disabled,.controls .icon-button:disabled:hover{opacity:.25;filter:grayscale(1)"
@@ -3451,7 +3460,7 @@ fn pages_share_accessible_responsive_shell() {
     assert!(
         bittorrent.contains("<label for=\"bt-target\">Magnet link, .torrent URL or path</label>")
     );
-    assert!(bittorrent.contains("<h2>Torrent</h2>"));
+    assert!(bittorrent.contains("<summary>Añadir torrent</summary>"));
     assert!(bittorrent.contains(">Add</button>"));
     assert!(!bittorrent.contains("Add torrent"));
 
@@ -3740,8 +3749,9 @@ fn home_forms_report_inline_feedback_and_refresh_state() {
     assert!(!home.contains("progress-peers"));
     assert!(home.contains("'/downloads'"));
     assert!(home.contains("32-character hash"));
-    assert!(home.contains("<h2>eDonkey / Kad</h2>"));
-    assert!(home.contains("<h2>Torrent</h2>"));
+    assert!(home.contains("<h2>Añadir</h2>"));
+    assert!(home.contains("<summary>Añadir enlace eDonkey / Kad</summary>"));
+    assert!(home.contains("<summary>Añadir torrent</summary>"));
     assert_eq!(
         home.matches("<button type=\"submit\">Add</button>").count(),
         2
@@ -3755,12 +3765,12 @@ fn empty_tables_use_mobile_friendly_layout_class() {
     let empty_home = render_home(&WebState::default());
     assert!(empty_home.contains("<table class=\"data-table empty-table downloads-table\">"));
     assert!(empty_home.contains(
-            "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
+            "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"><col class=\"col-details\"></colgroup>"
         ));
     assert!(empty_home.contains(
-        "<td class=\"empty\" colspan=\"7\">Empty — add an eDonkey link or a torrent above.</td>"
+        "<td class=\"empty\" colspan=\"8\">Empty — add an eDonkey link or a torrent above.</td>"
     ));
-    assert!(empty_home.contains("<td class=\"empty\" colspan=\"5\">Empty — uploads appear here when peers request shared files.</td>"));
+    assert!(empty_home.contains("<td class=\"empty\" colspan=\"6\">Empty — uploads appear here when peers request shared files.</td>"));
     assert!(empty_home.contains(".empty-table thead{display:none}"));
     let empty_files = render_files(&WebState::default());
     assert!(empty_files.contains("<table class=\"data-table empty-table files-table\">"));
@@ -4025,10 +4035,9 @@ fn match_controls_render_candidates_and_find_buttons() {
     assert!(search.contains("name=\"engine\" value=\"kad\""));
     assert!(search.contains("name=\"index\" value=\"0\""));
 
-    let live = bt_controls(2, "movie.bin", false, true);
-    assert!(live.contains("action=\"/bt-match\""));
-    assert!(live.contains("name=\"id\" value=\"2\""));
-    assert!(live.contains(">Find eDonkey</button>"));
+    let live = bt_controls(2, "movie.bin", false);
+    assert!(!live.contains("action=\"/bt-match\""));
+    assert!(live.contains("value=\"bt-pause\""));
 
     state.match_query = "Movie 2024".into();
     state.match_candidates = vec![
@@ -4070,17 +4079,189 @@ fn match_controls_render_candidates_and_find_buttons() {
     assert!(search_html.contains("multi-file torrent not supported yet"));
     assert!(search_html.contains("ed2k://|file|Movie&lt;2024&gt;.mkv|2048|AA|/"));
 
-    let home = render_home(&state);
+    let mut home_state = WebState {
+        bittorrent: vec![BtRow {
+            id: 2,
+            name: "Movie 2024".into(),
+            state: "live".into(),
+            ..BtRow::default()
+        }],
+        auto_matches: vec![AutoMatchRow {
+            torrent_id: 2,
+            query: "Movie 2024".into(),
+            status: "done".into(),
+            error: None,
+            candidates: state.match_candidates.clone(),
+        }],
+        ..WebState::default()
+    };
+    let home = render_home(&home_state);
     assert!(home.contains("Cross-network matches"));
     assert!(home.contains("Movie&lt;2024&gt;.mkv"));
     assert!(home.contains("action=\"/match-attach\""));
+    assert!(home.contains("name=\"torrent_id\" value=\"2\""));
+    assert!(home.contains("name=\"index\" value=\"0\""));
     assert!(home.contains(">Attach</button>"));
+    assert!(home.contains("multi-file torrent not supported yet"));
+    home_state.auto_matches[0].status = "searching".into();
+    home_state.auto_matches[0].candidates.clear();
+    let searching = render_home(&home_state);
+    assert!(searching.contains("Buscando coincidencias automáticamente"));
+    assert!(searching.contains("data-auto-match-signature=\"2:searching:0\""));
+}
 
-    state.match_pending = true;
-    let pending = render_home(&state);
-    assert!(pending.contains("Matching…"));
-    assert!(pending.contains("window.location.reload()"));
-    assert!(pending.contains("setTimeout"));
+#[test]
+fn home_details_toggle_and_panels_render() {
+    let state = WebState {
+        downloads: vec![DownloadRow {
+            name: "file.bin".into(),
+            size: 100,
+            progress: 50,
+            speed: 10,
+            network: Network::Ed2k,
+            stopped: false,
+            peers_downloading: 1,
+            peers_connected: 2,
+            error: Some("boom".into()),
+            known_sources: 3,
+            retry_pending: true,
+        }],
+        uploads: vec![UploadRow {
+            peer_name: "peer".into(),
+            requested: 100,
+            granted: 50,
+            status: "uploading".into(),
+            network: Network::Ed2k,
+        }],
+        bittorrent: vec![BtRow {
+            id: 7,
+            name: "torrent.bin".into(),
+            state: "live".into(),
+            progress_bytes: 50,
+            total_bytes: 100,
+            uploaded_bytes: 10,
+            info_hash: "ab".into(),
+            download_bytes_per_sec: 20,
+            upload_bytes_per_sec: 30,
+            finished: false,
+            live_peers: 1,
+            seeders: 1,
+            connecting_peers: 0,
+            queued_peers: 0,
+            peers: vec![BtPeerRow {
+                address: "203.0.113.5:51413".into(),
+                state: "live".into(),
+                client: "qBittorrent".into(),
+                uploaded_bytes: 512,
+                fetched_bytes: 4096,
+            }],
+        }],
+        bt_dht: Some(BtDhtRow {
+            enabled: true,
+            listen_addr: "0.0.0.0:33355".into(),
+            id: "00112233445566778899aabbccddeeff".into(),
+            ipv4_nodes: 4,
+            ipv6_nodes: 0,
+            outstanding_requests: 1,
+        }),
+        bt_trackers: vec![BtTrackerRow {
+            torrent_id: 7,
+            torrent_name: "torrent.bin".into(),
+            url: "http://tracker.example/announce".into(),
+            status: "ok".into(),
+            latency_ms: Some(12),
+            ..BtTrackerRow::default()
+        }],
+        hybrid_listeners: vec![HybridListenerRow {
+            name: "torrent.bin".into(),
+            address: "0.0.0.0:51414".into(),
+            error: None,
+        }],
+        auto_matches: vec![AutoMatchRow {
+            torrent_id: 7,
+            query: "torrent.bin".into(),
+            status: "done".into(),
+            error: None,
+            candidates: vec![MatchRow {
+                index: 0,
+                source: "Kad".into(),
+                name: "torrent.bin".into(),
+                size: 100,
+                confidence: "High".into(),
+                hash: "aa".repeat(16),
+                torrent_id: Some(7),
+                ed2k_link: Some(format!(
+                    "ed2k://|file|torrent.bin|100|{}|/",
+                    "AA".repeat(16)
+                )),
+                attachable: true,
+                note: None,
+            }],
+        }],
+        ..WebState::default()
+    };
+    let html = render_home(&state);
+    assert!(html.contains("<h2>Añadir</h2>"));
+    assert!(html
+        .contains("<details class=\"add-drawer\"><summary>Añadir enlace eDonkey / Kad</summary>"));
+    assert!(html.contains("<details class=\"add-drawer\"><summary>Añadir torrent</summary>"));
+    assert!(!html.contains("<details class=\"add-drawer\" open>"));
+    assert!(html.contains("<h2>Downloads</h2>"));
+    assert!(html.contains("<h2>Uploads</h2>"));
+    assert!(html.contains(
+        "class=\"details-toggle\" aria-expanded=\"false\" aria-controls=\"download-detail-0\""
+    ));
+    assert!(html.contains("<tr class=\"detail-row\" id=\"download-detail-0\" hidden>"));
+    assert!(html.contains("<dt>Error</dt><dd><span class=\"detail-error\">boom</span></dd>"));
+    assert!(html.contains("<dt>Known sources</dt><dd>3</dd>"));
+    assert!(html.contains("<dt>Retry pending</dt><dd>Yes</dd>"));
+    assert!(html.contains(
+        "class=\"details-toggle\" aria-expanded=\"false\" aria-controls=\"torrent-detail-7\""
+    ));
+    assert!(html.contains("<tr class=\"detail-row\" id=\"torrent-detail-7\" hidden>"));
+    assert!(html.contains("<h3>Torrent peers</h3>"));
+    assert!(html.contains("<h3>BitTorrent diagnostics</h3>"));
+    assert!(html.contains("0.0.0.0:33355"));
+    assert!(html.contains("Hybrid seeding listener"));
+    assert!(html.contains("0.0.0.0:51414"));
+    assert!(html.contains("<h3>Cross-network matches</h3>"));
+    assert!(html.contains("name=\"torrent_id\" value=\"7\""));
+    assert!(html.contains("name=\"index\" value=\"0\""));
+    assert!(html.contains(">Attach</button>"));
+    assert!(html.contains("<tr class=\"detail-row\" id=\"upload-detail-0\" hidden>"));
+    assert!(html.contains("data-auto-match-signature=\"7:done:1\""));
+    assert!(html.contains("function setDetailOpen"));
+    assert!(html.contains("event.key !== 'Escape'"));
+    assert!(html.contains("sessionStorage.getItem('lphant-open-detail')"));
+    assert!(html.contains("data-auto-match-signature"));
+    let json = render_json(&state);
+    assert!(
+        json.contains(
+            "\"auto_matches\":[{\"torrent_id\":7,\"query\":\"torrent.bin\",\"status\":\"done\",\"error\":null,\"candidates\":[{\"index\":0,\"source\":\"Kad\",\"name\":\"torrent.bin\",\"size\":100,\"confidence\":\"High\""
+        ),
+        "{json}"
+    );
+}
+
+#[test]
+fn match_attach_handler_forwards_torrent_scoped_command() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    let worker = std::thread::spawn(move || server.serve_once());
+    let response = http_request(
+        address,
+        "POST",
+        "/match-attach",
+        None,
+        "torrent_id=2&index=0&return_to=%2F",
+    );
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /\r\n"), "{response}");
+    worker.join().unwrap().unwrap();
+    let state = state.read().unwrap();
+    assert_eq!(state.pending_commands, vec!["match-attach 2 0".to_string()]);
+    assert!(state.match_pending);
 }
 
 #[test]
@@ -4289,20 +4470,18 @@ fn bt_diagnostics_render_and_status_json() {
     });
     let home = http_request(address, "GET", "/bittorrent", None, "");
     assert!(home.starts_with("HTTP/1.1 200 OK"), "{home}");
-    assert!(home.contains("<h2>BitTorrent diagnostics</h2>"));
+    assert!(home.contains("<h3>BitTorrent diagnostics</h3>"));
     assert!(home.contains("<span class=\"badge ok\">Enabled</span>"));
     assert!(home.contains("0.0.0.0:51500"));
     assert!(home.contains("00112233445566778899aabbccddeeff"));
     assert!(home.contains("Tracker announces are disabled for this session."));
-    assert!(home.contains("payload&lt;1&gt;.bin"));
     assert!(home.contains("http://tracker.example/announce"));
     assert!(home.contains("udp://tracker.example:80/announce"));
     assert!(home.contains("https://tracker.example/announce"));
     assert!(home.contains("<span class=\"badge ok\">OK</span>"));
     assert!(home.contains("<span class=\"badge danger\">Error</span>"));
     assert!(home.contains("<span class=\"badge neutral\">Configured</span>"));
-    assert!(home.contains("DHT stats reported by librqbit."));
-    assert!(home.contains("<div class=\"table-wrap\"><table class=\"data-table bt-dht-table\">"));
+    assert!(home.contains("· IPv4 8 · IPv6 2 · outstanding 1"));
     assert!(
         home.contains("<div class=\"table-wrap\"><table class=\"data-table bt-trackers-table\">")
     );
@@ -4335,24 +4514,43 @@ fn bt_diagnostics_render_disabled_and_pending_states() {
         bt_dht: Some(BtDhtRow::default()),
         ..WebState::default()
     };
+    let mut torrent = BtRow {
+        id: 4,
+        name: "payload.bin".into(),
+        state: "live".into(),
+        ..BtRow::default()
+    };
+    state.bittorrent.push(torrent.clone());
     let html = render_home(&state);
-    assert!(html.contains("<h2>BitTorrent diagnostics</h2>"));
-    assert!(html.contains("BitTorrent DHT is disabled."));
+    assert!(html.contains("<h3>BitTorrent diagnostics</h3>"));
+    assert!(html.contains("DHT <span class=\"badge neutral\">Disabled</span>"));
     assert!(html.contains("No trackers configured."));
     state.bt_probe_pending = true;
     let pending = render_home(&state);
     assert!(pending.contains("Checking trackers…"));
     assert!(pending.contains("window.location.reload()"));
     let default_home = render_home(&WebState::default());
-    assert!(!default_home.contains("<h2>BitTorrent diagnostics</h2>"));
-    let controls = bt_controls(4, "payload.bin", false, true);
+    assert!(!default_home.contains("<h3>BitTorrent diagnostics</h3>"));
+    let controls = bt_controls(4, "payload.bin", false);
     assert!(controls.contains("class=\"controls bt-controls\""));
-    assert!(controls.contains("action=\"/bt-probe\""));
-    assert!(controls.contains("name=\"id\" value=\"4\""));
-    assert!(controls.contains(">Check trackers</button>"));
-    let without_trackers = bt_controls(4, "payload.bin", false, false);
-    assert!(!without_trackers.contains("action=\"/bt-probe\""));
-    assert!(!without_trackers.contains("Check trackers"));
+    assert!(!controls.contains("action=\"/bt-probe\""));
+    assert!(!controls.contains("action=\"/bt-match\""));
+    assert!(controls.contains("value=\"bt-pause\""));
+    state.bt_probe_pending = false;
+    state.bt_trackers.push(BtTrackerRow {
+        torrent_id: 4,
+        torrent_name: "payload.bin".into(),
+        url: "http://tracker.example/announce".into(),
+        status: "configured".into(),
+        ..BtTrackerRow::default()
+    });
+    let with_tracker = render_home(&state);
+    assert!(with_tracker.contains("action=\"/bt-probe\""));
+    assert!(with_tracker.contains("name=\"id\" value=\"4\""));
+    assert!(with_tracker.contains(">Check trackers</button>"));
+    assert!(with_tracker.contains("action=\"/bt-match\""));
+    assert!(with_tracker.contains(">Buscar coincidencias</button>"));
+
     let mut enabled_empty = WebState {
         bt_dht: Some(BtDhtRow {
             enabled: true,
@@ -4360,15 +4558,18 @@ fn bt_diagnostics_render_disabled_and_pending_states() {
         }),
         ..WebState::default()
     };
-    assert!(render_home(&enabled_empty).contains("peer discovery uses DHT"));
-    enabled_empty.bittorrent.push(BtRow {
-        id: 5,
-        name: "dht-only.bin".into(),
-        state: "live".into(),
-        ..BtRow::default()
+    enabled_empty.bittorrent.push({
+        torrent.state = "live".into();
+        torrent
     });
     let dht_only = render_home(&enabled_empty);
-    assert!(dht_only.contains("dht-only.bin"));
+    assert!(dht_only.contains(
+        "dht-only"
+            .to_string()
+            .replace("dht-only", "payload.bin")
+            .as_str()
+    ));
+    assert!(dht_only.contains("No trackers configured; peer discovery uses DHT."));
     assert!(dht_only.contains("action=\"/bt-match\""));
     assert!(!dht_only.contains("action=\"/bt-probe\""));
     assert!(!dht_only.contains(">Check trackers</button>"));
@@ -4377,10 +4578,29 @@ fn bt_diagnostics_render_disabled_and_pending_states() {
 #[test]
 fn bt_diagnostics_render_hybrid_seeding_listeners_and_json() {
     let state = WebState {
+        bittorrent: vec![
+            BtRow {
+                id: 1,
+                name: "hybrid<1>.bin".into(),
+                state: "live".into(),
+                ..BtRow::default()
+            },
+            BtRow {
+                id: 2,
+                name: "blocked.bin".into(),
+                state: "live".into(),
+                ..BtRow::default()
+            },
+        ],
         hybrid_listeners: vec![
             HybridListenerRow {
                 name: "hybrid<1>.bin".into(),
                 address: "0.0.0.0:51414".into(),
+                error: None,
+            },
+            HybridListenerRow {
+                name: "hybrid<1>.bin".into(),
+                address: "0.0.0.0:51415".into(),
                 error: None,
             },
             HybridListenerRow {
@@ -4392,19 +4612,17 @@ fn bt_diagnostics_render_hybrid_seeding_listeners_and_json() {
         ..WebState::default()
     };
     let html = render_home(&state);
-    assert!(html.contains("<h2>BitTorrent diagnostics</h2>"));
+    assert!(html.contains("<h3>BitTorrent diagnostics</h3>"));
     assert!(html.contains("hybrid&lt;1&gt;.bin"));
     assert!(html.contains("<span class=\"badge ok\">Listening</span>"));
     assert!(html.contains("0.0.0.0:51414"));
     assert!(html.contains("<span class=\"badge danger\">Bind error</span>"));
     assert!(html.contains("blocked.bin"));
     assert!(html.contains("bind 0.0.0.0:51414: Address already in use"));
-    assert!(html
-        .contains("<div class=\"table-wrap\"><table class=\"data-table hybrid-listeners-table\">"));
     let json = render_json(&state);
     assert!(
         json.contains(
-            "\"hybrid_listeners\":[{\"name\":\"hybrid<1>.bin\",\"address\":\"0.0.0.0:51414\",\"error\":null},{\"name\":\"blocked.bin\",\"address\":\"\",\"error\":\"bind 0.0.0.0:51414: Address already in use\"}]"
+            "\"hybrid_listeners\":[{\"name\":\"hybrid<1>.bin\",\"address\":\"0.0.0.0:51414\",\"error\":null},{\"name\":\"hybrid<1>.bin\",\"address\":\"0.0.0.0:51415\",\"error\":null},{\"name\":\"blocked.bin\",\"address\":\"\",\"error\":\"bind 0.0.0.0:51414: Address already in use\"}]"
         ),
         "{json}"
     );

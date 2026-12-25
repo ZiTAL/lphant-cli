@@ -11,7 +11,7 @@ use std::io;
 use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -38,8 +38,8 @@ use lphant_hybrid::{
 };
 use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
 use lphant_web::{
-    BtDhtRow, BtPeerRow, BtRow, BtTrackerRow, DownloadRow, Ed2kConnectionRow, KadRow, MatchRow,
-    Network, SearchRow, ServerRow, SharedRow, UploadRow, WebServer, WebState,
+    AutoMatchRow, BtDhtRow, BtPeerRow, BtRow, BtTrackerRow, DownloadRow, Ed2kConnectionRow, KadRow,
+    MatchRow, Network, SearchRow, ServerRow, SharedRow, UploadRow, WebServer, WebState,
 };
 
 use crate::command::{
@@ -128,6 +128,10 @@ pub struct Session {
     match_query: String,
     match_candidates: Vec<MatchCandidate>,
     match_error: Option<String>,
+    /// Automatic cross-network matching state per managed torrent id.
+    auto_matches: HashMap<usize, AutoMatchEntry>,
+    auto_match_tx: Sender<AutoMatchResult>,
+    auto_match_rx: Receiver<AutoMatchResult>,
     /// Last explicit tracker diagnostic results per managed torrent id.
     bt_tracker_probes: HashMap<usize, BtProbeCache>,
     pub kad: Option<Arc<KadService>>,
@@ -203,6 +207,24 @@ struct HybridDownload {
     edk_active: bool,
     stopped: bool,
     finalized: bool,
+}
+
+#[derive(Debug, Clone)]
+struct AutoMatchEntry {
+    query: String,
+    /// `pending`, `searching`, `done`, `error` or `skipped`.
+    status: String,
+    candidates: Vec<MatchCandidate>,
+    error: Option<String>,
+    attempts: u8,
+    next_attempt: Option<Instant>,
+    in_flight: bool,
+}
+
+struct AutoMatchResult {
+    torrent_id: usize,
+    ed2k: Result<Vec<SearchResultItem>, String>,
+    kad: Result<Vec<KadKeyword>, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -406,6 +428,7 @@ pub fn ensure_config_file(path: &Path) -> Result<(), String> {
 impl Session {
     pub fn new(config: Config, servers: Vec<ServerMetEntry>) -> Self {
         let rate = RateControl::new(&config);
+        let (auto_match_tx, auto_match_rx) = mpsc::channel();
         Self {
             config,
             servers,
@@ -432,6 +455,9 @@ impl Session {
             match_query: String::new(),
             match_candidates: Vec::new(),
             match_error: None,
+            auto_matches: HashMap::new(),
+            auto_match_tx,
+            auto_match_rx,
             bt_tracker_probes: HashMap::new(),
             kad: None,
             kad_error: None,
@@ -966,20 +992,10 @@ impl Session {
             .match_candidates
             .iter()
             .enumerate()
-            .map(|(index, candidate)| MatchRow {
-                index,
-                source: candidate.source.clone(),
-                name: candidate.name.clone(),
-                size: candidate.size,
-                confidence: candidate.confidence.label().to_string(),
-                hash: candidate.hash.clone(),
-                torrent_id: candidate.torrent_id,
-                ed2k_link: candidate.ed2k_link.clone(),
-                attachable: candidate.attachable,
-                note: candidate.note.clone(),
-            })
+            .map(|(index, candidate)| match_row(index, candidate))
             .collect();
         state.match_error = self.match_error.clone();
+        state.auto_matches = self.auto_match_rows();
         state
     }
 
@@ -1439,6 +1455,7 @@ impl Session {
             Command::BitTorrent(action) => self.handle_bt(action),
             other => format!("not implemented yet: {other:?}\n"),
         };
+        self.poll_auto_matches();
         self.refresh_web();
         output
     }
@@ -3028,6 +3045,283 @@ impl Session {
         }
     }
 
+    fn auto_match_rows(&self) -> Vec<AutoMatchRow> {
+        let mut rows: Vec<AutoMatchRow> = self
+            .auto_matches
+            .iter()
+            .map(|(&torrent_id, entry)| AutoMatchRow {
+                torrent_id,
+                query: entry.query.clone(),
+                status: entry.status.clone(),
+                error: entry.error.clone(),
+                candidates: entry
+                    .candidates
+                    .iter()
+                    .enumerate()
+                    .map(|(index, candidate)| match_row(index, candidate))
+                    .collect(),
+            })
+            .collect();
+        rows.sort_by_key(|row| row.torrent_id);
+        rows
+    }
+
+    fn refresh_local_auto_matches(&mut self) {
+        if self.search_results.is_empty() && self.kad_search_results.is_empty() {
+            return;
+        }
+        let Some(bittorrent) = self.bittorrent.clone() else {
+            return;
+        };
+        let torrents = bittorrent.list();
+        for torrent in torrents {
+            if self.bt_hybrids.contains_key(&torrent.id) {
+                continue;
+            }
+            let Some(bytes) = bittorrent.torrent_bytes(torrent.id) else {
+                continue;
+            };
+            let Ok(info) = TorrentInfo::parse(&bytes) else {
+                continue;
+            };
+            if !info.single_file || info.files.len() != 1 {
+                continue;
+            }
+            let candidates = candidates_for_torrent(
+                torrent.id,
+                &info,
+                &self.search_results,
+                &self.kad_search_results,
+            );
+            if candidates.is_empty() {
+                continue;
+            }
+            let entry = self
+                .auto_matches
+                .entry(torrent.id)
+                .or_insert_with(|| AutoMatchEntry {
+                    query: info.name.clone(),
+                    status: "done".to_string(),
+                    candidates: Vec::new(),
+                    error: None,
+                    attempts: 0,
+                    next_attempt: None,
+                    in_flight: false,
+                });
+            merge_auto_match_candidates(&mut entry.candidates, candidates);
+            entry.query = info.name;
+            if !entry.in_flight {
+                entry.status = "done".to_string();
+                entry.error = None;
+                entry.next_attempt = None;
+            }
+        }
+    }
+
+    fn apply_auto_match_result(&mut self, result: AutoMatchResult) {
+        let Some(entry) = self.auto_matches.get_mut(&result.torrent_id) else {
+            return;
+        };
+        entry.in_flight = false;
+        let edk_ok = result.ed2k.is_ok();
+        let kad_ok = result.kad.is_ok();
+        let edk_results: &[SearchResultItem] = result.ed2k.as_deref().unwrap_or(&[]);
+        let kad_results: &[KadKeyword] = result.kad.as_deref().unwrap_or(&[]);
+        let parsed = self
+            .bittorrent
+            .as_ref()
+            .and_then(|bt| bt.torrent_bytes(result.torrent_id))
+            .and_then(|bytes| TorrentInfo::parse(&bytes).ok())
+            .filter(|info| info.single_file && info.files.len() == 1);
+        if let Some(info) = parsed {
+            let candidates =
+                candidates_for_torrent(result.torrent_id, &info, edk_results, kad_results);
+            merge_auto_match_candidates(&mut entry.candidates, candidates);
+            entry.query = info.name;
+        }
+        let mut errors = Vec::new();
+        if let Err(error) = &result.ed2k {
+            errors.push(format!("eDonkey: {error}"));
+        }
+        if let Err(error) = &result.kad {
+            errors.push(format!("Kad: {error}"));
+        }
+        if (edk_ok || kad_ok) && !(errors.len() == 2 && entry.candidates.is_empty()) {
+            entry.status = "done".to_string();
+            entry.error = (!errors.is_empty()).then(|| errors.join("; "));
+            if !errors.is_empty() && entry.candidates.is_empty() {
+                entry.status = "done".to_string();
+            }
+        } else if entry.candidates.is_empty() {
+            entry.status = "error".to_string();
+            entry.error = Some(errors.join("; "));
+            if entry.attempts < 3 {
+                entry.next_attempt = Some(Instant::now() + Duration::from_secs(30));
+            }
+        } else {
+            entry.status = "done".to_string();
+            entry.error = Some(errors.join("; "));
+        }
+    }
+
+    fn poll_auto_matches(&mut self) {
+        while let Ok(result) = self.auto_match_rx.try_recv() {
+            self.apply_auto_match_result(result);
+        }
+        if self.web_state.is_none() {
+            return;
+        }
+        let Some(bittorrent) = self.bittorrent.clone() else {
+            self.auto_matches.clear();
+            return;
+        };
+        let torrents = bittorrent.list();
+        let active_ids: HashSet<usize> = torrents.iter().map(|torrent| torrent.id).collect();
+        self.auto_matches
+            .retain(|id, _| active_ids.contains(id) && !self.bt_hybrids.contains_key(id));
+        for torrent in &torrents {
+            if self.bt_hybrids.contains_key(&torrent.id) {
+                continue;
+            }
+            let Some(bytes) = bittorrent.torrent_bytes(torrent.id) else {
+                continue;
+            };
+            let Ok(info) = TorrentInfo::parse(&bytes) else {
+                let entry = self
+                    .auto_matches
+                    .entry(torrent.id)
+                    .or_insert_with(|| AutoMatchEntry {
+                        query: format!("torrent {}", torrent.id),
+                        status: "error".to_string(),
+                        candidates: Vec::new(),
+                        error: None,
+                        attempts: 0,
+                        next_attempt: None,
+                        in_flight: false,
+                    });
+                entry.status = "error".to_string();
+                entry.error = Some("invalid torrent metadata".to_string());
+                entry.next_attempt = None;
+                continue;
+            };
+            let single = info.single_file && info.files.len() == 1;
+            let entry = self
+                .auto_matches
+                .entry(torrent.id)
+                .or_insert_with(|| AutoMatchEntry {
+                    query: info.name.clone(),
+                    status: if single {
+                        "pending".to_string()
+                    } else {
+                        "skipped".to_string()
+                    },
+                    candidates: Vec::new(),
+                    error: (!single)
+                        .then(|| "only single-file torrents are matched automatically".to_string()),
+                    attempts: 0,
+                    next_attempt: single.then(Instant::now),
+                    in_flight: false,
+                });
+            if entry.attempts == 0 && !entry.in_flight {
+                entry.query = info.name.clone();
+            }
+            if !single {
+                entry.status = "skipped".to_string();
+                entry.error =
+                    Some("only single-file torrents are matched automatically".to_string());
+                entry.next_attempt = None;
+            } else if entry.status == "skipped" {
+                entry.status = "pending".to_string();
+                entry.error = None;
+                entry.next_attempt = Some(Instant::now());
+            }
+        }
+        self.refresh_local_auto_matches();
+        let now = Instant::now();
+        let active = self
+            .auto_matches
+            .values()
+            .filter(|entry| entry.in_flight)
+            .count();
+        let mut slots = 2usize.saturating_sub(active);
+        let mut ready: Vec<usize> = self
+            .auto_matches
+            .iter()
+            .filter(|(_, entry)| {
+                !entry.in_flight
+                    && entry.attempts < 3
+                    && matches!(entry.status.as_str(), "pending" | "error")
+                    && entry.next_attempt.is_some_and(|at| at <= now)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        ready.sort_unstable();
+        for id in ready {
+            if slots == 0 {
+                break;
+            }
+            let Some(query) = self.auto_matches.get(&id).map(|entry| entry.query.clone()) else {
+                continue;
+            };
+            let edk_handle = self.ed2k.as_ref().map(Ed2kService::search_handle);
+            let kad = self.kad.clone();
+            let targets = self.global_search_targets();
+            let sender = self.auto_match_tx.clone();
+            let spawned = std::thread::Builder::new()
+                .name(format!("lphant-match-{id}"))
+                .spawn(move || {
+                    let global_handle = (!targets.is_empty()).then(|| {
+                        let query = query.clone();
+                        std::thread::spawn(move || {
+                            global_search_udp(&targets, &query, Duration::from_secs(3))
+                        })
+                    });
+                    let local = match &edk_handle {
+                        Some(handle) => handle.search(&query, Duration::from_secs(5)),
+                        None => Err(io::Error::new(
+                            io::ErrorKind::NotConnected,
+                            "eDonkey service disabled",
+                        )),
+                    };
+                    let global = global_handle
+                        .and_then(|handle| handle.join().ok())
+                        .unwrap_or_default();
+                    let ed2k = combine_auto_ed2k_results(local, global);
+                    let kad_key = kad_keyword_key(&query);
+                    let kad = match (&kad, NodeId::from_hex(&kad_key)) {
+                        (Some(service), Some(key)) => service
+                            .lookup_keywords(key, Duration::from_secs(5))
+                            .map_err(|error| error.to_string()),
+                        (Some(_), None) => Err("invalid Kad keyword key".to_string()),
+                        (None, _) => Err("Kad is disabled".to_string()),
+                    };
+                    let _ = sender.send(AutoMatchResult {
+                        torrent_id: id,
+                        ed2k,
+                        kad,
+                    });
+                });
+            match spawned {
+                Ok(_) => {
+                    if let Some(entry) = self.auto_matches.get_mut(&id) {
+                        entry.in_flight = true;
+                        entry.status = "searching".to_string();
+                        entry.attempts = entry.attempts.saturating_add(1);
+                        entry.next_attempt = None;
+                    }
+                    slots = slots.saturating_sub(1);
+                }
+                Err(error) => {
+                    if let Some(entry) = self.auto_matches.get_mut(&id) {
+                        entry.status = "error".to_string();
+                        entry.error = Some(format!("auto match worker: {error}"));
+                        entry.next_attempt = Some(Instant::now() + Duration::from_secs(30));
+                    }
+                }
+            }
+        }
+    }
+
     fn begin_match(&mut self, query: String) {
         self.match_query = query;
         self.match_candidates.clear();
@@ -3278,7 +3572,14 @@ impl Session {
 
     pub fn match_attach(&mut self, torrent_id: Option<usize>, index: usize) -> String {
         self.match_error = None;
-        let Some(candidate) = self.match_candidates.get(index).cloned() else {
+        let auto_candidate = torrent_id.and_then(|expected_id| {
+            self.auto_matches
+                .get(&expected_id)
+                .and_then(|entry| entry.candidates.get(index))
+                .cloned()
+        });
+        let Some(candidate) = auto_candidate.or_else(|| self.match_candidates.get(index).cloned())
+        else {
             let error = "invalid candidate index".to_string();
             self.match_error = Some(error.clone());
             return format!("match-attach: {error}\n");
@@ -3424,6 +3725,7 @@ impl Session {
     pub fn tick(&mut self) {
         self.poll_pending_hybrid_attachments();
         self.poll_hybrids();
+        self.poll_auto_matches();
         self.drain_transfer_events();
         self.poll_kad_source_queries();
         self.retry_pending_transfers();
@@ -4433,6 +4735,7 @@ impl Session {
                     Ok(()) => {
                         self.bt_attachments.remove(&id);
                         self.bt_tracker_probes.remove(&id);
+                        self.auto_matches.remove(&id);
                         self.pending_hybrid_attachments
                             .retain(|(pending, _)| *pending != id);
                         if let Some(hash) = self.bt_hybrids.remove(&id) {
@@ -4643,6 +4946,66 @@ fn state_name(state: u8) -> &'static str {
 /// Filters eDonkey and Kad search results down to exact-size candidates for
 /// one single-file torrent, deduplicating by MD4 and keeping only High/Medium
 /// normalized-name matches.
+fn match_row(index: usize, candidate: &MatchCandidate) -> MatchRow {
+    MatchRow {
+        index,
+        source: candidate.source.clone(),
+        name: candidate.name.clone(),
+        size: candidate.size,
+        confidence: candidate.confidence.label().to_string(),
+        hash: candidate.hash.clone(),
+        torrent_id: candidate.torrent_id,
+        ed2k_link: candidate.ed2k_link.clone(),
+        attachable: candidate.attachable,
+        note: candidate.note.clone(),
+    }
+}
+
+fn merge_auto_match_candidates(existing: &mut Vec<MatchCandidate>, incoming: Vec<MatchCandidate>) {
+    for candidate in incoming {
+        if let Some(slot) = existing
+            .iter_mut()
+            .find(|current| current.hash == candidate.hash)
+        {
+            if candidate.confidence > slot.confidence {
+                *slot = candidate;
+            }
+        } else {
+            existing.push(candidate);
+        }
+    }
+    existing.sort_by(|left, right| {
+        right
+            .confidence
+            .cmp(&left.confidence)
+            .then(left.source.cmp(&right.source))
+            .then(left.name.cmp(&right.name))
+            .then(left.size.cmp(&right.size))
+    });
+    existing.truncate(50);
+}
+
+fn combine_auto_ed2k_results(
+    local: io::Result<Vec<SearchResultItem>>,
+    global: Vec<SearchResultItem>,
+) -> Result<Vec<SearchResultItem>, String> {
+    let mut results = Vec::new();
+    let local_error = match local {
+        Ok(local) => {
+            merge_search_results(&mut results, local);
+            None
+        }
+        Err(error) => Some(error.to_string()),
+    };
+    merge_search_results(&mut results, global);
+    if results.is_empty() {
+        if let Some(error) = local_error {
+            return Err(error);
+        }
+    }
+    Ok(results)
+}
+
 fn candidates_for_torrent(
     torrent_id: usize,
     torrent: &TorrentInfo,
@@ -5317,6 +5680,7 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.match_query = snapshot.match_query;
     target.match_candidates = snapshot.match_candidates;
     target.match_error = snapshot.match_error;
+    target.auto_matches = snapshot.auto_matches;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

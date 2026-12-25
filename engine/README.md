@@ -6,7 +6,9 @@ reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
 (2026-12-25): port completado en la versión `0.5.21` (release publicada en
 GitHub), con validación real G4/G5 y suite completa en verde; en `main`
 (pendiente de release) el listener de seeding híbrido es configurable con
-`HybridListenPort` / `--hybrid-port`. `0.5.21` pule el
+`HybridListenPort` / `--hybrid-port`, Home muestra solo **Downloads** y
+**Uploads** con botón **Detalles** por elemento y la **cross-network** se
+busca automáticamente para torrents de un fichero. `0.5.21` pule el
 resto de páginas web (estados vacíos accionables, badges neutros, tablas y
 acciones adaptables y error de login asociado al campo); `0.5.20` pule la
 UI web de Home/BitTorrent y Search (badges semánticos, ayuda contextual,
@@ -69,7 +71,7 @@ logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
 | `crates/ed2k` | Cola de subidas y créditos (modelo) | ✅ con tests |
 | `crates/ed2k` | Servicio persistente (login/search/fuentes/descargas/subidas) | ✅ con tests |
 | `crates/ed2k` | Lista de servidores (`GetServerList`) y merge persistente | ✅ con tests |
-| `crates/hybrid` | Híbrido real eDonkey + BitTorrent (`.part` compartido, MD4/SHA-1, BT worker HTTP/UDP/DHT y seeding) y matcher cruzado (normalización, tamaño exacto, `High`/`Medium`) | ✅ con tests |
+| `crates/hybrid` | Híbrido real eDonkey + BitTorrent (`.part` compartido, MD4/SHA-1, BT worker HTTP/UDP/DHT y seeding) y matcher cruzado (normalización, tamaño exacto, `High`/`Medium`; búsqueda automática por torrent en web) | ✅ con tests |
 | `crates/web` | HTTP + login/cookie por sesión, `addlink`, Config agrupada/tipada con auto-save, `/files`, `/servers`, búsqueda unificada, logo/favicon | ✅ con tests |
 | `crates/kad` | `NodeId` 128-bit, routing, mensajes Kad2 y nodo UDP | ✅ con tests |
 | `crates/kad` | `KadService` (hilo receptor, bootstrap/get_peers/publish) | ✅ con tests |
@@ -155,8 +157,10 @@ La web actual sirve una shell con navegación **Home**, **Search**, **Files**,
 **Servers**, **Config**, **Status** y **Logout**, manteniendo los alias `.asp`
 heredados (`/KadPage.asp`, `/BittorrentPage.asp`, etc.) y exponiendo estado en
 `/api/status` (con `network`, `config`, búsqueda eDonkey/Kad, `shared`,
-`bt_dht`/`bt_trackers_enabled`/`bt_trackers` y `hybrid_listeners` con
-`name`/`address`/`error` además de los campos previos):
+`bt_dht`/`bt_trackers_enabled`/`bt_trackers`, `hybrid_listeners` con
+`name`/`address`/`error` y `auto_matches` por torrent con
+`torrent_id`/`query`/`status`/`error`/`candidates`, además de los campos
+previos):
 
 - `/server` (alias `/servers`): estado de conexión eDonkey, ID/HighID/LowID,
   reconexiones y último error; tabla `server.met` con usuarios, ficheros, ping,
@@ -192,18 +196,21 @@ heredados (`/KadPage.asp`, `/BittorrentPage.asp`, etc.) y exponiendo estado en
   `Kad IP`. `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` =
   ilimitado) están en **Network** y limitan el total combinado eDonkey/Kad +
   BitTorrent con reparto justo automático y cambios en caliente.
+- Home: vista simple con **Añadir** (desplegables eDonkey/Kad y torrent),
+  **Downloads** y **Uploads**; cada fila tiene **Detalles**
+  (`aria-expanded`/`aria-controls`, `Esc` cierra) que abre bajo la fila la
+  información adicional: bytes exactos, error/fuentes/reintentos, peers de
+  torrent, **BitTorrent diagnostics** (DHT, trackers configurados y última
+  sonda), listener híbrido y **Cross-network matches** automáticos por torrent
+  (candidatos `High`/`Medium` con **Attach** explícito y **Buscar
+  coincidencias** manual). Los torrents de un fichero buscan automáticamente
+  en eDonkey/Kad en segundo plano al resolver metadatos y al recibir
+  resultados de búsqueda; nunca se adjunta nada sin pulsar **Attach**.
 - `/search`: una consulta lanza búsqueda eDonkey y Kad a la vez y muestra una
   tabla combinada con badge de red, orden `size`/`availability` y errores
   independientes; conserva las acciones de descarga y añade **Find torrent**
-  por resultado. Home/BitTorrent añade **Find eDonkey** por torrent y la tabla
-  **Cross-network matches** con candidatos (`High`/`Medium`), avisos de
-  multi-fichero y **Attach** explícito; el matcher nunca adjunta solo y en
-  primer plano recarga mientras el REPL procesa la cola. Home/BitTorrent
-  muestra además **BitTorrent diagnostics** (stats DHT, trackers configurados
-  con URL saneada, estado/error/latencia/intervalo/seeders/leechers/peers de la
-  última sonda y botón **Check trackers** vía `POST /bt-probe`), y la tabla
-  **Hybrid seeding listeners** con estado/badge (`Listening`/`Bind error`/
-  `Disabled`), dirección y error de bind de cada descarga híbrida.
+  por resultado para cruzar un resultado con torrents gestionados o un
+  `.torrent` local.
 - `/assets/lphant-logo.svg`: logo/favicon servido sin login; el pulido
   Cimientos UI/UX añade jerarquía en Status, badges semánticos y feedback
   Working/Done/Error en formularios y acciones de servidor.

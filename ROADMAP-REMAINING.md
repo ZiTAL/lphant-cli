@@ -5,11 +5,12 @@ Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
 Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 458 tests en `main` (395 en `v0.5.17`, 414 en
+por el usuario el 2026-12-23; 463 tests en `main` (395 en `v0.5.17`, 414 en
 `v0.5.18`, 455 en `v0.5.21`; +41 por el híbrido real eDonkey+BitTorrent, su
 ampliación BT, el matcher cruzado manual y el diagnóstico de trackers/DHT
-BitTorrent, +2 por el puerto de seeding híbrido configurable y +1 por el
-diagnóstico web/API del listener híbrido);
+BitTorrent, +2 por el puerto de seeding híbrido configurable, +1 por el
+diagnóstico web/API del listener híbrido y +5 por Home simplificada,
+cross-network automática y sus tests de UI/sesión);
 versión `0.5.19` publicada en GitHub el 2026-12-24 y desplegada en `opi5`
 (ARM64) con el híbrido real, la ampliación BT, el matcher cruzado manual y el
 diagnóstico de trackers/DHT; `v0.5.20` publicada y desplegada en `opi5`
@@ -726,6 +727,35 @@ Trabajo local sobre `main` (sin tag ni release; `v0.5.22` solo con aprobación):
   `~32 KB/s` en seeding; `lphant.service` activo, web 302 `/login`.
 - `config.xml` intacto (`2cc432...5e16a5f`), sin tocar config/torrent/ISO ni
   `opencode.sh`.
+
+## AA. Post-v0.5.21 — Home simplificada y cross-network automática (2026-12-25) — [x]
+
+- Home rediseñada: solo **Añadir** (formularios en desplegables `<details>`
+  cerrados), **Downloads** y **Uploads**; cada fila (descarga, torrent,
+  upload) tiene botón **Detalles** (`aria-expanded`/`aria-controls`) que
+  despliega debajo la información adicional: bytes exactos, error/fuentes/
+  reintentos, peers, DHT/trackers, listener híbrido y candidatos cruzados;
+  `Esc` cierra, se mantiene un panel abierto y se conserva tras refresco.
+- Diagnostics de torrent disponibles por elemento (DHT, trackers, sonda
+  manual **Check trackers**, **Buscar coincidencias**) y se eliminan las
+  tarjetas permanentes **Cross-network matches**, **BitTorrent diagnostics** y
+  **Torrent peers** de Home.
+- Cross-network automática: `Ed2kSearchHandle` en `lphant-ed2k`; sesiones con
+  web lanzan búsqueda de fondo al resolver metadatos de torrents de un
+  fichero (eDonkey + UDP global + Kad keyword), con reintentos 30 s (máx. 3),
+  sin bloquear REPL/web; los resultados de búsquedas explícitas se cruzan
+  localmente sin nueva consulta; torrents multi-fichero se marcan `skipped`.
+  Estado por torrent en `WebState.auto_matches`/`/api/status` y `Attach`
+  manual con `match-attach <torrent_id> <index>` (candidatos del torrent).
+- Tests: **463** en total (+5: 2 web de detalles/POST y 3 de sesión con mock
+  TCP eDonkey, adjunto por torrent y multi-fichero); `cargo fmt --all
+  --check`, `cargo test --workspace`, `./tests/all.sh` y `clippy -D warnings`
+  con `/usr/bin/rustc` en verde. Playwright/Chromium sobre release local:
+  21/21 checks en escritorio `1366×768` y móvil `390×844` (drawers cerrados,
+  detalles ocultos/abrir/cerrar, `aria-expanded`, `Esc`, secciones de detalle,
+  sin overflow horizontal ni errores de consola).
+- **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
+  explícita.
 
 ## Criterio de terminación del bucle
 

@@ -1,10 +1,12 @@
 # Roadmap — lphant-cli
 
 > Estado actual (2026-12-25): release `v0.5.21` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **458 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
+> desplegada en `opi5` (ARM64); **463 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
 > cambios pendientes de release `v0.5.22`: puerto de seeding híbrido
-> configurable con `HybridListenPort` / `--hybrid-port`, 42 claves, y
-> diagnóstico web/API del listener híbrido (`hybrid_listeners`);
+> configurable con `HybridListenPort` / `--hybrid-port`, 42 claves,
+> diagnóstico web/API del listener híbrido (`hybrid_listeners`), Home
+> simplificada con **Detalles** por elemento y cross-network automática
+> (`auto_matches`);
 > `0.5.19` añade el híbrido real
 > eDonkey + BitTorrent con `.part` compartido, verificación cruzada MD4/SHA-1,
 > persistencia, matcher cruzado manual CLI+web con confirmación explícita y
@@ -546,9 +548,14 @@ verde).
   detener descargas salientes; `attach`/`match-attach` imprimen
   `hybrid bt listener: <addr>` o `hybrid bt listener disabled: <error>`.
 - **Diagnóstico web/API**: `hybrid_listeners` en `WebState`/`/api/status` y
-  tabla **Hybrid seeding listeners** en la tarjeta **BitTorrent diagnostics**
-  (badges `Listening`/`Bind error`/`Disabled`, dirección y error saneado).
-- **Tests**: **458** en `main`; `fmt`, `cargo test --workspace`,
+  listeners híbridos visibles en los detalles de cada torrent/descarga.
+- **Home simplificada y cross-network automática**: solo **Añadir**
+  (drawers), **Downloads** y **Uploads** con botón **Detalles** por fila;
+  búsqueda automática de eDonkey/UDP/Kad para torrents de un fichero con
+  `auto_matches` por torrent en `/api/status`, cruce local de resultados y
+  **Attach** manual (`match-attach <torrent_id> <index>`), multi-fichero
+  `skipped`; Playwright 21/21 checks escritorio/móvil.
+- **Tests**: **463** en `main`; `fmt`, `cargo test --workspace`,
   `./tests/all.sh` y `clippy -D warnings` con `/usr/bin/rustc` en verde.
 - **Pendiente**: release `v0.5.22` y despliegue en `opi5` solo con aprobación
   explícita (el deploy migraría `config.xml` a 42 claves).

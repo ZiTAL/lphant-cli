@@ -31,6 +31,7 @@ pub use part::*;
 pub use protocol::*;
 pub use server::*;
 pub use servermet::*;
+pub use service::Ed2kSearchHandle;
 pub use shared::*;
 pub use tags::*;
 pub use udp::*;

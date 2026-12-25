@@ -6,7 +6,7 @@ Motor **Lphant** en Rust: cliente de consola y front-end web para eDonkey2000,
 Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
-`bittorrent`, `hybrid`, `web` y `cli`, y el binario `lphant-engine`. Incluye **455
+`bittorrent`, `hybrid`, `web` y `cli`, y el binario `lphant-engine`. Incluye **463
 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
@@ -161,9 +161,9 @@ La web incluye navegación **Home**, **Search**, **Files**, **Servers**,
 de conexión/prioridades y acciones de servidor, carga de `server.met` por URL o
 fichero, ficheros compartidos con prioridad auto-guardada, configuración
 agrupada con controles tipados y auto-save, búsqueda combinada eDonkey+Kad
-ordenable, matcher cruzado manual con **Find torrent** / **Find eDonkey** y
-tabla de candidatos con **Attach**, diagnóstico de trackers/DHT BitTorrent con
-**Check trackers**, y controles de descargas y BitTorrent vía `/control`.
+ordenable y Home simplificada con **Downloads**/**Uploads**, botón **Detalles**
+por fila (diagnóstico DHT/trackers, peers, listener híbrido y matcher), y
+cross-network automática por torrent con **Attach** manual.
 
 ## Build y paquete
 
@@ -209,8 +209,11 @@ ejecución.
 - **Pendiente de release (2026-12-25):** puerto de seeding híbrido
   configurable con `HybridListenPort` (0 = efímero) y `--hybrid-port`;
   `config.xml` pasa a 42 claves, `attach` informa del listener o del error de
-  bind y Home/diagnóstico + `/api/status` exponen `hybrid_listeners`.
-  **458 tests**.
+  bind; Home simplificada (solo **Downloads** y **Uploads**, formularios en
+  desplegables y botón **Detalles** por elemento con toda la información
+  adicional) y **cross-network automática** para torrents de un fichero con
+  candidatos por torrent en `auto_matches`/detalles (Attach manual).
+  **463 tests**.
 - **Release `v0.5.21`:** publicada en GitHub el 2026-12-24 y desplegada en
   `opi5` (ARM64) con el pulido UI/UX del resto de páginas web (estados vacíos
   accionables, badges neutros, tablas y acciones adaptables y error de login

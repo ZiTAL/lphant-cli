@@ -186,6 +186,17 @@ pub struct MatchRow {
     pub note: Option<String>,
 }
 
+/// Automatic cross-network matching state for one managed torrent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AutoMatchRow {
+    pub torrent_id: usize,
+    pub query: String,
+    /// `pending`, `searching`, `done`, `error` or `skipped`.
+    pub status: String,
+    pub error: Option<String>,
+    pub candidates: Vec<MatchRow>,
+}
+
 /// Sort key available on `/search` (`size` or `availability`, i.e. sources).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SearchSort {
@@ -417,6 +428,8 @@ pub struct WebState {
     pub match_query: String,
     pub match_candidates: Vec<MatchRow>,
     pub match_error: Option<String>,
+    /// Automatic per-torrent cross-network search state shown in item details.
+    pub auto_matches: Vec<AutoMatchRow>,
     /// A foreground match command is queued for the REPL loop.
     pub match_pending: bool,
     /// Unix control socket of the daemon that `POST /control` forwards
@@ -460,6 +473,7 @@ impl Default for WebState {
             match_query: String::new(),
             match_candidates: Vec::new(),
             match_error: None,
+            auto_matches: Vec::new(),
             match_pending: false,
             control_socket: None,
             pending_commands: Vec::new(),
@@ -1362,11 +1376,17 @@ fn handle_match_attach(
             "bad match attach request\n",
         );
     };
+    let torrent_id = request_param(request, &["torrent_id"])
+        .and_then(|value| value.trim().parse::<usize>().ok());
     let return_to = request_param(request, &["return_to"])
         .filter(|value| matches!(value.as_str(), "/search" | "/bittorrent" | "/"))
         .unwrap_or_else(|| "/search".to_string());
+    let command = match torrent_id {
+        Some(id) => format!("match-attach {id} {index}"),
+        None => format!("match-attach {index}"),
+    };
     queue_match_pending(state);
-    match dispatch_web_command(state, &format!("match-attach {index}")) {
+    match dispatch_web_command(state, &command) {
         Ok(_) => {}
         Err(error) => {
             clear_match_pending(state);
@@ -2107,20 +2127,46 @@ tr:last-child td{border-bottom:0}
 .filter.active{border-color:var(--accent);background:var(--accent);color:var(--surface)}
 .forms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 24px}
 .forms-grid .card{margin:0}
+.add-card{margin-bottom:24px}
+.add-drawer{margin:8px 0 0;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle)}
+.add-drawer summary{display:flex;align-items:center;min-height:44px;color:var(--ink);font-weight:600;cursor:pointer;list-style:none}
+.add-drawer summary::-webkit-details-marker{display:none}
+.add-drawer summary::after{margin-left:auto;color:var(--muted);content:"+"}
+.add-drawer[open] summary::after{content:"−"}
+.add-drawer form{margin:12px 0 16px}
+.details-toggle{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font-size:14px;font-weight:600;white-space:nowrap}
+.details-toggle:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.details-chevron{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s ease}
+.details-toggle[aria-expanded="true"] .details-chevron{transform:rotate(180deg)}
+.detail-row[hidden]{display:none}
+.detail-row td{padding:0 16px 16px;background:var(--surface-subtle)}
+.data-table tbody tr.detail-row:nth-child(even),.data-table tbody tr.detail-row:hover{background:transparent}
+.detail-panel{display:grid;gap:16px;padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px 16px;margin:0}
+.detail-grid div{display:grid;gap:4px}
+.detail-grid dt{color:var(--muted);font-size:13px;font-weight:600}
+.detail-grid dd{margin:0;overflow-wrap:anywhere}
+.detail-grid code{overflow-wrap:anywhere}
+.detail-section{display:grid;gap:8px}
+.detail-section h3{margin:0;font-size:16px}
+.detail-section .muted{margin:0}
+.detail-actions{display:flex;flex-wrap:wrap;gap:8px}
+.detail-error{color:var(--danger);font-weight:600;overflow-wrap:anywhere}
 .badge{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:14px;font-weight:600;white-space:nowrap}
 .badge.ok{background:var(--ok-soft);color:var(--ok)}
 .badge.neutral{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
 .badge.danger{background:var(--danger-soft);color:var(--danger)}
 .data-table th.num,.data-table td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.downloads-table{table-layout:fixed;min-width:1040px}
+.downloads-table{table-layout:fixed;min-width:1120px}
 .downloads-table .col-name{width:auto}
 .downloads-table .col-network{width:104px}
 .downloads-table .col-size{width:100px}
 .downloads-table .col-progress{width:220px}
 .downloads-table .col-speed{width:110px}
 .downloads-table .col-peers{width:72px}
-.downloads-table .col-controls{width:280px}
-.bt-controls{flex-wrap:wrap;justify-content:flex-end;align-content:center;width:252px}
+.downloads-table .col-controls{width:196px}
+.downloads-table .col-details{width:124px}
+.bt-controls{flex-wrap:nowrap;justify-content:flex-end;align-content:center;width:auto}
 .downloads-table td{padding:12px}
 .downloads-table td:first-child,.downloads-table th:first-child{padding-left:16px}
 .downloads-table td:last-child,.downloads-table th:last-child{padding-right:16px}
@@ -2168,7 +2214,7 @@ tr:last-child td{border-bottom:0}
 .login-card button{width:100%}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:720px){.toolbar{padding:8px 16px;flex-wrap:nowrap}.toolbar .brand{margin-right:0;padding-left:0}.nav-toggle{display:inline-flex}.toolbar nav{display:none;position:absolute;left:0;right:0;top:100%;z-index:900;flex-direction:column;align-items:stretch;gap:4px;padding:8px 16px 12px;background:var(--surface);border-bottom:1px solid var(--line);box-shadow:0 8px 16px rgba(16,24,40,.08)}.toolbar.nav-open nav{display:flex}.toolbar nav .normal{width:100%;justify-content:flex-start;min-height:44px;padding:8px 12px}.toolbar a[href='/logout']{margin-left:0}}
-@media(max-width:640px){.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:minmax(0,1fr)}.empty-table{display:block;min-width:0;width:100%}.empty-table thead{display:none}.empty-table tbody,.empty-table tr{display:block}.empty-table td.empty{display:block;width:100%;text-align:left;overflow-wrap:anywhere}}
+@media(max-width:640px){.shell{padding:24px 16px 40px}.card,.login-card{padding:20px}.config-item{grid-template-columns:minmax(0,1fr)}.empty-table{display:block;min-width:0;width:100%}.empty-table thead{display:none}.empty-table tbody,.empty-table tr{display:block}.empty-table td.empty{display:block;width:100%;text-align:left;overflow-wrap:anywhere}.detail-grid{grid-template-columns:1fr}.detail-row td{padding:0 12px 12px}}
 </style>"#;
 
 const FORM_HELPERS_SCRIPT: &str = r#"<script>
@@ -2709,8 +2755,8 @@ fn download_controls(index: usize, name: &str, stopped: bool, complete: bool) ->
     )
 }
 
-/// `Resume`/`Pause`/`Remove` buttons and torrent actions for torrent `id`.
-fn bt_controls(id: usize, name: &str, paused: bool, has_trackers: bool) -> String {
+/// `Resume`/`Pause`/`Remove` buttons for torrent `id`.
+fn bt_controls(id: usize, name: &str, paused: bool) -> String {
     let confirm = format!("Remove torrent \"{name}\"?");
     let resume_title = if paused {
         "Resume — paused"
@@ -2722,15 +2768,8 @@ fn bt_controls(id: usize, name: &str, paused: bool, has_trackers: bool) -> Strin
     } else {
         "Pause — active"
     };
-    let probe = if has_trackers {
-        format!(
-            " <form method=\"post\" action=\"/bt-probe\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><button type=\"submit\" class=\"secondary\" title=\"Probe configured trackers for this torrent\">Check trackers</button></form>"
-        )
-    } else {
-        String::new()
-    };
     format!(
-        "<div class=\"controls bt-controls\">{} {} {} <form method=\"post\" action=\"/bt-match\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><button type=\"submit\" class=\"secondary\" title=\"Search eDonkey and Kad for this torrent\">Find eDonkey</button></form>{probe}</div>",
+        "<div class=\"controls bt-controls\">{} {} {}</div>",
         control_form_with(
             "bt-resume",
             id,
@@ -2837,87 +2876,351 @@ fn render_bt_option(value: Option<u64>, suffix: &str) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
-fn render_bt_diagnostics(state: &WebState) -> String {
-    if state.bt_dht.is_none() && state.bt_trackers.is_empty() && state.hybrid_listeners.is_empty() {
-        return String::new();
+fn details_toggle(detail_id: &str) -> String {
+    format!(
+        "<button type=\"button\" class=\"details-toggle\" aria-expanded=\"false\" aria-controls=\"{detail_id}\" data-details-toggle><span class=\"details-label\">Detalles</span><svg class=\"details-chevron\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M6 9l6 6 6-6\"/></svg></button>",
+        detail_id = escape(detail_id)
+    )
+}
+
+fn detail_grid(items: &[(&str, String)]) -> String {
+    let mut out = String::from("<dl class=\"detail-grid\">");
+    for (label, value) in items {
+        out.push_str(&format!(
+            "<div><dt>{}</dt><dd>{}</dd></div>",
+            escape(label),
+            value
+        ));
     }
-    let mut body = String::new();
-    body.push_str(
-        "<p class=\"muted\">DHT stats reported by librqbit. Incoming seeding listeners of hybrid downloads are shown below; tracker probes run only when you choose Check trackers.</p>",
+    out.push_str("</dl>");
+    out
+}
+
+fn render_download_detail(download: &DownloadRow, state: &WebState) -> String {
+    let complete = download.size > 0 && download.progress >= download.size;
+    let status = if download.stopped {
+        "<span class=\"badge neutral\">Stopped</span>".to_string()
+    } else if complete {
+        "<span class=\"badge ok\">Complete</span>".to_string()
+    } else {
+        "<span class=\"badge ok\">Active</span>".to_string()
+    };
+    let mut items = vec![
+        ("Status", status),
+        ("Network", network_badge(download.network)),
+        (
+            "Progress",
+            format!(
+                "<code title=\"{} bytes\">{} / {} bytes</code>",
+                download.progress, download.progress, download.size
+            ),
+        ),
+        (
+            "Speed",
+            format!(
+                "<code title=\"{} bytes/s\">{}</code>",
+                download.speed,
+                speed_label(download.speed)
+            ),
+        ),
+        (
+            "Peers",
+            format!(
+                "{} downloading / {} connected",
+                download.peers_downloading, download.peers_connected
+            ),
+        ),
+        ("Known sources", download.known_sources.to_string()),
+        (
+            "Retry pending",
+            if download.retry_pending { "Yes" } else { "No" }.to_string(),
+        ),
+    ];
+    if let Some(error) = &download.error {
+        items.push((
+            "Error",
+            format!("<span class=\"detail-error\">{}</span>", escape(error)),
+        ));
+    }
+    let mut body = detail_grid(&items);
+    if let Some(listener) = state
+        .hybrid_listeners
+        .iter()
+        .find(|listener| listener.name == download.name)
+    {
+        let listener_line = match &listener.error {
+            Some(error) => format!(
+                "<span class=\"badge danger\">Bind error</span> <code>{}</code>",
+                escape(error)
+            ),
+            None if !listener.address.is_empty() => format!(
+                "<span class=\"badge ok\">Listening</span> <code>{}</code>",
+                escape(&listener.address)
+            ),
+            None => "<span class=\"badge neutral\">Disabled</span>".to_string(),
+        };
+        body.push_str(&format!(
+            "<div class=\"detail-section\"><h3>Hybrid seeding listener</h3><p>{}</p></div>",
+            listener_line
+        ));
+    }
+    body
+}
+
+fn render_upload_detail(name: &str, upload: &UploadRow) -> String {
+    let items = vec![
+        ("Name", escape(name)),
+        ("Network", network_badge(upload.network)),
+        ("Status", upload_status_label(&upload.status).to_string()),
+        (
+            "Uploaded",
+            format!(
+                "<code title=\"{} bytes\">{}</code>",
+                upload.granted,
+                format_size(upload.granted)
+            ),
+        ),
+        (
+            "File size",
+            format!(
+                "<code title=\"{} bytes\">{}</code>",
+                upload.requested,
+                format_size(upload.requested)
+            ),
+        ),
+    ];
+    detail_grid(&items)
+}
+
+fn render_auto_match_candidates(torrent_id: usize, state: &WebState) -> String {
+    let mut body = String::from(
+        "<div class=\"detail-section\" data-auto-match-panel><h3>Cross-network matches</h3>",
     );
-    if state.bt_probe_pending {
-        body.push_str("<p class=\"muted\" role=\"status\">Checking trackers…</p><script>setTimeout(function(){window.location.reload();}, 2000);</script>");
+    let auto = state
+        .auto_matches
+        .iter()
+        .find(|row| row.torrent_id == torrent_id);
+    let Some(row) = auto else {
+        body.push_str(
+            "<p class=\"muted\" role=\"status\">Buscando coincidencias automáticamente en eDonkey / Kad…</p></div>",
+        );
+        return body;
+    };
+    if !row.query.is_empty() {
+        body.push_str(&format!(
+            "<p class=\"muted\">Búsqueda automática: <strong>{}</strong></p>",
+            escape(&row.query)
+        ));
     }
-    if !state.hybrid_listeners.is_empty() {
+    match row.status.as_str() {
+        "pending" | "searching" => body.push_str(
+            "<p class=\"muted\" role=\"status\">Buscando coincidencias automáticamente en eDonkey / Kad…</p>",
+        ),
+        "skipped" => body.push_str(&format!(
+            "<p class=\"muted\">{}</p>",
+            escape(
+                row.error
+                    .as_deref()
+                    .unwrap_or("Este torrent no se puede emparejar automáticamente.")
+            )
+        )),
+        _ => {}
+    }
+    if let Some(error) = &row.error {
+        let class = if row.status == "error" {
+            "error"
+        } else {
+            "muted"
+        };
+        let role = if row.status == "error" {
+            " role=\"alert\""
+        } else {
+            ""
+        };
+        body.push_str(&format!(
+            "<p class=\"{class}\"{role}>Match: {}</p>",
+            escape(error)
+        ));
+    }
+    if !row.candidates.is_empty() {
         let mut rows = String::new();
-        for listener in &state.hybrid_listeners {
-            let (status, address) = match (&listener.error, listener.address.is_empty()) {
-                (Some(_), _) => (
-                    "<span class=\"badge danger\">Bind error</span>",
-                    "—".to_string(),
-                ),
-                (None, false) => (
-                    "<span class=\"badge ok\">Listening</span>",
-                    format!("<code>{}</code>", escape(&listener.address)),
-                ),
-                (None, true) => (
-                    "<span class=\"badge neutral\">Disabled</span>",
-                    "—".to_string(),
-                ),
+        for candidate in &row.candidates {
+            let confidence = match candidate.confidence.as_str() {
+                "High" => "<span class=\"badge ok\">High</span>",
+                "Medium" => "<span class=\"badge neutral\">Medium</span>",
+                _ => "",
             };
-            let error = listener
-                .error
+            let target = candidate
+                .ed2k_link
                 .as_deref()
-                .map(escape)
-                .unwrap_or_else(|| "—".to_string());
+                .map(|link| format!("<code>{}</code>", escape(link)))
+                .unwrap_or_else(|| format!("<code>{}</code>", escape(&candidate.hash)));
+            let action = if candidate.attachable {
+                format!(
+                    "<form method=\"post\" action=\"/match-attach\" class=\"control\"><input type=\"hidden\" name=\"torrent_id\" value=\"{torrent_id}\"><input type=\"hidden\" name=\"index\" value=\"{}\"><input type=\"hidden\" name=\"return_to\" value=\"/\"><button type=\"submit\" class=\"secondary\">Attach</button></form>",
+                    candidate.index
+                )
+            } else {
+                format!(
+                    "<span class=\"muted\">{}</span>",
+                    escape(candidate.note.as_deref().unwrap_or("not attachable"))
+                )
+            };
             rows.push_str(&format!(
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td class=\"tracker-error\">{}</td></tr>",
-                escape(&listener.name),
-                status,
-                address,
-                error
+                "<tr><td>{}</td><td class=\"match-name\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                escape(&candidate.source),
+                escape(&candidate.name),
+                candidate.size,
+                format_size(candidate.size),
+                confidence,
+                target,
+                action
             ));
         }
         body.push_str(&table_wrap(
-            "data-table hybrid-listeners-table",
+            "data-table match-table",
             &format!(
-                "<thead><tr><th>Hybrid download</th><th>Seeding listener</th><th>Listen address</th><th>Bind error</th></tr></thead><tbody>{rows}</tbody>"
+                "<thead><tr><th>Source</th><th>Name</th><th class=\"num\">Size</th><th>Confidence</th><th>Link</th><th>Action</th></tr></thead><tbody>{rows}</tbody>"
             ),
         ));
+    } else if row.status == "done" {
+        body.push_str("<p class=\"muted\">Sin coincidencias compatibles.</p>");
+    }
+    body.push_str("</div>");
+    body
+}
+
+fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
+    let mut body = detail_grid(&[
+        ("State", escape(&torrent.state)),
+        (
+            "Info hash",
+            format!("<code>{}</code>", escape(&torrent.info_hash)),
+        ),
+        (
+            "Progress",
+            format!(
+                "<code title=\"{} bytes\">{} / {} bytes</code>",
+                torrent.progress_bytes, torrent.progress_bytes, torrent.total_bytes
+            ),
+        ),
+        (
+            "Uploaded",
+            format!(
+                "<code title=\"{} bytes\">{}</code>",
+                torrent.uploaded_bytes,
+                format_size(torrent.uploaded_bytes)
+            ),
+        ),
+        (
+            "Speed",
+            format!(
+                "<code>{} down / {} up</code>",
+                speed_label(torrent.download_bytes_per_sec),
+                speed_label(torrent.upload_bytes_per_sec)
+            ),
+        ),
+        (
+            "Peers",
+            format!(
+                "{} live ({} seeders, {} connecting, {} queued)",
+                torrent.live_peers, torrent.seeders, torrent.connecting_peers, torrent.queued_peers
+            ),
+        ),
+        (
+            "Finished",
+            if torrent.finished { "Yes" } else { "No" }.to_string(),
+        ),
+    ]);
+
+    if !torrent.peers.is_empty() {
+        let mut rows = String::new();
+        for peer in &torrent.peers {
+            rows.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td></tr>",
+                escape(&peer.address),
+                escape(if peer.client.is_empty() { "—" } else { &peer.client }),
+                escape(&peer.state),
+                peer.fetched_bytes,
+                format_size(peer.fetched_bytes),
+                peer.uploaded_bytes,
+                format_size(peer.uploaded_bytes)
+            ));
+        }
+        body.push_str(&format!(
+            "<div class=\"detail-section\"><h3>Torrent peers</h3>{}</div>",
+            table_wrap(
+                "data-table",
+                &format!(
+                    "<thead><tr><th>Peer</th><th>Client</th><th>Peer state</th><th class=\"num\" title=\"Bytes received from peer\">Fetched</th><th class=\"num\" title=\"Bytes uploaded to peer\">Uploaded</th></tr></thead><tbody>{rows}</tbody>"
+                )
+            )
+        ));
+    }
+
+    let mut diagnostics = String::new();
+    if state.bt_probe_pending {
+        diagnostics.push_str(
+            "<p class=\"muted\" role=\"status\">Checking trackers…</p><script>setTimeout(function(){window.location.reload();}, 2000);</script>",
+        );
     }
     if let Some(dht) = &state.bt_dht {
         if dht.enabled {
-            body.push_str(&table_wrap(
-                "data-table bt-dht-table",
-                &format!(
-                    "<thead><tr><th>DHT</th><th>Listen</th><th>ID</th><th class=\"num\">IPv4 nodes</th><th class=\"num\">IPv6 nodes</th><th class=\"num\">Outstanding</th></tr></thead><tbody><tr><td><span class=\"badge ok\">Enabled</span></td><td><code>{}</code></td><td><code>{}</code></td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr></tbody>",
-                    escape(&dht.listen_addr),
-                    escape(&dht.id),
-                    dht.ipv4_nodes,
-                    dht.ipv6_nodes,
-                    dht.outstanding_requests
-                ),
+            diagnostics.push_str(&format!(
+                "<p class=\"muted\">DHT <span class=\"badge ok\">Enabled</span> <code>{}</code> · ID <code>{}</code> · IPv4 {} · IPv6 {} · outstanding {}</p>",
+                escape(&dht.listen_addr),
+                escape(&dht.id),
+                dht.ipv4_nodes,
+                dht.ipv6_nodes,
+                dht.outstanding_requests
             ));
         } else {
-            body.push_str(
-                "<p class=\"muted\">BitTorrent DHT is disabled. Enable DHT or add trackers to the torrent to discover peers.</p>",
+            diagnostics.push_str(
+                "<p class=\"muted\">DHT <span class=\"badge neutral\">Disabled</span></p>",
             );
         }
     }
     if !state.bt_trackers_enabled && state.bt_dht.is_some() {
-        body.push_str("<p class=\"muted\">Tracker announces are disabled for this session.</p>");
+        diagnostics
+            .push_str("<p class=\"muted\">Tracker announces are disabled for this session.</p>");
     }
-    if state.bt_trackers.is_empty() {
+    for listener in state
+        .hybrid_listeners
+        .iter()
+        .filter(|listener| listener.name == torrent.name)
+    {
+        let line = match &listener.error {
+            Some(error) => format!(
+                "<span class=\"badge danger\">Bind error</span> <code>{}</code>",
+                escape(error)
+            ),
+            None if !listener.address.is_empty() => format!(
+                "<span class=\"badge ok\">Listening</span> <code>{}</code>",
+                escape(&listener.address)
+            ),
+            None => "<span class=\"badge neutral\">Disabled</span>".to_string(),
+        };
+        diagnostics.push_str(&format!(
+            "<p class=\"muted\">Hybrid seeding listener: {}</p>",
+            line
+        ));
+    }
+    let trackers: Vec<&BtTrackerRow> = state
+        .bt_trackers
+        .iter()
+        .filter(|tracker| tracker.torrent_id == torrent.id)
+        .collect();
+    if trackers.is_empty() {
         if state.bt_dht.as_ref().is_some_and(|dht| dht.enabled) {
-            body.push_str(
+            diagnostics.push_str(
                 "<p class=\"muted\">No trackers configured; peer discovery uses DHT.</p>",
             );
         } else {
-            body.push_str("<p class=\"muted\">No trackers configured.</p>");
+            diagnostics.push_str("<p class=\"muted\">No trackers configured.</p>");
         }
     } else {
         let mut rows = String::new();
-        for tracker in &state.bt_trackers {
+        for tracker in &trackers {
             let status = match tracker.status.as_str() {
                 "ok" => "<span class=\"badge ok\">OK</span>".to_string(),
                 "error" => "<span class=\"badge danger\">Error</span>".to_string(),
@@ -2934,8 +3237,7 @@ fn render_bt_diagnostics(state: &WebState) -> String {
                 .map(escape)
                 .unwrap_or_else(|| "—".to_string());
             rows.push_str(&format!(
-                "<tr><td>{}</td><td class=\"tracker-url\"><code>{}</code></td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td>{}</td><td class=\"tracker-error\">{}</td></tr>",
-                escape(&tracker.torrent_name),
+                "<tr><td class=\"tracker-url\"><code>{}</code></td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td>{}</td><td class=\"tracker-error\">{}</td></tr>",
                 escape(&tracker.url),
                 status,
                 render_bt_option(tracker.latency_ms, " ms"),
@@ -2947,18 +3249,33 @@ fn render_bt_diagnostics(state: &WebState) -> String {
                 error
             ));
         }
-        body.push_str(&table_wrap(
+        diagnostics.push_str(&table_wrap(
             "data-table bt-trackers-table",
             &format!(
-                "<thead><tr><th>Torrent</th><th>Tracker</th><th>Status</th><th class=\"num\">Latency</th><th class=\"num\">Interval</th><th class=\"num\">Seeders</th><th class=\"num\">Leechers</th><th class=\"num\">Peers</th><th>Last check</th><th>Error</th></tr></thead><tbody>{rows}</tbody>"
+                "<thead><tr><th>Tracker</th><th>Status</th><th class=\"num\">Latency</th><th class=\"num\">Interval</th><th class=\"num\">Seeders</th><th class=\"num\">Leechers</th><th class=\"num\">Peers</th><th>Last check</th><th>Error</th></tr></thead><tbody>{rows}</tbody>"
             ),
         ));
     }
-    format!("<section class=\"card\"><h2>BitTorrent diagnostics</h2>{body}</section>")
+    let mut actions = format!(
+        "<form method=\"post\" action=\"/bt-match\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{}\"><button type=\"submit\" class=\"secondary\">Buscar coincidencias</button></form>",
+        torrent.id
+    );
+    if !trackers.is_empty() {
+        actions.push_str(&format!(
+            "<form method=\"post\" action=\"/bt-probe\" class=\"control\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"return_to\" value=\"/\"><button type=\"submit\" class=\"secondary\">Check trackers</button></form>",
+            torrent.id
+        ));
+    }
+    body.push_str(&format!(
+        "<div class=\"detail-section\"><h3>BitTorrent diagnostics</h3>{diagnostics}<div class=\"detail-actions\">{actions}</div></div>"
+    ));
+    body.push_str(&render_auto_match_candidates(torrent.id, state));
+    body
 }
 
 fn render_home(state: &WebState) -> String {
     let controls = state.control_enabled();
+    let download_colspan = if controls { 8 } else { 7 };
     let mut downloads = String::new();
     for (index, download) in state.downloads.iter().enumerate() {
         let complete = download.size > 0 && download.progress >= download.size;
@@ -2974,8 +3291,9 @@ fn render_home(state: &WebState) -> String {
             " data-download-index=\"{index}\" data-download-name=\"{}\"",
             escape(&download.name)
         );
+        let detail_id = format!("download-detail-{index}");
         downloads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{} bytes/s\">{}</td><td class=\"num\"><span class=\"peer-count\" title=\"{} downloading / {} connected\">{}/{}</span></td>{actions}</tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{} bytes/s\">{}</td><td class=\"num\"><span class=\"peer-count\" title=\"{} downloading / {} connected\">{}/{}</span></td>{actions}<td>{}</td></tr>",
             escape(&download.name),
             network_badge(download.network),
             download.size,
@@ -2986,19 +3304,20 @@ fn render_home(state: &WebState) -> String {
             download.peers_downloading,
             download.peers_connected,
             download.peers_downloading,
-            download.peers_connected
+            download.peers_connected,
+            details_toggle(&detail_id)
+        ));
+        downloads.push_str(&format!(
+            "<tr class=\"detail-row\" id=\"{detail_id}\" hidden><td colspan=\"{download_colspan}\"><div class=\"detail-panel\">{}</div></td></tr>",
+            render_download_detail(download, state)
         ));
     }
     for torrent in &state.bittorrent {
         let paused = torrent.state == "paused";
         let actions = if controls {
-            let has_trackers = state
-                .bt_trackers
-                .iter()
-                .any(|tracker| tracker.torrent_id == torrent.id);
             format!(
                 "<td>{}</td>",
-                bt_controls(torrent.id, &torrent.name, paused, has_trackers)
+                bt_controls(torrent.id, &torrent.name, paused)
             )
         } else {
             String::new()
@@ -3029,8 +3348,9 @@ fn render_home(state: &WebState) -> String {
                 None,
             )
         };
+        let detail_id = format!("torrent-detail-{}", torrent.id);
         downloads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{}\">{}</td><td class=\"num\"><span class=\"peer-count\" title=\"{} live peers ({} seeders, {} connecting, {} queued)\">{}</span></td>{actions}</tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td class=\"num download-speed\" title=\"{}\">{}</td><td class=\"num\"><span class=\"peer-count\" title=\"{} live peers ({} seeders, {} connecting, {} queued)\">{}</span></td>{actions}<td>{}</td></tr>",
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.total_bytes,
@@ -3042,10 +3362,14 @@ fn render_home(state: &WebState) -> String {
             torrent.seeders,
             torrent.connecting_peers,
             torrent.queued_peers,
-            torrent.live_peers
+            torrent.live_peers,
+            details_toggle(&detail_id)
+        ));
+        downloads.push_str(&format!(
+            "<tr class=\"detail-row\" id=\"{detail_id}\" hidden><td colspan=\"{download_colspan}\"><div class=\"detail-panel\">{}</div></td></tr>",
+            render_torrent_detail(torrent, state)
         ));
     }
-    let download_colspan = if controls { 7 } else { 6 };
     let downloads_empty = downloads.is_empty();
     if downloads_empty {
         downloads.push_str(&format!(
@@ -3054,14 +3378,14 @@ fn render_home(state: &WebState) -> String {
     }
     let downloads_class = data_table_class(downloads_empty, "downloads-table");
     let download_header = if controls {
-        "<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th></tr>"
+        "<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th><th>Details</th></tr>"
     } else {
-        "<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th></tr>"
+        "<tr><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Details</th></tr>"
     };
     let downloads_colgroup = if controls {
-        "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
+        "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"><col class=\"col-details\"></colgroup>"
     } else {
-        "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"></colgroup>"
+        "<colgroup><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-details\"></colgroup>"
     };
     let downloads_table = table_wrap(
         &downloads_class,
@@ -3069,89 +3393,82 @@ fn render_home(state: &WebState) -> String {
     );
 
     let mut uploads = String::new();
+    let mut upload_index = 0usize;
     for upload in &state.uploads {
+        let detail_id = format!("upload-detail-{upload_index}");
+        let detail = render_upload_detail(&upload.peer_name, upload);
         uploads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td>{}</td></tr>",
             escape(&upload.peer_name),
             network_badge(upload.network),
             upload.granted,
             format_size(upload.granted),
             upload.requested,
             format_size(upload.requested),
-            upload_status_label(&upload.status)
+            upload_status_label(&upload.status),
+            details_toggle(&detail_id)
         ));
+        uploads.push_str(&format!(
+            "<tr class=\"detail-row\" id=\"{detail_id}\" hidden><td colspan=\"6\"><div class=\"detail-panel\">{detail}</div></td></tr>"
+        ));
+        upload_index += 1;
     }
     for torrent in &state.bittorrent {
+        let detail_id = format!("upload-detail-{upload_index}");
+        let upload = UploadRow {
+            peer_name: torrent.name.clone(),
+            requested: torrent.total_bytes,
+            granted: torrent.uploaded_bytes,
+            status: torrent_upload_status(torrent).to_string(),
+            network: Network::Torrent,
+        };
+        let detail = render_upload_detail(&torrent.name, &upload);
         uploads.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td>{}</td><td>{}</td></tr>",
             escape(&torrent.name),
             network_badge(Network::Torrent),
             torrent.uploaded_bytes,
             format_size(torrent.uploaded_bytes),
             torrent.total_bytes,
             format_size(torrent.total_bytes),
-            torrent_upload_status(torrent)
+            torrent_upload_status(torrent),
+            details_toggle(&detail_id)
         ));
+        uploads.push_str(&format!(
+            "<tr class=\"detail-row\" id=\"{detail_id}\" hidden><td colspan=\"6\"><div class=\"detail-panel\">{detail}</div></td></tr>"
+        ));
+        upload_index += 1;
     }
     let uploads_empty = uploads.is_empty();
     if uploads_empty {
-        uploads.push_str("<tr><td class=\"empty\" colspan=\"5\">Empty — uploads appear here when peers request shared files.</td></tr>");
+        uploads.push_str("<tr><td class=\"empty\" colspan=\"6\">Empty — uploads appear here when peers request shared files.</td></tr>");
     }
     let uploads_class = data_table_class(uploads_empty, "");
     let uploads_table = table_wrap(
         &uploads_class,
         &format!(
-            "<thead><tr><th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Bytes uploaded\">Uploaded</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th></tr></thead><tbody>{uploads}</tbody>"
+            "<thead><tr><th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Bytes uploaded\">Uploaded</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th><th>Details</th></tr></thead><tbody>{uploads}</tbody>"
         ),
     );
 
-    let mut bt_peers = String::new();
-    for torrent in &state.bittorrent {
-        for peer in &torrent.peers {
-            bt_peers.push_str(&format!(
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"num\" title=\"{} bytes\">{}</td><td class=\"num\" title=\"{} bytes\">{}</td></tr>",
-                escape(&peer.address),
-                escape(if peer.client.is_empty() { "—" } else { &peer.client }),
-                escape(&peer.state),
-                escape(&torrent.name),
-                peer.fetched_bytes,
-                format_size(peer.fetched_bytes),
-                peer.uploaded_bytes,
-                format_size(peer.uploaded_bytes)
-            ));
-        }
-    }
-    let bt_peers_empty = bt_peers.is_empty();
-    let bt_peers_section = if bt_peers_empty {
-        String::new()
-    } else {
-        let bt_peers_class = data_table_class(false, "");
-        format!(
-            "<section class=\"card\"><h2>Torrent peers</h2>{}</section>",
-            table_wrap(
-                &bt_peers_class,
-                &format!(
-                    "<thead><tr><th>Peer</th><th>Client</th><th>Peer state</th><th>Torrent</th><th class=\"num\" title=\"Bytes received from peer\">Fetched</th><th class=\"num\" title=\"Bytes uploaded to peer\">Uploaded</th></tr></thead><tbody>{bt_peers}</tbody>"
-                ),
-            )
-        )
-    };
-
     let forms = format!(
-        "<div class=\"forms-grid\">\
-         <section class=\"card\"><h2>eDonkey / Kad</h2>{}</section>\
-         <section class=\"card\"><h2>Torrent</h2>{}</section></div>",
+        "<section class=\"card add-card\"><h2>Añadir</h2>\
+         <details class=\"add-drawer\"><summary>Añadir enlace eDonkey / Kad</summary>{}</details>\
+         <details class=\"add-drawer\"><summary>Añadir torrent</summary>{}</details></section>",
         render_addlink_form(),
         render_bt_add_form()
     );
-
-    let matches = render_matches(state);
-    let bt_diagnostics = render_bt_diagnostics(state);
+    let auto_signature = state
+        .auto_matches
+        .iter()
+        .map(|row| format!("{}:{}:{}", row.torrent_id, row.status, row.candidates.len()))
+        .collect::<Vec<_>>()
+        .join(",");
     let content = format!(
-        "<h1>Home</h1>{forms}{matches}{bt_diagnostics}\
+        "<div class=\"home-simple\" data-auto-match-signature=\"{}\"><h1>Home</h1>{forms}\
          <section class=\"card\"><h2>Downloads</h2>{downloads_table}</section>\
-         <section class=\"card\"><h2>Uploads</h2>{uploads_table}</section>\
-         {bt_peers_section}{HOME_SCRIPT}"
+         <section class=\"card\"><h2>Uploads</h2>{uploads_table}</section></div>{HOME_SCRIPT}",
+        escape(&auto_signature)
     );
     page_shell_with_logout(
         "Home",
@@ -3188,6 +3505,51 @@ const HOME_SCRIPT: &str = r#"<script>
       successUrl: '/'
     });
   }
+
+  var detailButtons = Array.prototype.slice.call(
+    document.querySelectorAll('[data-details-toggle]')
+  );
+  function setDetailOpen(button, open) {
+    var target = document.getElementById(button.getAttribute('aria-controls'));
+    if (!target) return;
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    target.hidden = !open;
+    var label = button.querySelector('.details-label');
+    if (label) label.textContent = open ? 'Ocultar' : 'Detalles';
+  }
+  function closeAllDetails(except) {
+    detailButtons.forEach(function (button) {
+      if (button !== except && button.getAttribute('aria-expanded') === 'true') {
+        setDetailOpen(button, false);
+      }
+    });
+  }
+  detailButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      var open = button.getAttribute('aria-expanded') !== 'true';
+      closeAllDetails(button);
+      setDetailOpen(button, open);
+      try {
+        if (open) sessionStorage.setItem('lphant-open-detail', button.getAttribute('aria-controls'));
+        else sessionStorage.removeItem('lphant-open-detail');
+      } catch (error) {}
+    });
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    closeAllDetails(null);
+    try { sessionStorage.removeItem('lphant-open-detail'); } catch (error) {}
+  });
+  try {
+    var savedDetail = sessionStorage.getItem('lphant-open-detail');
+    if (savedDetail) {
+      var savedButton = detailButtons.find(function (button) {
+        return button.getAttribute('aria-controls') === savedDetail;
+      });
+      if (savedButton) setDetailOpen(savedButton, true);
+      else sessionStorage.removeItem('lphant-open-detail');
+    }
+  } catch (error) {}
 
   function formatSize(bytes) {
     var value = Number(bytes) || 0;
@@ -3239,6 +3601,18 @@ const HOME_SCRIPT: &str = r#"<script>
       if (!response.ok) throw new Error('status unavailable');
       return response.json();
     }).then(function (status) {
+      var homeRoot = document.querySelector('[data-auto-match-signature]');
+      if (homeRoot) {
+        var autoMatches = (status && status.auto_matches) || [];
+        var nextSignature = autoMatches.map(function (row) {
+          var count = (row && row.candidates) ? row.candidates.length : 0;
+          return row.torrent_id + ':' + row.status + ':' + count;
+        }).join(',');
+        if (nextSignature !== homeRoot.getAttribute('data-auto-match-signature')) {
+          window.location.reload();
+          return;
+        }
+      }
       var markers = Array.prototype.slice.call(
         document.querySelectorAll('[data-download-index]')
       );
@@ -4803,6 +5177,43 @@ fn render_json(state: &WebState) -> String {
         })
         .collect();
 
+    let auto_matches: Vec<String> = state
+        .auto_matches
+        .iter()
+        .map(|row| {
+            let candidates: Vec<String> = row
+                .candidates
+                .iter()
+                .map(|candidate| {
+                    format!(
+                        "{{\"index\":{},\"source\":\"{}\",\"name\":\"{}\",\"size\":{},\"confidence\":\"{}\",\"hash\":\"{}\",\"torrent_id\":{},\"ed2k_link\":{},\"attachable\":{},\"note\":{}}}",
+                        candidate.index,
+                        escape_json(&candidate.source),
+                        escape_json(&candidate.name),
+                        candidate.size,
+                        escape_json(&candidate.confidence),
+                        escape_json(&candidate.hash),
+                        candidate
+                            .torrent_id
+                            .map(|id| id.to_string())
+                            .unwrap_or_else(|| "null".to_string()),
+                        json_optional_string(candidate.ed2k_link.as_deref()),
+                        candidate.attachable,
+                        json_optional_string(candidate.note.as_deref())
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"torrent_id\":{},\"query\":\"{}\",\"status\":\"{}\",\"error\":{},\"candidates\":[{}]}}",
+                row.torrent_id,
+                escape_json(&row.query),
+                escape_json(&row.status),
+                json_optional_string(row.error.as_deref()),
+                candidates.join(",")
+            )
+        })
+        .collect();
+
     let connection = &state.ed2k_connection;
     let ed2k_connection = format!(
         "{{\"active\":{},\"connected\":{},\"server_name\":{},\"server_address\":{},\"high_id\":{},\"client_id\":{},\"reconnects\":{},\"last_error\":{}}}",
@@ -4838,7 +5249,7 @@ fn render_json(state: &WebState) -> String {
         .collect();
 
     format!(
-        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"hybrid_listeners\":[{}],\"ed2k_connection\":{},\"shared\":[{}]}}",
+        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"hybrid_listeners\":[{}],\"auto_matches\":[{}],\"ed2k_connection\":{},\"shared\":[{}]}}",
         escape_json(&state.version),
         downloads.join(","),
         servers.join(","),
@@ -4852,6 +5263,7 @@ fn render_json(state: &WebState) -> String {
         state.bt_trackers_enabled,
         bt_trackers.join(","),
         hybrid_listeners.join(","),
+        auto_matches.join(","),
         ed2k_connection,
         shared_files.join(",")
     )

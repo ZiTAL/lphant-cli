@@ -223,7 +223,36 @@ pub struct Ed2kService {
     listener_thread: Option<JoinHandle<()>>,
 }
 
+/// Cloneable handle for issuing searches on the background service without
+/// owning it (used by automatic cross-network matching).
+#[derive(Clone)]
+pub struct Ed2kSearchHandle {
+    commands: Sender<Command>,
+}
+
+impl Ed2kSearchHandle {
+    pub fn search(&self, query: &str, timeout: Duration) -> io::Result<Vec<SearchResultItem>> {
+        let (reply, response) = mpsc::sync_channel(1);
+        self.commands
+            .send(Command::Search {
+                query: query.to_string(),
+                reply,
+            })
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "ed2k service stopped"))?;
+        match response.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "search timed out")),
+        }
+    }
+}
+
 impl Ed2kService {
+    pub fn search_handle(&self) -> Ed2kSearchHandle {
+        Ed2kSearchHandle {
+            commands: self.commands.clone(),
+        }
+    }
+
     /// Spawns the thread; it connects to `config.server` immediately.
     pub fn start(config: Ed2kConfig) -> io::Result<Self> {
         let status = Arc::new(Mutex::new(Ed2kStatus {

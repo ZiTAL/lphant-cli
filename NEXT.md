@@ -3,14 +3,15 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-25): **458 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2026-12-25): **463 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
 completas; **`v0.5.21`** está publicada en GitHub y desplegada en `opi5`
 (ARM64) con el pulido UI/UX del resto de páginas web, y en `main` queda
 pendiente de release el puerto de seeding híbrido configurable (`HybridListenPort`
 / `--hybrid-port`, 42 claves)
 (híbrido real eDonkey + BitTorrent, ampliación BitTorrent con UDP/DHT/seeding,
-matcher cruzado manual CLI+web y diagnóstico de trackers/DHT BitTorrent;
+matcher cruzado automático CLI+web, Home simplificada con **Detalles** por
+elemento y diagnóstico de trackers/DHT BitTorrent;
 incluye la cuarentena de fuentes muertas eDonkey/Kad y la cola justa de subida
 de `v0.5.18`, la subida eDonkey sin locks globales de `v0.5.17`, la caché
 persistente de hashes de `SharedFolders` y la corrección de `v0.5.14` con el
@@ -172,6 +173,25 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Tests: **458** (+1 web; snapshot en attach híbrido); `fmt`,
   `cargo test --workspace`, `./tests/all.sh` y `clippy -D warnings` con
   `/usr/bin/rustc` en verde.
+- Sin tag/release ni cambios en `opi5`; release `v0.5.22` y despliegue
+  pendientes de aprobación explícita.
+
+### Post-v0.5.21 — Home simplificada y cross-network automática (2026-12-25)
+- Home: **Añadir** en drawers colapsados, **Downloads**/**Uploads** y botón
+  **Detalles** por fila con panel desplegable (bytes exactos, error/fuentes/
+  reintentos, peers, DHT/trackers, listener híbrido, candidatos cruzados,
+  **Buscar coincidencias**/**Check trackers**); fuera las tarjetas permanentes
+  de diagnostics/matches/peers. `Esc` cierra y el panel abierto se conserva
+  tras refresco.
+- Cross-network automática: `Ed2kSearchHandle` + worker de fondo en sesiones
+  con web para torrents de un fichero (eDonkey/UDP/Kad, reintentos 30 s ×3),
+  cruce local de resultados de búsqueda, `auto_matches` por torrent en
+  `WebState`/`/api/status`, multi-fichero `skipped`, **Attach** manual con
+  `match-attach <torrent_id> <index>`.
+- Tests: **463** (+5: 2 web + 3 sesión con mock TCP eDonkey); `fmt`,
+  `cargo test --workspace`, `./tests/all.sh` y `clippy -D warnings` con
+  `/usr/bin/rustc` en verde. Playwright 21/21 checks en `1366×768` y
+  `390×844`, sin errores de consola ni overflow.
 - Sin tag/release ni cambios en `opi5`; release `v0.5.22` y despliegue
   pendientes de aprobación explícita.
 
@@ -607,8 +627,9 @@ disponible o hace falta una acción manual, detenerse con
   binario, instalación, reinicio de `lphant.service` y verificación (el
   arranque migra `config.xml` a 42 claves añadiendo `HybridListenPort=0`).
 - Incluye: puerto de seeding híbrido configurable (`HybridListenPort` /
-  `--hybrid-port`, 42 claves) y diagnóstico web/API del listener híbrido
-  (`hybrid_listeners` + tabla en **BitTorrent diagnostics**); **458 tests**.
+  `--hybrid-port`, 42 claves), diagnóstico web/API del listener híbrido
+  (`hybrid_listeners`), Home simplificada con **Detalles** por elemento y
+  cross-network automática (`auto_matches`); **463 tests**.
 
 ### T40 — Release 0.5.8 y publicación
 

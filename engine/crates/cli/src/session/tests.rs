@@ -3285,6 +3285,217 @@ fn match_multifile_local_torrent_is_shown_but_not_attachable() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+fn spawn_auto_match_ed2k_server(
+    name: String,
+    size: u32,
+    hash: [u8; 16],
+) -> (SocketAddr, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let login = Packet::read(&mut stream).unwrap();
+        assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+        let mut ident = vec![0u8; 30];
+        ident.extend_from_slice(&10u16.to_le_bytes());
+        ident.extend_from_slice(b"AutoMatch");
+        ident.extend_from_slice(&0u32.to_le_bytes());
+        ident.extend_from_slice(&0u16.to_le_bytes());
+        Packet::new(ServerCommand::ServerIdent as u8, ident)
+            .write(&mut stream)
+            .unwrap();
+        let mut id = 0x7F00_0002u32.to_le_bytes().to_vec();
+        id.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, id)
+            .write(&mut stream)
+            .unwrap();
+        loop {
+            let packet = match Packet::read(&mut stream) {
+                Ok(packet) => packet,
+                Err(_) => break,
+            };
+            if packet.command == ServerCommand::SearchRequest as u8 {
+                let mut result = 1u32.to_le_bytes().to_vec();
+                result.extend_from_slice(&hash);
+                result.extend_from_slice(&u32::from_le_bytes([127, 0, 0, 1]).to_le_bytes());
+                result.extend_from_slice(&5000u16.to_le_bytes());
+                result.extend_from_slice(&2u32.to_le_bytes());
+                Tag::new(TagId::Id(1), TagValue::String(name.clone()))
+                    .write(&mut result)
+                    .unwrap();
+                Tag::new(TagId::Id(2), TagValue::Uint32(size))
+                    .write(&mut result)
+                    .unwrap();
+                Packet::new(ServerCommand::SearchResult as u8, result)
+                    .write(&mut stream)
+                    .unwrap();
+                Packet::new(
+                    ServerCommand::SearchResult as u8,
+                    0u32.to_le_bytes().to_vec(),
+                )
+                .write(&mut stream)
+                .unwrap();
+            }
+        }
+    });
+    (addr, handle)
+}
+
+#[test]
+fn auto_cross_match_uses_search_results_and_attaches_by_torrent() {
+    let dir = unique_path("auto-match-local");
+    std::fs::create_dir_all(&dir).unwrap();
+    let data: Vec<u8> = (0..64 * 1024).map(|index| (index * 17 + 9) as u8).collect();
+    let name = "Auto.Match.2024.bin";
+    let hash = md4(&data);
+    let bytes = hybrid_torrent_bytes(name, &data, 16 * 1024, None);
+    let bt = BtSession::new(BtConfig {
+        download_dir: dir.clone(),
+        disable_trackers: true,
+        enable_dht: false,
+        ..BtConfig::default()
+    })
+    .unwrap();
+    let torrent_id = bt.add_torrent_file(bytes).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && bt.torrent_bytes(torrent_id).is_none() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.bittorrent = Some(Arc::new(bt));
+    session.start_web(0, None).unwrap();
+    session.set_search_results(vec![match_search_item(name, data.len() as u32, md4(&data))]);
+    session.tick();
+    let snapshot = session.web_snapshot();
+    assert_eq!(snapshot.auto_matches.len(), 1);
+    assert_eq!(snapshot.auto_matches[0].torrent_id, torrent_id);
+    assert_eq!(snapshot.auto_matches[0].status, "done");
+    assert_eq!(snapshot.auto_matches[0].candidates.len(), 1);
+    assert_eq!(snapshot.auto_matches[0].candidates[0].confidence, "High");
+    assert_eq!(snapshot.auto_matches[0].candidates[0].name, name);
+
+    let attached = session.handle(Command::MatchAttach {
+        torrent_id: Some(torrent_id),
+        index: 0,
+    });
+    assert!(attached.contains("attached"), "{attached}");
+    assert!(session.hybrids.contains_key(&hash));
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn auto_cross_match_queries_ed2k_service_automatically() {
+    let data: Vec<u8> = (0..64 * 1024).map(|index| (index * 19 + 3) as u8).collect();
+    let name = "auto.service.match.bin";
+    let hash = md4(&data);
+    let (server_addr, server) =
+        spawn_auto_match_ed2k_server(name.to_string(), data.len() as u32, hash);
+    let dir = unique_path("auto-match-service");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.start_services(&ServiceConfig {
+        bt_port: Some(0),
+        bt_dir: Some(dir.clone()),
+        ed2k_server: Some(server_addr),
+        ..ServiceConfig::default()
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline
+        && !session
+            .ed2k
+            .as_ref()
+            .is_some_and(|service| service.status().connected)
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        session
+            .ed2k
+            .as_ref()
+            .is_some_and(|service| service.status().connected),
+        "ed2k service did not connect"
+    );
+    let bt = session.bittorrent.as_ref().unwrap().clone();
+    let bytes = hybrid_torrent_bytes(name, &data, 16 * 1024, None);
+    let torrent_id = bt.add_torrent_file(bytes).unwrap();
+    session.start_web(0, None).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        session.tick();
+        if let Some(row) = session
+            .web_snapshot()
+            .auto_matches
+            .into_iter()
+            .find(|row| row.torrent_id == torrent_id)
+        {
+            if row.status == "done" && !row.candidates.is_empty() {
+                assert_eq!(row.candidates[0].name, name);
+                assert_eq!(row.candidates[0].size, data.len() as u64);
+                assert_eq!(row.candidates[0].confidence, "High");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "automatic match did not complete: {:?}",
+            session.web_snapshot().auto_matches
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    drop(session);
+    let _ = server.join();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn auto_cross_match_skips_multifile_torrents() {
+    let dir = unique_path("auto-match-multifile");
+    std::fs::create_dir_all(&dir).unwrap();
+    let bt = BtSession::new(BtConfig {
+        download_dir: dir.clone(),
+        disable_trackers: true,
+        enable_dht: false,
+        ..BtConfig::default()
+    })
+    .unwrap();
+    let torrent_id = bt
+        .add_torrent_file(multifile_torrent_bytes("Bundle.2024", 2048))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && bt.torrent_bytes(torrent_id).is_none() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.download_dir = Some(dir.clone());
+    session.bittorrent = Some(Arc::new(bt));
+    session.start_web(0, None).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        session.tick();
+        if let Some(row) = session
+            .web_snapshot()
+            .auto_matches
+            .into_iter()
+            .find(|row| row.torrent_id == torrent_id)
+        {
+            assert_eq!(row.status, "skipped");
+            assert!(row.candidates.is_empty());
+            assert!(row
+                .error
+                .as_deref()
+                .is_some_and(|message| message.contains("single-file")));
+            break;
+        }
+        assert!(Instant::now() < deadline, "no auto match entry created");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn match_attach_local_torrent_starts_hybrid_download() {
     let dir = unique_path("match-attach-local");
