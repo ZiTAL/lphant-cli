@@ -196,6 +196,22 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.27 (2026-12-25)
+- Release `v0.5.27` publicada en GitHub (commit `8cbf174`, tag anotado
+  `v0.5.27`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `236fce375c5d5260170fdb44520c1e6c705135ced5868c7e9d8415699430accd`, CI
+  verde run `51808415333`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `4ce7229c3e67a88ec0c106164a9558f66776b3c69c239afb33a400ccc53aba37`,
+  backup `/home/pi/lphant-engine.bak-0.5.26-prev36`).
+- Files Uploaded suma eDonkey + BitTorrent (matching por tamaño exacto +
+  basename contra cada entrada de `TorrentInfo.files`, multi-fichero incluido)
+  con tooltip de desglose; acumulado BitTorrent persistido en
+  `<bt persistence dir>/uploaded.stats` con manejo de reset tras reinicio.
+  **472 tests** (+3).
+- `lphant.service` activo, web 302 `/login`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.26-prev36`), torrent GTA
+  100% en seeding.
+
 ### Cierre v0.5.26 (2026-12-25)
 - Release `v0.5.26` publicada en GitHub (commit `1337273`, tag anotado
   `v0.5.26`, paquete `lphant-engine-20261225.tar.gz`, SHA-256

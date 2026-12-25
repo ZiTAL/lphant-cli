@@ -881,6 +881,31 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto (`557aa5...7f814d7cbe`, `Language=en-US`),
   backup `config.xml.bak-0.5.25-prev35`; torrent GTA 100% en seeding.
 
+## AG. Release v0.5.27 (2026-12-25) — [x]
+
+- Files → Shared files: `uploaded` suma eDonkey (`uploaded_for_file`) +
+  BitTorrent por fichero emparejado por tamaño exacto y basename normalizado
+  contra `TorrentInfo.files` (soporta multi-fichero como el ISO GTA); tooltip
+  con desglose `edk_uploaded` / `bt_uploaded`.
+- Persistencia BitTorrent: sidecar
+  `<bt persistence dir>/uploaded.stats` (`info_hash cumulative last_raw`,
+  escritura atómica) cargado en `start_services`, actualizado en
+  `tick`/`handle` y guardado con throttle; maneja resets de contador de
+  librqbit tras reinicio sin perder el acumulado.
+- Bump a `0.5.27`; **472 tests** (+3); `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` con `/usr/bin/rustc` verdes.
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `236fce375c5d5260170fdb44520c1e6c705135ced5868c7e9d8415699430accd`);
+  release `v0.5.27` publicada en GitHub (commit `8cbf174`, tag anotado), CI
+  verde run `51808415333`.
+- `opi5` (ARM64) actualizado a `0.5.27` (SHA-256
+  `4ce7229c3e67a88ec0c106164a9558f66776b3c69c239afb33a400ccc53aba37`,
+  backup `/home/pi/lphant-engine.bak-0.5.26-prev36`): `lphant.service` activo,
+  web 302 `/login`, `/home/pi/lphant/src` sincronizado/recompilado,
+  `config.xml` intacto (`557aa5...7f814d7cbe`,
+  backup `config.xml.bak-0.5.26-prev36`), torrent GTA 100% en seeding
+  (`uploaded=0` recién reiniciado; el sidecar se crea al reanudar subida).
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

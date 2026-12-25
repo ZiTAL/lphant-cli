@@ -210,9 +210,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
-- **Release `v0.5.27`:** publicada en GitHub el 2026-12-25 con Files →
-  Uploaded sumando eDonkey + BitTorrent y acumulado BitTorrent persistente
-  entre reinicios. **472 tests**.
+- **Release `v0.5.27`:** publicada en GitHub el 2026-12-25 y desplegada en
+  `opi5` (ARM64) con Files → Uploaded sumando eDonkey + BitTorrent y acumulado
+  BitTorrent persistente entre reinicios. **472 tests**.
 - **Release `v0.5.26`:** publicada en GitHub el 2026-12-25 y desplegada en
   `opi5` (ARM64) con la web traducida al inglés por defecto y seleccionable en
   español, euskara y francés desde `Language` en Config. **469 tests**.
