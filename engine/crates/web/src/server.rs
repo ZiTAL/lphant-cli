@@ -2418,8 +2418,6 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .config-item{display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(200px,1fr);gap:12px;align-items:center;margin:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-subtle);min-width:0}
 .config-item .config-control{min-width:0}
 .config-item .config-info{display:flex;flex-direction:column;gap:4px;min-width:0}
-.config-item .config-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.config-item .config-meta code{overflow-wrap:anywhere}
 .input-with-unit{display:flex;align-items:center;gap:8px;min-width:0}
 .input-with-unit input{flex:1 1 auto;min-width:0}
 .input-with-unit .unit{color:var(--muted);font-size:14px;font-weight:600;white-space:nowrap}
@@ -5351,15 +5349,9 @@ fn render_web_password_item(configured: bool) -> String {
     } else {
         "Set web password"
     };
-    let description = if configured {
-        "Change the password used to sign in to the web interface."
-    } else {
-        "Set a password to protect access to the web interface."
-    };
     format!(
         "<div class=\"config-item\">\
-         <div class=\"config-info\"><label for=\"config-password\">{label}</label>\
-         <div class=\"config-meta\"><span class=\"muted\">{description}</span></div></div>\
+         <div class=\"config-info\"><label for=\"config-password\">{label}</label></div>\
          <div class=\"config-control\"><form method=\"post\" action=\"/config/password\" class=\"config-password-form\">\
          <input id=\"config-password\" name=\"password\" type=\"password\" placeholder=\"New password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"New web password\">\
          <input id=\"config-password-confirm\" name=\"confirm\" type=\"password\" placeholder=\"Confirm password\" maxlength=\"256\" required autocomplete=\"new-password\" aria-label=\"Confirm web password\">\
@@ -5399,20 +5391,17 @@ fn render_config(state: &WebState) -> String {
             let ty = config_type(state, key);
             let label = escape(&label);
             let key_escaped = escape(key);
-            let type_badge = escape(ty);
             let control = config_control(&id, key, ty, value, config_is_readonly(key));
             if config_is_readonly(key) {
                 items.push_str(&format!(
                     "<div class=\"config-item\">\
-                     <div class=\"config-info\"><label for=\"{id}\">{label}</label>\
-                     <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge neutral\">{type_badge}</span><span class=\"badge neutral\">Read-only</span></div></div>\
+                     <div class=\"config-info\"><label for=\"{id}\" title=\"{key_escaped}\">{label}</label></div>\
                      <div class=\"config-control\">{control}</div></div>"
                 ));
             } else {
                 items.push_str(&format!(
                     "<div class=\"config-item\" data-config-key=\"{key_escaped}\">\
-                     <div class=\"config-info\"><label for=\"{id}\">{label}</label>\
-                     <div class=\"config-meta\"><code>{key_escaped}</code><span class=\"badge neutral\">{type_badge}</span></div></div>\
+                     <div class=\"config-info\"><label for=\"{id}\" title=\"{key_escaped}\">{label}</label></div>\
                      <div class=\"config-control\">{control}</div></div>"
                 ));
             }
@@ -5434,9 +5423,8 @@ fn render_config(state: &WebState) -> String {
         ));
         panels.push_str(&format!(
             "<section class=\"card tab-panel\" id=\"panel-{group_key}\" role=\"tabpanel\" aria-labelledby=\"tab-{group_key}\" data-panel=\"{group_key}\"{}>\
-             <h2>{}</h2><div class=\"config-list\">{items}</div></section>",
-            if active { "" } else { " hidden" },
-            group.title()
+             <div class=\"config-list\">{items}</div></section>",
+            if active { "" } else { " hidden" }
         ));
     }
     if !tabs.is_empty() {

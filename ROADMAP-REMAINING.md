@@ -34,7 +34,7 @@ ascendente/descendente en los controles de orden de **Search** y `v0.5.31`
 publicada el 2026-12-25 con **Files** sin caché y auto-refrescada cada 5 s para
 mostrar ficheros propios en `SharedFolders` y `v0.5.32` publicada el 2026-12-25
 con `SharedFolders` usando caché en el primer escaneo y hash grande en segundo
-plano;
+plano y `v0.5.33` publicada el 2026-12-25 con **Config** simplificada;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1010,6 +1010,20 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   backup `config.xml.bak-0.5.31-prev41`), `shared` muestra a los ~2 s los 3
   ficheros cacheados (ZIP/CBR/Ubuntu ISO) y el GTA ISO de 206 GB se hashea en
   segundo plano para quedar cacheado y compartirse; torrent GTA 100% seeding.
+
+## AM. Release v0.5.33 (2026-12-25) — [x]
+
+- Config: eliminados `<code>Key</code>` y badge de tipo por fila (clave como
+  `title` de la etiqueta), `<h2>` duplicado en cada panel y descripción larga
+  de cambio de contraseña web; i18n sin las dos entradas de descripción.
+- Tests: **473** actualizados; `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` verdes; Playwright Config escritorio/móvil e i18n 26/26.
+- Paquete `lphant-engine-20261225.tar.gz` (SHA-256
+  `59c6338a71c58bd7863a68f1c37918936201de4c7746dcffb122e5ef7002553c`);
+  release `v0.5.33` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.33`; verificación de servicio/web/config y
+  backup de binario/config previos; los 4 ficheros de `SharedFolders`
+  (incluido GTA ISO ya cacheado) compartidos al instante.
 
 ## Criterio de terminación del bucle
 

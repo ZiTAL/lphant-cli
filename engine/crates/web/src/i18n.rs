@@ -252,8 +252,6 @@ const ENTRIES: &[Entry] = &[
     ("No configuration values yet. Start lphant-engine with a config.xml or reload after saving changes.", "Aún no hay valores de configuración. Inicia lphant-engine con un config.xml o recarga tras guardar cambios.", "Oraindik ez dago konfigurazio baliorik. Hasi lphant-engine config.xml batekin edo birkargatu aldaketak gorde ondoren.", "Aucune valeur de configuration. Démarrez lphant-engine avec un config.xml ou rechargez après avoir enregistré."),
     ("Change web password", "Cambiar contraseña web", "Aldatu web pasahitza", "Changer le mot de passe web"),
     ("Set web password", "Establecer contraseña web", "Ezarri web pasahitza", "Définir le mot de passe web"),
-    ("Change the password used to sign in to the web interface.", "Cambia la contraseña usada para iniciar sesión en la web.", "Aldatu web interfazean saioa hasteko erabiltzen den pasahitza.", "Modifiez le mot de passe utilisé pour vous connecter à l'interface web."),
-    ("Set a password to protect access to the web interface.", "Establece una contraseña para proteger el acceso a la web.", "Ezarri pasahitz bat web interfazearen sarbidea babesteko.", "Définissez un mot de passe pour protéger l'accès à l'interface web."),
     ("New password", "Nueva contraseña", "Pasahitz berria", "Nouveau mot de passe"),
     ("Confirm password", "Confirmar contraseña", "Berretsi pasahitza", "Confirmer le mot de passe"),
     ("New web password", "Nueva contraseña web", "Web pasahitz berria", "Nouveau mot de passe web"),

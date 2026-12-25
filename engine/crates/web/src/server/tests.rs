@@ -970,12 +970,12 @@ fn status_username_updates_via_control_command() {
 #[test]
 fn config_password_form_renders_set_or_change_copy_depending_on_configuration() {
     let without = render_config(&WebState::default());
-    assert!(without.contains("<h2>Others</h2>"));
+    assert!(without.contains(">Others</button>"));
     assert!(without.contains("<form method=\"post\" action=\"/config/password\""));
     assert!(without.contains("id=\"config-password\""));
     assert!(without.contains("id=\"config-password-confirm\""));
     assert!(without.contains("<label for=\"config-password\">Set web password</label>"));
-    assert!(without.contains("Set a password to protect access to the web interface."));
+    assert!(!without.contains("Set a password to protect access to the web interface."));
     assert!(without.contains("endpoint: '/config/password'"));
     assert!(!without.contains("Change web password"));
 
@@ -983,12 +983,12 @@ fn config_password_form_renders_set_or_change_copy_depending_on_configuration() 
         password: Some(lphant_core::md5::md5_hex(b"secret")),
         ..WebState::default()
     });
-    assert!(with.contains("<h2>Others</h2>"));
+    assert!(with.contains(">Others</button>"));
     assert!(with.contains("<form method=\"post\" action=\"/config/password\""));
     assert!(with.contains("id=\"config-password\""));
     assert!(with.contains("id=\"config-password-confirm\""));
     assert!(with.contains("<label for=\"config-password\">Change web password</label>"));
-    assert!(with.contains("Change the password used to sign in to the web interface."));
+    assert!(!with.contains("Change the password used to sign in to the web interface."));
     assert!(with.contains("endpoint: '/config/password'"));
     assert!(with.contains("Passwords do not match."));
     assert!(with.contains("class=\"config-password-form\""));
@@ -1475,9 +1475,9 @@ fn config_post_queues_setconfig_commands() {
     let response = http_request(address, "GET", "/config", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("role=\"tablist\""));
-    assert!(response.contains("<h2>eDonkey / Kad</h2>"));
-    assert!(response.contains("<h2>Others</h2>"));
-    assert!(response.contains("<code>MaxConnections</code>"));
+    assert!(response.contains(">eDonkey / Kad</button>"));
+    assert!(response.contains(">Others</button>"));
+    assert!(response.contains("title=\"MaxConnections\""));
     assert!(response.contains("data-config-key=\"MaxConnections\""));
     assert!(
         response.contains("type=\"number\" step=\"1\" min=\"0\" data-config-control value=\"140\"")
@@ -1593,15 +1593,19 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     };
 
     let html = render_config(&state);
-    for heading in [
-        "<h2>eDonkey / Kad</h2>",
-        "<h2>BitTorrent</h2>",
-        "<h2>Network</h2>",
-        "<h2>Files / Sharing</h2>",
-        "<h2>Others</h2>",
+    for title in [
+        "eDonkey / Kad",
+        "BitTorrent",
+        "Network",
+        "Files / Sharing",
+        "Others",
     ] {
-        assert!(html.contains(heading), "missing {heading}");
+        assert!(
+            html.contains(&format!(">{title}</button>")),
+            "missing tab {title}"
+        );
     }
+    assert!(!html.contains("<h2>"));
     for removed in [
         "<h2>Kad</h2>",
         "<h2>Runtime</h2>",
@@ -1639,7 +1643,10 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     assert!(html.contains("<form method=\"post\" action=\"/config/password\""));
     assert!(!html.contains("Add custom setting"));
     assert!(!html.contains("ServerMetUri"));
-    assert!(html.contains("<code>TCPPort</code>"));
+    assert!(!html.contains("<code>TCPPort</code>"));
+    assert!(!html.contains("config-meta"));
+    assert!(html.contains("title=\"TCPPort\""));
+    assert!(html.contains(">TCP Port</label>"));
     // Numeric controls carry readable unit suffixes.
     assert!(html.contains("<div class=\"input-with-unit\">"), "{html}");
     assert!(html.contains("<span class=\"unit\">KB/s</span>"), "{html}");
@@ -1654,7 +1661,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     assert!(html.contains("min-height:44px"));
     assert!(html.contains("data-config-control"));
     assert!(html.contains("Saving…"));
-    assert!(html.contains("class=\"badge neutral\""));
+    assert!(!html.contains("class=\"badge neutral\""));
     assert!(html.contains(".files-table .file-hash{"));
     assert!(html.contains(".servers-table .server-address{white-space:nowrap}"));
     // Tabs follow the declared group order.
@@ -1690,8 +1697,8 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     assert!(!html.contains("<span class=\"config-status\">Read-only</span>"));
     assert!(!html.contains("data-config-key=\"KadID\""));
     assert!(!html.contains("data-config-key=\"ID\""));
-    assert!(!html.contains("<code>KadID</code>"));
-    assert!(!html.contains("<code>ID</code>"));
+    assert!(!html.contains("title=\"KadID\""));
+    assert!(!html.contains("title=\"ID\""));
     assert!(!html.contains(">eDonkey ID</label>"));
     // eDonkey Username is editable from the eDonkey / Kad panel.
     assert!(html.contains(">eDonkey Username</label>"));
@@ -1708,7 +1715,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     let ordered_keys = ["AutoReconnectKad", "CompressionMethod", "MaxConnections"];
     let mut previous_key = 0;
     for key in ordered_keys {
-        let position = html.find(&format!("<code>{key}</code>")).unwrap();
+        let position = html.find(&format!("title=\"{key}\"")).unwrap();
         assert!(position >= previous_key, "unexpected key order at {key}");
         previous_key = position;
     }
@@ -1717,13 +1724,11 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     let bt_panel = html.find("id=\"panel-bittorrent\"").unwrap();
     let network_panel = html.find("id=\"panel-network\"").unwrap();
     let files_panel = html.find("id=\"panel-files\"").unwrap();
-    let tcp_port = html.find("<code>TCPPort</code>").unwrap();
-    let udp_port = html.find("<code>UDPPort</code>").unwrap();
-    let max_server_fails = html.find("<code>MaxServerFails</code>").unwrap();
-    let update_server_list = html
-        .find("<code>UpdateServerListFromServer</code>")
-        .unwrap();
-    let max_download = html.find("<code>MaxDownloadRate</code>").unwrap();
+    let tcp_port = html.find("title=\"TCPPort\"").unwrap();
+    let udp_port = html.find("title=\"UDPPort\"").unwrap();
+    let max_server_fails = html.find("title=\"MaxServerFails\"").unwrap();
+    let update_server_list = html.find("title=\"UpdateServerListFromServer\"").unwrap();
+    let max_download = html.find("title=\"MaxDownloadRate\"").unwrap();
     assert!(ed2k_panel < tcp_port && tcp_port < bt_panel);
     assert!(ed2k_panel < udp_port && udp_port < bt_panel);
     assert!(ed2k_panel < max_server_fails && max_server_fails < bt_panel);
@@ -1735,7 +1740,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
         "MaxServerFails",
         "UpdateServerListFromServer",
     ] {
-        assert!(!html[network_panel..files_panel].contains(&format!("<code>{key}</code>")));
+        assert!(!html[network_panel..files_panel].contains(&format!("title=\"{key}\"")));
     }
     assert!(html.contains("<span class=\"unit\">KB/s</span>"));
     // Unknown keys and advanced keys share the Others panel and remain editable.
@@ -1745,7 +1750,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
     assert!(html[others_panel..].contains("data-config-key=\"Language\""));
     // The web password hash is managed from Others, never rendered as a row.
     assert!(!html.contains("data-config-key=\"RemotePassword\""));
-    assert!(!html.contains("<code>RemotePassword</code>"));
+    assert!(!html.contains("title=\"RemotePassword\""));
     assert!(!html.contains("5EBE2294ECD0E0F08EAB7690D2A6EE69"));
 }
 
@@ -2306,7 +2311,7 @@ fn amuleweb_pages_render_real_state() {
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Configuration</title>"));
     assert!(response.contains("role=\"tablist\""));
-    assert!(response.contains("<code>Language</code>"));
+    assert!(response.contains("title=\"Language\""));
     assert!(response.contains("<option value=\"en-US\" selected>English</option>"));
 
     // StatusPage.asp auto-refreshes every 20 s and shows only the
@@ -2328,7 +2333,7 @@ fn amuleweb_pages_render_real_state() {
 
     let response = http_request(address, "GET", "/config", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
-    assert!(response.contains("<code>Language</code>"));
+    assert!(response.contains("title=\"Language\""));
     assert!(response.contains("<option value=\"en-US\" selected>English</option>"));
 
     worker.join().unwrap();
@@ -3629,7 +3634,7 @@ fn pages_share_accessible_responsive_shell() {
     assert!(!downloads.contains(">Cancel</button>"));
 
     let config = http_request(address, "GET", "/config", None, "");
-    assert!(config.contains("<h2>eDonkey / Kad</h2>"));
+    assert!(config.contains(">eDonkey / Kad</button>"));
     assert!(config.contains("data-config-control"));
 
     let bittorrent = http_request(address, "GET", "/bittorrent", None, "");

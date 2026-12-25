@@ -1497,7 +1497,7 @@ fn web_config_and_addlink_apply_through_session_commands() {
 
     let config_page = get("/config");
     assert!(
-        config_page.contains("<code>MaxConnections</code>"),
+        config_page.contains("title=\"MaxConnections\""),
         "{config_page}"
     );
     assert!(

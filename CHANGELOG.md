@@ -1,3 +1,23 @@
+## 0.5.33 — 2026-12-25
+
+Release que simplifica visualmente **Config**, quitando ruido técnico y
+duplicado (publicada en GitHub el 2026-12-25).
+
+### Changed
+- Config: eliminados en cada fila el código crudo de la clave (`<code>Key</code>`)
+  y el badge de tipo (`int`, `bool`, `string[]`…); la clave queda como
+  `title` de la etiqueta para referencia al pasar el ratón.
+- Config: eliminados los `<h2>` repetidos dentro de cada panel (el tab activo
+  ya indica la sección) y la descripción larga de **Change/Set web password**;
+  retiradas sus dos entradas i18n sin uso.
+- Tests: **473** (actualizadas aserciones de Config a `title="..."` y sin
+  `<h2>`/badges); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes;
+  Playwright Config escritorio/móvil (0 códigos crudos, 0 badges de tipo, 0 h2,
+  5 tabs funcionando, sin overflow ni errores) e i18n **26/26**.
+- Release: `v0.5.33` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `59c6338a71c58bd7863a68f1c37918936201de4c7746dcffb122e5ef7002553c`).
+
 ## 0.5.32 — 2026-12-25
 
 Release que corrige el arranque de `SharedFolders`: los ficheros grandes ya
