@@ -1000,9 +1000,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
 - Bump a `0.5.32`; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 - Paquete `lphant-engine-20261225.tar.gz` (SHA-256
   `4530b3864f975ca366e0641fe739dfae72d448cf5812ec18e3aaa0b455089400`);
-  release `v0.5.32` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.32`; `shared` debe mostrar los ficheros
-  cacheados al instante y añadir el grande cuando termine su hash.
+  release `v0.5.32` publicada en GitHub (commit `1720307`, tag anotado), CI
+  verde run `51844684003`.
+- `opi5` (ARM64) actualizado a `0.5.32` (SHA-256
+  `237cc5e354cb6cc82afa024a9a97c4d1b2b38c05d66e8d35792ed5ba401ae049`,
+  backup `/home/pi/lphant-engine.bak-0.5.31-prev41`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `/home/pi/lphant/src` sincronizado/recompilado,
+  `config.xml` intacto (`557aa5...7f814d7cbe`,
+  backup `config.xml.bak-0.5.31-prev41`), `shared` muestra a los ~2 s los 3
+  ficheros cacheados (ZIP/CBR/Ubuntu ISO) y el GTA ISO de 206 GB se hashea en
+  segundo plano para quedar cacheado y compartirse; torrent GTA 100% seeding.
 
 ## Criterio de terminación del bucle
 

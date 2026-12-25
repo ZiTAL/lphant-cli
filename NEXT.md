@@ -202,6 +202,33 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.32 (2026-12-25)
+- Release `v0.5.32` publicada en GitHub (commit `1720307`, tag anotado
+  `v0.5.32`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `4530b3864f975ca366e0641fe739dfae72d448cf5812ec18e3aaa0b455089400`, CI
+  verde run `51844684003`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `237cc5e354cb6cc82afa024a9a97c4d1b2b38c05d66e8d35792ed5ba401ae049`,
+  backup `/home/pi/lphant-engine.bak-0.5.31-prev41`).
+- `SharedFolders`: primer escaneo acepta ficheros grandes con hash cacheado
+  (en `opi5` los 3 cacheados aparecen a los ~2 s del arranque) y el hash de
+  grandes nuevos corre en `shared_folder_hash_jobs` en segundo plano sin
+  bloquear el resto; GTA ISO (206 GB) se está hasheando en segundo plano para
+  quedar cacheado y compartirse al terminar. **473 tests**.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.31-prev41`).
+
+### Cierre v0.5.31 (2026-12-25)
+- Release `v0.5.31` publicada en GitHub (commit `531d04c`, tag anotado
+  `v0.5.31`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
+  `cef633e4bf19b8a9f307769ba268a491f0b69ec0d63e7127bdee7d89043b6aec`, CI
+  verde run `51844072283`) y desplegada en `opi5` (binario SHA-256
+  `4fe3a4e180aa55ab3285c37a458976ac179d5f7be20fbee81eead257a7bd6c03`,
+  backup `/home/pi/lphant-engine.bak-0.5.30-prev40`).
+- **Files** con `Cache-Control: no-store`, auto-refresco cada 5 s y mensaje
+  vacío aclarando ficheros propios en **Shared folders**; **473 tests**. El
+  reinicio reveleó que `SharedFolders` aún tardaba en poblar por el hash de
+  ficheros grandes, corregido en `v0.5.32`.
+
 ### Cierre v0.5.30 (2026-12-25)
 - Release `v0.5.30` publicada en GitHub (commit `7579c90`, tag anotado
   `v0.5.30`, paquete `lphant-engine-20261225.tar.gz`, SHA-256

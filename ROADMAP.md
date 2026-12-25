@@ -570,6 +570,30 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.32 — estado para el siguiente agente (2026-12-25)
+
+- **Repositorio**: `main` con la release `v0.5.32` (commit `1720307`, CI verde
+  run `51844684003`) más el cierre documental; tags anotados `v0.5.31` y
+  `v0.5.32` publicados.
+- **Tests**: **473** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes; Playwright
+  Files (fichero nuevo por auto-refresh) y Search OK.
+- **Release**: `v0.5.32` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `4530b3864f975ca366e0641fe739dfae72d448cf5812ec18e3aaa0b455089400`);
+  `SharedFolders` comparte ficheros grandes cacheados en el primer escaneo y
+  hashea los nuevos en segundo plano sin bloquear el resto; **Files** sin caché
+  y con auto-refresco cada 5 s.
+- **`opi5`**: binario ARM64 `0.5.32` desplegado (SHA-256
+  `237cc5e354cb6cc82afa024a9a97c4d1b2b38c05d66e8d35792ed5ba401ae049`,
+  backup `/home/pi/lphant-engine.bak-0.5.31-prev41`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`,
+  backup `config.xml.bak-0.5.31-prev41`), torrent GTA 100% en seeding;
+  `shared` muestra al instante ZIP/CBR/Ubuntu ISO cacheados y el GTA ISO se
+  hashea en segundo plano para cachearse.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.30 — estado para el siguiente agente (2026-12-25)
 
 - **Repositorio**: `main` con la release `v0.5.30` (commit `7579c90`, CI verde
