@@ -5,10 +5,10 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-25): **463 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.22`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con el puerto de seeding híbrido configurable (`HybridListenPort` /
-`--hybrid-port`, 42 claves), la Home simplificada y la cross-network
-automática
+completas; **`v0.5.23`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con el botón de info al inicio de cada fila y scroll al detalle
+(`v0.5.22` añadió `HybridListenPort` / `--hybrid-port`, 42 claves, la Home
+simplificada y la cross-network automática)
 (híbrido real eDonkey + BitTorrent, ampliación BitTorrent con UDP/DHT/seeding,
 matcher cruzado automático CLI+web, Home simplificada con **Detalles** por
 elemento y diagnóstico de trackers/DHT BitTorrent;

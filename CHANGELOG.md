@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.5.23 — 2026-12-25
+
+Release con el botón de información al inicio de cada fila de Home y scroll al
+detalle (publicada en GitHub el 2026-12-25).
+
+### Changed
+- Home row details trigger moved from a trailing text/chevron column to a
+  leading info-icon column (`Info`): a 44×44 icon button with
+  `aria-label="Ver detalles de <name>"`, `title="Detalles"` and an info-circle
+  SVG in the first cell of every Download, Torrent and Upload row. The detail
+  panel stays below the row and opening it calls smooth
+  `scrollIntoView({ behavior, block: 'nearest' })` (honoring
+  `prefers-reduced-motion`) so the panel is revealed; `Esc`, single-open-panel
+  state, `aria-expanded`/`aria-controls`, persistent open detail across
+  refreshes and existing detail content stay intact.
+- Tests: **463**; Playwright validation of Home at `1366×768` and `390×844`:
+  31/31 checks green (leading Info column/info button, `aria-label`/`title`,
+  smooth scroll into viewport, toggle/Escape, no horizontal overflow, zero
+  console errors).
+- Release: `v0.5.23` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `e3f98780613cb218cb0c7605c95117917aac9684b76632100a78745c9d4b125c`).
+  Tests: **463** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+
 ## 0.5.22 — 2026-12-25
 
 Release con el puerto de seeding híbrido configurable, el diagnóstico
