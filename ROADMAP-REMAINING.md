@@ -18,8 +18,9 @@ diagnóstico de trackers/DHT; `v0.5.20` publicada y desplegada en `opi5`
 desplegada en `opi5` (ARM64) el 2026-12-24 con el pulido UI/UX del resto de
 páginas web, `v0.5.22` publicada y desplegada en `opi5` (ARM64) el
 2026-12-25 con el puerto de seeding híbrido configurable, la Home simplificada
-y la cross-network automática, y `v0.5.23` publicada el 2026-12-25 con el
-botón de info al inicio de cada fila y scroll al detalle;
+y la cross-network automática, `v0.5.23` publicada el 2026-12-25 con el
+botón de info al inicio de cada fila y scroll al detalle, y `v0.5.24`
+publicada el 2026-12-25 con la Home responsive sin scroll horizontal;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,

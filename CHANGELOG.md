@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.24 — 2026-12-25
+
+Release de reorganización responsive de Home sin scroll horizontal (publicada
+en GitHub el 2026-12-25).
+
+### Changed
+- Home layout made fluid and responsive without horizontal scrolling: main
+  Downloads/Uploads tables no longer force wide min-widths and switch to
+  stacked labeled cards (`data-label` + flex layout) at `≤1024px`; column
+  widths/controls adjusted and `.table-wrap`/panels constrained with
+  `min-width:0`/`max-width:100%`.
+- Detail panels no longer use wide inner tables: **Torrent peers**,
+  **Trackers** and **Cross-network matches** render as wrapping
+  `detail-list`/`detail-item` cards with compact metric grids; URLs, hashes and
+  ed2k links wrap safely (`overflow-wrap:anywhere; word-break:break-word`);
+  `detail-row[hidden]` stays hidden across responsive rules
+  (`display:none!important`).
+- Tests: **463**; Playwright validation at `1366×768` and `390×844`: 37/37
+  checks green (no page or inner-panel horizontal overflow with long tracker
+  URL, stacked cards, info button/scroll, toggle/Escape, no console errors).
+- Release: `v0.5.24` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `e44c3eb7c100c5dbdda7ce683b58ae4179f424e27c30a3459a866bed89397be3`).
+  Tests: **463** (`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes).
+
 ## 0.5.23 — 2026-12-25
 
 Release con el botón de información al inicio de cada fila de Home y scroll al

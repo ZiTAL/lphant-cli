@@ -28,8 +28,9 @@ eDonkey/Kad por fichero y la cola justa de subida eDonkey por peer, y en
 diagnóstico de trackers/DHT BitTorrent, y `0.5.20` el pulido UI/UX de esas
 pantallas web, `0.5.21` el pulido del resto de páginas web, `0.5.22` el
 listener de seeding híbrido configurable, la Home simplificada con **Detalles**
-por elemento y la cross-network automática, y `0.5.23` el botón de información
-al inicio de cada fila con scroll al detalle.
+por elemento y la cross-network automática, `0.5.23` el botón de información
+al inicio de cada fila con scroll al detalle y `0.5.24` la Home responsive sin
+scroll horizontal ni en detalles.
 
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por
@@ -209,6 +210,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.24`:** publicada en GitHub el 2026-12-25 con la Home
+  responsive sin scroll horizontal (tarjetas apiladas en móvil y detalles en
+  listas que ajustan URLs/hashes/enlaces). **463 tests**.
 - **Release `v0.5.23`:** publicada en GitHub el 2026-12-25 y desplegada en
   `opi5` (ARM64) con el botón de información al inicio de cada fila (columna
   **Info**) y scroll suave al detalle. **463 tests**.
