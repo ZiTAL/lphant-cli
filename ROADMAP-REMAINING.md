@@ -958,9 +958,14 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   warnings` con `/usr/bin/rustc` verdes; Playwright Search escritorio/móvil OK.
 - Paquete `lphant-engine-20261225.tar.gz` (SHA-256
   `47c56a5f353bcbe115bd5a48272d7615d795c54301e7e04cb8df92638820f10a`);
-  release `v0.5.30` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.30`; verificación de servicio/web/config y
-  backup de binario/config previos.
+  release `v0.5.30` publicada en GitHub (commit `7579c90`, tag anotado), CI
+  verde run `51835789427`.
+- `opi5` (ARM64) actualizado a `0.5.30` (SHA-256
+  `60a698c49737cbd2ae309f6a31be01ed6993909573df7cc2042e961035bbed6f`,
+  backup `/home/pi/lphant-engine.bak-0.5.29-prev39`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `/home/pi/lphant/src` sincronizado/recompilado,
+  `config.xml` intacto (`557aa5...7f814d7cbe`,
+  backup `config.xml.bak-0.5.29-prev39`), torrent GTA 100% en seeding.
 
 ## Criterio de terminación del bucle
 

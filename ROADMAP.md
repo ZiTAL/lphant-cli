@@ -568,6 +568,26 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.30 — estado para el siguiente agente (2026-12-25)
+
+- **Repositorio**: `main` con la release `v0.5.30` (commit `7579c90`, CI verde
+  run `51835789427`) más el cierre documental; tag anotado `v0.5.30` publicado.
+- **Tests**: **472** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes; Playwright
+  Search escritorio/móvil OK.
+- **Release**: `v0.5.30` publicada en GitHub con paquete
+  `lphant-engine-20261225.tar.gz` (SHA-256
+  `47c56a5f353bcbe115bd5a48272d7615d795c54301e7e04cb8df92638820f10a`);
+  **Search** con iconos de flecha ascendente/descendente en los controles de
+  orden y etiquetas accesibles traducidas.
+- **`opi5`**: binario ARM64 `0.5.30` desplegado (SHA-256
+  `60a698c49737cbd2ae309f6a31be01ed6993909573df7cc2042e961035bbed6f`,
+  backup `/home/pi/lphant-engine.bak-0.5.29-prev39`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`,
+  backup `config.xml.bak-0.5.29-prev39`), torrent GTA 100% en seeding.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.29 — estado para el siguiente agente (2026-12-25)
 
 - **Repositorio**: `main` con la release `v0.5.29` (commit `aa893b0`, CI verde
