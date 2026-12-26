@@ -1149,9 +1149,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
 - Tests: **475**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 - Paquete `lphant-engine-20261226.tar.gz` (SHA-256
   `3a1187ac4a7c9d7799cc5a9a86b8e21e8feba95f04f95be974caa3ca5f9b7446`);
-  release `v0.5.39` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.39`; verificación de servicio/web/config y
-  backup de binario/config previos.
+  release `v0.5.39` publicada en GitHub (commit `4179ba1`, tag anotado), CI
+  verde run `51976325009`.
+- `opi5` (ARM64) actualizado a `0.5.39` (SHA-256
+  `04fb073d68bd417e106441af54758b39dc874f0df5065756a40306cb566da4cf`,
+  backup `/home/pi/lphant-engine.bak-0.5.38-prev48`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` con `MaxUploadRate=1024` (SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `shared` con los 4 ficheros a los ~2 s (GTA ISO cacheado), torrent GTA 100%
+  en seeding.
 
 ## Criterio de terminación del bucle
 

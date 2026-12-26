@@ -577,6 +577,27 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.39 — estado para el siguiente agente (2026-12-26)
+
+- **Repositorio**: `main` con la release `v0.5.39` (commit `4179ba1`, CI verde
+  run `51976325009`) más el cierre documental; tag anotado `v0.5.39` publicado.
+- **Tests**: **475** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.39` publicada en GitHub con paquete
+  `lphant-engine-20261226.tar.gz` (SHA-256
+  `3a1187ac4a7c9d7799cc5a9a86b8e21e8feba95f04f95be974caa3ca5f9b7446`);
+  **Uploading** de **Detalles** sincronizado cada segundo con la fila de
+  **Home → Uploads**.
+- **`opi5`**: binario ARM64 `0.5.39` desplegado (SHA-256
+  `04fb073d68bd417e106441af54758b39dc874f0df5065756a40306cb566da4cf`,
+  backup `/home/pi/lphant-engine.bak-0.5.38-prev48`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` con `MaxUploadRate=1024` (1 MB/s,
+  SHA-256 `3d44cf34...c234d7b3e`, backups `config.xml.bak-before-uploadrate-1mb`
+  y `config.xml.bak-0.5.38-prev48`), `shared` con los 4 ficheros a los ~2 s,
+  torrent GTA 100% en seeding.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.38 — estado para el siguiente agente (2026-12-26)
 
 - **Repositorio**: `main` con la release `v0.5.38` (commit `538aadb`, CI verde

@@ -211,6 +211,22 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.39 (2026-12-26)
+- Release `v0.5.39` publicada en GitHub (commit `4179ba1`, tag anotado
+  `v0.5.39`, paquete `lphant-engine-20261226.tar.gz`, SHA-256
+  `3a1187ac4a7c9d7799cc5a9a86b8e21e8feba95f04f95be974caa3ca5f9b7446`, CI
+  verde run `51976325009`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `04fb073d68bd417e106441af54758b39dc874f0df5065756a40306cb566da4cf`,
+  backup `/home/pi/lphant-engine.bak-0.5.38-prev48`).
+- Home: `updateUploadSpeed(row, bytesPerSec)` actualiza cada segundo la celda
+  `.upload-speed` y el `.detail-upload-speed` del panel **Detalles** enlazado
+  por `aria-controls` (eDonkey/Kad y torrents). **475 tests**.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` con
+  `MaxUploadRate=1024` (SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`, backup
+  `config.xml.bak-0.5.38-prev48`), `shared` con los 4 ficheros a los ~2 s,
+  torrent GTA 100% en seeding.
+
 ### Cierre v0.5.38 (2026-12-26)
 - Release `v0.5.38` publicada en GitHub (commit `538aadb`, tag anotado
   `v0.5.38`, paquete `lphant-engine-20261226.tar.gz`, SHA-256
