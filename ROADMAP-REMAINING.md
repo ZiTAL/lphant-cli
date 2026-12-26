@@ -37,8 +37,10 @@ con `SharedFolders` usando caché en el primer escaneo y hash grande en segundo
 plano, `v0.5.33` publicada el 2026-12-25 con **Config** simplificada,
 `v0.5.34` publicada el 2026-12-25 con caché de `SharedFolders` tolerante al
 `mtime` tocado al reiniciar, `v0.5.35` publicada el 2026-12-26 con velocidad
-de subida en **Home → Uploads** y `v0.5.36` publicada el 2026-12-26 con
-refresco de **Home** cada 1 s y **Uploading** en vivo;
+de subida en **Home → Uploads**, `v0.5.36` publicada el 2026-12-26 con
+refresco de **Home** cada 1 s y **Uploading** en vivo y `v0.5.37` publicada el
+2026-12-26 con consulta inmediata de fuentes al servidor desde **Search** y
+mejor manejo de cuarentena;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1092,6 +1094,24 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`),
   `shared` con los 4 ficheros a los ~2 s (GTA ISO cacheado), torrent GTA 100%
   en seeding.
+
+## AQ. Release v0.5.37 (2026-12-26) — [x]
+
+- Search → Download (eDonkey): `Session::download` usa
+  `start_transfer_with_sources` (`lookup_server=true`) para consultar
+  `GetSources` al instante aunque el resultado traiga una fuente inicial.
+- `Session::note_sources_exhausted`: conserva el error concreto del peer
+  (timeout) mientras su fuente siga en cuarentena, usa
+  `all known sources are temporarily quarantined (retrying in Ns)` si no hay
+  error previo, y programa el reintento al menos hasta que expire la
+  cuarentena; se aplica en alta, resume y reintentos.
+- Tests: **475** (+1 de sesión con mock de servidor verificando `GetSources`
+  inmediato); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261226.tar.gz` (SHA-256
+  `0eb6407038811627413db61f435672d32980e4381373a349bb6b0414e49e1fb5`);
+  release `v0.5.37` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.37`; verificación de servicio/web/config y
+  backup de binario/config previos.
 
 ## Criterio de terminación del bucle
 

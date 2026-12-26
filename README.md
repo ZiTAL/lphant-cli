@@ -210,6 +210,10 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.37`:** publicada en GitHub el 2026-12-26 y desplegada en
+  `opi5` (ARM64) con consulta inmediata de fuentes al servidor al descargar
+  desde **Search** y mensajes/reintentos correctos ante fuentes en cuarentena.
+  **475 tests**.
 - **Release `v0.5.36`:** publicada en GitHub el 2026-12-26 y desplegada en
   `opi5` (ARM64) con **Home** actualizándose cada **1 s** y la columna
   **Uploading** refrescándose en vivo para eDonkey/Kad y torrents.

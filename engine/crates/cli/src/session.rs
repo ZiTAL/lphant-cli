@@ -1722,12 +1722,10 @@ impl Session {
                 self.download_origins
                     .insert(queued.file_hash, Network::Ed2k);
                 let attempts = transfer_attempts(&queued);
-                let sources = self.start_transfer(&queued, vec![search_source], attempts)?;
+                let sources =
+                    self.start_transfer_with_sources(&queued, vec![search_source], attempts)?;
                 if sources == 0 {
-                    self.transfer_errors
-                        .insert(queued.file_hash, "no sources yet".to_string());
-                    self.pending_transfers
-                        .insert(queued.file_hash, Instant::now() + Duration::from_secs(30));
+                    self.note_sources_exhausted(queued.file_hash);
                 }
                 return Ok(format!(
                     "queued {} ({} bytes) with {sources} source(s)\n",
@@ -1745,7 +1743,10 @@ impl Session {
                 .insert(download.file_hash, Network::Ed2k);
             self.persist_downloads()?;
             let attempts = transfer_attempts(&download);
-            let sources = self.start_transfer(&download, initial, attempts)?;
+            let sources = self.start_transfer_with_sources(&download, initial, attempts)?;
+            if sources == 0 {
+                self.note_sources_exhausted(download.file_hash);
+            }
             return Ok(format!(
                 "queued {name} ({size} bytes) with {sources} source(s)\n"
             ));
@@ -2480,18 +2481,7 @@ impl Session {
             }
             let attempts = transfer_attempts(download);
             match self.start_transfer(download, Vec::new(), attempts) {
-                Ok(0) => {
-                    self.transfer_errors
-                        .insert(file_hash, "no sources yet".to_string());
-                    let quarantine_wait = self
-                        .ed2k
-                        .as_ref()
-                        .and_then(|service| service.next_source_retry(&file_hash))
-                        .unwrap_or_default();
-                    let delay = quarantine_wait.max(Duration::from_secs(30));
-                    self.pending_transfers
-                        .insert(file_hash, Instant::now() + delay);
-                }
+                Ok(0) => self.note_sources_exhausted(file_hash),
                 Ok(_) => {
                     self.transfer_errors.remove(&file_hash);
                 }
@@ -4128,12 +4118,7 @@ impl Session {
                 .unwrap_or_default();
             transfer_started = true;
             match self.start_transfer_with_sources(&download, initial, attempts) {
-                Ok(0) => {
-                    self.transfer_errors
-                        .insert(file_hash, "no sources yet".to_string());
-                    self.pending_transfers
-                        .insert(file_hash, Instant::now() + Duration::from_secs(30));
-                }
+                Ok(0) => self.note_sources_exhausted(file_hash),
                 Ok(_) => {
                     self.transfer_errors.remove(&file_hash);
                 }
@@ -4321,6 +4306,38 @@ impl Session {
             .map_err(|error| error.to_string())
     }
 
+    /// Records why no peer could be started and schedules the next retry.
+    /// Preserves a specific peer failure (e.g. connection timeout) while its
+    /// source is still quarantined instead of replacing it with a generic
+    /// "no sources yet", and waits at least until that quarantine expires.
+    fn note_sources_exhausted(&mut self, file_hash: [u8; 16]) {
+        let quarantine = self
+            .ed2k
+            .as_ref()
+            .and_then(|service| service.next_source_retry(&file_hash));
+        match quarantine {
+            Some(wait) => {
+                let existing = self.transfer_errors.get(&file_hash).map(String::as_str);
+                if existing.is_none() || existing == Some("no sources yet") {
+                    self.transfer_errors.insert(
+                        file_hash,
+                        format!(
+                            "all known sources are temporarily quarantined (retrying in {}s)",
+                            wait.as_secs().max(1)
+                        ),
+                    );
+                }
+            }
+            None => {
+                self.transfer_errors
+                    .insert(file_hash, "no sources yet".to_string());
+            }
+        }
+        let delay = quarantine.unwrap_or_default().max(Duration::from_secs(30));
+        self.pending_transfers
+            .insert(file_hash, Instant::now() + delay);
+    }
+
     fn start_transfer(
         &self,
         download: &Download,
@@ -4409,8 +4426,14 @@ impl Session {
                         .is_some_and(|download| !download.is_complete() && !download.is_stopped());
                     self.transfer_errors.insert(file_hash, error);
                     if should_retry {
+                        let quarantine_wait = self
+                            .ed2k
+                            .as_ref()
+                            .and_then(|service| service.next_source_retry(&file_hash))
+                            .unwrap_or_default();
+                        let delay = quarantine_wait.max(Duration::from_secs(10));
                         self.pending_transfers
-                            .insert(file_hash, Instant::now() + Duration::from_secs(10));
+                            .insert(file_hash, Instant::now() + delay);
                     }
                 }
                 TransferEvent::Cancelled { file_hash } => {

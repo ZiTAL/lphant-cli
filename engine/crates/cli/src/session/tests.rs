@@ -3077,6 +3077,82 @@ fn direct_download_reuses_queued_hash_without_duplicating() {
 }
 
 #[test]
+fn search_download_queries_server_sources_immediately() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let requested = Arc::new(AtomicBool::new(false));
+    let server_requested = Arc::clone(&requested);
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _login = Packet::read(&mut stream).unwrap();
+        let mut payload = 0x7F00_0001u32.to_le_bytes().to_vec();
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, payload)
+            .write(&mut stream)
+            .unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let request = Packet::read(&mut stream).unwrap();
+        assert_eq!(request.command, ServerCommand::GetSourcesObfu as u8);
+        server_requested.store(true, Ordering::Relaxed);
+        let mut reply = request.payload.clone();
+        reply.push(1);
+        reply.extend_from_slice(&u32::from_le_bytes([127, 0, 0, 1]).to_le_bytes());
+        reply.extend_from_slice(&2u16.to_le_bytes());
+        Packet::new(ServerCommand::FoundSources as u8, reply)
+            .write(&mut stream)
+            .unwrap();
+        thread::sleep(Duration::from_millis(50));
+    });
+
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    let mut session = Session::new(config, Vec::new());
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some(address),
+        ..ServiceConfig::default()
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !session
+        .ed2k
+        .as_ref()
+        .is_some_and(|service| service.status().connected)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "mock server connection timed out"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    let item = SearchResultItem {
+        hash: [0xEE; 16],
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: 1,
+        tags: vec![
+            Tag::new(
+                TagId::Id(FileTag::Name as u8),
+                TagValue::String("movie.mkv".into()),
+            ),
+            Tag::new(
+                TagId::Id(FileTag::Size as u8),
+                TagValue::Uint32(100_000_000),
+            ),
+        ],
+    };
+    session.set_search_results(vec![item]);
+    let message = session.download(0).unwrap();
+    assert!(message.contains("with 2 source(s)"), "{message}");
+    assert!(requested.load(Ordering::Relaxed));
+
+    drop(session);
+    server.join().unwrap();
+}
+
+#[test]
 fn direct_download_falls_back_to_found_source() {
     let data: Vec<u8> = (0..10_000).map(|i| (i * 17 + 9) as u8).collect();
     let hash = md4(&data);

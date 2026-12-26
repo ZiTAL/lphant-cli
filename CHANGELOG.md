@@ -1,3 +1,26 @@
+## 0.5.37 — 2026-12-26
+
+Release que mejora el alta de descargas eDonkey desde **Search** y los
+mensajes/reintentos cuando una fuente falla (publicada en GitHub el
+2026-12-26).
+
+### Fixed
+- Al pulsar **Download** en un resultado de búsqueda eDonkey se consultan
+  inmediatamente las fuentes al servidor (`GetSources`) además de usar la
+  fuente incluida en el resultado, en lugar de esperar a un primer fallo o a
+  que no hubiera fuente inicial.
+- Si todas las fuentes conocidas están en cuarentena temporal, el error ya no
+  se sobrescribe con `no sources yet`: se conserva el fallo concreto del peer
+  (p. ej. `… connection timed out`) o se informa
+  `all known sources are temporarily quarantined (retrying in Ns)`, y el
+  reintento espera al menos hasta que expire la cuarentena.
+- Tests: **475** (+1 de sesión con mock de servidor que verifica `GetSources`
+  inmediato al descargar un resultado de búsqueda); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.37` publicada en GitHub con paquete
+  `lphant-engine-20261226.tar.gz` (SHA-256
+  `0eb6407038811627413db61f435672d32980e4381373a349bb6b0414e49e1fb5`).
+
 ## 0.5.36 — 2026-12-26
 
 Release que acelera la actualización en vivo de **Home** a 1 segundo
