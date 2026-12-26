@@ -40,8 +40,9 @@ plano, `v0.5.33` publicada el 2026-12-25 con **Config** simplificada,
 de subida en **Home → Uploads**, `v0.5.36` publicada el 2026-12-26 con
 refresco de **Home** cada 1 s y **Uploading** en vivo y `v0.5.37` publicada el
 2026-12-26 con consulta inmediata de fuentes al servidor desde **Search** y
-mejor manejo de cuarentena y `v0.5.38` publicada el 2026-12-26 con el error de
-descarga solo en **Detalles**;
+mejor manejo de cuarentena, `v0.5.38` publicada el 2026-12-26 con el error de
+descarga solo en **Detalles** y `v0.5.39` publicada el 2026-12-26 con la
+velocidad **Uploading** de **Detalles** sincronizada con la fila;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1136,6 +1137,21 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`),
   `shared` con los 4 ficheros a los ~2 s (GTA ISO cacheado), torrent GTA 100%
   en seeding. El borrado de ficheros descargados se hará manualmente.
+
+## AS. Release v0.5.39 (2026-12-26) — [x]
+
+- Home: `.detail-upload-speed` en `render_upload_detail` y helper JS
+  `updateUploadSpeed` que actualiza fila `.upload-speed` y detalle enlazado por
+  `aria-controls` cada segundo (eDonkey/Kad + torrents).
+- Config `opi5`: `MaxUploadRate` subido de 10 a 1024 KB/s (1 MB/s) en caliente
+  el 2026-12-26; backup `config.xml.bak-before-uploadrate-1mb`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`.
+- Tests: **475**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261226.tar.gz` (SHA-256
+  `3a1187ac4a7c9d7799cc5a9a86b8e21e8feba95f04f95be974caa3ca5f9b7446`);
+  release `v0.5.39` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.39`; verificación de servicio/web/config y
+  backup de binario/config previos.
 
 ## Criterio de terminación del bucle
 

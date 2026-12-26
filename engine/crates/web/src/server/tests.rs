@@ -4625,6 +4625,13 @@ fn home_details_toggle_and_panels_render() {
     assert!(html.contains("name=\"index\" value=\"0\""));
     assert!(html.contains(">Attach</button>"));
     assert!(html.contains("<tr class=\"detail-row\" id=\"upload-detail-0\" hidden>"));
+    assert!(
+        html.contains("<code class=\"detail-upload-speed\" title=\"700 bytes/s\">700 B/s</code>")
+    );
+    assert!(html.contains("<code class=\"detail-upload-speed\" title=\"30 bytes/s\">30 B/s</code>"));
+    assert!(html.contains("function updateUploadSpeed(row, bytesPerSec)"));
+    assert!(html.contains("row.querySelector('[data-details-toggle]')"));
+    assert!(html.contains("detailRow.querySelector('.detail-upload-speed')"));
     assert!(html.contains("data-auto-match-signature=\"7:done:1\""));
     assert!(html.contains("function setDetailOpen"));
     assert!(html.contains("event.key !== 'Escape'"));

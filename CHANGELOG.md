@@ -1,3 +1,22 @@
+## 0.5.39 — 2026-12-26
+
+Release que mantiene sincronizada la velocidad **Uploading** entre la fila de
+**Home → Uploads** y su panel **Detalles** (publicada en GitHub el
+2026-12-26).
+
+### Fixed
+- Home: el valor **Uploading** del panel **Detalles** se actualiza cada segundo
+  junto con la celda de la fila principal; antes el detalle se quedaba con el
+  valor inicial (`0 B/s`) aunque la subida ya fuera a ~1 MB/s.
+- `render_upload_detail` marca la velocidad con `.detail-upload-speed` y
+  `HOME_SCRIPT` usa `updateUploadSpeed(row, bytesPerSec)` para actualizar
+  fila y detalle enlazado por `aria-controls` (eDonkey/Kad y torrents).
+- Tests: **475** (render del detalle y helper JS); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.39` publicada en GitHub con paquete
+  `lphant-engine-20261226.tar.gz` (SHA-256
+  `3a1187ac4a7c9d7799cc5a9a86b8e21e8feba95f04f95be974caa3ca5f9b7446`).
+
 ## 0.5.38 — 2026-12-26
 
 Release que saca el error de descarga de la fila principal de **Home** y lo

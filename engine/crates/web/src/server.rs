@@ -3392,7 +3392,7 @@ fn render_upload_detail(name: &str, upload: &UploadRow) -> String {
         (
             "Uploading",
             format!(
-                "<code title=\"{} bytes/s\">{}</code>",
+                "<code class=\"detail-upload-speed\" title=\"{} bytes/s\">{}</code>",
                 upload.speed,
                 speed_label(upload.speed)
             ),
@@ -4019,6 +4019,22 @@ const HOME_SCRIPT: &str = r#"<script>
   function formatSpeed(bytes) {
     return formatSize(bytes) + '/s';
   }
+  function updateUploadSpeed(row, bytesPerSec) {
+    var speed = Number(bytesPerSec) || 0;
+    var cell = row.querySelector('.upload-speed');
+    if (cell) {
+      cell.textContent = formatSpeed(speed);
+      cell.title = speed + ' bytes/s';
+    }
+    var toggle = row.querySelector('[data-details-toggle]');
+    var detailId = toggle ? toggle.getAttribute('aria-controls') : null;
+    var detailRow = detailId ? document.getElementById(detailId) : null;
+    var detailSpeed = detailRow ? detailRow.querySelector('.detail-upload-speed') : null;
+    if (detailSpeed) {
+      detailSpeed.textContent = formatSpeed(speed);
+      detailSpeed.title = speed + ' bytes/s';
+    }
+  }
   function updateProgress(marker, progress, size, checking) {
     progress = Number(progress) || 0;
     size = Number(size) || 0;
@@ -4143,12 +4159,7 @@ const HOME_SCRIPT: &str = r#"<script>
         var uploadRow = uploadRows[u];
         var uploadItem = uploads[u];
         if (!uploadItem || uploadItem.peer_name !== uploadRow.getAttribute('data-upload-name')) continue;
-        var uploadCell = uploadRow.querySelector('.upload-speed');
-        if (uploadCell) {
-          var uploadSpeed = Number(uploadItem.speed) || 0;
-          uploadCell.textContent = formatSpeed(uploadSpeed);
-          uploadCell.title = uploadSpeed + ' bytes/s';
-        }
+        updateUploadSpeed(uploadRow, uploadItem.speed);
       }
       var torrentUploadRows = Array.prototype.slice.call(
         document.querySelectorAll('[data-torrent-upload-id]')
@@ -4165,12 +4176,7 @@ const HOME_SCRIPT: &str = r#"<script>
           }
         }
         if (!tUploadItem) continue;
-        var tUploadCell = tUploadRow.querySelector('.upload-speed');
-        if (tUploadCell) {
-          var tUploadSpeed = Number(tUploadItem.upload_bytes_per_sec) || 0;
-          tUploadCell.textContent = formatSpeed(tUploadSpeed);
-          tUploadCell.title = tUploadSpeed + ' bytes/s';
-        }
+        updateUploadSpeed(tUploadRow, tUploadItem.upload_bytes_per_sec);
       }
     }).catch(function () {}).then(function () { refreshInFlight = false; });
   }
