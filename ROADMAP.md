@@ -575,6 +575,27 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.37 — estado para el siguiente agente (2026-12-26)
+
+- **Repositorio**: `main` con la release `v0.5.37` (commit `cf40afb`, CI verde
+  run `51945195473`) más el cierre documental; tag anotado `v0.5.37` publicado.
+- **Tests**: **475** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.37` publicada en GitHub con paquete
+  `lphant-engine-20261226.tar.gz` (SHA-256
+  `0eb6407038811627413db61f435672d32980e4381373a349bb6b0414e49e1fb5`);
+  descargas desde **Search** consultan `GetSources` al instante y conservan
+  errores de peers en cuarentena con reintento ajustado.
+- **`opi5`**: binario ARM64 `0.5.37` desplegado (SHA-256
+  `1f29f005e007b6bdf8736b98ed4dab200f5007e276ae80736d3ce6fa42faf7a5`,
+  backup `/home/pi/lphant-engine.bak-0.5.36-prev46`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`,
+  backup `config.xml.bak-0.5.36-prev46`), `shared` con los 4 ficheros a los ~2 s,
+  torrent GTA 100% en seeding. Descarga MKV 1984 sigue en cola (`Ready`,
+  `no sources yet`, 0 fuentes en servidor).
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.36 — estado para el siguiente agente (2026-12-26)
 
 - **Repositorio**: `main` con la release `v0.5.36` (commit `0f8b364`, CI verde

@@ -208,6 +208,20 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.37 (2026-12-26)
+- Release `v0.5.37` publicada en GitHub (commit `cf40afb`, tag anotado
+  `v0.5.37`, paquete `lphant-engine-20261226.tar.gz`, SHA-256
+  `0eb6407038811627413db61f435672d32980e4381373a349bb6b0414e49e1fb5`, CI
+  verde run `51945195473`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `1f29f005e007b6bdf8736b98ed4dab200f5007e276ae80736d3ce6fa42faf7a5`,
+  backup `/home/pi/lphant-engine.bak-0.5.36-prev46`).
+- Search → Download eDonkey consulta `GetSources` inmediatamente (además de
+  la fuente del resultado); `note_sources_exhausted` conserva el error del
+  peer en cuarentena y espera a que expire. **475 tests**.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.36-prev46`), `shared` con
+  los 4 ficheros (GTA ISO cacheado) a los ~2 s, torrent GTA 100% en seeding.
+
 ### Cierre v0.5.36 (2026-12-26)
 - Release `v0.5.36` publicada en GitHub (commit `0f8b364`, tag anotado
   `v0.5.36`, paquete `lphant-engine-20261226.tar.gz`, SHA-256

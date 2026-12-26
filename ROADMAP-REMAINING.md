@@ -1109,9 +1109,14 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   inmediato); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 - Paquete `lphant-engine-20261226.tar.gz` (SHA-256
   `0eb6407038811627413db61f435672d32980e4381373a349bb6b0414e49e1fb5`);
-  release `v0.5.37` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.37`; verificación de servicio/web/config y
-  backup de binario/config previos.
+  release `v0.5.37` publicada en GitHub (commit `cf40afb`, tag anotado), CI
+  verde run `51945195473`.
+- `opi5` (ARM64) actualizado a `0.5.37` (SHA-256
+  `1f29f005e007b6bdf8736b98ed4dab200f5007e276ae80736d3ce6fa42faf7a5`,
+  backup `/home/pi/lphant-engine.bak-0.5.36-prev46`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`),
+  `shared` con los 4 ficheros a los ~2 s (GTA ISO cacheado), torrent GTA 100%
+  en seeding; MKV 1984 sigue en cola sin fuentes activas.
 
 ## Criterio de terminación del bucle
 
