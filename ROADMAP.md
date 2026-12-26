@@ -1,6 +1,6 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-25): release `v0.5.34` publicada en GitHub y
+> Estado actual (2026-12-26): release `v0.5.34` publicada en GitHub y
 > desplegada en `opi5` (ARM64); **473 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
 > incluye **Config** simplificada sin códigos crudos, badges de tipo ni
 > títulos duplicados, `SharedFolders` con ficheros grandes cacheados
@@ -575,8 +575,13 @@ verde).
 ## Handoff post-v0.5.34 — estado para el siguiente agente (2026-12-25)
 
 - **Repositorio**: `main` con la release `v0.5.34` (commit `f14709f`, CI verde
-  run `51860473526`) más el cierre documental; tags `v0.5.33` y `v0.5.34`
-  publicados.
+  run `51860473526`) más el cierre documental `cb5453f` (CI verde run
+  `51860848305`); tags `v0.5.33` y `v0.5.34` publicados.
+- **Contexto de commits recientes** (2026-12-25/26):
+  `9a26a2c` Home Add sin desplegables · `aa893b0` Search simplificado ·
+  `7579c90` iconos de orden en Search · `531d04c` Files sin caché/refresco 5 s ·
+  `1720307` SharedFolders caché + hash en segundo plano · `d6082ce` Config
+  simplificada · `f14709f` caché tolerante al `mtime` de reinicio.
 - **Tests**: **473** en `main`; `./tests/all.sh`, `fmt`, `cargo test
   --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes; Playwright
   Config e i18n 26/26 OK.

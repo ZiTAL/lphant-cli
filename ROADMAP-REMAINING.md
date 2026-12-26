@@ -4,8 +4,8 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual: **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 472 tests en `main` (395 en `v0.5.17`, 414 en
+Estado actual (2026-12-26): **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
+por el usuario el 2026-12-23; 473 tests en `main` (395 en `v0.5.17`, 414 en
 `v0.5.18`, 455 en `v0.5.21`; +41 por el híbrido real eDonkey+BitTorrent, su
 ampliación BT, el matcher cruzado manual y el diagnóstico de trackers/DHT
 BitTorrent, +2 por el puerto de seeding híbrido configurable, +1 por el
@@ -986,9 +986,13 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   fichero nuevo sin overflow ni errores.
 - Paquete `lphant-engine-20261225.tar.gz` (SHA-256
   `cef633e4bf19b8a9f307769ba268a491f0b69ec0d63e7127bdee7d89043b6aec`);
-  release `v0.5.31` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.31`; verificación de servicio/web/config y
-  backup de binario/config previos.
+  release `v0.5.31` publicada en GitHub (commit `531d04c`, tag anotado), CI
+  verde run `51844072283`.
+- `opi5` (ARM64) actualizado a `0.5.31` (SHA-256
+  `4fe3a4e180aa55ab3285c37a458976ac179d5f7be20fbee81eead257a7bd6c03`,
+  backup `/home/pi/lphant-engine.bak-0.5.30-prev40`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.30-prev40`).
 
 ## AL. Release v0.5.32 (2026-12-25) — [x]
 
@@ -1022,10 +1026,13 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   warnings` verdes; Playwright Config escritorio/móvil e i18n 26/26.
 - Paquete `lphant-engine-20261225.tar.gz` (SHA-256
   `59c6338a71c58bd7863a68f1c37918936201de4c7746dcffb122e5ef7002553c`);
-  release `v0.5.33` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.33`; verificación de servicio/web/config y
-  backup de binario/config previos; los 4 ficheros de `SharedFolders`
-  (incluido GTA ISO ya cacheado) compartidos al instante.
+  release `v0.5.33` publicada en GitHub (commit `d6082ce`, tag anotado), CI
+  verde run `51860166469`.
+- `opi5` (ARM64) actualizado a `0.5.33` (SHA-256
+  `6025c0116c1c7ef11cf340d71c59392f13f6c1259a8ceaeb6f5af47ef380477c`,
+  backup `/home/pi/lphant-engine.bak-0.5.32-prev42`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.32-prev42`).
 
 ## AN. Release v0.5.34 (2026-12-25) — [x]
 
@@ -1037,7 +1044,8 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 - Paquete `lphant-engine-20261225.tar.gz` (SHA-256
   `5d9afe958311bc6851398f6477872f6226e8cdbb80476acd9456d7c17f522473`);
-  release `v0.5.34` publicada en GitHub (tag anotado), CI verde.
+  release `v0.5.34` publicada en GitHub (commit `f14709f`, tag anotado), CI
+  verde run `51860473526`.
 - `opi5` (ARM64) actualizado a `0.5.34` (SHA-256
   `00fe58ee05e66af923191d8241584a9ca8e8cabe87bb89b670e7ded79b6520cf`,
   backup `/home/pi/lphant-engine.bak-0.5.33-prev43`): `lphant.service` activo,

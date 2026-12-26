@@ -13,8 +13,8 @@ toca su `mtime` al reiniciar el servicio (publicada en GitHub el 2026-12-25).
 - Test de persistencia de caché ampliado simulando ese toque de `mtime` con
   el mismo tamaño tras reiniciar.
 - Tests: **473**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Release: `v0.5.34` publicada en GitHub con paquete
-  `lphant-engine-20261225.tar.gz` (SHA-256
+- Release: `v0.5.34` publicada en GitHub (commit `f14709f`, CI verde run
+  `51860473526`) con paquete `lphant-engine-20261225.tar.gz` (SHA-256
   `5d9afe958311bc6851398f6477872f6226e8cdbb80476acd9456d7c17f522473`).
 
 ## 0.5.33 — 2026-12-25
@@ -33,8 +33,8 @@ duplicado (publicada en GitHub el 2026-12-25).
   `<h2>`/badges); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes;
   Playwright Config escritorio/móvil (0 códigos crudos, 0 badges de tipo, 0 h2,
   5 tabs funcionando, sin overflow ni errores) e i18n **26/26**.
-- Release: `v0.5.33` publicada en GitHub con paquete
-  `lphant-engine-20261225.tar.gz` (SHA-256
+- Release: `v0.5.33` publicada en GitHub (commit `d6082ce`, CI verde run
+  `51860166469`) con paquete `lphant-engine-20261225.tar.gz` (SHA-256
   `59c6338a71c58bd7863a68f1c37918936201de4c7746dcffb122e5ef7002553c`).
 
 ## 0.5.32 — 2026-12-25
@@ -59,8 +59,8 @@ nuevos corre en segundo plano sin bloquear al resto (publicada en GitHub el
   añadida comprobación de que un fichero pequeño se comparte mientras el hash
   grande sigue en marcha); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Release: `v0.5.32` publicada en GitHub con paquete
-  `lphant-engine-20261225.tar.gz` (SHA-256
+- Release: `v0.5.32` publicada en GitHub (commit `1720307`, CI verde run
+  `51844684003`) con paquete `lphant-engine-20261225.tar.gz` (SHA-256
   `4530b3864f975ca366e0641fe739dfae72d448cf5812ec18e3aaa0b455089400`).
 
 ## 0.5.31 — 2026-12-25
@@ -82,8 +82,8 @@ siempre en **Files** y refresca la vista sin caché (publicada en GitHub el
   escaneo); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes;
   Playwright verifica que un fichero nuevo aparece por auto-refresh en <5 s
   sin overflow ni errores.
-- Release: `v0.5.31` publicada en GitHub con paquete
-  `lphant-engine-20261225.tar.gz` (SHA-256
+- Release: `v0.5.31` publicada en GitHub (commit `531d04c`, CI verde run
+  `51844072283`) con paquete `lphant-engine-20261225.tar.gz` (SHA-256
   `cef633e4bf19b8a9f307769ba268a491f0b69ec0d63e7127bdee7d89043b6aec`).
 
 ## 0.5.30 — 2026-12-25

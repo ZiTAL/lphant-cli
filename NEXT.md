@@ -3,7 +3,7 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-25): **473 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2026-12-26): **473 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
 completas; **`v0.5.34`** está publicada en GitHub y desplegada en `opi5`
 (ARM64) con caché de `SharedFolders` tolerante a `mtime` tocado al reiniciar
@@ -257,7 +257,7 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   backup `/home/pi/lphant-engine.bak-0.5.30-prev40`).
 - **Files** con `Cache-Control: no-store`, auto-refresco cada 5 s y mensaje
   vacío aclarando ficheros propios en **Shared folders**; **473 tests**. El
-  reinicio reveleó que `SharedFolders` aún tardaba en poblar por el hash de
+  reinicio reveló que `SharedFolders` aún tardaba en poblar por el hash de
   ficheros grandes, corregido en `v0.5.32`.
 
 ### Cierre v0.5.30 (2026-12-25)
