@@ -5,9 +5,10 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-26): **475 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.37`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con consulta inmediata de fuentes al servidor al descargar desde
-**Search** y errores de cuarentena conservados (`v0.5.36` dejó **Home**
+completas; **`v0.5.38`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con el error de descarga solo en **Detalles** (`v0.5.37` dejó la
+consulta inmediata de fuentes al servidor desde **Search** y errores de
+cuarentena conservados; `v0.5.36` dejó **Home**
 refrescándose cada 1 s y **Uploading** en vivo; `v0.5.35` dejó **Home → Uploads** con **Uploading** en lugar de los bytes
 acumulados; `v0.5.34` dejó la caché de `SharedFolders` tolerante al
 `mtime` tocado al reiniciar; `v0.5.33` dejó **Config** simplificada sin códigos crudos, badges de tipo ni

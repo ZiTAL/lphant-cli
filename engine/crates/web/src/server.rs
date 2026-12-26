@@ -2468,7 +2468,6 @@ button.icon-button.accent:hover{border-color:var(--accent-strong);background:var
 .progress-meta{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .progress-percent{color:var(--ink);font-weight:600}
 .progress-bytes{color:var(--muted)}
-.download-error{margin-top:4px;color:var(--danger);font-size:12px;line-height:1.3;overflow-wrap:anywhere}
 .peer-count{font-variant-numeric:tabular-nums;color:var(--muted);font-weight:600;white-space:nowrap}
 .modal-backdrop{position:fixed;inset:0;z-index:1100;display:grid;place-items:center;padding:24px;background:rgba(16,24,40,.45)}
 .modal-backdrop[hidden]{display:none}
@@ -3265,7 +3264,7 @@ fn render_checking_progress(lang: Lang, progress: u64, size: u64, row_attrs: &st
     )
 }
 
-fn render_progress(progress: u64, size: u64, row_attrs: &str, error: Option<&str>) -> String {
+fn render_progress(progress: u64, size: u64, row_attrs: &str) -> String {
     let ratio = if size == 0 {
         100.0
     } else {
@@ -3274,15 +3273,8 @@ fn render_progress(progress: u64, size: u64, row_attrs: &str, error: Option<&str
     let label = percent(progress, size);
     let progress_label = format_size(progress);
     let size_label = format_size(size);
-    let error_html = match error.filter(|text| !text.is_empty()) {
-        Some(text) => format!(
-            "<div class=\"download-error\" title=\"{0}\">{0}</div>",
-            escape(text)
-        ),
-        None => String::new(),
-    };
     format!(
-        "<div class=\"progress-cell\"{row_attrs}><div class=\"progress-track\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"{ratio:.1}\" aria-valuetext=\"{label} ({progress_label} / {size_label})\"><span class=\"progress-fill\" style=\"width:{ratio:.1}%\"></span></div><div class=\"progress-meta\"><span class=\"progress-percent\">{label}</span><span class=\"progress-bytes\" title=\"{progress} / {size} bytes\">{progress_label} / {size_label}</span></div>{error_html}</div>"
+        "<div class=\"progress-cell\"{row_attrs}><div class=\"progress-track\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"{ratio:.1}\" aria-valuetext=\"{label} ({progress_label} / {size_label})\"><span class=\"progress-fill\" style=\"width:{ratio:.1}%\"></span></div><div class=\"progress-meta\"><span class=\"progress-percent\">{label}</span><span class=\"progress-bytes\" title=\"{progress} / {size} bytes\">{progress_label} / {size_label}</span></div></div>"
     )
 }
 
@@ -3741,7 +3733,7 @@ fn render_home(state: &WebState) -> String {
             network_badge(download.network),
             download.size,
             format_size(download.size),
-            render_progress(download.progress, download.size, &row_attrs, download.error.as_deref()),
+            render_progress(download.progress, download.size, &row_attrs),
             download.speed,
             speed_label(download.speed),
             escape(&peers_title),
@@ -3787,12 +3779,7 @@ fn render_home(state: &WebState) -> String {
                 &row_attrs,
             )
         } else {
-            render_progress(
-                torrent.progress_bytes,
-                torrent.total_bytes,
-                &row_attrs,
-                None,
-            )
+            render_progress(torrent.progress_bytes, torrent.total_bytes, &row_attrs)
         };
         let detail_id = format!("torrent-detail-{}", torrent.id);
         let peers_title = tr_fmt(
@@ -4115,13 +4102,6 @@ const HOME_SCRIPT: &str = r#"<script>
           var connected = Number(download.peers_connected) || 0;
           peer.textContent = downloading + '/' + connected;
           peer.title = downloading + ' ' + window.tr('downloading') + ' / ' + connected + ' ' + window.tr('connected');
-        }
-        var error = row.querySelector('.download-error');
-        if (error) {
-          var errorText = download.error || '';
-          error.textContent = errorText;
-          error.title = errorText;
-          error.hidden = !errorText;
         }
         var complete = Number(download.size) > 0 && Number(download.progress) >= Number(download.size);
         var resumeInput = row.querySelector('input[name="action"][value="resume"]');

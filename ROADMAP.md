@@ -1,8 +1,9 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-26): release `v0.5.37` publicada en GitHub y
+> Estado actual (2026-12-26): release `v0.5.38` publicada en GitHub y
 > desplegada en `opi5` (ARM64); **475 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
-> incluye descargas desde **Search** consultando `GetSources` al instante y
+> incluye error de descarga solo en **Detalles**, descargas desde **Search**
+> consultando `GetSources` al instante y
 > errores de fuentes en cuarentena preservados, **Home** refrescando cada 1 s
 > con **Uploading** en vivo, **Config**
 > simplificada sin códigos crudos, badges de tipo ni títulos duplicados,
@@ -57,7 +58,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.37>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.38>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No

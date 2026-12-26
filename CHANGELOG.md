@@ -1,3 +1,20 @@
+## 0.5.38 — 2026-12-26
+
+Release que saca el error de descarga de la fila principal de **Home** y lo
+deja solo en **Detalles** (publicada en GitHub el 2026-12-26).
+
+### Changed
+- Home → Downloads: eliminado `.download-error` de la celda **Progress** para
+  no romper la estructura de la fila; el error (`Error: no sources yet`, etc.)
+  se muestra únicamente dentro del panel **Detalles** (`detail-error`).
+- Eliminados el CSS `.download-error` y la actualización JS de esa celda en
+  `HOME_SCRIPT`; `/api/status` sigue exponiendo `error`.
+- Tests: **475** (test de error actualizado para exigir que solo aparezca en
+  Detalles); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.38` publicada en GitHub con paquete
+  `lphant-engine-20261226.tar.gz` (SHA-256
+  `a67528024ae648150dd6f6dc213063a292f0e58a7883e431077daa6ec88eecf0`).
+
 ## 0.5.37 — 2026-12-26
 
 Release que mejora el alta de descargas eDonkey desde **Search** y los

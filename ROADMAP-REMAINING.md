@@ -40,7 +40,8 @@ plano, `v0.5.33` publicada el 2026-12-25 con **Config** simplificada,
 de subida en **Home → Uploads**, `v0.5.36` publicada el 2026-12-26 con
 refresco de **Home** cada 1 s y **Uploading** en vivo y `v0.5.37` publicada el
 2026-12-26 con consulta inmediata de fuentes al servidor desde **Search** y
-mejor manejo de cuarentena;
+mejor manejo de cuarentena y `v0.5.38` publicada el 2026-12-26 con el error de
+descarga solo en **Detalles**;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1117,6 +1118,19 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`),
   `shared` con los 4 ficheros a los ~2 s (GTA ISO cacheado), torrent GTA 100%
   en seeding; MKV 1984 sigue en cola sin fuentes activas.
+
+## AR. Release v0.5.38 (2026-12-26) — [x]
+
+- Home: eliminado `.download-error` de la fila principal (Progress); el error
+  queda solo en el panel **Detalles** (`detail-error`). Eliminados CSS y JS de
+  la celda; `/api/status` conserva `error`.
+- Tests: **475** actualizados; `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` verdes.
+- Paquete `lphant-engine-20261226.tar.gz` (SHA-256
+  `a67528024ae648150dd6f6dc213063a292f0e58a7883e431077daa6ec88eecf0`);
+  release `v0.5.38` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.38`; verificación de servicio/web/config y
+  backup de binario/config previos.
 
 ## Criterio de terminación del bucle
 

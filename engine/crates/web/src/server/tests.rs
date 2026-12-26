@@ -475,10 +475,13 @@ fn download_error_and_source_diagnostics_are_visible() {
         ..WebState::default()
     };
     let html = render_home(&state);
-    assert!(html.contains("class=\"download-error\""));
-    assert!(html.contains("no &lt;sources&gt; yet"));
-    assert!(html.contains("download.error"));
-    assert!(html.contains(".download-error{margin-top:4px;color:var(--danger)"));
+    assert!(!html.contains("class=\"download-error\""));
+    assert!(!html.contains("download.error"));
+    assert!(!html.contains(".download-error{"));
+    assert_eq!(html.matches("no &lt;sources&gt; yet").count(), 1);
+    assert!(html.contains(
+        "<dt>Error</dt><dd><span class=\"detail-error\">no &lt;sources&gt; yet</span></dd>"
+    ));
     let json = render_json(&state);
     assert!(
         json.contains("\"known_sources\":3,\"retry_pending\":true,\"error\":\"no <sources> yet\"")
