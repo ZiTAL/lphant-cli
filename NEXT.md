@@ -207,6 +207,21 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.36 (2026-12-26)
+- Release `v0.5.36` publicada en GitHub (commit `0f8b364`, tag anotado
+  `v0.5.36`, paquete `lphant-engine-20261226.tar.gz`, SHA-256
+  `abbeee33100581e1efb18404e3f9501ebd601a2bdc22a8bea8d641061a127435`, CI
+  verde run `51921960162`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `13cde7882d4fa8616292d7ec00572ea5192a36efd4c42e0b7159f6b0f9237896`,
+  backup `/home/pi/lphant-engine.bak-0.5.35-prev45`).
+- Home refresca `/api/status` cada **1 s** con guard `refreshInFlight`;
+  **Uploading** se actualiza en vivo (eDonkey/Kad vía `uploads[].speed` y
+  torrents vía `bittorrent[].upload_bytes_per_sec`) en las celdas
+  `.upload-speed`. **474 tests**; Playwright 3 peticiones en 3,3 s sin errores.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.35-prev45`), `shared` con
+  los 4 ficheros (GTA ISO cacheado) a los ~2 s, torrent GTA 100% en seeding.
+
 ### Cierre v0.5.35 (2026-12-26)
 - Release `v0.5.35` publicada en GitHub (commit `e388dfa`, tag anotado
   `v0.5.35`, paquete `lphant-engine-20261226.tar.gz`, SHA-256

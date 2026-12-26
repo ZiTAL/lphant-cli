@@ -1084,9 +1084,14 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   Playwright verifica 3 peticiones a `/api/status` en 3,3 s sin errores.
 - Paquete `lphant-engine-20261226.tar.gz` (SHA-256
   `abbeee33100581e1efb18404e3f9501ebd601a2bdc22a8bea8d641061a127435`);
-  release `v0.5.36` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.36`; verificación de servicio/web/config y
-  backup de binario/config previos.
+  release `v0.5.36` publicada en GitHub (commit `0f8b364`, tag anotado), CI
+  verde run `51921960162`.
+- `opi5` (ARM64) actualizado a `0.5.36` (SHA-256
+  `13cde7882d4fa8616292d7ec00572ea5192a36efd4c42e0b7159f6b0f9237896`,
+  backup `/home/pi/lphant-engine.bak-0.5.35-prev45`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`),
+  `shared` con los 4 ficheros a los ~2 s (GTA ISO cacheado), torrent GTA 100%
+  en seeding.
 
 ## Criterio de terminación del bucle
 
