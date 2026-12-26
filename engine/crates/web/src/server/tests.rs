@@ -193,7 +193,7 @@ fn status_json_includes_network_config_and_search_state() {
         ));
     assert!(response.contains("\"servers\":[]"));
     assert!(response.contains(
-            "\"uploads\":[{\"peer_name\":\"peer-1\",\"requested\":1000,\"granted\":250,\"status\":\"uploading\",\"network\":\"kad\"}]"
+            "\"uploads\":[{\"peer_name\":\"peer-1\",\"requested\":1000,\"granted\":250,\"speed\":0,\"status\":\"uploading\",\"network\":\"kad\"}]"
         ));
     assert!(response.contains("\"kad\":null"));
     assert!(response.contains("\"bittorrent\":[]"));
@@ -541,7 +541,7 @@ fn kad_and_bittorrent_pages_and_json() {
             "<span class=\"progress-percent\">50.0%</span><span class=\"progress-bytes\" title=\"6 / 12 bytes\">6 B / 12 B</span>"
         ));
     assert!(response.contains(
-        "<td class=\"cell-meta num\" data-label=\"Uploading\" title=\"8 bytes/s\">8 B/s</td>"
+        "<td class=\"cell-meta num upload-speed\" data-label=\"Uploading\" title=\"8 bytes/s\">8 B/s</td>"
     ));
     assert!(response.contains(
         "<td class=\"cell-meta num\" data-label=\"File size\" title=\"12 bytes\">12 B</td>"
@@ -2043,14 +2043,14 @@ fn uploads_page_renders_queue_state() {
         ),
     ] {
         assert!(uploads_html.contains(&format!(
-            "<td class=\"cell-name\" data-label=\"Peer / Torrent\">{name}</td><td class=\"cell-network\" data-label=\"Network\"><span class=\"badge\">{network}</span></td><td class=\"cell-meta num\" data-label=\"Uploading\" title=\"{speed_title}\">{speed}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{size_title}\">{size}</td><td class=\"cell-meta\" data-label=\"Status\">{status}</td>"
+            "<td class=\"cell-name\" data-label=\"Peer / Torrent\">{name}</td><td class=\"cell-network\" data-label=\"Network\"><span class=\"badge\">{network}</span></td><td class=\"cell-meta num upload-speed\" data-label=\"Uploading\" title=\"{speed_title}\">{speed}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{size_title}\">{size}</td><td class=\"cell-meta\" data-label=\"Status\">{status}</td>"
         )), "{name}");
     }
 
     let response = http_request(address, "GET", "/api/status", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains(
-            "\"uploads\":[{\"peer_name\":\"peer-1\",\"requested\":1000,\"granted\":0,\"status\":\"waiting\",\"network\":\"ed2k\"}"
+            "\"uploads\":[{\"peer_name\":\"peer-1\",\"requested\":1000,\"granted\":0,\"speed\":0,\"status\":\"waiting\",\"network\":\"ed2k\"}"
         ));
 
     let response = http_request(address, "GET", "/status", None, "");
@@ -2308,7 +2308,7 @@ fn amuleweb_pages_render_real_state() {
     assert!(response.contains("<title>Home</title>"));
     assert!(response.contains("<td class=\"cell-name\" data-label=\"Peer / Torrent\">peer-1</td>"));
     assert!(response.contains(
-            "<td class=\"cell-meta num\" data-label=\"Uploading\" title=\"512 bytes/s\">512 B/s</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"1000 bytes\">1000 B</td><td class=\"cell-meta\" data-label=\"Status\">Uploading</td>"
+            "<td class=\"cell-meta num upload-speed\" data-label=\"Uploading\" title=\"512 bytes/s\">512 B/s</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"1000 bytes\">1000 B</td><td class=\"cell-meta\" data-label=\"Status\">Uploading</td>"
         ));
 
     // ConfigurationPage.asp renders the editable config state.
@@ -3937,7 +3937,10 @@ fn home_forms_report_inline_feedback_and_refresh_state() {
     );
     assert!(page.contains("input.setAttribute('aria-invalid', 'true')"));
     assert!(page.contains("window.location.href = options.successUrl"));
-    assert!(home.contains("setInterval(refreshStatus, 5000)"));
+    assert!(home.contains("setInterval(refreshStatus, 1000)"));
+    assert!(home.contains("refreshInFlight"));
+    assert!(home.contains("querySelectorAll('[data-upload-index]')"));
+    assert!(home.contains("querySelectorAll('[data-torrent-upload-id]')"));
     assert!(home.contains("fetch('/api/status'"));
     assert!(home.contains("download.peers_downloading"));
     assert!(home.contains("function formatSpeed"));

@@ -3850,10 +3850,11 @@ fn render_home(state: &WebState) -> String {
     for upload in &state.uploads {
         let detail_id = format!("upload-detail-{upload_index}");
         let detail = render_upload_detail(&upload.peer_name, upload);
+        let upload_name = escape(&upload.peer_name);
         uploads.push_str(&format!(
-            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num\" data-label=\"Uploading\" title=\"{} bytes/s\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
+            "<tr data-upload-index=\"{upload_index}\" data-upload-name=\"{upload_name}\"><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num upload-speed\" data-label=\"Uploading\" title=\"{} bytes/s\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
             details_toggle(lang, &detail_id, &upload.peer_name),
-            escape(&upload.peer_name),
+            upload_name,
             network_badge(upload.network),
             upload.speed,
             speed_label(upload.speed),
@@ -3877,10 +3878,12 @@ fn render_home(state: &WebState) -> String {
             network: Network::Torrent,
         };
         let detail = render_upload_detail(&torrent.name, &upload);
+        let upload_name = escape(&torrent.name);
         uploads.push_str(&format!(
-            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num\" data-label=\"Uploading\" title=\"{} bytes/s\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
+            "<tr data-torrent-upload-id=\"{}\" data-upload-name=\"{upload_name}\"><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num upload-speed\" data-label=\"Uploading\" title=\"{} bytes/s\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
+            torrent.id,
             details_toggle(lang, &detail_id, &torrent.name),
-            escape(&torrent.name),
+            upload_name,
             network_badge(Network::Torrent),
             torrent.upload_bytes_per_sec,
             speed_label(torrent.upload_bytes_per_sec),
@@ -4056,8 +4059,10 @@ const HOME_SCRIPT: &str = r#"<script>
       }
     }
   }
+  var refreshInFlight = false;
   function refreshStatus() {
-    if (document.hidden) return;
+    if (document.hidden || refreshInFlight) return;
+    refreshInFlight = true;
     fetch('/api/status', {
       headers: { 'Accept': 'application/json' },
       cache: 'no-store'
@@ -4150,9 +4155,46 @@ const HOME_SCRIPT: &str = r#"<script>
           }
         }
       }
-    }).catch(function () {});
+      var uploadRows = Array.prototype.slice.call(
+        document.querySelectorAll('[data-upload-index]')
+      );
+      var uploads = (status && status.uploads) || [];
+      for (var u = 0; u < uploadRows.length && u < uploads.length; u++) {
+        var uploadRow = uploadRows[u];
+        var uploadItem = uploads[u];
+        if (!uploadItem || uploadItem.peer_name !== uploadRow.getAttribute('data-upload-name')) continue;
+        var uploadCell = uploadRow.querySelector('.upload-speed');
+        if (uploadCell) {
+          var uploadSpeed = Number(uploadItem.speed) || 0;
+          uploadCell.textContent = formatSpeed(uploadSpeed);
+          uploadCell.title = uploadSpeed + ' bytes/s';
+        }
+      }
+      var torrentUploadRows = Array.prototype.slice.call(
+        document.querySelectorAll('[data-torrent-upload-id]')
+      );
+      var torrentUploads = (status && status.bittorrent) || [];
+      for (var ut = 0; ut < torrentUploadRows.length; ut++) {
+        var tUploadRow = torrentUploadRows[ut];
+        var tUploadId = Number(tUploadRow.getAttribute('data-torrent-upload-id'));
+        var tUploadItem = null;
+        for (var ti = 0; ti < torrentUploads.length; ti++) {
+          if (torrentUploads[ti] && Number(torrentUploads[ti].id) === tUploadId) {
+            tUploadItem = torrentUploads[ti];
+            break;
+          }
+        }
+        if (!tUploadItem) continue;
+        var tUploadCell = tUploadRow.querySelector('.upload-speed');
+        if (tUploadCell) {
+          var tUploadSpeed = Number(tUploadItem.upload_bytes_per_sec) || 0;
+          tUploadCell.textContent = formatSpeed(tUploadSpeed);
+          tUploadCell.title = tUploadSpeed + ' bytes/s';
+        }
+      }
+    }).catch(function () {}).then(function () { refreshInFlight = false; });
   }
-  setInterval(refreshStatus, 5000);
+  setInterval(refreshStatus, 1000);
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) refreshStatus();
   });
@@ -5592,10 +5634,11 @@ fn render_json(state: &WebState) -> String {
         .iter()
         .map(|upload| {
             format!(
-                "{{\"peer_name\":\"{}\",\"requested\":{},\"granted\":{},\"status\":\"{}\",\"network\":\"{}\"}}",
+                "{{\"peer_name\":\"{}\",\"requested\":{},\"granted\":{},\"speed\":{},\"status\":\"{}\",\"network\":\"{}\"}}",
                 escape_json(&upload.peer_name),
                 upload.requested,
                 upload.granted,
+                upload.speed,
                 escape_json(&upload.status),
                 upload.network.key()
             )

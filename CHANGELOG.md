@@ -1,3 +1,23 @@
+## 0.5.36 — 2026-12-26
+
+Release que acelera la actualización en vivo de **Home** a 1 segundo
+(publicada en GitHub el 2026-12-26).
+
+### Changed
+- Home: `refreshStatus` consulta `/api/status` cada **1 s** (antes 5 s), con
+  guard `refreshInFlight` para no solapar peticiones si el servidor tarda;
+  se mantiene `cache: 'no-store'` y el refresco inmediato al volver a la
+  pestaña.
+- La columna **Uploading** ahora se actualiza en vivo: `/api/status` incluye
+  `speed` en `uploads` y `HOME_SCRIPT` actualiza las celdas `.upload-speed`
+  de eDonkey/Kad (por índice) y de torrents (por `data-torrent-upload-id`).
+- Tests: **474** (actualizados JSON/render de Home y asserts del script);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes; Playwright verifica
+  ~3 peticiones a `/api/status` en 3,3 s sin errores.
+- Release: `v0.5.36` publicada en GitHub con paquete
+  `lphant-engine-20261226.tar.gz` (SHA-256
+  `abbeee33100581e1efb18404e3f9501ebd601a2bdc22a8bea8d641061a127435`).
+
 ## 0.5.35 — 2026-12-26
 
 Release que muestra la velocidad de subida en **Home → Uploads** en lugar de

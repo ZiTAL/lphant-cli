@@ -36,8 +36,9 @@ mostrar ficheros propios en `SharedFolders` y `v0.5.32` publicada el 2026-12-25
 con `SharedFolders` usando caché en el primer escaneo y hash grande en segundo
 plano, `v0.5.33` publicada el 2026-12-25 con **Config** simplificada,
 `v0.5.34` publicada el 2026-12-25 con caché de `SharedFolders` tolerante al
-`mtime` tocado al reiniciar y `v0.5.35` publicada el 2026-12-26 con velocidad
-de subida en **Home → Uploads**;
+`mtime` tocado al reiniciar, `v0.5.35` publicada el 2026-12-26 con velocidad
+de subida en **Home → Uploads** y `v0.5.36` publicada el 2026-12-26 con
+refresco de **Home** cada 1 s y **Uploading** en vivo;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1073,6 +1074,19 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`),
   `shared` con los 4 ficheros a los ~2 s (GTA ISO cacheado), torrent GTA 100%
   en seeding.
+
+## AP. Release v0.5.36 (2026-12-26) — [x]
+
+- Home: `setInterval(refreshStatus, 1000)` con guard `refreshInFlight`; el
+  script actualiza `.upload-speed` de eDonkey/Kad (por índice) y torrents
+  (por `data-torrent-upload-id`); `/api/status` añade `speed` a `uploads`.
+- Tests: **474**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes;
+  Playwright verifica 3 peticiones a `/api/status` en 3,3 s sin errores.
+- Paquete `lphant-engine-20261226.tar.gz` (SHA-256
+  `abbeee33100581e1efb18404e3f9501ebd601a2bdc22a8bea8d641061a127435`);
+  release `v0.5.36` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.36`; verificación de servicio/web/config y
+  backup de binario/config previos.
 
 ## Criterio de terminación del bucle
 
