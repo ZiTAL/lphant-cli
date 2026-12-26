@@ -1,3 +1,27 @@
+## 0.5.35 — 2026-12-26
+
+Release que muestra la velocidad de subida en **Home → Uploads** en lugar de
+los bytes acumulados (publicada en GitHub el 2026-12-26).
+
+### Changed
+- Home → Uploads: la columna **Uploaded** pasa a **Uploading** y muestra la
+  velocidad actual (`0 B/s`, `12.3 KB/s`…) con `title="N bytes/s"`, en lugar
+  del total subido; el acumulado por fichero sigue en **Files**.
+- El detalle desplegable de cada subida también muestra **Uploading** con la
+  velocidad en vez de `Uploaded`.
+- `UploadRow` añade `speed` (bytes/s): los torrents usan
+  `upload_bytes_per_sec`; en eDonkey/Kad, `Session::tick` muestrea el delta de
+  `UploadSlot.granted` por peer (`upload_speeds`) para calcular B/s y los
+  peers en espera muestran `0 B/s`. Nueva traducción de
+  `Current upload speed` (en/es/eu/fr).
+- Tests: **474** (+1 de sesión para el muestreo de velocidad por peer y
+  actualizados los de render de Home/Uploads); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes; Playwright Home escritorio/móvil sin overflow
+  ni errores.
+- Release: `v0.5.35` publicada en GitHub con paquete
+  `lphant-engine-20261226.tar.gz` (SHA-256
+  `558aaa4325f2e08bb3d34f6f9fe827021321c907fa6fc55c51fe0de3395d068e`).
+
 ## 0.5.34 — 2026-12-25
 
 Release que evita rehashear ficheros grandes compartidos cuando un torrent

@@ -165,6 +165,7 @@ pub struct UploadRow {
     pub peer_name: String,
     pub requested: u64,
     pub granted: u64,
+    pub speed: u64,
     pub status: String,
     pub network: Network,
 }
@@ -3397,11 +3398,11 @@ fn render_upload_detail(name: &str, upload: &UploadRow) -> String {
         ("Network", network_badge(upload.network)),
         ("Status", upload_status_label(&upload.status).to_string()),
         (
-            "Uploaded",
+            "Uploading",
             format!(
-                "<code title=\"{} bytes\">{}</code>",
-                upload.granted,
-                format_size(upload.granted)
+                "<code title=\"{} bytes/s\">{}</code>",
+                upload.speed,
+                speed_label(upload.speed)
             ),
         ),
         (
@@ -3850,12 +3851,12 @@ fn render_home(state: &WebState) -> String {
         let detail_id = format!("upload-detail-{upload_index}");
         let detail = render_upload_detail(&upload.peer_name, upload);
         uploads.push_str(&format!(
-            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"{} bytes\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
+            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num\" data-label=\"Uploading\" title=\"{} bytes/s\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
             details_toggle(lang, &detail_id, &upload.peer_name),
             escape(&upload.peer_name),
             network_badge(upload.network),
-            upload.granted,
-            format_size(upload.granted),
+            upload.speed,
+            speed_label(upload.speed),
             upload.requested,
             format_size(upload.requested),
             upload_status_label(&upload.status)
@@ -3871,17 +3872,18 @@ fn render_home(state: &WebState) -> String {
             peer_name: torrent.name.clone(),
             requested: torrent.total_bytes,
             granted: torrent.uploaded_bytes,
+            speed: torrent.upload_bytes_per_sec,
             status: torrent_upload_status(torrent).to_string(),
             network: Network::Torrent,
         };
         let detail = render_upload_detail(&torrent.name, &upload);
         uploads.push_str(&format!(
-            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"{} bytes\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
+            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num\" data-label=\"Uploading\" title=\"{} bytes/s\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
             details_toggle(lang, &detail_id, &torrent.name),
             escape(&torrent.name),
             network_badge(Network::Torrent),
-            torrent.uploaded_bytes,
-            format_size(torrent.uploaded_bytes),
+            torrent.upload_bytes_per_sec,
+            speed_label(torrent.upload_bytes_per_sec),
             torrent.total_bytes,
             format_size(torrent.total_bytes),
             torrent_upload_status(torrent)
@@ -3899,7 +3901,7 @@ fn render_home(state: &WebState) -> String {
     let uploads_table = table_wrap(
         &uploads_class,
         &format!(
-            "<thead><tr><th class=\"details-cell\">Info</th><th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Bytes uploaded\">Uploaded</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th></tr></thead><tbody>{uploads}</tbody>"
+            "<thead><tr><th class=\"details-cell\">Info</th><th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Current upload speed\">Uploading</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th></tr></thead><tbody>{uploads}</tbody>"
         ),
     );
 

@@ -350,6 +350,7 @@ const ENTRIES: &[Entry] = &[
     ("Ping", "Ping", "Ping", "Ping"),
     ("Users", "Usuarios", "Erabiltzaileak", "Utilisateurs"),
     ("Bytes uploaded", "Bytes subidos", "Igotako byteak", "Octets envoyés"),
+    ("Current upload speed", "Velocidad de subida actual", "Uneko igo-abiadura", "Vitesse d'envoi actuelle"),
     ("Requested file size", "Tamaño de archivo solicitado", "Eskatutako fitxategi tamaina", "Taille du fichier demandé"),
     ("Upload status", "Estado de subida", "Igoera egoera", "État du téléversement"),
     ("Shared Folders", "Carpetas compartidas", "Partekatutako karpetak", "Dossiers partagés"),

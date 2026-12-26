@@ -1342,6 +1342,31 @@ fn tick_refreshes_the_web_snapshot_without_a_command() {
 }
 
 #[test]
+fn tick_samples_per_peer_upload_speed_into_web_uploads() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.start_web(0, None).unwrap();
+    let user_hash = [0x11; 16];
+    session
+        .uploads
+        .enqueue(UploadPeer::new(user_hash, "uploader", 4096));
+    session.uploads.grant_next();
+    session.upload_speeds.insert(
+        user_hash,
+        SpeedSample {
+            bytes: 0,
+            at: Instant::now() - Duration::from_secs(1),
+            per_sec: 0,
+        },
+    );
+    session.uploads.record_granted(&user_hash, 768);
+    session.tick();
+    let state = session.web_state.as_ref().unwrap().read().unwrap();
+    assert_eq!(state.uploads.len(), 1);
+    assert_eq!(state.uploads[0].peer_name, "uploader");
+    assert_eq!(state.uploads[0].speed, 768);
+}
+
+#[test]
 fn takes_foreground_web_commands() {
     let mut session = Session::new(Config::new("0.02"), Vec::new());
     session.start_web(0, None).unwrap();

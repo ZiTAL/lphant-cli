@@ -3,11 +3,12 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-26): **473 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2026-12-26): **474 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.34`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con caché de `SharedFolders` tolerante a `mtime` tocado al reiniciar
-(`v0.5.33` dejó **Config** simplificada sin códigos crudos, badges de tipo ni
+completas; **`v0.5.35`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con **Home → Uploads** mostrando **Uploading** (velocidad) en lugar de
+los bytes acumulados (`v0.5.34` dejó la caché de `SharedFolders` tolerante al
+`mtime` tocado al reiniciar; `v0.5.33` dejó **Config** simplificada sin códigos crudos, badges de tipo ni
 títulos duplicados; `v0.5.32` dejó `SharedFolders` compartiendo ficheros
 grandes cacheados en el primer escaneo y hasheando los nuevos en segundo
 plano; `v0.5.31` dejó

@@ -182,6 +182,8 @@ pub struct Session {
     shared_folders_deferred: bool,
     /// Download speed samples per file hash (for `status`/`files`/web).
     download_speeds: HashMap<[u8; 16], SpeedSample>,
+    /// Per-peer upload speed samples keyed by user hash (for Home Uploads).
+    upload_speeds: HashMap<[u8; 16], SpeedSample>,
     /// Upload-byte counter sample for `status`.
     last_uploaded: Cell<u64>,
     last_upload_at: Cell<Instant>,
@@ -513,6 +515,7 @@ impl Session {
             shared_folders_hashes: HashMap::new(),
             shared_folders_deferred: false,
             download_speeds: HashMap::new(),
+            upload_speeds: HashMap::new(),
             last_uploaded: Cell::new(0),
             last_upload_at: Cell::new(Instant::now()),
             rate,
@@ -912,15 +915,18 @@ impl Session {
                 peer_name: peer.user_name.clone(),
                 requested: peer.requested,
                 granted: 0,
+                speed: 0,
                 status: "waiting".to_string(),
                 network: self.upload_network(peer.file_hash),
             });
         }
         for slot in active {
+            let speed = self.upload_speed_for(&slot.peer.user_hash);
             state.uploads.push(UploadRow {
                 peer_name: slot.peer.user_name.clone(),
                 requested: slot.peer.requested,
                 granted: slot.granted,
+                speed,
                 status: "uploading".to_string(),
                 network: self.upload_network(slot.peer.file_hash),
             });
@@ -3840,6 +3846,7 @@ impl Session {
         self.retry_pending_transfers();
         self.refresh_shared_folders_if_changed();
         self.sample_rate_usage();
+        self.sample_upload_speeds();
         self.apply_rate_limits();
         self.update_bt_uploaded_totals();
         self.persist_bt_uploaded_totals_if_due(false);
@@ -4215,6 +4222,64 @@ impl Session {
         if self.rate.refresh_totals(&self.config) {
             self.apply_rate_limits();
         }
+    }
+
+    fn sample_upload_speeds(&mut self) {
+        let active = match &self.ed2k {
+            Some(service) => service.uploads().1,
+            None => self.uploads.active().to_vec(),
+        };
+        if active.is_empty() {
+            self.upload_speeds.clear();
+            return;
+        }
+        let now = Instant::now();
+        let mut next = HashMap::with_capacity(active.len());
+        for slot in active {
+            let user_hash = slot.peer.user_hash;
+            let granted = slot.granted;
+            let sample = match self.upload_speeds.get(&user_hash).copied() {
+                Some(previous) => {
+                    let elapsed = now.duration_since(previous.at);
+                    if elapsed >= Duration::from_millis(500) {
+                        let per_sec = if granted >= previous.bytes {
+                            ((granted - previous.bytes) as f64 / elapsed.as_secs_f64()).round()
+                                as u64
+                        } else {
+                            0
+                        };
+                        SpeedSample {
+                            bytes: granted,
+                            at: now,
+                            per_sec,
+                        }
+                    } else if granted >= previous.bytes {
+                        previous
+                    } else {
+                        SpeedSample {
+                            bytes: granted,
+                            at: now,
+                            per_sec: 0,
+                        }
+                    }
+                }
+                None => SpeedSample {
+                    bytes: granted,
+                    at: now,
+                    per_sec: 0,
+                },
+            };
+            next.insert(user_hash, sample);
+        }
+        self.upload_speeds = next;
+    }
+
+    fn upload_speed_for(&self, user_hash: &[u8; 16]) -> u64 {
+        self.upload_speeds
+            .get(user_hash)
+            .filter(|sample| sample.at.elapsed() < Duration::from_secs(3))
+            .map(|sample| sample.per_sec)
+            .unwrap_or(0)
     }
 
     fn speed_for(&self, file_hash: &[u8; 16]) -> u64 {

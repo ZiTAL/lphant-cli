@@ -34,9 +34,10 @@ ascendente/descendente en los controles de orden de **Search** y `v0.5.31`
 publicada el 2026-12-25 con **Files** sin caché y auto-refrescada cada 5 s para
 mostrar ficheros propios en `SharedFolders` y `v0.5.32` publicada el 2026-12-25
 con `SharedFolders` usando caché en el primer escaneo y hash grande en segundo
-plano, `v0.5.33` publicada el 2026-12-25 con **Config** simplificada y
+plano, `v0.5.33` publicada el 2026-12-25 con **Config** simplificada,
 `v0.5.34` publicada el 2026-12-25 con caché de `SharedFolders` tolerante al
-`mtime` tocado al reiniciar;
+`mtime` tocado al reiniciar y `v0.5.35` publicada el 2026-12-26 con velocidad
+de subida en **Home → Uploads**;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1052,6 +1053,21 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`),
   caché de 4 hashes (GTA ISO `2ecc77...1999`) y `shared` con los 4 ficheros
   visibles a los ~2 s; torrent GTA 100% en seeding.
+
+## AO. Release v0.5.35 (2026-12-26) — [x]
+
+- Home → Uploads: columna **Uploaded** → **Uploading** con velocidad actual
+  (`speed_label`), detalle de subida igual; `UploadRow.speed` añadido.
+  Torrents usan `upload_bytes_per_sec`; eDonkey/Kad muestrean el delta de
+  `UploadSlot.granted` por peer en `Session::tick` (`upload_speeds`).
+- Tests: **474** (+1 de sesión para muestreo de velocidad por peer);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes; Playwright Home
+  escritorio/móvil OK.
+- Paquete `lphant-engine-20261226.tar.gz` (SHA-256
+  `558aaa4325f2e08bb3d34f6f9fe827021321c907fa6fc55c51fe0de3395d068e`);
+  release `v0.5.35` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.35`; verificación de servicio/web/config y
+  backup de binario/config previos.
 
 ## Criterio de terminación del bucle
 

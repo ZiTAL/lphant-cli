@@ -152,6 +152,7 @@ fn status_json_includes_network_config_and_search_state() {
             peer_name: "peer-1".into(),
             requested: 1_000,
             granted: 250,
+            speed: 0,
             status: "uploading".into(),
             network: Network::Kad,
         });
@@ -540,7 +541,7 @@ fn kad_and_bittorrent_pages_and_json() {
             "<span class=\"progress-percent\">50.0%</span><span class=\"progress-bytes\" title=\"6 / 12 bytes\">6 B / 12 B</span>"
         ));
     assert!(response.contains(
-        "<td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"2048 bytes\">2.00 KB</td>"
+        "<td class=\"cell-meta num\" data-label=\"Uploading\" title=\"8 bytes/s\">8 B/s</td>"
     ));
     assert!(response.contains(
         "<td class=\"cell-meta num\" data-label=\"File size\" title=\"12 bytes\">12 B</td>"
@@ -699,6 +700,7 @@ fn files_page_renders_shared_files_and_priority_controls() {
             peer_name: "peer-1".into(),
             requested: 100,
             granted: 50,
+            speed: 0,
             status: "uploading".into(),
             network: Network::Ed2k,
         });
@@ -1938,6 +1940,7 @@ fn uploads_page_renders_queue_state() {
             peer_name: "peer-1".into(),
             requested: 1_000,
             granted: 0,
+            speed: 0,
             status: "waiting".into(),
             network: Network::Ed2k,
         });
@@ -1945,6 +1948,7 @@ fn uploads_page_renders_queue_state() {
             peer_name: "a<b>".into(),
             requested: 5_000,
             granted: 250,
+            speed: 1024,
             status: "uploading".into(),
             network: Network::Ed2k,
         });
@@ -1985,18 +1989,18 @@ fn uploads_page_renders_queue_state() {
     let response = http_request(address, "GET", "/uploads", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains(
-            "<th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Bytes uploaded\">Uploaded</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th>"
+            "<th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Current upload speed\">Uploading</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th>"
         ));
     let uploads_html = response
         .split("<h2>Uploads</h2>")
         .nth(1)
         .expect("uploads section");
-    for (name, network, uploaded, uploaded_title, size, size_title, status) in [
+    for (name, network, speed, speed_title, size, size_title, status) in [
         (
             "peer-1",
             "eDonkey",
-            "0 B",
-            "0 bytes",
+            "0 B/s",
+            "0 bytes/s",
             "1000 B",
             "1000 bytes",
             "Waiting",
@@ -2004,8 +2008,8 @@ fn uploads_page_renders_queue_state() {
         (
             "a&lt;b&gt;",
             "eDonkey",
-            "250 B",
-            "250 bytes",
+            "1.00 KB/s",
+            "1024 bytes/s",
             "4.88 KB",
             "5000 bytes",
             "Uploading",
@@ -2013,8 +2017,8 @@ fn uploads_page_renders_queue_state() {
         (
             "idle-seed.bin",
             "Torrent",
-            "8.79 KB",
-            "9000 bytes",
+            "0 B/s",
+            "0 bytes/s",
             "8.00 KB",
             "8192 bytes",
             "Seeding",
@@ -2022,8 +2026,8 @@ fn uploads_page_renders_queue_state() {
         (
             "active-seed.bin",
             "Torrent",
-            "2.00 KB",
-            "2048 bytes",
+            "512 B/s",
+            "512 bytes/s",
             "4.00 KB",
             "4096 bytes",
             "Uploading",
@@ -2031,15 +2035,15 @@ fn uploads_page_renders_queue_state() {
         (
             "checking.bin",
             "Torrent",
-            "0 B",
-            "0 bytes",
+            "0 B/s",
+            "0 bytes/s",
             "2.00 KB",
             "2048 bytes",
             "Checking",
         ),
     ] {
         assert!(uploads_html.contains(&format!(
-            "<td class=\"cell-name\" data-label=\"Peer / Torrent\">{name}</td><td class=\"cell-network\" data-label=\"Network\"><span class=\"badge\">{network}</span></td><td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"{uploaded_title}\">{uploaded}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{size_title}\">{size}</td><td class=\"cell-meta\" data-label=\"Status\">{status}</td>"
+            "<td class=\"cell-name\" data-label=\"Peer / Torrent\">{name}</td><td class=\"cell-network\" data-label=\"Network\"><span class=\"badge\">{network}</span></td><td class=\"cell-meta num\" data-label=\"Uploading\" title=\"{speed_title}\">{speed}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{size_title}\">{size}</td><td class=\"cell-meta\" data-label=\"Status\">{status}</td>"
         )), "{name}");
     }
 
@@ -2265,6 +2269,7 @@ fn amuleweb_pages_render_real_state() {
             peer_name: "peer-1".into(),
             requested: 1_000,
             granted: 250,
+            speed: 512,
             status: "uploading".into(),
             network: Network::Ed2k,
         });
@@ -2303,7 +2308,7 @@ fn amuleweb_pages_render_real_state() {
     assert!(response.contains("<title>Home</title>"));
     assert!(response.contains("<td class=\"cell-name\" data-label=\"Peer / Torrent\">peer-1</td>"));
     assert!(response.contains(
-            "<td class=\"cell-meta num\" data-label=\"Uploaded\" title=\"250 bytes\">250 B</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"1000 bytes\">1000 B</td><td class=\"cell-meta\" data-label=\"Status\">Uploading</td>"
+            "<td class=\"cell-meta num\" data-label=\"Uploading\" title=\"512 bytes/s\">512 B/s</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"1000 bytes\">1000 B</td><td class=\"cell-meta\" data-label=\"Status\">Uploading</td>"
         ));
 
     // ConfigurationPage.asp renders the editable config state.
@@ -2827,6 +2832,7 @@ fn home_filters_and_search_workflows() {
             peer_name: "peer-ed2k".into(),
             requested: 10,
             granted: 5,
+            speed: 0,
             status: "uploading".into(),
             network: Network::Ed2k,
         });
@@ -2834,6 +2840,7 @@ fn home_filters_and_search_workflows() {
             peer_name: "peer-kad".into(),
             requested: 20,
             granted: 15,
+            speed: 0,
             status: "uploading".into(),
             network: Network::Kad,
         });
@@ -3979,6 +3986,7 @@ fn empty_tables_use_mobile_friendly_layout_class() {
         peer_name: "peer".into(),
         requested: 10,
         granted: 5,
+        speed: 0,
         status: "uploading".into(),
         network: Network::Ed2k,
     });
@@ -4477,6 +4485,7 @@ fn home_details_toggle_and_panels_render() {
             peer_name: "peer".into(),
             requested: 100,
             granted: 50,
+            speed: 700,
             status: "uploading".into(),
             network: Network::Ed2k,
         }],
