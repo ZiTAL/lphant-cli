@@ -576,6 +576,26 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.38 — estado para el siguiente agente (2026-12-26)
+
+- **Repositorio**: `main` con la release `v0.5.38` (commit `538aadb`, CI verde
+  run `51949049683`) más el cierre documental; tag anotado `v0.5.38` publicado.
+- **Tests**: **475** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.38` publicada en GitHub con paquete
+  `lphant-engine-20261226.tar.gz` (SHA-256
+  `a67528024ae648150dd6f6dc213063a292f0e58a7883e431077daa6ec88eecf0`);
+  error de descarga solo en **Detalles**, fila principal de **Home** limpia.
+- **`opi5`**: binario ARM64 `0.5.38` desplegado (SHA-256
+  `f4233080e2cd2d02e2cad4841dc0d98f6eb79ceb1bcac3b7838e12a129c15a53`,
+  backup `/home/pi/lphant-engine.bak-0.5.37-prev47`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`,
+  backup `config.xml.bak-0.5.37-prev47`), `shared` con los 4 ficheros a los ~2 s,
+  torrent GTA 100% en seeding. El borrado de ficheros descargados será manual
+  (decisión del usuario: no añadir borrado con la X).
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.37 — estado para el siguiente agente (2026-12-26)
 
 - **Repositorio**: `main` con la release `v0.5.37` (commit `cf40afb`, CI verde

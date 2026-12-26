@@ -1128,9 +1128,14 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   warnings` verdes.
 - Paquete `lphant-engine-20261226.tar.gz` (SHA-256
   `a67528024ae648150dd6f6dc213063a292f0e58a7883e431077daa6ec88eecf0`);
-  release `v0.5.38` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.38`; verificación de servicio/web/config y
-  backup de binario/config previos.
+  release `v0.5.38` publicada en GitHub (commit `538aadb`, tag anotado), CI
+  verde run `51949049683`.
+- `opi5` (ARM64) actualizado a `0.5.38` (SHA-256
+  `f4233080e2cd2d02e2cad4841dc0d98f6eb79ceb1bcac3b7838e12a129c15a53`,
+  backup `/home/pi/lphant-engine.bak-0.5.37-prev47`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`),
+  `shared` con los 4 ficheros a los ~2 s (GTA ISO cacheado), torrent GTA 100%
+  en seeding. El borrado de ficheros descargados se hará manualmente.
 
 ## Criterio de terminación del bucle
 

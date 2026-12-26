@@ -209,6 +209,19 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.38 (2026-12-26)
+- Release `v0.5.38` publicada en GitHub (commit `538aadb`, tag anotado
+  `v0.5.38`, paquete `lphant-engine-20261226.tar.gz`, SHA-256
+  `a67528024ae648150dd6f6dc213063a292f0e58a7883e431077daa6ec88eecf0`, CI
+  verde run `51949049683`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `f4233080e2cd2d02e2cad4841dc0d98f6eb79ceb1bcac3b7838e12a129c15a53`,
+  backup `/home/pi/lphant-engine.bak-0.5.37-prev47`).
+- Home: error de descarga retirado de la fila principal (Progress) y
+  conservado solo en **Detalles**; sin CSS/JS `.download-error`. **475 tests**.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.37-prev47`), `shared` con
+  los 4 ficheros (GTA ISO cacheado) a los ~2 s, torrent GTA 100% en seeding.
+
 ### Cierre v0.5.37 (2026-12-26)
 - Release `v0.5.37` publicada en GitHub (commit `cf40afb`, tag anotado
   `v0.5.37`, paquete `lphant-engine-20261226.tar.gz`, SHA-256
