@@ -1065,9 +1065,14 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   escritorio/móvil OK.
 - Paquete `lphant-engine-20261226.tar.gz` (SHA-256
   `558aaa4325f2e08bb3d34f6f9fe827021321c907fa6fc55c51fe0de3395d068e`);
-  release `v0.5.35` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.35`; verificación de servicio/web/config y
-  backup de binario/config previos.
+  release `v0.5.35` publicada en GitHub (commit `e388dfa`, tag anotado), CI
+  verde run `51920467306`.
+- `opi5` (ARM64) actualizado a `0.5.35` (SHA-256
+  `616cf8ca1b2230f89765d8b7cb0a5b8acfc28a4b245dda5a79ff386b4f1e45de`,
+  backup `/home/pi/lphant-engine.bak-0.5.34-prev44`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto (`557aa5...7f814d7cbe`),
+  `shared` con los 4 ficheros a los ~2 s (GTA ISO cacheado), torrent GTA 100%
+  en seeding.
 
 ## Criterio de terminación del bucle
 

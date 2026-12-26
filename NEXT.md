@@ -206,6 +206,20 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.35 (2026-12-26)
+- Release `v0.5.35` publicada en GitHub (commit `e388dfa`, tag anotado
+  `v0.5.35`, paquete `lphant-engine-20261226.tar.gz`, SHA-256
+  `558aaa4325f2e08bb3d34f6f9fe827021321c907fa6fc55c51fe0de3395d068e`, CI
+  verde run `51920467306`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `616cf8ca1b2230f89765d8b7cb0a5b8acfc28a4b245dda5a79ff386b4f1e45de`,
+  backup `/home/pi/lphant-engine.bak-0.5.34-prev44`).
+- Home → Uploads muestra **Uploading** (velocidad actual, B/s) en lugar de
+  **Uploaded**; detalle igual; eDonkey/Kad por peer muestreado y BitTorrent
+  con `upload_bytes_per_sec`. **474 tests**; Playwright Home escritorio/móvil.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto
+  (`557aa5...7f814d7cbe`, backup `config.xml.bak-0.5.34-prev44`), `shared` con
+  los 4 ficheros (GTA ISO cacheado) a los ~2 s, torrent GTA 100% en seeding.
+
 ### Cierre v0.5.34 (2026-12-25)
 - Release `v0.5.34` publicada en GitHub (commit `f14709f`, tag anotado
   `v0.5.34`, paquete `lphant-engine-20261225.tar.gz`, SHA-256
