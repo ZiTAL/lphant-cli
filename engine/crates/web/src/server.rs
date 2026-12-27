@@ -2439,7 +2439,6 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .priority-select{min-width:112px;min-height:36px;padding:0 8px;font-size:14px}
 .server-actions{margin-top:16px;align-items:center;flex-wrap:wrap;width:auto}
 .status-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px}
-.status-kicker{margin:0 0 4px}
 .status-title{margin:0}
 .status-title.connected{color:var(--ok)}
 .status-title.disconnected{color:var(--muted)}
@@ -4917,7 +4916,6 @@ fn render_status(state: &WebState) -> String {
     let content = format!(
         "<h1>Status</h1>\
          <section class=\"card\"><div class=\"status-head\"><div>\
-         <p class=\"muted status-kicker\">Server connection</p>\
          <h2 class=\"{status_class}\">{status_title}</h2></div>\
          <span class=\"badge neutral\">v{}</span></div>\
          {details_table}</section>\
@@ -4927,7 +4925,7 @@ fn render_status(state: &WebState) -> String {
     page_shell_with_logout(
         "Status",
         "Status",
-        Some((20, "/status")),
+        Some((5, "/status")),
         web_password_configured(state),
         &content,
     )

@@ -229,7 +229,6 @@ const ENTRIES: &[Entry] = &[
     ("VeryHigh", "Muy alta", "Oso altua", "Très élevée"),
     ("Auto", "Auto", "Auto", "Auto"),
     ("Priority for {name}", "Prioridad de {name}", "{name} lehentasuna", "Priorité de {name}"),
-    ("Server connection", "Conexión al servidor", "Zerbitzari konexioa", "Connexion au serveur"),
     ("Runtime", "Ejecución", "Exekuzioa", "Exécution"),
     ("eDonkey ID", "ID de eDonkey", "eDonkey IDa", "ID eDonkey"),
     ("eDonkey Username", "Usuario de eDonkey", "eDonkey erabiltzailea", "Nom d'utilisateur eDonkey"),

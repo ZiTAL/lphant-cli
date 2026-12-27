@@ -1,3 +1,16 @@
+## 0.5.46 — 2026-12-27
+
+Release que pule **Status** (publicada en GitHub el 2026-12-27).
+
+### Changed
+- Status: eliminado el kicker redundante `Server connection` sobre el título
+  de estado y su clave i18n sin uso; refresco automático de 20 s a **5 s**.
+- Tests: **484** actualizados; `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` verdes.
+- Release: `v0.5.46` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `a9f740fd31d09a014566133971b1b23a3b7b960f7aa20c8dd430762ff1f954d4`).
+
 ## 0.5.45 — 2026-12-27
 
 Release que simplifica la tabla de **Servers** quitando columnas de poco valor

@@ -2329,9 +2329,8 @@ fn amuleweb_pages_render_real_state() {
     let response = http_request(address, "GET", "/StatusPage.asp", None, "");
     assert!(response.starts_with("HTTP/1.1 200 OK"));
     assert!(response.contains("<title>Status</title>"));
-    assert!(response.contains("<meta http-equiv=\"Refresh\" content=\"20;URL=/status\">"));
+    assert!(response.contains("<meta http-equiv=\"Refresh\" content=\"5;URL=/status\">"));
     assert!(response.contains("<span class=\"badge neutral\">v"));
-    assert!(response.contains("Server connection"));
     assert!(response.contains("status-title disconnected\">Not Connected"));
     assert!(!response.contains("Razorback 2.0"));
     assert!(!response.contains("<span class=\"stat-label\">Downloads</span>"));
@@ -4401,7 +4400,7 @@ fn pages_localize_to_configured_language() {
     assert!(servers.contains("Exporter server.met"), "{servers}");
 
     let status = localize_html(Lang::Eu, &render_status(&state_for("eu-ES")));
-    assert!(status.contains("Zerbitzari konexioa"), "{status}");
+    assert!(status.contains("Konektatu gabe"), "{status}");
     assert!(status.contains("Exekuzioa"), "{status}");
     assert!(status.contains("eDonkey erabiltzailea"), "{status}");
 
