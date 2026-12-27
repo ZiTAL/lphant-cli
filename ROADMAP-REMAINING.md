@@ -46,7 +46,8 @@ velocidad **Uploading** de **Detalles** sincronizada con la fila y `v0.5.40`
 publicada el 2026-12-27 con servidor **MCP real** (`--mcp`) y `v0.5.41`
 publicada el 2026-12-27 con respaldo de fuentes UDP global y `v0.5.42`
 publicada el 2026-12-27 con MCP ampliado a 16 herramientas y `v0.5.43`
-publicada el 2026-12-27 con default `MaxUploadRate=1024` y poda de backups;
+publicada el 2026-12-27 con default `MaxUploadRate=1024` y poda de backups y
+`v0.5.44` publicada el 2026-12-27 con espera en cola de peers eDonkey;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1247,6 +1248,19 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   web 302 `/login` en `:4711`, `config.xml` intacto con `MaxUploadRate=1024`
   (`3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`);
   `scripts/prune-opi5-backups.sh` ejecutado (máx. 2 backups).
+
+## AX. Release v0.5.44 (2026-12-27) — [x]
+
+- `wait_for_upload_slot`: al recibir `QueueRanking` se queda conectado y espera
+  `AcceptUploadRequest` hasta 300 s, respetando cancelación; devuelve la
+  posición en cola si el peer cierra o expira.
+- Tests: **484** (+1 handshake mock con QueueRanking→Accept); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261227.tar.gz` (SHA-256
+  `d03261120c708717c013805cf84b65382570191c0bdd3ed496b0216dab7071ba`);
+  release `v0.5.44` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.44`; verificación de servicio/web/config y
+  poda de backups.
 
 ## Criterio de terminación del bucle
 

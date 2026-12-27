@@ -18,6 +18,9 @@ use crate::download::Download;
 use crate::packet::Packet;
 use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, BLOCK_SIZE};
 
+/// Maximum time to stay connected while waiting in a peer's upload queue.
+const PEER_QUEUE_WAIT_MAX: Duration = Duration::from_secs(300);
+
 /// Requests the file from a peer and writes the received blocks into `store`.
 /// Returns the number of chunks that were fetched in this call.
 pub fn download_from_peer(
@@ -136,7 +139,13 @@ pub fn prepare_peer_download_with_sources(
         }
         .to_packet(),
     )?;
-    wait_for_upload_slot(connection, download, exchange_version, on_sources)?;
+    wait_for_upload_slot(
+        connection,
+        download,
+        exchange_version,
+        on_sources,
+        should_stop,
+    )?;
     Ok(exchange_version)
 }
 
@@ -309,9 +318,42 @@ fn wait_for_upload_slot(
     download: &Download,
     exchange_version: u32,
     on_sources: &mut dyn FnMut(Vec<Source>),
+    should_stop: &dyn Fn() -> bool,
 ) -> io::Result<()> {
+    let mut queue_rank: Option<u16> = None;
+    let mut queued_at: Option<Instant> = None;
     loop {
-        let packet = connection.recv()?;
+        if should_stop() {
+            return Err(cancelled());
+        }
+        let packet = match connection.recv() {
+            Ok(packet) => packet,
+            Err(error)
+                if queue_rank.is_some()
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::ConnectionReset
+                    ) =>
+            {
+                let rank = queue_rank.unwrap_or(0);
+                let since = queued_at.unwrap_or_else(Instant::now);
+                let closes = matches!(
+                    error.kind(),
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                );
+                if closes || since.elapsed() >= PEER_QUEUE_WAIT_MAX {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        format!("peer queued at position {rank}"),
+                    ));
+                }
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         if handle_source_exchange_packet(
             &packet,
             &download.file_hash,
@@ -328,10 +370,14 @@ fn wait_for_upload_slot(
                 .get(..2)
                 .map(|bytes| u16::from_le_bytes(bytes.try_into().unwrap()))
                 .unwrap_or(0);
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                format!("peer queued at position {rank}"),
-            ));
+            // Stay connected in the peer's queue instead of disconnecting and
+            // losing our place; real eMule/aMule peers send AcceptUploadRequest
+            // once a slot is granted.
+            if queued_at.is_none() {
+                queued_at = Some(Instant::now());
+            }
+            queue_rank = Some(rank);
+            continue;
         }
         match ClientCommand::from_u8(packet.command) {
             Some(ClientCommand::AcceptUploadRequest) => {
@@ -915,6 +961,95 @@ mod tests {
                 user_hash: Some([0x99; 16]),
             }]
         );
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn upload_queue_ranking_waits_for_slot_instead_of_failing() {
+        let hash = [0xAB; 16];
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::Hello as u8
+            );
+            ClientHello {
+                user_hash: [0x11; 16],
+                user_id: 0,
+                tcp_port: 4662,
+                user_name: "peer".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: true,
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+            read_source_request(&mut stream, hash);
+            SourcesResult {
+                file_hash: hash,
+                sources: Vec::new(),
+            }
+            .to_packet(2)
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::SetRequestFileID as u8
+            );
+            FileStatus {
+                file_hash: Some(hash),
+                chunks: vec![true],
+            }
+            .to_packet(ClientCommand::FileState as u8)
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::StartUploadRequest as u8
+            );
+            Packet::with_protocol(
+                ClientCommandExt::QueueRanking as u8,
+                ProtocolType::EMule,
+                42u16.to_le_bytes().to_vec(),
+            )
+            .write(&mut stream)
+            .unwrap();
+            thread::sleep(Duration::from_millis(80));
+            AcceptUploadRequest.to_packet().write(&mut stream).unwrap();
+            thread::sleep(Duration::from_millis(50));
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let hello = ClientHello {
+            user_hash: [0x22; 16],
+            user_id: 0,
+            tcp_port: 4662,
+            user_name: "client".to_string(),
+            udp_port: 0,
+            server_ip: 0,
+            server_port: 0,
+            response: false,
+        };
+        let mut download = Download::new(hash, 10, vec![hash]);
+        let mut received = Vec::new();
+        let mut on_sources = |sources: Vec<Source>| received.extend(sources);
+        let version = prepare_peer_download_with_sources(
+            &mut connection,
+            &mut download,
+            hello,
+            &|| false,
+            &mut on_sources,
+        )
+        .unwrap();
+        assert_eq!(version, 2);
+        assert!(received.is_empty());
         peer.join().unwrap();
     }
 

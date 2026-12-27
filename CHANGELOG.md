@@ -1,3 +1,22 @@
+## 0.5.44 — 2026-12-27
+
+Release que mantiene la conexión en la cola de subida de un peer eDonkey en
+lugar de desconectar al recibir `QueueRanking` (publicada en GitHub el
+2026-12-27).
+
+### Fixed
+- `wait_for_upload_slot`: al recibir `QueueRanking` guarda la posición y sigue
+  esperando `AcceptUploadRequest` hasta **300 s** (antes devolvía error
+  `peer queued at position N` y cerraba la conexión, perdiendo el turno de
+  cola). Si el peer cierra o expira el tiempo, devuelve el error con la última
+  posición para cuarentena/reintento; respeta `should_stop`/cancelación.
+- Test de handshake con peer mock que envía `QueueRanking 42` y luego
+  `AcceptUploadRequest`.
+- Tests: **484** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.44` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `d03261120c708717c013805cf84b65382570191c0bdd3ed496b0216dab7071ba`).
+
 ## 0.5.43 — 2026-12-27
 
 Release que sube el límite de subida por defecto a 1 MB/s y añade limpieza de
