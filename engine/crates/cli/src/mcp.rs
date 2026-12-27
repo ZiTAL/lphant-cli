@@ -202,6 +202,92 @@ fn tool_definitions() -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
+        json!({
+            "name": "lphant_sources",
+            "description": "List known/active sources for a queued download index.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer", "minimum": 0 },
+                    "only_downloading": {
+                        "type": "boolean",
+                        "description": "Only show the currently transferring source (default false)."
+                    }
+                },
+                "required": ["index"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "lphant_fileinfo",
+            "description": "Show detailed information for a queued download index (chunks, sizes, sources, errors).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer", "minimum": 0 }
+                },
+                "required": ["index"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "lphant_uploads",
+            "description": "List current upload slots with uploaded bytes and speed.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        }),
+        json!({
+            "name": "lphant_config",
+            "description": "Read configuration (all keys, or one key) or set a key value.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": { "type": "string", "description": "Configuration key (e.g. MaxUploadRate)." },
+                    "value": { "type": "string", "description": "New value for key; omit to read." }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "lphant_kad",
+            "description": "Show Kad status (id, nodes, value keys).",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        }),
+        json!({
+            "name": "lphant_stop",
+            "description": "Stop one queued download by index or all downloads.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer", "minimum": 0 },
+                    "all": { "type": "boolean", "description": "Stop every queued download." }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "lphant_resume",
+            "description": "Resume one queued download by index or all downloads.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer", "minimum": 0 },
+                    "all": { "type": "boolean", "description": "Resume every queued download." }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "lphant_cancel",
+            "description": "Cancel/remove one queued download by index (keeps completed files on disk).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer", "minimum": 0 }
+                },
+                "required": ["index"],
+                "additionalProperties": false
+            }
+        }),
     ]
 }
 
@@ -231,6 +317,32 @@ fn dispatch_tool(socket: &Path, name: &str, arguments: &Value) -> Result<(String
         }
         "lphant_bittorrent_list" => Ok(socket_tool(socket, "bt")),
         "lphant_bittorrent_action" => tool_bittorrent_action(socket, arguments),
+        "lphant_sources" => {
+            let index = required_usize(arguments, "index")?;
+            let only = arguments
+                .get("only_downloading")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let command = if only {
+                format!("sources {index} /D")
+            } else {
+                format!("sources {index}")
+            };
+            Ok(socket_tool(socket, &command))
+        }
+        "lphant_fileinfo" => {
+            let index = required_usize(arguments, "index")?;
+            Ok(socket_tool(socket, &format!("fileinfo {index}")))
+        }
+        "lphant_uploads" => Ok(socket_tool(socket, "uploads")),
+        "lphant_config" => tool_config(socket, arguments),
+        "lphant_kad" => Ok(socket_tool(socket, "kad")),
+        "lphant_stop" => tool_stop_resume(socket, arguments, "stop"),
+        "lphant_resume" => tool_stop_resume(socket, arguments, "resume"),
+        "lphant_cancel" => {
+            let index = required_usize(arguments, "index")?;
+            Ok(socket_tool(socket, &format!("cancel {index}")))
+        }
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -317,6 +429,67 @@ fn tool_bittorrent_action(socket: &Path, arguments: &Value) -> Result<(String, b
     Ok(socket_tool(socket, &command))
 }
 
+fn tool_config(socket: &Path, arguments: &Value) -> Result<(String, bool), String> {
+    let key = optional_string(arguments, "key")?;
+    let value = optional_string(arguments, "value")?;
+    match (key, value) {
+        (None, None) => Ok(socket_tool(socket, "config")),
+        (Some(key), None) => {
+            validate_config_key(&key)?;
+            let all = call_socket(socket, "config")?;
+            let prefix = format!("{key} = ");
+            let matches: Vec<&str> = all
+                .lines()
+                .filter(|line| line.trim_start().starts_with(&prefix))
+                .collect();
+            if matches.is_empty() {
+                Ok((format!("{key} not found\n"), true))
+            } else {
+                let mut out = matches.join("\n");
+                out.push('\n');
+                Ok((out, false))
+            }
+        }
+        (Some(key), Some(value)) => {
+            validate_config_key(&key)?;
+            if value.is_empty() || value.chars().any(char::is_control) {
+                return Err("value must not be empty or contain control characters".to_string());
+            }
+            Ok(socket_tool(socket, &format!("setconfig {key} {value}")))
+        }
+        (None, Some(_)) => Err("value requires a key".to_string()),
+    }
+}
+
+fn validate_config_key(key: &str) -> Result<(), String> {
+    if key.is_empty()
+        || !key
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return Err("invalid configuration key".to_string());
+    }
+    Ok(())
+}
+
+fn tool_stop_resume(
+    socket: &Path,
+    arguments: &Value,
+    verb: &str,
+) -> Result<(String, bool), String> {
+    let all = arguments
+        .get("all")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let command = if all {
+        format!("{verb} /all")
+    } else {
+        let index = required_usize(arguments, "index")?;
+        format!("{verb} {index}")
+    };
+    Ok(socket_tool(socket, &command))
+}
+
 fn socket_tool(socket: &Path, command: &str) -> (String, bool) {
     match call_socket(socket, command) {
         Ok(text) => {
@@ -327,7 +500,14 @@ fn socket_tool(socket: &Path, command: &str) -> (String, bool) {
                 || trimmed.starts_with("kad download:")
                 || trimmed.starts_with("bt remove:")
                 || trimmed.starts_with("bt pause:")
-                || trimmed.starts_with("bt resume:");
+                || trimmed.starts_with("bt resume:")
+                || trimmed.starts_with("sources:")
+                || trimmed.starts_with("fileinfo:")
+                || trimmed.starts_with("setconfig:")
+                || trimmed.starts_with("cancel:")
+                || trimmed.starts_with("stop:")
+                || trimmed.starts_with("resume:")
+                || trimmed.starts_with("kad:");
             (text, is_error)
         }
         Err(error) => (format!("control socket error: {error}"), true),
@@ -501,6 +681,14 @@ mod tests {
             "lphant_add_link",
             "lphant_bittorrent_list",
             "lphant_bittorrent_action",
+            "lphant_sources",
+            "lphant_fileinfo",
+            "lphant_uploads",
+            "lphant_config",
+            "lphant_kad",
+            "lphant_stop",
+            "lphant_resume",
+            "lphant_cancel",
         ] {
             assert!(names.contains(&expected), "missing {expected}: {names:?}");
         }
@@ -608,6 +796,89 @@ mod tests {
         )
         .unwrap();
         assert!(wrong_scheme.get("error").is_some(), "{wrong_scheme}");
+    }
+
+    #[test]
+    fn expanded_tools_dispatch_control_commands() {
+        let socket = temp_socket("expanded");
+        let (_seen, server) = spawn_mock(
+            &socket,
+            vec![
+                ("sources 2 /D", "   0: 1.2.3.4:4662\n"),
+                ("fileinfo 1", "File info :\nName : movie.mkv\n"),
+                ("uploads", "No uploads right now.\n"),
+                (
+                    "config",
+                    "lphant config\nMaxUploadRate = 1024\nMaxConnections = 100\n",
+                ),
+                ("setconfig MaxUploadRate 2048", "MaxUploadRate = 2048\n"),
+                ("cancel 0", "cancelled movie.mkv\n"),
+                ("resume /all", "resumed 7 file(s)\n"),
+                ("stop 0", "stopped 1 file(s)\n"),
+                ("kad", "kad: nodes: 42\n"),
+            ],
+        );
+        let call = |id: u64, name: &str, arguments: Value| {
+            handle_request(
+                &socket,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "method": "tools/call",
+                    "params": { "name": name, "arguments": arguments }
+                }),
+            )
+            .unwrap()
+        };
+        let sources = call(
+            10,
+            "lphant_sources",
+            json!({ "index": 2, "only_downloading": true }),
+        );
+        assert!(sources["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("1.2.3.4"));
+        let fileinfo = call(11, "lphant_fileinfo", json!({ "index": 1 }));
+        assert!(fileinfo["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("movie.mkv"));
+        let uploads = call(12, "lphant_uploads", json!({}));
+        assert_eq!(uploads["result"]["isError"], false);
+        let config = call(13, "lphant_config", json!({ "key": "MaxUploadRate" }));
+        assert_eq!(
+            config["result"]["content"][0]["text"],
+            "MaxUploadRate = 1024\n"
+        );
+        let set = call(
+            14,
+            "lphant_config",
+            json!({ "key": "MaxUploadRate", "value": "2048" }),
+        );
+        assert_eq!(set["result"]["isError"], false);
+        let cancel = call(15, "lphant_cancel", json!({ "index": 0 }));
+        assert!(cancel["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("cancelled"));
+        let resume = call(16, "lphant_resume", json!({ "all": true }));
+        assert!(resume["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("resumed"));
+        let stop = call(17, "lphant_stop", json!({ "index": 0 }));
+        assert!(stop["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("stopped"));
+        let kad = call(18, "lphant_kad", json!({}));
+        assert!(kad["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("nodes: 42"));
+        server.join().unwrap();
+        let _ = std::fs::remove_file(socket);
     }
 
     #[test]

@@ -1,3 +1,20 @@
+## 0.5.42 — 2026-12-27
+
+Release que amplía el servidor **MCP** con herramientas de diagnóstico y
+control de cola/config (publicada en GitHub el 2026-12-27).
+
+### Added
+- Nuevas herramientas MCP (16 en total): `lphant_sources` (incl.
+  `only_downloading`), `lphant_fileinfo`, `lphant_uploads`, `lphant_config`
+  (leer todo, leer una clave o `setconfig` validando clave/valor),
+  `lphant_kad`, `lphant_stop`, `lphant_resume` (índice o `all`) y
+  `lphant_cancel`.
+- Tests: **483** (+1 MCP que despacha las nuevas herramientas con socket
+  mock); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.42` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `c599fd73e40898e62425008200bf330b3feb2d74dd0f80a51b9c6554ea360eed`).
+
 ## 0.5.41 — 2026-12-27
 
 Release que añade búsqueda global de fuentes por UDP a todos los servidores

@@ -3,8 +3,9 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2026-12-25): port completado en la versión `0.5.41` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.41` añade
+(2026-12-25): port completado en la versión `0.5.42` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.42` amplía
+el MCP a 16 herramientas; `0.5.41` añade
 `GlobalGetSources` UDP a todos los servidores como respaldo cuando el servidor
 conectado devuelve 0 fuentes; `0.5.40` añade el
 servidor MCP stdio (`--mcp`); `0.5.39` sincroniza
@@ -255,8 +256,10 @@ Con `--daemon`, los mismos flags se reenvían al proceso hijo.
 líneas) que se conecta al socket del daemon (`--daemon-dir`/`--socket`). Expone
 `lphant_status`, `lphant_files`, `lphant_shared`, `lphant_search` (eDonkey +
 Kad, con `download_all`), `lphant_download`, `lphant_add_link`,
-`lphant_bittorrent_list` y `lphant_bittorrent_action`. Ejemplo para un cliente
-MCP local conectado por SSH:
+`lphant_bittorrent_list`, `lphant_bittorrent_action`, `lphant_sources`,
+`lphant_fileinfo`, `lphant_uploads`, `lphant_config`, `lphant_kad`,
+`lphant_stop`, `lphant_resume` y `lphant_cancel` (16 herramientas). Ejemplo
+para un cliente MCP local conectado por SSH:
 
 ```bash
 ssh -T pi@opi5 /usr/local/bin/lphant-engine --mcp --daemon-dir /run/lphant

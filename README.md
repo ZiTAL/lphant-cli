@@ -161,7 +161,9 @@ ssh -T pi@opi5 /usr/local/bin/lphant-engine --mcp --daemon-dir /run/lphant
 
 Herramientas: `lphant_status`, `lphant_files`, `lphant_shared`,
 `lphant_search` (con `download_all`), `lphant_download`, `lphant_add_link`,
-`lphant_bittorrent_list` y `lphant_bittorrent_action`.
+`lphant_bittorrent_list`, `lphant_bittorrent_action`, `lphant_sources`,
+`lphant_fileinfo`, `lphant_uploads`, `lphant_config`, `lphant_kad`,
+`lphant_stop`, `lphant_resume` y `lphant_cancel`.
 
 Comandos disponibles: `help`, `status`, `config`, `servers` (y
 `servers refresh` / `servers load <file.met>`), `connect`, `disconnect`, `search`, `download`, `files`,
@@ -222,6 +224,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.42`:** publicada en GitHub el 2026-12-27 y desplegada en
+  `opi5` (ARM64) con MCP ampliado a 16 herramientas
+  (`sources/fileinfo/uploads/config/kad/stop/resume/cancel`). **483 tests**.
 - **Release `v0.5.41`:** publicada en GitHub el 2026-12-27 y desplegada en
   `opi5` (ARM64) con búsqueda global de fuentes por UDP (`GlobalGetSources`)
   cuando el servidor conectado devuelve 0 fuentes. **482 tests**.
