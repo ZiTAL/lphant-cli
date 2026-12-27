@@ -1170,10 +1170,18 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `clippy -D warnings` verdes.
 - Paquete `lphant-engine-20261227.tar.gz` (SHA-256
   `06339895352e643273a51dc25634139cb77c287aa092531cf566d81b4c4917a6`);
-  release `v0.5.40` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.40`; MCP configurado en OpenCode vía
-  `ssh -T pi@opi5 /usr/local/bin/lphant-engine --mcp --daemon-dir /run/lphant`
-  y verificado con `initialize`, `tools/list` y `tools/call`.
+  release `v0.5.40` publicada en GitHub (commit `2f9aace`, tag anotado), CI
+  verde run `52083103864`.
+- `opi5` (ARM64) actualizado a `0.5.40` (SHA-256
+  `0f0d89f53c8502cd62c305c86dc5a5c832f180689ce2c2d3822e8cdd8b01c70c`,
+  backup `/home/pi/lphant-engine.bak-0.5.39-prev49`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` con `MaxUploadRate=1024`
+  (`3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`).
+- MCP configurado en OpenCode (`opencode.json` + backup
+  `opencode.json.bak-pre-lphant-mcp-20261227`) vía
+  `ssh -T pi@opi5 /usr/local/bin/lphant-engine --mcp --daemon-dir /run/lphant`;
+  namespace `lphant` conectado y probado con `status`, `shared`,
+  `bittorrent_list`.
 
 ## Criterio de terminación del bucle
 

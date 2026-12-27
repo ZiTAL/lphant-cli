@@ -212,6 +212,26 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.40 (2026-12-27)
+- Release `v0.5.40` publicada en GitHub (commit `2f9aace`, tag anotado
+  `v0.5.40`, paquete `lphant-engine-20261227.tar.gz`, SHA-256
+  `06339895352e643273a51dc25634139cb77c287aa092531cf566d81b4c4917a6`, CI
+  verde run `52083103864`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `0f0d89f53c8502cd62c305c86dc5a5c832f180689ce2c2d3822e8cdd8b01c70c`,
+  backup `/home/pi/lphant-engine.bak-0.5.39-prev49`).
+- MCP real `lphant-engine --mcp`: servidor stdio JSON-RPC con 8 herramientas
+  (`lphant_status/files/shared/search/download/add_link/bittorrent_list/
+  bittorrent_action`). **480 tests**.
+- OpenCode `/home/zital/.config/opencode/opencode.json` con servidor local
+  `lphant` vía `ssh -T pi@opi5 /usr/local/bin/lphant-engine --mcp
+  --daemon-dir /run/lphant` (backup
+  `opencode.json.bak-pre-lphant-mcp-20261227`); namespace `lphant` conectado y
+  probado con `status`, `shared` y `bittorrent_list`.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` con
+  `MaxUploadRate=1024` intacto
+  (`3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `shared` con GTA ZIP + ISO.
+
 ### Cierre v0.5.39 (2026-12-26)
 - Release `v0.5.39` publicada en GitHub (commit `4179ba1`, tag anotado
   `v0.5.39`, paquete `lphant-engine-20261226.tar.gz`, SHA-256

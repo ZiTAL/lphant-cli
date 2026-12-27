@@ -578,6 +578,29 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.40 — estado para el siguiente agente (2026-12-27)
+
+- **Repositorio**: `main` con la release `v0.5.40` (commit `2f9aace`, CI verde
+  run `52083103864`) más el cierre documental; tag anotado `v0.5.40` publicado.
+- **Tests**: **480** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.40` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `06339895352e643273a51dc25634139cb77c287aa092531cf566d81b4c4917a6`);
+  servidor MCP real `lphant-engine --mcp` (stdio JSON-RPC, 8 herramientas).
+- **MCP OpenCode**: servidor local `lphant` en
+  `/home/zital/.config/opencode/opencode.json` usando
+  `ssh -T pi@opi5 /usr/local/bin/lphant-engine --mcp --daemon-dir /run/lphant`;
+  namespace `lphant` conectado en runtime y verificado (`status`, `shared`,
+  `bittorrent_list`).
+- **`opi5`**: binario ARM64 `0.5.40` desplegado (SHA-256
+  `0f0d89f53c8502cd62c305c86dc5a5c832f180689ce2c2d3822e8cdd8b01c70c`,
+  backup `/home/pi/lphant-engine.bak-0.5.39-prev49`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` con `MaxUploadRate=1024`
+  (`3d44cf34...c234d7b3e`), `shared` con GTA ZIP + ISO.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.39 — estado para el siguiente agente (2026-12-26)
 
 - **Repositorio**: `main` con la release `v0.5.39` (commit `4179ba1`, CI verde
