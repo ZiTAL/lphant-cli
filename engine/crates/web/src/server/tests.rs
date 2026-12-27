@@ -1197,8 +1197,10 @@ fn server_page_renders_connection_and_priority_controls() {
     assert!(response.contains("data-server-priority"));
     assert!(response.contains("<option value=\"2\" selected>High</option>"));
     assert!(response.contains("<option value=\"0\" selected>Low</option>"));
-    assert!(response.contains("42 ms"));
-    assert!(response.contains("test server"));
+    assert!(!response.contains("<th>Ping</th>"));
+    assert!(!response.contains("<th>Description</th>"));
+    assert!(!response.contains("server-description"));
+    assert!(!response.contains("42 ms"));
     assert!(response.contains(">Connect</button>"));
 
     let response = http_request(address, "GET", "/api/status", None, "");

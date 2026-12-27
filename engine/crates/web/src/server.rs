@@ -2565,8 +2565,8 @@ td.details-cell,th.details-cell{padding-right:0}
 .files-table .file-name{min-width:180px;overflow-wrap:anywhere}
 .files-table .file-hash{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
 .files-table .file-path{min-width:200px;overflow-wrap:anywhere}
-.servers-table{min-width:960px}
-.servers-table .server-name,.servers-table .server-description{min-width:140px;overflow-wrap:anywhere}
+.servers-table{min-width:760px}
+.servers-table .server-name{min-width:140px;overflow-wrap:anywhere}
 .servers-table .server-address{white-space:nowrap}
 .search-controls{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin:0 0 24px}
 .search-controls .filters{margin:0}
@@ -4756,17 +4756,8 @@ fn render_server(state: &WebState) -> String {
         } else {
             "<span class=\"muted\">Idle</span>"
         };
-        let ping = match server.ping {
-            Some(ping) => format!("{ping} ms"),
-            None => "—".to_string(),
-        };
-        let description = if server.description.is_empty() {
-            "—".to_string()
-        } else {
-            escape(&server.description)
-        };
         server_rows.push_str(&format!(
-            "<tr><td class=\"num\">{index}</td><td class=\"server-name\">{}</td><td class=\"server-address\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{ping}</td><td class=\"server-description\">{description}</td><td>{}</td><td class=\"server-status\">{status}</td><td class=\"server-action\">{}</td></tr>",
+            "<tr><td class=\"num\">{index}</td><td class=\"server-name\">{}</td><td class=\"server-address\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td>{}</td><td class=\"server-status\">{status}</td><td class=\"server-action\">{}</td></tr>",
             escape(&server.name),
             escape(&server.address),
             server.users,
@@ -4778,7 +4769,7 @@ fn render_server(state: &WebState) -> String {
     let server_rows_empty = server_rows.is_empty();
     if server_rows_empty {
         server_rows.push_str(&format!(
-            "<tr><td class=\"empty\" colspan=\"10\">{}</td></tr>",
+            "<tr><td class=\"empty\" colspan=\"8\">{}</td></tr>",
             tr_fmt(
                 state.lang(),
                 "No servers loaded yet. Load a server.met from URL or file above, or start with {flag}.",
@@ -4791,7 +4782,7 @@ fn render_server(state: &WebState) -> String {
     let servers_table = table_wrap(
         &format!("{server_rows_class} servers-table"),
         &format!(
-            "<thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Ping</th><th>Description</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody>{server_rows}</tbody>"
+            "<thead><tr><th>#</th><th>Name</th><th>Address</th><th>Users</th><th>Files</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody>{server_rows}</tbody>"
         ),
     );
     let content = format!(

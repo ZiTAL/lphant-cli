@@ -224,6 +224,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.45`:** publicada en GitHub el 2026-12-27 y desplegada en
+  `opi5` (ARM64) con la tabla de **Servers** simplificada (sin Ping ni
+  Description, ancho mínimo 760px). **484 tests**.
 - **Release `v0.5.44`:** publicada en GitHub el 2026-12-27 y desplegada en
   `opi5` (ARM64) con espera en cola de peers eDonkey (`QueueRanking`) hasta
   300 s en vez de desconectar. **484 tests**.

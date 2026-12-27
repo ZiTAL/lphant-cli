@@ -5,9 +5,9 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-27): **484 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.44`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con espera en cola de peers eDonkey (`QueueRanking` hasta 300 s)
-(`v0.5.43` dejó `MaxUploadRate` default a 1024 KB/s y poda de backups;
+completas; **`v0.5.45`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con la tabla de **Servers** simplificada (`v0.5.44` dejó la espera en
+cola de peers eDonkey (`QueueRanking` hasta 300 s); `v0.5.43` dejó `MaxUploadRate` default a 1024 KB/s y poda de backups;
 `v0.5.42` dejó el MCP ampliado a 16 herramientas; `v0.5.41` dejó el respaldo de
 fuentes por UDP global (`GlobalGetSources`); `v0.5.40` dejó el servidor **MCP real** (`lphant-engine --mcp`); `v0.5.39` dejó la
 velocidad **Uploading** de **Detalles** sincronizada con la fila de

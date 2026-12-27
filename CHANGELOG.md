@@ -1,3 +1,18 @@
+## 0.5.45 — 2026-12-27
+
+Release que simplifica la tabla de **Servers** quitando columnas de poco valor
+(publicada en GitHub el 2026-12-27).
+
+### Changed
+- Servers: eliminadas las columnas **Ping** y **Description** de la tabla de
+  servidores (el detalle de ping/descripción sigue en `/api/status`), y el
+  ancho mínimo de la tabla baja de 960px a 760px.
+- Tests: **484** (asserts de página actualizados); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.45` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `692e2ede3f13b9d7270b7390f37a0e4d18989f6de90068c6449e5b15838c238d`).
+
 ## 0.5.44 — 2026-12-27
 
 Release que mantiene la conexión en la cola de subida de un peer eDonkey en

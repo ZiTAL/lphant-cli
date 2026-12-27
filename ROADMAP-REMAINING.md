@@ -47,7 +47,8 @@ publicada el 2026-12-27 con servidor **MCP real** (`--mcp`) y `v0.5.41`
 publicada el 2026-12-27 con respaldo de fuentes UDP global y `v0.5.42`
 publicada el 2026-12-27 con MCP ampliado a 16 herramientas y `v0.5.43`
 publicada el 2026-12-27 con default `MaxUploadRate=1024` y poda de backups y
-`v0.5.44` publicada el 2026-12-27 con espera en cola de peers eDonkey;
+`v0.5.44` publicada el 2026-12-27 con espera en cola de peers eDonkey y
+`v0.5.45` publicada el 2026-12-27 con tabla **Servers** simplificada;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1267,6 +1268,17 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   (`3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
   `HighID: True`; backups podados a los 2 más recientes
   (`lphant-engine.bak-0.5.4{2,3}-prev{52,53}`).
+
+## AY. Release v0.5.45 (2026-12-27) — [x]
+
+- Servers: columnas Ping/Description eliminadas de la tabla (siguen en
+  `/api/status`); `min-width` de 960px a 760px; tests de página actualizados.
+- Tests: **484**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261227.tar.gz` (SHA-256
+  `692e2ede3f13b9d7270b7390f37a0e4d18989f6de90068c6449e5b15838c238d`);
+  release `v0.5.45` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.45`; verificación de servicio/web/config y
+  poda de backups.
 
 ## Criterio de terminación del bucle
 
