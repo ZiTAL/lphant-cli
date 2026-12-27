@@ -43,7 +43,8 @@ refresco de **Home** cada 1 s y **Uploading** en vivo y `v0.5.37` publicada el
 mejor manejo de cuarentena, `v0.5.38` publicada el 2026-12-26 con el error de
 descarga solo en **Detalles** y `v0.5.39` publicada el 2026-12-26 con la
 velocidad **Uploading** de **Detalles** sincronizada con la fila y `v0.5.40`
-publicada el 2026-12-27 con servidor **MCP real** (`--mcp`);
+publicada el 2026-12-27 con servidor **MCP real** (`--mcp`) y `v0.5.41`
+publicada el 2026-12-27 con respaldo de fuentes UDP global;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1182,6 +1183,22 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `ssh -T pi@opi5 /usr/local/bin/lphant-engine --mcp --daemon-dir /run/lphant`;
   namespace `lphant` conectado y probado con `status`, `shared`,
   `bittorrent_list`.
+
+## AU. Release v0.5.41 (2026-12-27) — [x]
+
+- `lphant_ed2k::global_sources_udp`: `GlobalGetSources` UDP (0x9A) a todos los
+  servidores (`port+4`) y parseo/dedupe de `GlobalFoundSources` (0x9B).
+- `Session`: lookup UDP en segundo plano con TTL 60 s, caché
+  `global_source_cache`, disparo en `note_sources_exhausted` y reintento
+  combinando fuentes Kad + UDP; los 7 ficheros de mitología bloqueados con
+  `no sources yet` reciben fuentes del resto de servidores.
+- Tests: **482** (+2 UDP mock y sesión); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261227.tar.gz` (SHA-256
+  `481edc8ae8a5d3549be65c1d17595ebd445dd9b07184eb291e7b33dbbbe14cc3`);
+  release `v0.5.41` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.41`; verificación de servicio/web/config y
+  de que las descargas pendientes reciben fuentes.
 
 ## Criterio de terminación del bucle
 

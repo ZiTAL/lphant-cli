@@ -28,9 +28,9 @@ use lphant_ed2k::servermet::{
 };
 use lphant_ed2k::service::{Ed2kConfig, Ed2kService, TransferEvent};
 use lphant_ed2k::{
-    global_search_udp, merge_search_results, parse_server_list, CreditLedger, Download, IdChange,
-    LoginRequest, SearchResultItem, ServerCommand, ServerConnection, ServerIdent, ServerListEntry,
-    UploadQueue,
+    global_search_udp, global_sources_udp, merge_search_results, parse_server_list, CreditLedger,
+    Download, IdChange, LoginRequest, SearchResultItem, ServerCommand, ServerConnection,
+    ServerIdent, ServerListEntry, UploadQueue,
 };
 use lphant_hybrid::{
     format_ed2k_link, match_confidence, BtHybridWorker, HybridBtConfig, HybridFile, HybridSpec,
@@ -161,6 +161,12 @@ pub struct Session {
     /// are repeated after `KAD_SOURCE_LOOKUP_TTL`.
     kad_lookup_done: HashMap<[u8; 16], Instant>,
     kad_source_cache: HashMap<[u8; 16], Vec<Source>>,
+    /// Legacy UDP `GlobalGetSources` lookups across every known server, used
+    /// when the connected server's TCP `GetSources` returns no sources.
+    global_source_queries: Vec<GlobalSourceQuery>,
+    global_lookup_inflight: HashSet<[u8; 16]>,
+    global_lookup_done: HashMap<[u8; 16], Instant>,
+    global_source_cache: HashMap<[u8; 16], Vec<Source>>,
     /// Final paths of completed downloads (after `.part` -> real name).
     completed_paths: HashMap<[u8; 16], PathBuf>,
     /// Last observed paths/metadata of SharedFolders files used to trigger
@@ -198,6 +204,7 @@ struct SpeedSample {
 }
 
 type KadSourceQuery = ([u8; 16], Receiver<([u8; 16], Vec<Source>)>);
+type GlobalSourceQuery = ([u8; 16], Receiver<([u8; 16], Vec<Source>)>);
 type SharedFolderFile = (PathBuf, String, u64, [u8; 16]);
 type SharedFolderHashEntry = (Option<SystemTime>, u64, [u8; 16]);
 type SharedFolderHashCache = HashMap<PathBuf, SharedFolderHashEntry>;
@@ -506,6 +513,10 @@ impl Session {
             kad_lookup_inflight: HashSet::new(),
             kad_lookup_done: HashMap::new(),
             kad_source_cache: HashMap::new(),
+            global_source_queries: Vec::new(),
+            global_lookup_inflight: HashSet::new(),
+            global_lookup_done: HashMap::new(),
+            global_source_cache: HashMap::new(),
             completed_paths: HashMap::new(),
             shared_folders_stamp: Vec::new(),
             shared_folders_checked_at: Instant::now(),
@@ -3833,6 +3844,7 @@ impl Session {
         self.poll_auto_matches();
         self.drain_transfer_events();
         self.poll_kad_source_queries();
+        self.poll_global_source_queries();
         self.retry_pending_transfers();
         self.refresh_shared_folders_if_changed();
         self.sample_rate_usage();
@@ -4064,6 +4076,78 @@ impl Session {
         true
     }
 
+    fn source_udp_targets(&self) -> Vec<SocketAddr> {
+        self.servers
+            .iter()
+            .filter_map(|server| {
+                let udp_port = server.port.checked_add(4)?;
+                let ip = Ipv4Addr::from(server.ip.to_le_bytes());
+                Some(SocketAddr::V4(SocketAddrV4::new(ip, udp_port)))
+            })
+            .collect()
+    }
+
+    fn poll_global_source_queries(&mut self) {
+        if self.global_source_queries.is_empty() {
+            return;
+        }
+        let mut remaining = Vec::new();
+        for (file_hash, receiver) in self.global_source_queries.drain(..) {
+            match receiver.try_recv() {
+                Ok((hash, sources)) => {
+                    self.global_lookup_inflight.remove(&hash);
+                    self.global_lookup_done.insert(hash, Instant::now());
+                    if !sources.is_empty() {
+                        self.global_source_cache.insert(hash, sources);
+                    }
+                    let active = self
+                        .downloads
+                        .find_by_hash(&hash)
+                        .and_then(|index| self.downloads.get(index))
+                        .is_some_and(|download| !download.is_complete() && !download.is_stopped());
+                    let transferring = self
+                        .ed2k
+                        .as_ref()
+                        .is_some_and(|service| service.is_transferring(&hash));
+                    if active && !transferring {
+                        self.pending_transfers.insert(hash, Instant::now());
+                    }
+                }
+                Err(TryRecvError::Empty) => remaining.push((file_hash, receiver)),
+                Err(TryRecvError::Disconnected) => {
+                    self.global_lookup_inflight.remove(&file_hash);
+                    self.global_lookup_done.insert(file_hash, Instant::now());
+                }
+            }
+        }
+        self.global_source_queries = remaining;
+    }
+
+    fn global_lookup_due(&self, file_hash: &[u8; 16], now: Instant) -> bool {
+        match self.global_lookup_done.get(file_hash) {
+            Some(done) => now.saturating_duration_since(*done) >= KAD_SOURCE_LOOKUP_TTL,
+            None => true,
+        }
+    }
+
+    fn start_global_source_lookup(&mut self, file_hash: [u8; 16]) -> bool {
+        let targets = self.source_udp_targets();
+        if targets.is_empty() {
+            return false;
+        }
+        if self.global_lookup_inflight.contains(&file_hash) {
+            return true;
+        }
+        self.global_lookup_inflight.insert(file_hash);
+        let (sender, receiver) = mpsc::channel();
+        self.global_source_queries.push((file_hash, receiver));
+        std::thread::spawn(move || {
+            let sources = global_sources_udp(&targets, &file_hash, Duration::from_secs(2));
+            let _ = sender.send((file_hash, sources));
+        });
+        true
+    }
+
     fn retry_pending_transfers(&mut self) {
         if self.pending_transfers.is_empty() {
             return;
@@ -4111,11 +4195,24 @@ impl Session {
                 continue;
             }
             let attempts = transfer_attempts(&download);
-            let initial = self
+            let mut initial = self
                 .kad_source_cache
                 .get(&file_hash)
                 .cloned()
                 .unwrap_or_default();
+            if let Some(extra) = self.global_source_cache.get(&file_hash) {
+                initial.extend(extra.iter().copied());
+            }
+            let has_cached_sources = !initial.is_empty();
+            if !has_cached_sources
+                && self.global_lookup_due(&file_hash, now)
+                && self.start_global_source_lookup(file_hash)
+            {
+                continue;
+            }
+            if self.global_lookup_inflight.contains(&file_hash) {
+                continue;
+            }
             transfer_started = true;
             match self.start_transfer_with_sources(&download, initial, attempts) {
                 Ok(0) => self.note_sources_exhausted(file_hash),
@@ -4311,6 +4408,18 @@ impl Session {
     /// source is still quarantined instead of replacing it with a generic
     /// "no sources yet", and waits at least until that quarantine expires.
     fn note_sources_exhausted(&mut self, file_hash: [u8; 16]) {
+        let now = Instant::now();
+        if self.kad.is_some()
+            && self.kad_lookup_due(&file_hash, now)
+            && !self.kad_lookup_inflight.contains(&file_hash)
+        {
+            self.start_kad_source_lookup(file_hash);
+        }
+        if self.global_lookup_due(&file_hash, now)
+            && !self.global_lookup_inflight.contains(&file_hash)
+        {
+            self.start_global_source_lookup(file_hash);
+        }
         let quarantine = self
             .ed2k
             .as_ref()

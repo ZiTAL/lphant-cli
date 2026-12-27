@@ -222,6 +222,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.41`:** publicada en GitHub el 2026-12-27 y desplegada en
+  `opi5` (ARM64) con búsqueda global de fuentes por UDP (`GlobalGetSources`)
+  cuando el servidor conectado devuelve 0 fuentes. **482 tests**.
 - **Release `v0.5.40`:** publicada en GitHub el 2026-12-27 y desplegada en
   `opi5` (ARM64) con servidor **MCP real** en `lphant-engine --mcp`
   (herramientas `lphant_status/files/shared/search/download/add_link/bittorrent`).

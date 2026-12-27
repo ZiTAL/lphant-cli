@@ -1342,6 +1342,53 @@ fn tick_refreshes_the_web_snapshot_without_a_command() {
 }
 
 #[test]
+fn global_udp_source_lookup_caches_sources_and_rearms_pending_transfer() {
+    use std::net::UdpSocket;
+
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let udp_addr = socket.local_addr().unwrap();
+    let hash = [0x6B; 16];
+    let mock = thread::spawn(move || {
+        let mut buffer = [0u8; 128];
+        let (length, sender) = socket.recv_from(&mut buffer).unwrap();
+        let mut expected = vec![0xE3, 0x9A];
+        expected.extend_from_slice(&hash);
+        assert_eq!(&buffer[..length], expected.as_slice());
+        let mut reply = vec![0xE3, 0x9B];
+        reply.extend_from_slice(&hash);
+        reply.push(1);
+        reply.extend_from_slice(&u32::from_le_bytes([127, 0, 0, 1]).to_le_bytes());
+        reply.extend_from_slice(&4000u16.to_le_bytes());
+        socket.send_to(&reply, sender).unwrap();
+    });
+    let entry = ServerMetEntry {
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: udp_addr.port() - 4,
+        tags: Vec::new(),
+    };
+    let mut session = Session::new(Config::new("0.02"), vec![entry]);
+    let mut download = Download::new(hash, 100, Vec::new());
+    download.name = "udp-source.bin".into();
+    session.downloads.add(download);
+    assert!(session.start_global_source_lookup(hash));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while session.global_lookup_inflight.contains(&hash) {
+        assert!(Instant::now() < deadline, "UDP source lookup timed out");
+        session.tick();
+        thread::sleep(Duration::from_millis(10));
+    }
+    let sources = session
+        .global_source_cache
+        .get(&hash)
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(sources.len(), 1, "{sources:?}");
+    assert_eq!(sources[0].port, 4000);
+    assert!(session.pending_transfers.contains_key(&hash));
+    mock.join().unwrap();
+}
+
+#[test]
 fn tick_samples_per_peer_upload_speed_into_web_uploads() {
     let mut session = Session::new(Config::new("0.02"), Vec::new());
     session.start_web(0, None).unwrap();

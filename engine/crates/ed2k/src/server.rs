@@ -7,6 +7,7 @@ use std::io::{self, Cursor, Read};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
+use crate::client::{parse_found_sources, Source};
 use crate::packet::Packet;
 use crate::protocol::{FileTag, ProtocolType, ServerCommand};
 use crate::tags::{read_u16, read_u32, Tag, TagId, TagValue};
@@ -549,6 +550,91 @@ pub fn global_search_udp(
     results
 }
 
+/// eDonkey UDP server command for global source lookup (`0x9A`).
+pub const GLOBAL_GET_SOURCES: u8 = 0x9A;
+/// eDonkey UDP server command for global source replies (`0x9B`).
+pub const GLOBAL_FOUND_SOURCES: u8 = 0x9B;
+
+/// Asks every known server (UDP port = TCP port + 4) for sources of
+/// `file_hash` using the legacy `GlobalGetSources` datagram and collects the
+/// matching `GlobalFoundSources` replies. This complements the connected
+/// server's TCP `GetSources`, which can legitimately return zero sources for
+/// hashes still present in its search index.
+pub fn global_sources_udp(
+    targets: &[SocketAddr],
+    file_hash: &[u8; 16],
+    timeout: Duration,
+) -> Vec<Source> {
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) else {
+        return Vec::new();
+    };
+    let mut request = Vec::with_capacity(18);
+    request.push(ProtocolType::EDonkey as u8);
+    request.push(GLOBAL_GET_SOURCES);
+    request.extend_from_slice(file_hash);
+    for target in targets {
+        let _ = socket.send_to(&request, target);
+    }
+    let deadline = Instant::now() + timeout;
+    let mut sources: Vec<Source> = Vec::new();
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        if socket.set_read_timeout(Some(deadline - now)).is_err() {
+            break;
+        }
+        let mut buffer = vec![0u8; 65_535];
+        match socket.recv_from(&mut buffer) {
+            Ok((length, sender)) => {
+                if !targets.contains(&sender) {
+                    continue;
+                }
+                if length < 2
+                    || buffer[0] != ProtocolType::EDonkey as u8
+                    || buffer[1] != GLOBAL_FOUND_SOURCES
+                {
+                    continue;
+                }
+                let Ok(files) = parse_found_sources(&buffer[2..length]) else {
+                    continue;
+                };
+                for entry in files {
+                    if entry.file_hash != *file_hash {
+                        continue;
+                    }
+                    for source in entry.sources {
+                        if !sources
+                            .iter()
+                            .any(|known| known.ip == source.ip && known.port == source.port)
+                        {
+                            sources.push(source);
+                        }
+                    }
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                if error.kind() != io::ErrorKind::Interrupted {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    sources
+}
+
 /// Merges `incoming` search results into `results`, deduplicating by file
 /// hash and summing the availability/sources tag on duplicates.
 pub fn merge_search_results(results: &mut Vec<SearchResultItem>, incoming: Vec<SearchResultItem>) {
@@ -832,6 +918,37 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].name(), Some("zital-found.bin"));
         assert_eq!(items[0].sources(), Some(5));
+    }
+
+    #[test]
+    fn global_sources_udp_collects_matching_sources() {
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let server_addr = server.local_addr().unwrap();
+        let hash = [0x5A; 16];
+        let handle = std::thread::spawn(move || {
+            let mut buffer = [0u8; 2048];
+            let (length, sender) = server.recv_from(&mut buffer).unwrap();
+            let mut expected = vec![0xE3, 0x9A];
+            expected.extend_from_slice(&hash);
+            assert_eq!(&buffer[..length], expected.as_slice());
+            let mut datagram = vec![0xE3, 0x9B];
+            datagram.extend_from_slice(&hash);
+            datagram.push(1);
+            datagram.extend_from_slice(&u32::from_le_bytes([127, 0, 0, 1]).to_le_bytes());
+            datagram.extend_from_slice(&5000u16.to_le_bytes());
+            server.send_to(&datagram, sender).unwrap();
+        });
+        let sources = global_sources_udp(&[server_addr], &hash, Duration::from_millis(300));
+        handle.join().unwrap();
+        assert_eq!(
+            sources,
+            vec![Source {
+                ip: u32::from_le_bytes([127, 0, 0, 1]),
+                port: 5000,
+                crypt_options: 0,
+                user_hash: None,
+            }]
+        );
     }
 
     #[test]

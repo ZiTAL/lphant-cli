@@ -1,3 +1,28 @@
+## 0.5.41 — 2026-12-27
+
+Release que añade búsqueda global de fuentes por UDP a todos los servidores
+conocidos cuando el servidor conectado no devuelve fuentes (publicada en
+GitHub el 2026-12-27).
+
+### Added
+- `lphant_ed2k::global_sources_udp`: envía `GlobalGetSources` (`0x9A`) a todos
+  los servidores de `server.met` (UDP = TCP+4) y recolecta/parsea respuestas
+  `GlobalFoundSources` (`0x9B`) para el hash pedido, deduplicando fuentes.
+- `Session`: nuevas colas/caché de fuentes UDP (`global_source_queries`,
+  `global_lookup_done`, `global_source_cache`) con TTL de 60 s. Al agotarse las
+  fuentes (incluidos los 7 ficheros de “mitologia vasca” bloqueados con
+  `no sources yet`), se lanza la búsqueda UDP en segundo plano; al obtener
+  fuentes se reintenta la transferencia combinando caché Kad + UDP.
+- Verificado en `opi5`: el servidor conectado (`ed2k-rust`) devolvía
+  `FoundSources` con 0 fuentes para los hashes; `GlobalGetSources` a todos los
+  servidores devuelve fuentes para ellos.
+- Tests: **482** (+2: UDP mock de `global_sources_udp` y test de sesión que
+  cachea fuentes UDP y reprograma el pending transfer); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.41` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `481edc8ae8a5d3549be65c1d17595ebd445dd9b07184eb291e7b33dbbbe14cc3`).
+
 ## 0.5.40 — 2026-12-27
 
 Release que añade un servidor **MCP real** (stdio JSON-RPC) a `lphant-engine`
