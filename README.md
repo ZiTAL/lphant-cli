@@ -224,6 +224,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.43`:** publicada en GitHub el 2026-12-27 y desplegada en
+  `opi5` (ARM64) con **MaxUploadRate por defecto a 1024 KB/s (1 MB/s)** y
+  script de poda de backups (`scripts/prune-opi5-backups.sh`). **483 tests**.
 - **Release `v0.5.42`:** publicada en GitHub el 2026-12-27 y desplegada en
   `opi5` (ARM64) con MCP ampliado a 16 herramientas
   (`sources/fileinfo/uploads/config/kad/stop/resume/cancel`). **483 tests**.

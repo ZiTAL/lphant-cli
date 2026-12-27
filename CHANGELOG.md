@@ -1,3 +1,22 @@
+## 0.5.43 — 2026-12-27
+
+Release que sube el límite de subida por defecto a 1 MB/s y añade limpieza de
+backups de despliegue (publicada en GitHub el 2026-12-27).
+
+### Changed
+- Default de `MaxUploadRate` en `config.xml` nuevo: **10 → 1024 KB/s** (1 MB/s);
+  `MaxDownloadRate` sigue en 55 KB/s. Afecta solo a configuraciones nuevas o
+  claves ausentes; `config.xml` existente de `opi5` mantiene su valor 1024.
+- Nuevo `scripts/prune-opi5-backups.sh`: en cada despliegue conserva los **2
+  backups más recientes** de `/home/pi/lphant-engine.bak*` y
+  `/home/pi/.config/lphant/config.xml.bak-*` y borra los antiguos;
+  documentado en `scripts/roadmap-loop-prompt.md`.
+- Tests: **483** (asserts de defaults actualizados a 1024 KB/s); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.43` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `b8429b2a6e0ed11a3fb51a5d5906d0b2d3c52930824288f5517ea1ab587cda03`).
+
 ## 0.5.42 — 2026-12-27
 
 Release que amplía el servidor **MCP** con herramientas de diagnóstico y

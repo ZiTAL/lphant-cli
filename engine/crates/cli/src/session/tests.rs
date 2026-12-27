@@ -4919,14 +4919,17 @@ fn restored_download_resumes_and_failed_transfer_is_retried() {
 #[test]
 fn shared_rate_limits_apply_from_config_and_update_live() {
     let mut session = Session::new(Config::lphant_defaults(), Vec::new());
-    // Defaults: 55 KB/s down, 10 KB/s up; idle engines split 50/50.
+    // Defaults: 55 KB/s down, 1024 KB/s (1 MB/s) up; idle engines split 50/50.
     assert_eq!(session.rate.total_download_bps, Some(55 * 1024));
-    assert_eq!(session.rate.total_upload_bps, Some(10 * 1024));
+    assert_eq!(session.rate.total_upload_bps, Some(1024 * 1024));
     assert_eq!(
         session.rate.edk_download_limiter.limit_bps(),
         Some(55 * 512)
     );
-    assert_eq!(session.rate.edk_upload_limiter.limit_bps(), Some(10 * 512));
+    assert_eq!(
+        session.rate.edk_upload_limiter.limit_bps(),
+        Some(512 * 1024)
+    );
 
     let output = session.set_config_value("MaxDownloadRate", "100");
     assert!(output.starts_with("MaxDownloadRate = "), "{output}");

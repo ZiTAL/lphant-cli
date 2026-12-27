@@ -5,8 +5,9 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-27): **483 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.42`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con MCP ampliado a 16 herramientas (`v0.5.41` dejó el respaldo de
+completas; **`v0.5.43`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con `MaxUploadRate` default a 1024 KB/s y poda de backups
+(`v0.5.42` dejó el MCP ampliado a 16 herramientas; `v0.5.41` dejó el respaldo de
 fuentes por UDP global (`GlobalGetSources`); `v0.5.40` dejó el servidor **MCP real** (`lphant-engine --mcp`); `v0.5.39` dejó la
 velocidad **Uploading** de **Detalles** sincronizada con la fila de
 **Home → Uploads**; `v0.5.38` dejó el error de descarga solo en **Detalles**;

@@ -45,7 +45,8 @@ descarga solo en **Detalles** y `v0.5.39` publicada el 2026-12-26 con la
 velocidad **Uploading** de **Detalles** sincronizada con la fila y `v0.5.40`
 publicada el 2026-12-27 con servidor **MCP real** (`--mcp`) y `v0.5.41`
 publicada el 2026-12-27 con respaldo de fuentes UDP global y `v0.5.42`
-publicada el 2026-12-27 con MCP ampliado a 16 herramientas;
+publicada el 2026-12-27 con MCP ampliado a 16 herramientas y `v0.5.43`
+publicada el 2026-12-27 con default `MaxUploadRate=1024` y poda de backups;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1227,6 +1228,20 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   MCP verificado por SSH: 16 herramientas, `lphant_sources` y `lphant_config`
   respondiendo; conexiones MCP abiertas mantienen su lista previa hasta
   reconectar.
+
+## AW. Release v0.5.43 (2026-12-27) — [x]
+
+- Default `MaxUploadRate` 10 → 1024 KB/s en `Config::lphant_defaults`.
+- `scripts/prune-opi5-backups.sh` conserva los 2 backups más recientes de
+  binario y config y elimina los antiguos; referenciado en la política de
+  deploy (`scripts/roadmap-loop-prompt.md`).
+- Tests: **483** actualizados; `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` verdes.
+- Paquete `lphant-engine-20261227.tar.gz` (SHA-256
+  `b8429b2a6e0ed11a3fb51a5d5906d0b2d3c52930824288f5517ea1ab587cda03`);
+  release `v0.5.43` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.43`; verificación de servicio/web/config y
+  ejecución de `prune-opi5-backups.sh`.
 
 ## Criterio de terminación del bucle
 

@@ -119,7 +119,7 @@ impl Config {
             ("BTCopyToIncoming", "bool", Bool(false)),
             ("AllowViewShared", "enum", Text("Nobody".into())),
             ("KadID", "string", Text(String::new())),
-            ("MaxUploadRate", "float", Float(10.0)),
+            ("MaxUploadRate", "float", Float(1024.0)),
             ("MaxServerFails", "short", Short(2)),
             ("ReceiveMessageFromFriendOnly", "bool", Bool(false)),
             ("BTMaxConnectionsPerFile", "int", Int(20)),
@@ -475,6 +475,7 @@ mod tests {
         assert_eq!(config.get_bool("WebInterfaceEnabled"), Some(false));
         assert_eq!(config.get_int("MaxConnections"), Some(140));
         assert_eq!(config.get_float("MaxDownloadRate"), Some(55.0));
+        assert_eq!(config.get_float("MaxUploadRate"), Some(10.0));
         assert_eq!(config.get_string("Language"), Some("en-US"));
         // enum values are stored as strings but keep their `type`.
         assert_eq!(config.get_string("CompressionMethod"), Some("Zip"));
@@ -514,6 +515,7 @@ mod tests {
         assert_eq!(config.get_bool("AutoExtendSearch"), Some(true));
         assert!(config.get("StartNextStoppedFile").is_none());
         assert_eq!(config.get_float("MaxDownloadRate"), Some(55.0));
+        assert_eq!(config.get_float("MaxUploadRate"), Some(1024.0));
         assert_eq!(config.get_string("Language"), Some("en-US"));
         assert_eq!(config.get_string("CompressionMethod"), Some("Zip"));
         assert_eq!(config.get_string("KadID"), Some(""));

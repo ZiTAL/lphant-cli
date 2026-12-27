@@ -53,6 +53,8 @@ Reglas:
   release en GitHub con el paquete y espera CI verde, y despliega en `opi5`
   (ARM64) con backup del binario y de `config.xml`, reinicio de
   `lphant.service` y verificación (web 302, versión/SHA-256, torrent/estado).
+  Tras desplegar ejecuta `./scripts/prune-opi5-backups.sh` para conservar solo
+  los 2 backups más recientes de binario/config y evitar acumular copias.
   Deja documentado el cierre en un commit normal posterior.
 - No lances otro bucle ni procesos `opencode` desde dentro de la iteración.
 - No dejes el árbol de trabajo sucio (ficheros versionados) al terminar.
