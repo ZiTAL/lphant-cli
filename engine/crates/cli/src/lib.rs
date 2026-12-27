@@ -5,9 +5,11 @@
 
 pub mod command;
 pub mod daemon;
+pub mod mcp;
 pub mod session;
 pub mod signal;
 
 pub use command::*;
 pub use daemon::*;
+pub use mcp::*;
 pub use session::*;

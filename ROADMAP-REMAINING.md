@@ -42,7 +42,8 @@ refresco de **Home** cada 1 s y **Uploading** en vivo y `v0.5.37` publicada el
 2026-12-26 con consulta inmediata de fuentes al servidor desde **Search** y
 mejor manejo de cuarentena, `v0.5.38` publicada el 2026-12-26 con el error de
 descarga solo en **Detalles** y `v0.5.39` publicada el 2026-12-26 con la
-velocidad **Uploading** de **Detalles** sincronizada con la fila;
+velocidad **Uploading** de **Detalles** sincronizada con la fila y `v0.5.40`
+publicada el 2026-12-27 con servidor **MCP real** (`--mcp`);
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1158,6 +1159,21 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
   `shared` con los 4 ficheros a los ~2 s (GTA ISO cacheado), torrent GTA 100%
   en seeding.
+
+## AT. Release v0.5.40 (2026-12-27) — [x]
+
+- `lphant-engine --mcp`: servidor MCP stdio JSON-RPC contra el socket de
+  control; herramientas `lphant_status/files/shared/search/download/
+  add_link/bittorrent_list/bittorrent_action`; `download_all` busca eDonkey +
+  Kad y encola todo; validación anti-inyección; `request_with_timeout`.
+- Tests: **480** (+5 MCP con socket mock); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261227.tar.gz` (SHA-256
+  `06339895352e643273a51dc25634139cb77c287aa092531cf566d81b4c4917a6`);
+  release `v0.5.40` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.40`; MCP configurado en OpenCode vía
+  `ssh -T pi@opi5 /usr/local/bin/lphant-engine --mcp --daemon-dir /run/lphant`
+  y verificado con `initialize`, `tools/list` y `tools/call`.
 
 ## Criterio de terminación del bucle
 

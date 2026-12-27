@@ -1,3 +1,28 @@
+## 0.5.40 — 2026-12-27
+
+Release que añade un servidor **MCP real** (stdio JSON-RPC) a `lphant-engine`
+(publicada en GitHub el 2026-12-27).
+
+### Added
+- `lphant-engine --mcp [--daemon-dir PATH | --socket PATH]`: servidor MCP por
+  stdio (JSON-RPC 2.0 por líneas) que reenvía al socket de control del daemon.
+  Implementa `initialize`, `notifications/initialized`, `ping`, `tools/list`,
+  `tools/call`, `resources/list`, `prompts/list` y errores JSON-RPC estándar.
+- Herramientas MCP: `lphant_status`, `lphant_files` (filtros all/downloading/
+  started/stopped), `lphant_shared`, `lphant_search(query, download_all?)`
+  (eDonkey + Kad keyword con `kad_keyword_key`, y encola todo si
+  `download_all=true`), `lphant_download(index, engine)`, `lphant_add_link`,
+  `lphant_bittorrent_list` y `lphant_bittorrent_action` (pause/resume/remove
+  con `delete_files` opcional). Validación contra saltos de línea/inyección.
+- `daemon::request_with_timeout` para búsquedas MCP (timeout 15 s); dependencia
+  `serde_json` en el crate CLI.
+- Tests: **480** (+5 MCP: initialize/tools, status por socket mock, búsqueda
+  combinada con `download_all` encolando ambos motores, rechazo de inyección y
+  códigos JSON-RPC); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.40` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `06339895352e643273a51dc25634139cb77c287aa092531cf566d81b4c4917a6`).
+
 ## 0.5.39 — 2026-12-26
 
 Release que mantiene sincronizada la velocidad **Uploading** entre la fila de

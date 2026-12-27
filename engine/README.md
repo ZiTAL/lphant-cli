@@ -3,8 +3,9 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2026-12-25): port completado en la versión `0.5.39` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.39` sincroniza
+(2026-12-25): port completado en la versión `0.5.40` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.40` añade el
+servidor MCP stdio (`--mcp`); `0.5.39` sincroniza
 la velocidad **Uploading** de **Detalles** con la fila de **Home → Uploads**;
 `0.5.38` mueve el
 error de descarga de la fila principal de **Home** solo a **Detalles**;
@@ -247,6 +248,17 @@ previos):
   Working/Done/Error en formularios y acciones de servidor.
 
 Con `--daemon`, los mismos flags se reenvían al proceso hijo.
+
+`--mcp` arranca un servidor **Model Context Protocol** por stdio (JSON-RPC por
+líneas) que se conecta al socket del daemon (`--daemon-dir`/`--socket`). Expone
+`lphant_status`, `lphant_files`, `lphant_shared`, `lphant_search` (eDonkey +
+Kad, con `download_all`), `lphant_download`, `lphant_add_link`,
+`lphant_bittorrent_list` y `lphant_bittorrent_action`. Ejemplo para un cliente
+MCP local conectado por SSH:
+
+```bash
+ssh -T pi@opi5 /usr/local/bin/lphant-engine --mcp --daemon-dir /run/lphant
+```
 
 Licencia: **GPL-3.0-or-later** (ver `engine/LICENSE` y `engine/NOTICE`), con
 atribución a Lphant, aMule (Kad) y librqbit (BitTorrent).

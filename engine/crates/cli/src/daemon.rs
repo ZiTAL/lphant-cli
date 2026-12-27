@@ -180,8 +180,14 @@ fn handle_one(stream: UnixStream, session: &mut Session) -> io::Result<bool> {
 
 /// Sends one command line to the daemon at `socket` and reads its reply.
 pub fn request(socket: &Path, line: &str) -> io::Result<String> {
+    request_with_timeout(socket, line, Duration::from_secs(5))
+}
+
+/// Like [`request`] but with a caller-chosen reply timeout (MCP searches and
+/// source lookups can legitimately exceed the normal 5 s control timeout).
+pub fn request_with_timeout(socket: &Path, line: &str, timeout: Duration) -> io::Result<String> {
     let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_read_timeout(Some(timeout))?;
     stream.write_all(line.as_bytes())?;
     if !line.ends_with('\n') {
         stream.write_all(b"\n")?;

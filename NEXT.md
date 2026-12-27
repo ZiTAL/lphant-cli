@@ -3,11 +3,12 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-26): **475 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2026-12-27): **480 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.39`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con la velocidad **Uploading** de **Detalles** sincronizada con la fila
-de **Home → Uploads** (`v0.5.38` dejó el error de descarga solo en **Detalles**;
+completas; **`v0.5.40`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con servidor **MCP real** (`lphant-engine --mcp`) (`v0.5.39` dejó la
+velocidad **Uploading** de **Detalles** sincronizada con la fila de
+**Home → Uploads**; `v0.5.38` dejó el error de descarga solo en **Detalles**;
 `v0.5.37` dejó la
 consulta inmediata de fuentes al servidor desde **Search** y errores de
 cuarentena conservados; `v0.5.36` dejó **Home**

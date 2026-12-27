@@ -36,6 +36,7 @@ fn main() {
     let mut daemon = false;
     let mut daemon_serve = false;
     let mut stop = false;
+    let mut mcp = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -57,6 +58,7 @@ fn main() {
             "--foreground" => {}
             "--daemon-serve" => daemon_serve = true,
             "--stop" => stop = true,
+            "--mcp" => mcp = true,
             "--version" => {
                 println!("lphant-engine {}", env!("CARGO_PKG_VERSION"));
                 return;
@@ -74,6 +76,14 @@ fn main() {
     }
 
     let paths = daemon_paths(daemon_dir, pid_file, socket);
+
+    if mcp {
+        if let Err(error) = lphant_cli_engine::mcp::run_stdio(paths.socket) {
+            eprintln!("mcp: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let services = ServiceConfig {
         kad_port,
         bt_port,
@@ -287,7 +297,7 @@ fn parse_port(args: &mut impl Iterator<Item = String>, flag: &str) -> u16 {
 }
 
 fn print_usage() {
-    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--download-dir PATH] [--kad-port PORT] [--bt-port PORT] [--hybrid-port PORT] [--bt-dir PATH] [--web-port PORT] [--web-password PASS] [--ed2k-server IP:PORT] [--foreground|--daemon|--stop] [--daemon-dir PATH]");
+    println!("usage: lphant-engine [--config PATH] [--server-met PATH] [--download-dir PATH] [--kad-port PORT] [--bt-port PORT] [--hybrid-port PORT] [--bt-dir PATH] [--web-port PORT] [--web-password PASS] [--ed2k-server IP:PORT] [--foreground|--daemon|--stop|--mcp] [--daemon-dir PATH]");
     println!();
     println!("  --config PATH      config.xml to load or create (default: $XDG_CONFIG_HOME/lphant/config.xml or ~/.config/lphant/config.xml)");
     println!("  --server-met PATH  server.met to load (optional)");
@@ -306,6 +316,7 @@ fn print_usage() {
     println!("  --foreground       read commands from stdin (default)");
     println!("  --daemon           detach and serve the control socket");
     println!("  --stop             ask the running daemon to shut down");
+    println!("  --mcp              serve MCP (stdio JSON-RPC) forwarding to the daemon socket");
     println!("  --daemon-dir PATH  pid file + socket directory (default: $XDG_RUNTIME_DIR/lphant-engine or temp dir)");
     println!();
     println!("Type 'help' for the command list, or send it to the daemon socket.");

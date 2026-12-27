@@ -151,6 +151,18 @@ cargo run -p lphant-cli-engine --bin lphant-engine -- \
   --web-port 8080 --web-password secret
 ```
 
+Servidor MCP (stdio JSON-RPC) contra el daemon en marcha:
+
+```bash
+lphant-engine --mcp --daemon-dir /run/lphant
+# o directamente por SSH desde tu cliente MCP:
+ssh -T pi@opi5 /usr/local/bin/lphant-engine --mcp --daemon-dir /run/lphant
+```
+
+Herramientas: `lphant_status`, `lphant_files`, `lphant_shared`,
+`lphant_search` (con `download_all`), `lphant_download`, `lphant_add_link`,
+`lphant_bittorrent_list` y `lphant_bittorrent_action`.
+
 Comandos disponibles: `help`, `status`, `config`, `servers` (y
 `servers refresh` / `servers load <file.met>`), `connect`, `disconnect`, `search`, `download`, `files`,
 `uploads`, `setconfig`, `setpass`, `priority`, `sharedpriority`,
@@ -210,6 +222,10 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.40`:** publicada en GitHub el 2026-12-27 y desplegada en
+  `opi5` (ARM64) con servidor **MCP real** en `lphant-engine --mcp`
+  (herramientas `lphant_status/files/shared/search/download/add_link/bittorrent`).
+  **480 tests**.
 - **Release `v0.5.39`:** publicada en GitHub el 2026-12-26 y desplegada en
   `opi5` (ARM64) con la velocidad **Uploading** del panel **Detalles**
   sincronizada cada segundo con la fila de **Home → Uploads**. **475 tests**.

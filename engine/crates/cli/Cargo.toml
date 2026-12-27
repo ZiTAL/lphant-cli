@@ -17,3 +17,4 @@ lphant-kad = { path = "../kad" }
 lphant-bittorrent = { path = "../bittorrent" }
 lphant-hybrid = { path = "../hybrid" }
 lphant-web = { path = "../web" }
+serde_json = "1.0"
