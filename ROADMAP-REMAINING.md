@@ -1276,9 +1276,13 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
 - Tests: **484**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 - Paquete `lphant-engine-20261227.tar.gz` (SHA-256
   `692e2ede3f13b9d7270b7390f37a0e4d18989f6de90068c6449e5b15838c238d`);
-  release `v0.5.45` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.45`; verificación de servicio/web/config y
-  poda de backups.
+  release `v0.5.45` publicada en GitHub (commit `815bdee`, tag anotado), CI
+  verde run `52170582922`.
+- `opi5` (ARM64) actualizado a `0.5.45` (SHA-256
+  `1ff9ecf380037c33c3ce0a81ab77b9f5eaf15241eb2cfd47fe8ba39cef107946`,
+  backup `/home/pi/lphant-engine.bak-0.5.44-prev54`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto (`3d44cf34...c234d7b3e`),
+  backups podados a prev53/prev54.
 
 ## Criterio de terminación del bucle
 

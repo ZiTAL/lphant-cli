@@ -215,6 +215,17 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.45 (2026-12-27)
+- Release `v0.5.45` publicada en GitHub (commit `815bdee`, tag anotado
+  `v0.5.45`, paquete `lphant-engine-20261227.tar.gz`, SHA-256
+  `692e2ede3f13b9d7270b7390f37a0e4d18989f6de90068c6449e5b15838c238d`, CI
+  verde run `52170582922`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `1ff9ecf380037c33c3ce0a81ab77b9f5eaf15241eb2cfd47fe8ba39cef107946`,
+  backup `/home/pi/lphant-engine.bak-0.5.44-prev54`).
+- **Servers** sin columnas Ping/Description y `min-width` 760px. **484 tests**.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto
+  (`3d44cf34...c234d7b3e`), backups podados a prev53/prev54.
+
 ### Cierre v0.5.44 (2026-12-27)
 - Release `v0.5.44` publicada en GitHub (commit `6aebded`, tag anotado
   `v0.5.44`, paquete `lphant-engine-20261227.tar.gz`, SHA-256
