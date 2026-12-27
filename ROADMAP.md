@@ -580,6 +580,25 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.43 — estado para el siguiente agente (2026-12-27)
+
+- **Repositorio**: `main` con la release `v0.5.43` (commit `fc37e49`, CI verde
+  run `52165517116`) más el cierre documental; tag anotado `v0.5.43` publicado.
+- **Tests**: **483** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.43` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `b8429b2a6e0ed11a3fb51a5d5906d0b2d3c52930824288f5517ea1ab587cda03`);
+  default `MaxUploadRate=1024` KB/s y `scripts/prune-opi5-backups.sh`.
+- **`opi5`**: binario ARM64 `0.5.43` desplegado (SHA-256
+  `840ef4b00307baf4942bd362e5b9bb316cf4c525a2fff099a186f030d1d453db`,
+  backup `/home/pi/lphant-engine.bak-0.5.42-prev52`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto con `MaxUploadRate=1024`
+  (`3d44cf34...c234d7b3e`), backups podados (máx. 2):
+  `lphant-engine.bak-0.5.42-prev52` y `config.xml.bak-0.5.4{1,2}-prev{51,52}`.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.42 — estado para el siguiente agente (2026-12-27)
 
 - **Repositorio**: `main` con la release `v0.5.42` (commit `2b0a1ea`, CI verde

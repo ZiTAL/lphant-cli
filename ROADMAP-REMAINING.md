@@ -1239,9 +1239,14 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   warnings` verdes.
 - Paquete `lphant-engine-20261227.tar.gz` (SHA-256
   `b8429b2a6e0ed11a3fb51a5d5906d0b2d3c52930824288f5517ea1ab587cda03`);
-  release `v0.5.43` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.43`; verificación de servicio/web/config y
-  ejecución de `prune-opi5-backups.sh`.
+  release `v0.5.43` publicada en GitHub (commit `fc37e49`, tag anotado), CI
+  verde run `52165517116`.
+- `opi5` (ARM64) actualizado a `0.5.43` (SHA-256
+  `840ef4b00307baf4942bd362e5b9bb316cf4c525a2fff099a186f030d1d453db`,
+  backup `/home/pi/lphant-engine.bak-0.5.42-prev52`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto con `MaxUploadRate=1024`
+  (`3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`);
+  `scripts/prune-opi5-backups.sh` ejecutado (máx. 2 backups).
 
 ## Criterio de terminación del bucle
 
