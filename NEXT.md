@@ -213,6 +213,21 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.42 (2026-12-27)
+- Release `v0.5.42` publicada en GitHub (commit `2b0a1ea`, tag anotado
+  `v0.5.42`, paquete `lphant-engine-20261227.tar.gz`, SHA-256
+  `c599fd73e40898e62425008200bf330b3feb2d74dd0f80a51b9c6554ea360eed`, CI
+  verde run `52150313162`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `8d7dddd3d93a4d31548a0647883420ed2b02b9ef294babaea396b02d0d7cc465`,
+  backup `/home/pi/lphant-engine.bak-0.5.41-prev51`).
+- MCP ampliado a **16 herramientas** (`lphant_sources/fileinfo/uploads/config/
+  kad/stop/resume/cancel` además de las 8 previas). Verificado por SSH MCP:
+  `tools/list`=16, `lphant_sources`=“No sources found”, `lphant_config`=
+  `MaxUploadRate = 1024`. **483 tests**.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` con
+  `MaxUploadRate=1024` (`3d44cf34...c234d7b3e`,
+  backup `config.xml.bak-0.5.41-prev51`).
+
 ### Cierre v0.5.41 (2026-12-27)
 - Release `v0.5.41` publicada en GitHub (commit `df7e27c`, tag anotado
   `v0.5.41`, paquete `lphant-engine-20261227.tar.gz`, SHA-256

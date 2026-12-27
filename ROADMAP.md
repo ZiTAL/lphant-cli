@@ -579,6 +579,27 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.42 — estado para el siguiente agente (2026-12-27)
+
+- **Repositorio**: `main` con la release `v0.5.42` (commit `2b0a1ea`, CI verde
+  run `52150313162`) más el cierre documental; tag anotado `v0.5.42` publicado.
+- **Tests**: **483** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.42` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `c599fd73e40898e62425008200bf330b3feb2d74dd0f80a51b9c6554ea360eed`);
+  MCP ampliado a 16 herramientas.
+- **`opi5`**: binario ARM64 `0.5.42` desplegado (SHA-256
+  `8d7dddd3d93a4d31548a0647883420ed2b02b9ef294babaea396b02d0d7cc465`,
+  backup `/home/pi/lphant-engine.bak-0.5.41-prev51`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` con `MaxUploadRate=1024`
+  (`3d44cf34...c234d7b3e`), MCP verificado por SSH (16 tools).
+- **Nota MCP**: las conexiones MCP ya abiertas en OpenCode mantienen la lista
+  antigua de 8 herramientas hasta reconectar/recargar; las nuevas sesiones
+  reciben las 16.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.41 — estado para el siguiente agente (2026-12-27)
 
 - **Repositorio**: `main` con la release `v0.5.41` (commit `df7e27c`, CI verde

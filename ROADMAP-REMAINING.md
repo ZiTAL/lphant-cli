@@ -1217,9 +1217,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   verdes.
 - Paquete `lphant-engine-20261227.tar.gz` (SHA-256
   `c599fd73e40898e62425008200bf330b3feb2d74dd0f80a51b9c6554ea360eed`);
-  release `v0.5.42` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.42`; verificación de servicio/web/config y
-  reconexión MCP con 16 herramientas.
+  release `v0.5.42` publicada en GitHub (commit `2b0a1ea`, tag anotado), CI
+  verde run `52150313162`.
+- `opi5` (ARM64) actualizado a `0.5.42` (SHA-256
+  `8d7dddd3d93a4d31548a0647883420ed2b02b9ef294babaea396b02d0d7cc465`,
+  backup `/home/pi/lphant-engine.bak-0.5.41-prev51`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` con `MaxUploadRate=1024`
+  (`3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`).
+  MCP verificado por SSH: 16 herramientas, `lphant_sources` y `lphant_config`
+  respondiendo; conexiones MCP abiertas mantienen su lista previa hasta
+  reconectar.
 
 ## Criterio de terminación del bucle
 
