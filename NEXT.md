@@ -213,6 +213,22 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre v0.5.41 (2026-12-27)
+- Release `v0.5.41` publicada en GitHub (commit `df7e27c`, tag anotado
+  `v0.5.41`, paquete `lphant-engine-20261227.tar.gz`, SHA-256
+  `481edc8ae8a5d3549be65c1d17595ebd445dd9b07184eb291e7b33dbbbe14cc3`, CI
+  verde run `52093138990`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `80c0084acf2985525746d12757447571527caa13c899762801b47d42e1f5b2bb`,
+  backup `/home/pi/lphant-engine.bak-0.5.40-prev50`).
+- Diagnóstico: el servidor conectado (`ed2k-rust`) responde `FoundSources` con
+  **0 fuentes** para los hashes de “mitologia vasca”; `GlobalGetSources` UDP a
+  todos los servidores encuentra 1 fuente válida para el `.cbr`
+  (`79.148.207.189:25871`) y `168.46.0.0:4662` (inválida/filtrada) para 5 PDFs.
+  El `.cbr` quedó reintentando con el peer en cola (pos. 129, cuarentena 60 s).
+- **482 tests**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto
+  (`3d44cf34...c234d7b3e`, backup `config.xml.bak-0.5.40-prev50`).
+
 ### Cierre v0.5.40 (2026-12-27)
 - Release `v0.5.40` publicada en GitHub (commit `2f9aace`, tag anotado
   `v0.5.40`, paquete `lphant-engine-20261227.tar.gz`, SHA-256

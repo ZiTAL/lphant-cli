@@ -1196,9 +1196,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `clippy -D warnings` verdes.
 - Paquete `lphant-engine-20261227.tar.gz` (SHA-256
   `481edc8ae8a5d3549be65c1d17595ebd445dd9b07184eb291e7b33dbbbe14cc3`);
-  release `v0.5.41` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.41`; verificación de servicio/web/config y
-  de que las descargas pendientes reciben fuentes.
+  release `v0.5.41` publicada en GitHub (commit `df7e27c`, tag anotado), CI
+  verde run `52093138990`.
+- `opi5` (ARM64) actualizado a `0.5.41` (SHA-256
+  `80c0084acf2985525746d12757447571527caa13c899762801b47d42e1f5b2bb`,
+  backup `/home/pi/lphant-engine.bak-0.5.40-prev50`): `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` con `MaxUploadRate=1024`
+  (`3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`).
+  Verificación: `.cbr` obtiene fuente global `79.148.207.189:25871` (peer en
+  cola 129, cuarentena 60 s); 5 PDFs solo fuente inválida `168.46.0.0:4662`;
+  `.epub` sin fuentes.
 
 ## Criterio de terminación del bucle
 

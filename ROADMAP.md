@@ -579,6 +579,29 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.41 — estado para el siguiente agente (2026-12-27)
+
+- **Repositorio**: `main` con la release `v0.5.41` (commit `df7e27c`, CI verde
+  run `52093138990`) más el cierre documental; tag anotado `v0.5.41` publicado.
+- **Tests**: **482** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.41` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `481edc8ae8a5d3549be65c1d17595ebd445dd9b07184eb291e7b33dbbbe14cc3`);
+  respaldo de fuentes `GlobalGetSources` UDP a todos los servidores cuando el
+  conectado devuelve 0 fuentes.
+- **`opi5`**: binario ARM64 `0.5.41` desplegado (SHA-256
+  `80c0084acf2985525746d12757447571527caa13c899762801b47d42e1f5b2bb`,
+  backup `/home/pi/lphant-engine.bak-0.5.40-prev50`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` con `MaxUploadRate=1024`
+  (`3d44cf34...c234d7b3e`), MCP `lphant` operativo.
+- **Descargas mitología**: el `.cbr` recibió fuente global
+  `79.148.207.189:25871` y quedó en cola del peer (pos. 129, cuarentena 60 s);
+  los 5 PDFs solo obtienen `168.46.0.0:4662` (filtrada) o ninguna; el `.epub`
+  sin fuentes.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.40 — estado para el siguiente agente (2026-12-27)
 
 - **Repositorio**: `main` con la release `v0.5.40` (commit `2f9aace`, CI verde
