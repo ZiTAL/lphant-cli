@@ -216,6 +216,23 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Release `v0.5.22` publicada en GitHub y desplegada en `opi5` (el arranque
   migra `config.xml` a 42 claves con `HybridListenPort=0`).
 
+### Cierre bucle de mantenimiento (2026-12-27)
+- **Cola limpia en `opi5`**: canceladas las 6 descargas de “mitologia vasca”
+  sin fuentes (`no sources yet`: `.cbr` + 5 PDFs). Se conservan el `.epub`
+  completado y los ficheros compartidos de GTA; `files` responde
+  `No files to download yet.`.
+- **Auditoría UI/UX final (Playwright)**: **46/46** checks en escritorio
+  `1366×768` y móvil `390×844` sobre Home, Search, Files, Servers, Config y
+  Status (render, sin overflow, sin errores de consola, quick-add, Uploading,
+  Search sin Apply/placeholder con iconos y auto-submit, Servers sin
+  Ping/Description, Config limpia con tabs, Status refresco 5 s).
+- **eDonkey revisado**: respaldo UDP global + espera en cola de peers (300 s)
+  y reintentos por cuarentena activos; no quedan descargas pendientes en cola.
+- **MCP verificado** por SSH: `initialize`, `tools/list` (16 herramientas),
+  `lphant_sources`, `lphant_config`; la sesión abierta actual mantiene 8 hasta
+  reconectar/recargar.
+- Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
+
 ### Cierre v0.5.46 (2026-12-27)
 - Release `v0.5.46` publicada en GitHub (commit `5e86fa4`, tag anotado
   `v0.5.46`, paquete `lphant-engine-20261227.tar.gz`, SHA-256

@@ -582,6 +582,23 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-bucle mantenimiento (2026-12-27)
+
+- **Repositorio**: `main` con `v0.5.46` (`5e86fa4`, CI verde `52172880508`) más
+  cierre documental; sin cambios de código en el bucle de mantenimiento.
+- **Tests**: **484**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- **Auditoría UI/Playwright**: 46/46 checks escritorio/móvil en las 6 páginas
+  principales; sin overflow ni errores de consola.
+- **`opi5`**: `0.5.46` activo, web 302 `/login`, `config.xml` intacto
+  (`3d44cf34...c234d7b3e`, `MaxUploadRate=1024`, `HighID: True`), backups
+  podados a `prev54`/`prev55`; **cola de descargas vacía** tras cancelar las 6
+  descargas de mitología sin fuentes; `shared` mantiene el `.epub` completado y
+  GTA ZIP/ISO.
+- **MCP**: 16 herramientas verificadas por SSH; la sesión abierta actual
+  mantiene la lista de 8 hasta reconectar/recargar.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.46 — estado para el siguiente agente (2026-12-27)
 
 - **Repositorio**: `main` con la release `v0.5.46` (commit `5e86fa4`, CI verde

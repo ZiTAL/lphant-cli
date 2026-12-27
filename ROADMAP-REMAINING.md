@@ -1300,6 +1300,14 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   web 302 `/login` en `:4711`, `config.xml` intacto (`3d44cf34...c234d7b3e`),
   backups podados a prev54/prev55.
 
+## Bucle de mantenimiento UI/UX y limpieza (2026-12-27) — [x]
+
+- Auditoría Playwright 46/46 (Home/Search/Files/Servers/Config/Status) en
+  `1366×768` y `390×844`, sin overflow ni errores de consola.
+- Cola de `opi5` limpia (6 descargas sin fuentes canceladas; completados y
+  compartidos conservados).
+- Revisión eDonkey/MCP sin cambios de código; release vigente `v0.5.46`.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin
