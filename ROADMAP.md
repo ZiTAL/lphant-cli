@@ -581,6 +581,26 @@ verde).
   206,358,904,832` bytes (100.0%), `.iso` completo en
   `/home/pi/lphant/downloads/`, seeding ~32 KB/s; `config.xml` intacto.
 
+## Handoff post-v0.5.44 — estado para el siguiente agente (2026-12-27)
+
+- **Repositorio**: `main` con la release `v0.5.44` (commit `6aebded`, CI verde
+  run `52167479149`) más el cierre documental; tag anotado `v0.5.44` publicado.
+- **Tests**: **484** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes.
+- **Release**: `v0.5.44` publicada en GitHub con paquete
+  `lphant-engine-20261227.tar.gz` (SHA-256
+  `d03261120c708717c013805cf84b65382570191c0bdd3ed496b0216dab7071ba`);
+  peers eDonkey esperan en cola hasta 300 s al recibir `QueueRanking`.
+- **`opi5`**: binario ARM64 `0.5.44` desplegado (SHA-256
+  `c6956655bae0f5084fb1ec0fc6dbe8fd2e46e789a17573aa2e9b3f6ed3e610b6`,
+  backup `/home/pi/lphant-engine.bak-0.5.43-prev53`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `config.xml` intacto con `MaxUploadRate=1024`
+  (`3d44cf34...c234d7b3e`), `HighID: True`, backups podados (máx. 2):
+  `lphant-engine.bak-0.5.4{2,3}-prev{52,53}` y
+  `config.xml.bak-0.5.4{2,3}-prev{52,53}`.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.43 — estado para el siguiente agente (2026-12-27)
 
 - **Repositorio**: `main` con la release `v0.5.43` (commit `fc37e49`, CI verde
