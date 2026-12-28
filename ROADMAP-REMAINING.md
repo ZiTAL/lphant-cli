@@ -52,7 +52,8 @@ publicada el 2026-12-27 con default `MaxUploadRate=1024` y poda de backups y
 `v0.5.46` publicada el 2026-12-27 con **Status** pulido y `v0.5.47` publicada
 el 2026-12-28 con **Download all** en **Search** y `v0.5.48` publicada el
 2026-12-28 con reintentos de LowID al arrancar y `v0.5.49` publicada el
-2026-12-28 con MCP de 22 herramientas;
+2026-12-28 con MCP de 22 herramientas y `v0.5.50` publicada el 2026-12-28 con
+página BitTorrent dedicada;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1348,6 +1349,18 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `bd995aaa12f64266361ca8352e2438b6ca6bcc6ac64399a92943023ebe3ff508`);
   release `v0.5.49` publicada en GitHub (tag anotado), CI verde.
 - `opi5` (ARM64) actualizado a `0.5.49`; verificación de servicio/web/config.
+
+## BD. Release v0.5.50 (2026-12-28) — [x]
+
+- `/bittorrent` con página dedicada: alta magnet/URL/`.torrent`, tabla
+  **Torrents** con detalle completo (peers/DHT/trackers/matches) y **Uploads**
+  de torrents; `HOME_SCRIPT` con guard `data-home-downloads` y `successUrl`
+  `/bittorrent`; tests de página/alias actualizados.
+- Tests: **485**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261228.tar.gz` (SHA-256
+  `88ba66f691cec999c024fa6d43b6dc4897fdc264b43cb773c421cc0060fe1d0a`);
+  release `v0.5.50` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.50`; verificación de servicio/web/config.
 
 ## Criterio de terminación del bucle
 

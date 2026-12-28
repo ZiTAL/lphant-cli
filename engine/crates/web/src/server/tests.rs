@@ -2906,13 +2906,7 @@ fn home_filters_and_search_workflows() {
     assert!(home.contains("<span class=\"badge\">Torrent</span>"));
 
     // All legacy home aliases and network query filters render the same unfiltered home.
-    for path in [
-        "/?network=edk",
-        "/?network=torrent",
-        "/downloads",
-        "/kad",
-        "/bittorrent",
-    ] {
+    for path in ["/?network=edk", "/?network=torrent", "/downloads", "/kad"] {
         let page = http_request(address, "GET", path, None, "");
         assert!(page.contains("ed2k.bin"), "{path}: {page}");
         assert!(page.contains("kad.bin"), "{path}: {page}");
@@ -2926,6 +2920,18 @@ fn home_filters_and_search_workflows() {
         );
         assert!(!page.contains("Kad network"), "{path}: {page}");
     }
+
+    let bittorrent_page = http_request(address, "GET", "/bittorrent", None, "");
+    assert!(bittorrent_page.contains("<title>BitTorrent</title>"));
+    assert!(bittorrent_page.contains("<h1>BitTorrent</h1>"));
+    assert!(bittorrent_page.contains("<h2>Torrents</h2>"));
+    assert!(bittorrent_page.contains("torrent.bin"));
+    assert!(bittorrent_page.contains("action=\"/bt-upload\""));
+    assert!(bittorrent_page.contains("successUrl: '/bittorrent'"));
+    assert!(!bittorrent_page.contains("ed2k.bin"));
+    assert!(!bittorrent_page.contains("kad.bin"));
+    assert!(!bittorrent_page.contains("peer-ed2k"));
+    assert!(!bittorrent_page.contains("peer-kad"));
 
     let search = http_request(address, "GET", "/search", None, "");
     assert!(search.contains("<title>Search</title>"));

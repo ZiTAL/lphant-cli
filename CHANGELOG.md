@@ -1,3 +1,24 @@
+## 0.5.50 — 2026-12-28
+
+Release que da a `/bittorrent` una página **BitTorrent** dedicada en lugar de
+reutilizar Home (publicada en GitHub el 2026-12-28).
+
+### Added
+- Nueva `render_bittorrent_page`: `<h1>BitTorrent</h1>`, formularios de alta
+  unificados (magnet/URL `.torrent` y subida de `.torrent`), tabla **Torrents**
+  (Info, Name, Network, Size, Progress, Speed, Peers, Controls) con detalle de
+  cada torrent (peers, DHT, trackers, matches, attach) y tabla **Uploads** con
+  filas solo de torrents. Vacío: `Empty — add a magnet link, torrent URL or
+  .torrent file above.`.
+- `HOME_SCRIPT` con guard `data-home-downloads` para no recargar la página
+  BitTorrent por descargas eDonkey; en `/bittorrent` los `successUrl` de alta
+  apuntan a `/bittorrent`.
+- Tests: **485** (actualizados Home/alias y nueva página); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.50` publicada en GitHub con paquete
+  `lphant-engine-20261228.tar.gz` (SHA-256
+  `88ba66f691cec999c024fa6d43b6dc4897fdc264b43cb773c421cc0060fe1d0a`).
+
 ## 0.5.49 — 2026-12-28
 
 Release que amplía el **MCP** a 22 herramientas con matching y BitTorrent
