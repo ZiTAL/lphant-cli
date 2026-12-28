@@ -1336,8 +1336,11 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
 - Tests: **484**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 - Paquete `lphant-engine-20261228.tar.gz` (SHA-256
   `f065ff5c3cbe86b2d8337f1a40019634d465674cbe75ef3e7815ed7474f0f80b`);
-  release `v0.5.48` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.48`; `HighID: True` verificado.
+  release `v0.5.48` publicada en GitHub (commit `bce20be`, tag anotado), CI
+  verde `52384184496`.
+- `opi5` (ARM64) actualizado a `0.5.48` (SHA-256
+  `fbfde6bbf1b7b28df4518d85c55c2e01b834b4877631641faf9706386646e7ad`,
+  backup `prev57`); `HighID: True` verificado.
 
 ## BC. Release v0.5.49 (2026-12-28) — [x]
 
@@ -1347,8 +1350,11 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   verdes.
 - Paquete `lphant-engine-20261228.tar.gz` (SHA-256
   `bd995aaa12f64266361ca8352e2438b6ca6bcc6ac64399a92943023ebe3ff508`);
-  release `v0.5.49` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.49`; verificación de servicio/web/config.
+  release `v0.5.49` publicada en GitHub (commit `d303797`, tag anotado), CI
+  verde `52384686699`.
+- `opi5` (ARM64) actualizado a `0.5.49` (SHA-256
+  `217a9d7edb8ed2d12b93d2e7cde9925de3a6ff265e679712fdb2e38ddb7fffbe`,
+  backup `prev58`).
 
 ## BD. Release v0.5.50 (2026-12-28) — [x]
 
@@ -1359,8 +1365,12 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
 - Tests: **485**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 - Paquete `lphant-engine-20261228.tar.gz` (SHA-256
   `88ba66f691cec999c024fa6d43b6dc4897fdc264b43cb773c421cc0060fe1d0a`);
-  release `v0.5.50` publicada en GitHub (tag anotado), CI verde.
-- `opi5` (ARM64) actualizado a `0.5.50`; verificación de servicio/web/config.
+  release `v0.5.50` publicada en GitHub (commit `f16dd9d`, tag anotado), CI
+  verde `52385211746`.
+- `opi5` (ARM64) actualizado a `0.5.50` (SHA-256
+  `8a4bafe3d37cc7a44b47ab06ee5a585ca7cc24d0fe9b1c6bef0bac47ed9c1c5e`,
+  backup `prev59`): servicio activo, web 302, `HighID: True`, backups podados
+  prev58/prev59; MCP 22 herramientas; Playwright 50/50 checks.
 
 ## Criterio de terminación del bucle
 

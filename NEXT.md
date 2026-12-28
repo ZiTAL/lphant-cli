@@ -234,6 +234,41 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.50 (2026-12-28)
+- Release `v0.5.50` publicada en GitHub (commit `f16dd9d`, CI verde
+  `52385211746`, paquete `lphant-engine-20261228.tar.gz`, SHA-256
+  `88ba66f691cec999c024fa6d43b6dc4897fdc264b43cb773c421cc0060fe1d0a`) y
+  desplegada en `opi5` (binario SHA-256
+  `8a4bafe3d37cc7a44b47ab06ee5a585ca7cc24d0fe9b1c6bef0bac47ed9c1c5e`, backup
+  `/home/pi/lphant-engine.bak-0.5.49-prev59`). **485 tests**.
+- `/bittorrent` con página dedicada (alta magnet/URL/`.torrent`, tabla
+  **Torrents** con detalle y **Uploads** solo de torrents).
+- Auditoría Playwright final **50/50** checks escritorio/móvil sobre Home,
+  Search, BitTorrent, Files, Servers, Config y Status; sin errores de consola.
+- MCP verificado por SSH y recargado en OpenCode: **22 herramientas**;
+  `HighID: True` tras el arranque; backups podados a prev58/prev59.
+
+### Cierre v0.5.49 (2026-12-28)
+- Release `v0.5.49` publicada en GitHub (commit `d303797`, CI verde
+  `52384686699`, paquete `lphant-engine-20261228.tar.gz`, SHA-256
+  `bd995aaa12f64266361ca8352e2438b6ca6bcc6ac64399a92943023ebe3ff508`) y
+  desplegada en `opi5` (binario SHA-256
+  `217a9d7edb8ed2d12b93d2e7cde9925de3a6ff265e679712fdb2e38ddb7fffbe`, backup
+  `/home/pi/lphant-engine.bak-0.5.48-prev58`).
+- MCP ampliado a **22 herramientas** (`lphant_match`, `lphant_match_attach`,
+  `lphant_bt_add`, `lphant_bt_trackers`, `lphant_bt_probe`, `lphant_bt_dht`);
+  **485 tests**; `HighID: True`.
+
+### Cierre v0.5.48 (2026-12-28)
+- Release `v0.5.48` publicada en GitHub (commit `bce20be`, CI verde
+  `52384184496`, paquete `lphant-engine-20261228.tar.gz`, SHA-256
+  `f065ff5c3cbe86b2d8337f1a40019634d465674cbe75ef3e7815ed7474f0f80b`) y
+  desplegada en `opi5` (binario SHA-256
+  `fbfde6bbf1b7b28df4518d85c55c2e01b834b4877631641faf9706386646e7ad`, backup
+  `/home/pi/lphant-engine.bak-0.5.47-prev57`). **484 tests**.
+- `LowIdRetryHelper::new` concede 3 reintentos de LowID al arrancar si hay
+  `TCPPort` anunciado; `HighID: True` verificado tras el deploy.
+
 ### Cierre v0.5.47 (2026-12-28)
 - Release `v0.5.47` publicada en GitHub (commit `d4b16ec`, tag anotado
   `v0.5.47`, paquete `lphant-engine-20261228.tar.gz`, SHA-256
