@@ -107,6 +107,7 @@ const ENTRIES: &[Entry] = &[
     ("Torrent file (.torrent)", "Archivo torrent (.torrent)", "Torrent fitxategia (.torrent)", "Fichier torrent (.torrent)"),
     ("Upload torrent", "Subir torrent", "Igo torrenta", "Importer le torrent"),
     ("Upload", "Subir", "Igo", "Téléverser"),
+    ("Download all", "Descargar todo", "Deskargatu dena", "Tout télécharger"),
     ("Downloads", "Descargas", "Deskargak", "Téléchargements"),
     ("Uploads", "Subidas", "Igoketak", "Téléversements"),
     ("Info", "Info", "Infoa", "Infos"),

@@ -1,3 +1,23 @@
+## 0.5.47 — 2026-12-28
+
+Release que añade **Download all** en **Search** para encolar todos los
+resultados encontrados (publicada en GitHub el 2026-12-28).
+
+### Added
+- Search: botón **Download all** (form `POST /search-download-all`) visible
+  cuando hay resultados; encola todos los resultados eDonkey (`download 0..N`)
+  y Kad (`kad download 0..M`). En modo daemon los comandos se envían en
+  segundo plano por el socket de control para responder rápido; en foreground
+  se añaden a `pending_commands`. `SEARCH_SCRIPT` lo mejora con toast
+  `Added` y vuelve a `/search`.
+- Traducción `Download all` (es/eu/fr); endpoint devuelve 400 si no hay
+  resultados que descargar.
+- Tests: **484** (actualizados foreground y daemon para download-all);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.47` publicada en GitHub con paquete
+  `lphant-engine-20261228.tar.gz` (SHA-256
+  `ada3036b334690c3012e78690e3e1126969b945e6cfe89cfcb5c40224fa45563`).
+
 ## 0.5.46 — 2026-12-27
 
 Release que pule **Status** (publicada en GitHub el 2026-12-27).

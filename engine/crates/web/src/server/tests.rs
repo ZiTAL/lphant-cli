@@ -2868,7 +2868,7 @@ fn home_filters_and_search_workflows() {
         });
     }
     let worker = std::thread::spawn(move || {
-        for _ in 0..13 {
+        for _ in 0..14 {
             let _ = server.serve_once();
         }
     });
@@ -2981,6 +2981,10 @@ fn home_filters_and_search_workflows() {
     assert!(results.contains("<div class=\"search-results\">"));
     assert!(results.contains(".search-results{margin-top:24px}"));
     assert!(results.contains("form[action=\"/search-download\"]"));
+    assert!(results.contains("form[action=\"/search-download-all\"]"));
+    assert!(results.contains(">Download all</button>"));
+    assert!(results.contains("endpoint: '/search-download-all'"));
+    assert!(results.contains("successUrl: '/search'"));
     assert!(results.contains("window.enhanceForm"));
     assert!(results.contains("endpoint: '/search-download'"));
     assert!(results.contains("saving: window.tr('Downloading…')"));
@@ -3002,6 +3006,17 @@ fn home_filters_and_search_workflows() {
         None,
         "engine=kad&index=0",
     );
+    assert!(response.starts_with("HTTP/1.1 302 Found"));
+    assert!(response.contains("Location: /search\r\n"));
+    {
+        let mut guard = state.write().unwrap();
+        assert_eq!(
+            guard.pending_commands,
+            vec!["download 0".to_string(), "kad download 0".to_string()]
+        );
+        guard.pending_commands.clear();
+    }
+    let response = http_request(address, "POST", "/search-download-all", None, "");
     assert!(response.starts_with("HTTP/1.1 302 Found"));
     assert!(response.contains("Location: /search\r\n"));
     {
@@ -3667,13 +3682,13 @@ fn pages_share_accessible_responsive_shell() {
 #[cfg(unix)]
 #[test]
 fn search_handlers_forward_to_daemon_socket() {
-    let (socket_path, received, mock) = spawn_mock_control_socket(4);
+    let (socket_path, received, mock) = spawn_mock_control_socket(6);
     let server = WebServer::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();
     let state = server.state();
     state.write().unwrap().control_socket = Some(socket_path.clone());
     let worker = std::thread::spawn(move || {
-        for _ in 0..3 {
+        for _ in 0..4 {
             let _ = server.serve_once();
         }
     });
@@ -3702,6 +3717,24 @@ fn search_handlers_forward_to_daemon_socket() {
     );
     assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
     assert!(response.contains("Location: /search\r\n"), "{response}");
+    {
+        let mut guard = state.write().unwrap();
+        guard.ed2k_search_results = vec![SearchRow {
+            name: "found".into(),
+            size: 1,
+            hash: "aa".into(),
+            sources: 1,
+        }];
+        guard.kad_search_results = vec![SearchRow {
+            name: "kad-found".into(),
+            size: 2,
+            hash: "bb".into(),
+            sources: 1,
+        }];
+    }
+    let response = http_request(address, "POST", "/search-download-all", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /search\r\n"), "{response}");
 
     worker.join().unwrap();
     mock.join().unwrap();
@@ -3710,6 +3743,8 @@ fn search_handlers_forward_to_daemon_socket() {
         [
             "search ubuntu",
             "kad searchkey 2a85d7a56b404d264a2a682dd1b68fa8",
+            "download 0",
+            "kad download 0",
             "download 0",
             "kad download 0",
         ]

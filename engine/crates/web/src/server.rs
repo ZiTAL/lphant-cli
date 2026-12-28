@@ -792,6 +792,9 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     if request.path == "/search-download" && request.method == "POST" {
         return handle_search_download(&mut stream, &request, state);
     }
+    if request.path == "/search-download-all" && request.method == "POST" {
+        return handle_search_download_all(&mut stream, state);
+    }
     if request.path == "/search-match" && request.method == "POST" {
         return handle_search_match(&mut stream, &request, state);
     }
@@ -1441,6 +1444,54 @@ fn handle_search_download(
                 "text/plain; charset=utf-8",
                 &format!("download failed: {error}\n"),
             );
+        }
+    }
+    redirect(stream, "/search", None)
+}
+
+/// Queues every result from the last eDonkey + Kad search.
+fn handle_search_download_all(
+    stream: &mut TcpStream,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    let (ed2k_count, kad_count, socket) = {
+        let guard = state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (
+            guard.ed2k_search_results.len(),
+            guard.kad_search_results.len(),
+            guard.control_socket.clone(),
+        )
+    };
+    let mut commands = Vec::with_capacity(ed2k_count + kad_count);
+    for index in 0..ed2k_count {
+        commands.push(format!("download {index}"));
+    }
+    for index in 0..kad_count {
+        commands.push(format!("kad download {index}"));
+    }
+    if commands.is_empty() {
+        return respond(
+            stream,
+            400,
+            "text/plain; charset=utf-8",
+            "no search results to download\n",
+        );
+    }
+    match socket {
+        Some(socket) => {
+            std::thread::spawn(move || {
+                for command in commands {
+                    let _ = forward_control_command(&socket, &command);
+                }
+            });
+        }
+        None => {
+            let mut guard = state
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.pending_commands.extend(commands);
         }
     }
     redirect(stream, "/search", None)
@@ -2570,6 +2621,7 @@ td.details-cell,th.details-cell{padding-right:0}
 .search-controls{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin:0 0 24px}
 .search-controls .filters{margin:0}
 .search-results{margin-top:24px}
+.search-download-all{margin:0 0 16px}
 .per-page-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin:0}
 .per-page-form .field{flex:none;width:auto;min-width:140px}
 .per-page-form select{min-width:110px}
@@ -4583,10 +4635,16 @@ fn render_search(state: &WebState, order: SearchOrder) -> String {
     let page_size_control = render_search_page_size_control(order);
     let feedback = render_search_feedback(state);
     let results = render_search_results(state, order);
+    let has_results = !state.ed2k_search_results.is_empty() || !state.kad_search_results.is_empty();
+    let download_all = if has_results {
+        "<form method=\"post\" action=\"/search-download-all\" class=\"control search-download-all\"><button type=\"submit\" class=\"secondary\">Download all</button></form>"
+    } else {
+        ""
+    };
     let results_block = if feedback.is_empty() && results.is_empty() {
         String::new()
     } else {
-        format!("<div class=\"search-results\">{feedback}{results}</div>")
+        format!("<div class=\"search-results\">{feedback}{download_all}{results}</div>")
     };
     let matches = render_matches(state);
     let query = search_query(state);
@@ -4625,6 +4683,15 @@ const SEARCH_SCRIPT: &str = r#"<script>
       successMessage: window.tr('Added'),
       flash: false,
       reenableOnSuccess: true
+    });
+  });
+  document.querySelectorAll('form[action="/search-download-all"]').forEach(function (form) {
+    window.enhanceForm(form, {
+      endpoint: '/search-download-all',
+      saving: window.tr('Downloading…'),
+      successMessage: window.tr('Added'),
+      flash: false,
+      successUrl: '/search'
     });
   });
 })();

@@ -49,7 +49,8 @@ publicada el 2026-12-27 con MCP ampliado a 16 herramientas y `v0.5.43`
 publicada el 2026-12-27 con default `MaxUploadRate=1024` y poda de backups y
 `v0.5.44` publicada el 2026-12-27 con espera en cola de peers eDonkey y
 `v0.5.45` publicada el 2026-12-27 con tabla **Servers** simplificada y
-`v0.5.46` publicada el 2026-12-27 con **Status** pulido;
+`v0.5.46` publicada el 2026-12-27 con **Status** pulido y `v0.5.47` publicada
+el 2026-12-28 con **Download all** en **Search**;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1307,6 +1308,19 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
 - Cola de `opi5` limpia (6 descargas sin fuentes canceladas; completados y
   compartidos conservados).
 - Revisión eDonkey/MCP sin cambios de código; release vigente `v0.5.46`.
+
+## BA. Release v0.5.47 (2026-12-28) — [x]
+
+- Search: botón **Download all** (`POST /search-download-all`) que encola todos
+  los resultados eDonkey/Kad; en daemon lanza los comandos en segundo plano;
+  i18n y SEARCH_SCRIPT (`successUrl: '/search'`); 400 sin resultados.
+- Tests: **484** actualizados (foreground + daemon); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261228.tar.gz` (SHA-256
+  `ada3036b334690c3012e78690e3e1126969b945e6cfe89cfcb5c40224fa45563`);
+  release `v0.5.47` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.47`; verificación de servicio/web/config y
+  poda de backups.
 
 ## Criterio de terminación del bucle
 
