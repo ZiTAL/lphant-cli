@@ -288,6 +288,69 @@ fn tool_definitions() -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
+        json!({
+            "name": "lphant_match",
+            "description": "Find cross-network eDonkey/Kad candidates for a managed torrent.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "torrent_id": { "type": "integer", "minimum": 0 },
+                    "query": { "type": "string", "description": "Optional search text override." }
+                },
+                "required": ["torrent_id"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "lphant_match_attach",
+            "description": "Attach one cross-network candidate to a managed torrent.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "torrent_id": { "type": "integer", "minimum": 0 },
+                    "index": { "type": "integer", "minimum": 0 }
+                },
+                "required": ["torrent_id", "index"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "lphant_bt_add",
+            "description": "Add a torrent magnet/URL or local .torrent path to the BitTorrent session.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "magnet:..., http(s) URL, or local .torrent path." }
+                },
+                "required": ["target"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "lphant_bt_trackers",
+            "description": "Show configured trackers for a managed BitTorrent torrent id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "integer", "minimum": 0 } },
+                "required": ["id"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "lphant_bt_probe",
+            "description": "Probe configured trackers for a managed BitTorrent torrent id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "integer", "minimum": 0 } },
+                "required": ["id"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "lphant_bt_dht",
+            "description": "Show BitTorrent DHT diagnostics.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        }),
     ]
 }
 
@@ -343,6 +406,39 @@ fn dispatch_tool(socket: &Path, name: &str, arguments: &Value) -> Result<(String
             let index = required_usize(arguments, "index")?;
             Ok(socket_tool(socket, &format!("cancel {index}")))
         }
+        "lphant_match" => {
+            let torrent_id = required_usize(arguments, "torrent_id")?;
+            let query = optional_string(arguments, "query")?;
+            let command = match query.filter(|value| !value.trim().is_empty()) {
+                Some(query) => format!("match-torrent {torrent_id} {}", query.trim()),
+                None => format!("match-torrent {torrent_id}"),
+            };
+            Ok(socket_tool(socket, &command))
+        }
+        "lphant_match_attach" => {
+            let torrent_id = required_usize(arguments, "torrent_id")?;
+            let index = required_usize(arguments, "index")?;
+            Ok(socket_tool(
+                socket,
+                &format!("match-attach {torrent_id} {index}"),
+            ))
+        }
+        "lphant_bt_add" => {
+            let target = required_string(arguments, "target")?;
+            if target.trim().is_empty() || target.chars().any(char::is_control) {
+                return Err("target must not be empty or contain control characters".to_string());
+            }
+            Ok(socket_tool(socket, &format!("bt add {}", target.trim())))
+        }
+        "lphant_bt_trackers" => {
+            let id = required_usize(arguments, "id")?;
+            Ok(socket_tool(socket, &format!("bt trackers {id}")))
+        }
+        "lphant_bt_probe" => {
+            let id = required_usize(arguments, "id")?;
+            Ok(socket_tool(socket, &format!("bt probe {id}")))
+        }
+        "lphant_bt_dht" => Ok(socket_tool(socket, "bt dht")),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -507,7 +603,14 @@ fn socket_tool(socket: &Path, command: &str) -> (String, bool) {
                 || trimmed.starts_with("cancel:")
                 || trimmed.starts_with("stop:")
                 || trimmed.starts_with("resume:")
-                || trimmed.starts_with("kad:");
+                || trimmed.starts_with("kad:")
+                || trimmed.starts_with("bt add:")
+                || trimmed.starts_with("bt trackers:")
+                || trimmed.starts_with("bt probe:")
+                || trimmed.starts_with("bt dht:")
+                || trimmed.starts_with("match-torrent:")
+                || trimmed.starts_with("match-attach:")
+                || trimmed.starts_with("attach:");
             (text, is_error)
         }
         Err(error) => (format!("control socket error: {error}"), true),
@@ -689,6 +792,12 @@ mod tests {
             "lphant_stop",
             "lphant_resume",
             "lphant_cancel",
+            "lphant_match",
+            "lphant_match_attach",
+            "lphant_bt_add",
+            "lphant_bt_trackers",
+            "lphant_bt_probe",
+            "lphant_bt_dht",
         ] {
             assert!(names.contains(&expected), "missing {expected}: {names:?}");
         }
@@ -877,6 +986,75 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("nodes: 42"));
+        server.join().unwrap();
+        let _ = std::fs::remove_file(socket);
+    }
+
+    #[test]
+    fn match_and_bittorrent_tools_dispatch() {
+        let socket = temp_socket("btmatch");
+        let (_seen, server) = spawn_mock(
+            &socket,
+            vec![
+                ("match-torrent 0 mitologia vasca", "candidate 0: foo\n"),
+                (
+                    "match-attach 0 1",
+                    "attached ed2k://link to torrent 0 (hybrid)\n",
+                ),
+                ("bt add magnet:?xt=urn:btih:abcdef", "bt: added torrent 2\n"),
+                ("bt trackers 2", "trackers:\n  http://tracker\n"),
+                ("bt probe 2", "probe:\n  http://tracker\n"),
+                ("bt dht", "dht: enabled nodes=10\n"),
+            ],
+        );
+        let call = |id: u64, name: &str, arguments: Value| {
+            handle_request(
+                &socket,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "method": "tools/call",
+                    "params": { "name": name, "arguments": arguments }
+                }),
+            )
+            .unwrap()
+        };
+        let matched = call(
+            20,
+            "lphant_match",
+            json!({ "torrent_id": 0, "query": "mitologia vasca" }),
+        );
+        assert!(matched["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("candidate 0"));
+        let attached = call(
+            21,
+            "lphant_match_attach",
+            json!({ "torrent_id": 0, "index": 1 }),
+        );
+        assert_eq!(attached["result"]["isError"], false);
+        let added = call(
+            22,
+            "lphant_bt_add",
+            json!({ "target": "magnet:?xt=urn:btih:abcdef" }),
+        );
+        assert!(added["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("added torrent"));
+        let trackers = call(23, "lphant_bt_trackers", json!({ "id": 2 }));
+        assert!(trackers["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("http://tracker"));
+        let probe = call(24, "lphant_bt_probe", json!({ "id": 2 }));
+        assert_eq!(probe["result"]["isError"], false);
+        let dht = call(25, "lphant_bt_dht", json!({}));
+        assert!(dht["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("nodes=10"));
         server.join().unwrap();
         let _ = std::fs::remove_file(socket);
     }

@@ -1,3 +1,20 @@
+## 0.5.49 — 2026-12-28
+
+Release que amplía el **MCP** a 22 herramientas con matching y BitTorrent
+(publicada en GitHub el 2026-12-28).
+
+### Added
+- Nuevas herramientas MCP: `lphant_match` (candidatos cross-network de un
+  torrent, con query opcional), `lphant_match_attach`, `lphant_bt_add`
+  (magnet/URL/ruta local), `lphant_bt_trackers`, `lphant_bt_probe` y
+  `lphant_bt_dht`; validación y prefijos de error (`bt add:`, `attach:`,
+  `match-*`).
+- Tests: **485** (+1 MCP con socket mock para las 6 nuevas); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.49` publicada en GitHub con paquete
+  `lphant-engine-20261228.tar.gz` (SHA-256
+  `bd995aaa12f64266361ca8352e2438b6ca6bcc6ac64399a92943023ebe3ff508`).
+
 ## 0.5.48 — 2026-12-28
 
 Release que hace que una sesión nueva reintente un LowID transitorio si hay
