@@ -53,7 +53,8 @@ publicada el 2026-12-27 con default `MaxUploadRate=1024` y poda de backups y
 el 2026-12-28 con **Download all** en **Search** y `v0.5.48` publicada el
 2026-12-28 con reintentos de LowID al arrancar y `v0.5.49` publicada el
 2026-12-28 con MCP de 22 herramientas y `v0.5.50` publicada el 2026-12-28 con
-página BitTorrent dedicada;
+página BitTorrent dedicada (revertida en `v0.5.51`) y `v0.5.51` publicada el
+2026-12-28 dejando `/bittorrent` como alias de Home;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1371,6 +1372,17 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `8a4bafe3d37cc7a44b47ab06ee5a585ca7cc24d0fe9b1c6bef0bac47ed9c1c5e`,
   backup `prev59`): servicio activo, web 302, `HighID: True`, backups podados
   prev58/prev59; MCP 22 herramientas; Playwright 50/50 checks.
+
+## BE. Release v0.5.51 (2026-12-28) — [x]
+
+- Revertida la página BitTorrent dedicada: `/bittorrent` vuelve a
+  `render_home`; eliminados `render_bittorrent_page`, guard
+  `data-home-downloads` y `successUrl` especial.
+- Tests: **485**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261228.tar.gz` (SHA-256
+  `d8850d2989dc2f7d8d3a7283f15f215aa42651e09a0dde7ddc11de26795c3ca2`);
+  release `v0.5.51` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.51`; verificación de servicio/web/config.
 
 ## Criterio de terminación del bucle
 

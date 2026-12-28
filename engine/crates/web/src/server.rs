@@ -822,12 +822,11 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     };
     if is_search_path(&request.path) {
         html(render_search(&state, SearchOrder::from_request(&request)))
-    } else if is_bittorrent_path(&request.path) {
-        html(render_bittorrent_page(&state))
     } else if is_welcome_path(&request.path)
         || is_downloads_path(&request.path)
         || is_uploads_path(&request.path)
         || is_kad_path(&request.path)
+        || is_bittorrent_path(&request.path)
     {
         html(render_home(&state))
     } else if is_status_path(&request.path) {
@@ -3750,165 +3749,6 @@ fn render_torrent_detail(torrent: &BtRow, state: &WebState) -> String {
     body
 }
 
-fn render_bittorrent_page(state: &WebState) -> String {
-    let controls = state.control_enabled();
-    let lang = state.lang();
-    let download_colspan = if controls { 8 } else { 7 };
-    let mut torrents = String::new();
-    for torrent in &state.bittorrent {
-        let paused = torrent.state == "paused";
-        let actions = if controls {
-            format!(
-                "<td class=\"cell-controls\">{}</td>",
-                bt_controls(lang, torrent.id, &torrent.name, paused)
-            )
-        } else {
-            String::new()
-        };
-        let row_attrs = format!(
-            " data-torrent-index=\"{}\" data-torrent-name=\"{}\"",
-            torrent.id,
-            escape(&torrent.name)
-        );
-        let checking = torrent.state == "initializing";
-        let speed_title = if checking {
-            "Verifying existing files".to_string()
-        } else {
-            format!("{} bytes/s", torrent.download_bytes_per_sec)
-        };
-        let speed_text = if checking {
-            "Checking…".to_string()
-        } else {
-            speed_label(torrent.download_bytes_per_sec)
-        };
-        let progress_html = if checking {
-            render_checking_progress(
-                lang,
-                torrent.progress_bytes,
-                torrent.total_bytes,
-                &row_attrs,
-            )
-        } else {
-            render_progress(torrent.progress_bytes, torrent.total_bytes, &row_attrs)
-        };
-        let detail_id = format!("torrent-detail-{}", torrent.id);
-        let peers_title = tr_fmt(
-            lang,
-            "{live} live peers ({seeders} seeders, {connecting} connecting, {queued} queued)",
-            &[
-                ("live", &torrent.live_peers.to_string()),
-                ("seeders", &torrent.seeders.to_string()),
-                ("connecting", &torrent.connecting_peers.to_string()),
-                ("queued", &torrent.queued_peers.to_string()),
-            ],
-        );
-        torrents.push_str(&format!(
-            "<tr><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Name\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-size num\" data-label=\"Size\" title=\"{} bytes\">{}</td><td class=\"cell-progress\" data-label=\"Progress\">{}</td><td class=\"cell-speed num download-speed\" data-label=\"Speed\" title=\"{}\">{}</td><td class=\"cell-peers num\" data-label=\"Peers\"><span class=\"peer-count\" title=\"{}\">{}</span></td>{actions}</tr>",
-            details_toggle(lang, &detail_id, &torrent.name),
-            escape(&torrent.name),
-            network_badge(Network::Torrent),
-            torrent.total_bytes,
-            format_size(torrent.total_bytes),
-            progress_html,
-            escape(&speed_title),
-            escape(&speed_text),
-            escape(&peers_title),
-            torrent.live_peers
-        ));
-        torrents.push_str(&format!(
-            "<tr class=\"detail-row\" id=\"{detail_id}\" hidden><td colspan=\"{download_colspan}\"><div class=\"detail-panel\">{}</div></td></tr>",
-            render_torrent_detail(torrent, state)
-        ));
-    }
-    let torrents_empty = torrents.is_empty();
-    if torrents_empty {
-        torrents.push_str(
-            "<tr><td class=\"empty\" colspan=\"{download_colspan}\">Empty — add a magnet link, torrent URL or .torrent file above.</td></tr>",
-        );
-    }
-    let torrents_class = data_table_class(torrents_empty, "downloads-table torrents-table");
-    let header = if controls {
-        "<tr><th class=\"details-cell\">Info</th><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th><th>Controls</th></tr>"
-    } else {
-        "<tr><th class=\"details-cell\">Info</th><th>Name</th><th>Network</th><th class=\"num\">Size</th><th>Progress</th><th class=\"num\">Speed</th><th class=\"num\">Peers</th></tr>"
-    };
-    let colgroup = if controls {
-        "<colgroup><col class=\"col-info\"><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"><col class=\"col-controls\"></colgroup>"
-    } else {
-        "<colgroup><col class=\"col-info\"><col class=\"col-name\"><col class=\"col-network\"><col class=\"col-size\"><col class=\"col-progress\"><col class=\"col-speed\"><col class=\"col-peers\"></colgroup>"
-    };
-    let torrents_table = table_wrap(
-        &torrents_class,
-        &format!("{colgroup}<thead>{header}</thead><tbody>{torrents}</tbody>"),
-    );
-
-    let mut uploads = String::new();
-    for (upload_index, torrent) in state.bittorrent.iter().enumerate() {
-        let detail_id = format!("upload-detail-{upload_index}");
-        let upload = UploadRow {
-            peer_name: torrent.name.clone(),
-            requested: torrent.total_bytes,
-            granted: torrent.uploaded_bytes,
-            speed: torrent.upload_bytes_per_sec,
-            status: torrent_upload_status(torrent).to_string(),
-            network: Network::Torrent,
-        };
-        let detail = render_upload_detail(&torrent.name, &upload);
-        let upload_name = escape(&torrent.name);
-        uploads.push_str(&format!(
-            "<tr data-torrent-upload-id=\"{}\" data-upload-name=\"{upload_name}\"><td class=\"details-cell\">{}</td><td class=\"cell-name\" data-label=\"Peer / Torrent\">{}</td><td class=\"cell-network\" data-label=\"Network\">{}</td><td class=\"cell-meta num upload-speed\" data-label=\"Uploading\" title=\"{} bytes/s\">{}</td><td class=\"cell-meta num\" data-label=\"File size\" title=\"{} bytes\">{}</td><td class=\"cell-meta\" data-label=\"Status\">{}</td></tr>",
-            torrent.id,
-            details_toggle(lang, &detail_id, &torrent.name),
-            upload_name,
-            network_badge(Network::Torrent),
-            torrent.upload_bytes_per_sec,
-            speed_label(torrent.upload_bytes_per_sec),
-            torrent.total_bytes,
-            format_size(torrent.total_bytes),
-            torrent_upload_status(torrent)
-        ));
-        uploads.push_str(&format!(
-            "<tr class=\"detail-row\" id=\"{detail_id}\" hidden><td colspan=\"6\"><div class=\"detail-panel\">{detail}</div></td></tr>"
-        ));
-    }
-    let uploads_empty = uploads.is_empty();
-    if uploads_empty {
-        uploads.push_str("<tr><td class=\"empty\" colspan=\"6\">Empty — uploads appear here when peers request shared files.</td></tr>");
-    }
-    let uploads_class = data_table_class(uploads_empty, "uploads-table");
-    let uploads_table = table_wrap(
-        &uploads_class,
-        &format!(
-            "<thead><tr><th class=\"details-cell\">Info</th><th>Peer / Torrent</th><th>Network</th><th class=\"num\" title=\"Current upload speed\">Uploading</th><th class=\"num\" title=\"Requested file size\">File size</th><th title=\"Upload status\">Status</th></tr></thead><tbody>{uploads}</tbody>"
-        ),
-    );
-    let forms = format!(
-        "<div class=\"quick-add\">{}{}</div>",
-        render_addlink_form(),
-        render_torrent_upload_form()
-    );
-    let auto_signature = state
-        .auto_matches
-        .iter()
-        .map(|row| format!("{}:{}:{}", row.torrent_id, row.status, row.candidates.len()))
-        .collect::<Vec<_>>()
-        .join(",");
-    let script = HOME_SCRIPT.replace("successUrl: '/'", "successUrl: '/bittorrent'");
-    let content = format!(
-        "<div class=\"home-simple\" data-auto-match-signature=\"{}\"><h1>BitTorrent</h1>{forms}\
-         <section class=\"card\"><h2>Torrents</h2>{torrents_table}</section>\
-         <section class=\"card\"><h2>Uploads</h2>{uploads_table}</section></div>{script}",
-        escape(&auto_signature)
-    );
-    page_shell_with_logout(
-        "BitTorrent",
-        "BitTorrent",
-        None,
-        web_password_configured(state),
-        &content,
-    )
-}
-
 fn render_home(state: &WebState) -> String {
     let controls = state.control_enabled();
     let lang = state.lang();
@@ -4119,7 +3959,7 @@ fn render_home(state: &WebState) -> String {
         .join(",");
     let content = format!(
         "<div class=\"home-simple\" data-auto-match-signature=\"{}\"><h1>Home</h1>{forms}\
-         <section class=\"card\" data-home-downloads><h2>Downloads</h2>{downloads_table}</section>\
+         <section class=\"card\"><h2>Downloads</h2>{downloads_table}</section>\
          <section class=\"card\"><h2>Uploads</h2>{uploads_table}</section></div>{HOME_SCRIPT}",
         escape(&auto_signature)
     );
@@ -4296,50 +4136,47 @@ const HOME_SCRIPT: &str = r#"<script>
           return;
         }
       }
-      var homeDownloads = document.querySelector('[data-home-downloads]');
-      if (homeDownloads) {
-        var markers = Array.prototype.slice.call(
-          document.querySelectorAll('[data-download-index]')
-        );
-        var downloads = (status && status.downloads) || [];
-        if (markers.length !== downloads.length) {
+      var markers = Array.prototype.slice.call(
+        document.querySelectorAll('[data-download-index]')
+      );
+      var downloads = (status && status.downloads) || [];
+      if (markers.length !== downloads.length) {
+        window.location.reload();
+        return;
+      }
+      for (var i = 0; i < markers.length; i++) {
+        var item = downloads[i];
+        if (!item || item.name !== markers[i].getAttribute('data-download-name')) {
           window.location.reload();
           return;
         }
-        for (var i = 0; i < markers.length; i++) {
-          var item = downloads[i];
-          if (!item || item.name !== markers[i].getAttribute('data-download-name')) {
-            window.location.reload();
-            return;
-          }
+      }
+      for (var i = 0; i < markers.length; i++) {
+        var marker = markers[i];
+        var download = downloads[i];
+        updateProgress(marker, download.progress, download.size);
+        var row = marker.closest('tr');
+        if (!row) continue;
+        var speedCell = row.querySelector('.download-speed');
+        if (speedCell) {
+          var speed = Number(download.speed) || 0;
+          speedCell.textContent = formatSpeed(speed);
+          speedCell.title = speed + ' bytes/s';
         }
-        for (var i = 0; i < markers.length; i++) {
-          var marker = markers[i];
-          var download = downloads[i];
-          updateProgress(marker, download.progress, download.size);
-          var row = marker.closest('tr');
-          if (!row) continue;
-          var speedCell = row.querySelector('.download-speed');
-          if (speedCell) {
-            var speed = Number(download.speed) || 0;
-            speedCell.textContent = formatSpeed(speed);
-            speedCell.title = speed + ' bytes/s';
-          }
-          var peer = row.querySelector('.peer-count');
-          if (peer) {
-            var downloading = Number(download.peers_downloading) || 0;
-            var connected = Number(download.peers_connected) || 0;
-            peer.textContent = downloading + '/' + connected;
-            peer.title = downloading + ' ' + window.tr('downloading') + ' / ' + connected + ' ' + window.tr('connected');
-          }
-          var complete = Number(download.size) > 0 && Number(download.progress) >= Number(download.size);
-          var resumeInput = row.querySelector('input[name="action"][value="resume"]');
-          var stopInput = row.querySelector('input[name="action"][value="stop"]');
-          var resume = resumeInput ? resumeInput.closest('form').querySelector('button') : null;
-          var stop = stopInput ? stopInput.closest('form').querySelector('button') : null;
-          if (resume) resume.disabled = !download.stopped || complete;
-          if (stop) stop.disabled = download.stopped || complete;
+        var peer = row.querySelector('.peer-count');
+        if (peer) {
+          var downloading = Number(download.peers_downloading) || 0;
+          var connected = Number(download.peers_connected) || 0;
+          peer.textContent = downloading + '/' + connected;
+          peer.title = downloading + ' ' + window.tr('downloading') + ' / ' + connected + ' ' + window.tr('connected');
         }
+        var complete = Number(download.size) > 0 && Number(download.progress) >= Number(download.size);
+        var resumeInput = row.querySelector('input[name="action"][value="resume"]');
+        var stopInput = row.querySelector('input[name="action"][value="stop"]');
+        var resume = resumeInput ? resumeInput.closest('form').querySelector('button') : null;
+        var stop = stopInput ? stopInput.closest('form').querySelector('button') : null;
+        if (resume) resume.disabled = !download.stopped || complete;
+        if (stop) stop.disabled = download.stopped || complete;
       }
       var torrentMarkers = Array.prototype.slice.call(
         document.querySelectorAll('[data-torrent-index]')

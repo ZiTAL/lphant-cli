@@ -1,3 +1,19 @@
+## 0.5.51 — 2026-12-28
+
+Release que revierte la página BitTorrent dedicada y deja `/bittorrent` como
+alias de **Home** (publicada en GitHub el 2026-12-28).
+
+### Changed
+- `/bittorrent` (y alias legacy) vuelve a renderizar `render_home` como antes;
+  eliminada `render_bittorrent_page` y revertidos el guard `data-home-downloads`
+  y el `successUrl` específico de BitTorrent.
+- Se mantienen las mejoras de `v0.5.48` (HighID) y `v0.5.49` (MCP 22
+  herramientas).
+- Tests: **485**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.51` publicada en GitHub con paquete
+  `lphant-engine-20261228.tar.gz` (SHA-256
+  `d8850d2989dc2f7d8d3a7283f15f215aa42651e09a0dde7ddc11de26795c3ca2`).
+
 ## 0.5.50 — 2026-12-28
 
 Release que da a `/bittorrent` una página **BitTorrent** dedicada en lugar de
