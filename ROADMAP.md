@@ -599,6 +599,28 @@ verde).
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
 
+## Handoff post-v0.5.51 — estado para el siguiente agente (2026-12-28)
+
+- **Repositorio**: `main` con la release `v0.5.51` (commit `5c1d4e6`, CI verde
+  `52387988613`) más el cierre documental; tag anotado `v0.5.51` publicado.
+- **Tests**: **485** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` con `/usr/bin/rustc` verdes; Playwright
+  **50/50** checks.
+- **Release**: `v0.5.51` publicada en GitHub con paquete
+  `lphant-engine-20261228.tar.gz` (SHA-256
+  `d8850d2989dc2f7d8d3a7283f15f215aa42651e09a0dde7ddc11de26795c3ca2`);
+  `/bittorrent` revertido a alias de Home, MCP 22 herramientas y reintentos de
+  LowID mantenidos.
+- **`opi5`**: binario ARM64 `0.5.51` desplegado (SHA-256
+  `cc66efd4e42341a5b973d8772b788c480b0b2ea7b21bd30c3cc2543e0c9fa2a7`,
+  backup `/home/pi/lphant-engine.bak-0.5.50-prev60`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `HighID: True`, cola vacía, `config.xml` intacto
+  con `MaxUploadRate=1024` (`3d44cf34...c234d7b3e`), backups podados
+  prev59/prev60.
+- **MCP**: 22 herramientas activas; recargable con `opencode reload`.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.50 — estado para el siguiente agente (2026-12-28)
 
 - **Repositorio**: `main` con la release `v0.5.50` (commit `f16dd9d`, CI verde

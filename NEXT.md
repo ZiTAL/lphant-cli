@@ -235,6 +235,19 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.51 (2026-12-28)
+- Release `v0.5.51` publicada en GitHub (commit `5c1d4e6`, tag anotado
+  `v0.5.51`, paquete `lphant-engine-20261228.tar.gz`, SHA-256
+  `d8850d2989dc2f7d8d3a7283f15f215aa42651e09a0dde7ddc11de26795c3ca2`, CI
+  verde run `52387988613`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `cc66efd4e42341a5b973d8772b788c480b0b2ea7b21bd30c3cc2543e0c9fa2a7`,
+  backup `/home/pi/lphant-engine.bak-0.5.50-prev60`).
+- Revertida la página BitTorrent dedicada: `/bittorrent` vuelve a alias de
+  **Home** (`render_home`); eliminados `render_bittorrent_page`, guard
+  `data-home-downloads` y `successUrl` especial. **485 tests**; `HighID: True`.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `config.xml` intacto,
+  backups podados prev59/prev60.
+
 ### Cierre v0.5.50 (2026-12-28)
 - Release `v0.5.50` publicada en GitHub (commit `f16dd9d`, CI verde
   `52385211746`, paquete `lphant-engine-20261228.tar.gz`, SHA-256
