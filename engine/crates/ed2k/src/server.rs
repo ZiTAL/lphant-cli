@@ -46,7 +46,12 @@ pub struct LowIdRetryHelper {
 
 impl LowIdRetryHelper {
     pub fn new(last_id: u32, tcp_port: u16, udp_port: u16) -> Self {
-        if is_high_id(last_id) {
+        // On a fresh start the persisted `ID` is usually 0 (it is not written
+        // by the server IDChange handler). If we advertise a non-zero TCP
+        // port, assume HighID is possible and retry transient LowID
+        // assignments instead of staying LowID until the next manual
+        // reconnect. Explicit LowID networks still accept LowID after 3 tries.
+        if is_high_id(last_id) || (last_id == 0 && tcp_port != 0) {
             Self {
                 remaining: MAX_LOW_ID_RETRIES,
                 tcp_port,
@@ -1109,10 +1114,14 @@ mod tests {
         let high = IdChange::parse(&(LOW_ID_LIMIT + 1).to_le_bytes()).unwrap();
         assert!(high.is_high_id());
 
-        // Fresh session accepts the first LowID.
-        let mut helper = LowIdRetryHelper::new(0, 4662, 4672);
+        // Fresh session without an advertised TCP port accepts the first LowID.
+        let mut helper = LowIdRetryHelper::new(0, 0, 0);
         assert_eq!(helper.remaining(), 0);
-        assert!(!helper.should_retry(4662, 4672));
+        assert!(!helper.should_retry(0, 0));
+
+        let mut helper = LowIdRetryHelper::new(0, 4662, 4672);
+        assert_eq!(helper.remaining(), MAX_LOW_ID_RETRIES);
+        assert!(helper.should_retry(4662, 4672));
 
         // After a HighID, decline the next three LowIDs, then accept.
         helper.got_high_id(4662, 4672);

@@ -5,8 +5,8 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Estado actual (2026-12-28): **484 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.47`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con **Download all** en **Search** (`v0.5.46` dejó **Status** pulido;
+completas; **`v0.5.48`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con reintentos de LowID al arrancar (`v0.5.47` dejó **Download all** en **Search**; `v0.5.46` dejó **Status** pulido;
 `v0.5.45` dejó la tabla de **Servers**
 simplificada; `v0.5.44` dejó la espera en
 cola de peers eDonkey (`QueueRanking` hasta 300 s); `v0.5.43` dejó `MaxUploadRate` default a 1024 KB/s y poda de backups;

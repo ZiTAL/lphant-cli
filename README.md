@@ -224,6 +224,9 @@ ejecución.
   `.torrent`/magnet, seeding BitTorrent local y seeding entrante público con
   port-forward TCP `51500`; regresada sobre `0.5.6` con el arreglo Kad
   publicado en `0.5.7`; ver `analysis/g4-network-validation.md`).
+- **Release `v0.5.48`:** publicada en GitHub el 2026-12-28 y desplegada en
+  `opi5` (ARM64) con reintentos de LowID al arrancar cuando hay `TCPPort`
+  anunciado, evitando quedarse en `HighID: False`. **484 tests**.
 - **Release `v0.5.47`:** publicada en GitHub el 2026-12-28 y desplegada en
   `opi5` (ARM64) con botón **Download all** en **Search** para encolar todos
   los resultados eDonkey + Kad. **484 tests**.

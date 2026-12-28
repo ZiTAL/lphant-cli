@@ -5083,18 +5083,25 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let login = Packet::read(&mut stream).unwrap();
-            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
-            let mut payload = low_id_limit.to_le_bytes().to_vec();
-            payload.extend_from_slice(&0u32.to_le_bytes());
-            Packet::new(ServerCommand::IDChange as u8, payload)
-                .write(&mut stream)
-                .unwrap();
-            thread::sleep(Duration::from_millis(300));
+            // 1 initial LowID + MAX_LOW_ID_RETRIES retries, then accept LowID.
+            for index in 0..=crate::server::MAX_LOW_ID_RETRIES {
+                let (mut stream, _) = listener.accept().unwrap();
+                let login = Packet::read(&mut stream).unwrap();
+                assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+                let mut payload = low_id_limit.to_le_bytes().to_vec();
+                payload.extend_from_slice(&0u32.to_le_bytes());
+                Packet::new(ServerCommand::IDChange as u8, payload)
+                    .write(&mut stream)
+                    .unwrap();
+                if index == crate::server::MAX_LOW_ID_RETRIES {
+                    thread::sleep(Duration::from_millis(300));
+                }
+            }
         });
 
-        let service = Ed2kService::start(Ed2kConfig::new(addr)).unwrap();
+        let mut config = Ed2kConfig::new(addr);
+        config.reconnect_delay = Duration::from_millis(10);
+        let service = Ed2kService::start(config).unwrap();
         assert!(wait_for(|| service.status().client_id == Some(low_id_limit)));
         let status = service.status();
         assert!(status.connected);

@@ -50,7 +50,8 @@ publicada el 2026-12-27 con default `MaxUploadRate=1024` y poda de backups y
 `v0.5.44` publicada el 2026-12-27 con espera en cola de peers eDonkey y
 `v0.5.45` publicada el 2026-12-27 con tabla **Servers** simplificada y
 `v0.5.46` publicada el 2026-12-27 con **Status** pulido y `v0.5.47` publicada
-el 2026-12-28 con **Download all** en **Search**;
+el 2026-12-28 con **Download all** en **Search** y `v0.5.48` publicada el
+2026-12-28 con reintentos de LowID al arrancar;
 `v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
 desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
 de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
@@ -1325,6 +1326,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   backup `/home/pi/lphant-engine.bak-0.5.46-prev56`): `lphant.service` activo,
   web 302 `/login` en `:4711`, `config.xml` intacto (`3d44cf34...c234d7b3e`),
   backups podados a prev55/prev56.
+
+## BB. Release v0.5.48 (2026-12-28) — [x]
+
+- `LowIdRetryHelper::new` concede 3 reintentos al arrancar si `tcp_port != 0`
+  aunque `last_id` sea 0; LowID aceptado a la primera con puerto 0.
+- Tests: **484**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261228.tar.gz` (SHA-256
+  `f065ff5c3cbe86b2d8337f1a40019634d465674cbe75ef3e7815ed7474f0f80b`);
+  release `v0.5.48` publicada en GitHub (tag anotado), CI verde.
+- `opi5` (ARM64) actualizado a `0.5.48`; `HighID: True` verificado.
 
 ## Criterio de terminación del bucle
 

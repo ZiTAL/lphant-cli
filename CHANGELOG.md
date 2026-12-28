@@ -1,3 +1,21 @@
+## 0.5.48 — 2026-12-28
+
+Release que hace que una sesión nueva reintente un LowID transitorio si hay
+puerto TCP anunciado (publicada en GitHub el 2026-12-28).
+
+### Fixed
+- `LowIdRetryHelper::new`: cuando el `ID` persistido es 0 pero se anuncia un
+  `TCPPort` distinto de 0, se conceden los 3 reintentos de LowID (antes
+  `remaining=0` aceptaba el primer LowID para siempre, dejando `opi5` en
+  `HighID: False` hasta reconectar a mano). Con puerto 0 se sigue aceptando
+  LowID a la primera.
+- Test `reports_low_id_at_the_limit` con mock de 4 conexiones
+  (LowID + 3 reintentos) y helper actualizado.
+- Tests: **484**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.48` publicada en GitHub con paquete
+  `lphant-engine-20261228.tar.gz` (SHA-256
+  `f065ff5c3cbe86b2d8337f1a40019634d465674cbe75ef3e7815ed7474f0f80b`).
+
 ## 0.5.47 — 2026-12-28
 
 Release que añade **Download all** en **Search** para encolar todos los
