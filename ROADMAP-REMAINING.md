@@ -1613,8 +1613,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   publicación de notas de compartidos con TTL 5 h, `kad notes <key-hex>`.
 - Tests: **541** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `a9cd67d73774693f94baba6a2135a661fc3e1b226c5696af1cded3c5d3ee079a`);
-  release `v0.5.64` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `a9cd67d73774693f94baba6a2135a661fc3e1b226c5696af1cded3c5d3ee079a`);
+  release `v0.5.64` publicada en GitHub (commit `d35c284`, tag anotado), CI
+  verde `52846218927`.
+- `opi5` (ARM64) actualizado a `0.5.64` (SHA-256
+  `d7ac85065c59db1ea6f24b15708732d82c9437d3305ad9a2653e5d71ab965468`,
+  backup `prev73`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.44 GB`, backups podados prev72/prev73.
 
 ## Criterio de terminación del bucle
 
