@@ -1439,8 +1439,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   y TTL 30 min Kad / 15 min UDP.
 - Tests: **520** (+5); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `c1b23a5322a1487a600da41a7668af17d17b9deda0e25b9f7966ecdb8dd53152`);
-  release `v0.5.54` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `c1b23a5322a1487a600da41a7668af17d17b9deda0e25b9f7966ecdb8dd53152`);
+  release `v0.5.54` publicada en GitHub (commit `e95ad37`, tag anotado), CI
+  verde `52832323773`.
+- `opi5` (ARM64) actualizado a `0.5.54` (SHA-256
+  `7aa5a55e90113374702e4e7d9eb7f0f388fd5c6fca020ffb917f0a9ea191a071`,
+  backup `prev63`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, backups podados prev62/prev63.
 
 ## Criterio de terminación del bucle
 
