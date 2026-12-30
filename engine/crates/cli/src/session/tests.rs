@@ -5112,12 +5112,14 @@ fn kad_shared_publisher_publishes_sources_and_keywords() {
     assert!(a.status().nodes >= 1, "Kad bootstrap failed");
 
     let file_hash = [0x77; 16];
-    let shared = SharedFile::new(
+    let mut shared = SharedFile::new(
         file_hash,
         "Ubuntu Test Image.iso",
         4096,
         PathBuf::from("/tmp/ubuntu-test.iso"),
     );
+    shared.comment = "imagen verificada".into();
+    shared.rating = 5;
     let mut publisher = KadSharedPublisher::default();
     publisher.publish_if_due(&a, &[shared], 4662, 4672);
 
@@ -5163,6 +5165,24 @@ fn kad_shared_publisher_publishes_sources_and_keywords() {
     assert!(publisher
         .published_keywords
         .contains(&(file_hash, keyword_key.0)));
+
+    let mut found_note = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let notes = a.lookup_notes(key, Duration::from_secs(2)).unwrap();
+        if notes.iter().any(|note| {
+            note.name == "Ubuntu Test Image.iso"
+                && note.comment == "imagen verificada"
+                && note.rating == 5
+                && note.size == 4096
+        }) {
+            found_note = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(found_note, "published Kad note not found");
+    assert!(publisher.published_notes.contains(&file_hash));
 }
 
 #[test]

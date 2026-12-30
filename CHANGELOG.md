@@ -1,3 +1,25 @@
+## 0.5.64 — 2026-12-30
+
+Release de notas Kad (comentarios/valoraciones distribuidas) para ficheros
+compartidos (publicada en GitHub el 2026-12-30).
+
+### Added
+- Soporte Kad2 de notas: `KADEMLIA2_SEARCH_NOTES_REQ` (`0x35`) y
+  `KADEMLIA2_PUBLISH_NOTES_REQ` (`0x45`), `KadNote`/`KadValue::Note` con
+  tags `TAG_FILENAME`, `TAG_FILESIZE`, `TAG_FILERATING` (`0xF7`) y
+  `TAG_DESCRIPTION` (`0x0B`), reemplazo por `source_id` en `ValueStore`.
+- `KadService::publish_note` / `lookup_notes` (búsqueda iterativa como
+  fuentes/keywords) y `KadSharedPublisher` publica notas de compartidos con
+  TTL de 5 h/reintento 60 s, retirándolas al borrar comentario/rating.
+- Comando `kad notes <key-hex>` con salida de nombre, rating, comentario y
+  `source_id`.
+
+### Changed
+- Tests: **541** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.64` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `a9cd67d73774693f94baba6a2135a661fc3e1b226c5696af1cded3c5d3ee079a`).
+
 ## 0.5.63 — 2026-12-30
 
 Release de comentarios, valoraciones y nombres alternativos de ficheros

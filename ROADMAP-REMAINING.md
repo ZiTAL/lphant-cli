@@ -1606,6 +1606,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.43 GB`, backups podados prev71/prev72.
 
+## BR. Release v0.5.64 (2026-12-30) — [x]
+
+- Notas Kad: `KadNote`/`KadValue::Note`, opcodes `0x35`/`0x45`, tags
+  `TAG_FILERATING`/`TAG_DESCRIPTION`, `publish_note`/`lookup_notes`,
+  publicación de notas de compartidos con TTL 5 h, `kad notes <key-hex>`.
+- Tests: **541** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `a9cd67d73774693f94baba6a2135a661fc3e1b226c5696af1cded3c5d3ee079a`);
+  release `v0.5.64` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

@@ -38,6 +38,8 @@ pub enum KadAction {
     Lookup(String),
     /// Iterative keyword lookup (`KADEMLIA2_SEARCH_KEY_REQ`).
     SearchKeyword(String),
+    /// Iterative notes/comment lookup (`KADEMLIA2_SEARCH_NOTES_REQ`).
+    Notes(String),
     /// Download one of the last keyword results.
     Download(usize),
     /// Expire stale nodes and ping the oldest node of each bucket.
@@ -471,6 +473,13 @@ fn parse_kad(rest: &str) -> Result<KadAction, ParseError> {
             }
             KadAction::SearchKeyword(key.to_string())
         }
+        "notes" => {
+            let key = tail.trim();
+            if key.is_empty() {
+                return Err(ParseError::MissingArgument("kad notes <key-hex>"));
+            }
+            KadAction::Notes(key.to_string())
+        }
         "download" => KadAction::Download(parse_usize(tail)?),
         "publish" => {
             let mut parts = tail.split_whitespace();
@@ -813,7 +822,7 @@ sted [<n>]|[/all] : stop the edk sources of a hybrid file, 'n' is the index, or 
 stbt [<n>]|[/all] : stop the bittorrent sources of a hybrid file, 'n' is the index, or stop all files
 uploads : display uploads
 shared : display your shared files
-kad [status|bootstrap <ip:port>|refresh|firewall|getpeers <key-hex>|search <key-hex>|searchkey <key-hex>|download <n>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
+kad [status|bootstrap <ip:port>|refresh|firewall|getpeers <key-hex>|search <key-hex>|searchkey <key-hex>|notes <key-hex>|download <n>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
 ipfilter [status|reload] : show or reload ipfilter.dat / ipfilter_static.dat
 bt [list|add <file.torrent|url|magnet>|pause <n>|resume <n>|remove <n> [/delete]] : BitTorrent
 bt dht : show librqbit DHT diagnostics and tracker/DHT enabled flags
@@ -869,7 +878,7 @@ mod tests {
         for command in [
             "memory",
             "threads",
-            "searchkey <key-hex>|download <n>",
+            "searchkey <key-hex>|notes <key-hex>|download <n>",
             "bt [list|add",
         ] {
             assert!(help.contains(command), "help missing {command:?}");
@@ -911,6 +920,12 @@ mod tests {
         assert_eq!(
             parse("kad searchkey 0123456789abcdef0123456789abcdef"),
             Ok(Command::Kad(KadAction::SearchKeyword(
+                "0123456789abcdef0123456789abcdef".into()
+            )))
+        );
+        assert_eq!(
+            parse("kad notes 0123456789abcdef0123456789abcdef"),
+            Ok(Command::Kad(KadAction::Notes(
                 "0123456789abcdef0123456789abcdef".into()
             )))
         );

@@ -6,7 +6,9 @@ use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
 use crate::id::NodeId;
-use crate::messages::{KadContact, KadMessage, KADEMLIA_VERSION, KAD_REQUEST_FIND_NODE};
+use crate::messages::{
+    handle_search_notes, KadContact, KadMessage, KADEMLIA_VERSION, KAD_REQUEST_FIND_NODE,
+};
 use crate::routing::RoutingTable;
 use crate::values::{KadValue, ValueStore};
 
@@ -139,6 +141,21 @@ impl KadNode {
         self.send(&KadMessage::SearchKey { key: *key }, contact.socket_addr())
     }
 
+    pub fn search_notes(
+        &self,
+        key: &NodeId,
+        file_size: u64,
+        contact: &KadContact,
+    ) -> io::Result<()> {
+        self.send(
+            &KadMessage::SearchNotes {
+                key: *key,
+                file_size,
+            },
+            contact.socket_addr(),
+        )
+    }
+
     pub fn publish(&self, key: &NodeId, value: KadValue, contact: &KadContact) -> io::Result<()> {
         let message = match value {
             KadValue::Source(source) => KadMessage::PublishSource {
@@ -150,6 +167,12 @@ impl KadNode {
                 key: *key,
                 entries: vec![keyword],
             },
+            KadValue::Note(mut note) => {
+                if note.source_id == [0; 16] {
+                    note.source_id = self.local_id.0;
+                }
+                KadMessage::PublishNotes { key: *key, note }
+            }
         };
         self.send(&message, contact.socket_addr())
     }
@@ -238,6 +261,12 @@ impl KadNode {
                     values: self.store.get(&key).to_vec(),
                 })
             }
+            KadMessage::SearchNotes { key, file_size } => Some(handle_search_notes(
+                &self.store,
+                self.local_id,
+                &key,
+                file_size,
+            )),
             KadMessage::GetPeersResponse { .. } => None,
             KadMessage::PublishSource {
                 key,
@@ -256,6 +285,10 @@ impl KadNode {
                 for entry in entries {
                     self.store.store(key, KadValue::Keyword(entry));
                 }
+                Some(KadMessage::PublishResponse { key, load: 0 })
+            }
+            KadMessage::PublishNotes { key, note } => {
+                self.store.store(key, KadValue::Note(note));
                 Some(KadMessage::PublishResponse { key, load: 0 })
             }
             KadMessage::PublishResponse { .. } => None,
@@ -410,6 +443,40 @@ mod tests {
         let (response, _) = a.receive().unwrap().expect("search key response");
         match response {
             KadMessage::GetPeersResponse { values, .. } => assert_eq!(values, vec![keyword]),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    #[test]
+    fn publish_and_search_notes_filters_by_size() {
+        let a = KadNode::bind(id(0x01), "127.0.0.1:0").unwrap();
+        let mut b = KadNode::bind(id(0x02), "127.0.0.1:0").unwrap();
+        let b_contact = contact(&b);
+        let key = id(0xCC);
+        let note = crate::values::KadNote::new([0x02; 16], "noted.bin", "muy bueno", 4, 8192);
+        let value = KadValue::Note(note.clone());
+
+        a.publish(&key, value.clone(), &b_contact).unwrap();
+        let (message, from) = b.receive().unwrap().expect("publish note");
+        b.handle(message, from).unwrap();
+        let (response, _) = a.receive().unwrap().expect("publish response");
+        assert!(matches!(response, KadMessage::PublishResponse { .. }));
+
+        a.search_notes(&key, 8192, &b_contact).unwrap();
+        let (message, from) = b.receive().unwrap().expect("search notes");
+        assert!(matches!(message, KadMessage::SearchNotes { .. }));
+        b.handle(message, from).unwrap();
+        let (response, _) = a.receive().unwrap().expect("notes response");
+        match response {
+            KadMessage::GetPeersResponse { values, .. } => assert_eq!(values, vec![value]),
+            other => panic!("unexpected {other:?}"),
+        }
+
+        a.search_notes(&key, 123, &b_contact).unwrap();
+        let (message, from) = b.receive().unwrap().expect("search notes mismatch");
+        b.handle(message, from).unwrap();
+        let (response, _) = a.receive().unwrap().expect("notes response mismatch");
+        match response {
+            KadMessage::GetPeersResponse { values, .. } => assert!(values.is_empty()),
             other => panic!("unexpected {other:?}"),
         }
     }

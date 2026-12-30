@@ -664,8 +664,10 @@ const KAD_SHARE_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 struct KadSharedPublisher {
     source_next: HashMap<[u8; 16], Instant>,
     keyword_next: HashMap<([u8; 16], [u8; 16]), Instant>,
+    note_next: HashMap<[u8; 16], Instant>,
     published_sources: HashSet<[u8; 16]>,
     published_keywords: HashSet<([u8; 16], [u8; 16])>,
+    published_notes: HashSet<[u8; 16]>,
 }
 
 impl KadSharedPublisher {
@@ -681,9 +683,11 @@ impl KadSharedPublisher {
         self.source_next.retain(|hash, _| present.contains(hash));
         self.keyword_next
             .retain(|(file_hash, _), _| present.contains(file_hash));
+        self.note_next.retain(|hash, _| present.contains(hash));
         self.published_sources.retain(|hash| present.contains(hash));
         self.published_keywords
             .retain(|(file_hash, _)| present.contains(file_hash));
+        self.published_notes.retain(|hash| present.contains(hash));
         for file in files {
             let source_due = self
                 .source_next
@@ -702,6 +706,34 @@ impl KadSharedPublisher {
                     }
                 };
                 self.source_next.insert(file.file_hash, next);
+            }
+            if !file.comment.is_empty() || file.rating > 0 {
+                let note_due = self
+                    .note_next
+                    .get(&file.file_hash)
+                    .is_none_or(|next| now >= *next);
+                if note_due {
+                    let next = match kad.publish_note(
+                        NodeId(file.file_hash),
+                        &file.name,
+                        &file.comment,
+                        file.rating,
+                        file.size,
+                    ) {
+                        Ok(count) if count > 0 => {
+                            self.published_notes.insert(file.file_hash);
+                            now + KAD_SHARE_REPUBLISH_INTERVAL
+                        }
+                        _ => {
+                            self.published_notes.remove(&file.file_hash);
+                            now + KAD_SHARE_RETRY_INTERVAL
+                        }
+                    };
+                    self.note_next.insert(file.file_hash, next);
+                }
+            } else {
+                self.note_next.remove(&file.file_hash);
+                self.published_notes.remove(&file.file_hash);
             }
             for keyword in shared_file_keywords(&file.name) {
                 let key = kad_keyword_node_id(&keyword);
@@ -5627,6 +5659,34 @@ impl Session {
                         self.kad_search_error = Some(error.to_string());
                         format!("kad searchkey: {error}\n")
                     }
+                }
+            }
+            KadAction::Notes(key) => {
+                let Some(key) = NodeId::from_hex(&key) else {
+                    return "kad notes: key must be 32 hex characters\n".to_string();
+                };
+                let Some(service) = &self.kad else {
+                    return self.render_kad();
+                };
+                match service.lookup_notes(key, Duration::from_secs(5)) {
+                    Ok(notes) if notes.is_empty() => {
+                        format!("kad: no notes found for {}\n", key.hex())
+                    }
+                    Ok(notes) => {
+                        let mut out = format!("kad: {} note(s) for {}\n", notes.len(), key.hex());
+                        for note in notes {
+                            let _ = writeln!(
+                                out,
+                                "  {} rating={}/5 comment={} source={}",
+                                note.name,
+                                note.rating,
+                                note.comment,
+                                hex(&note.source_id)
+                            );
+                        }
+                        out
+                    }
+                    Err(error) => format!("kad notes: {error}\n"),
                 }
             }
             KadAction::Download(index) => match self.download_kad(index) {

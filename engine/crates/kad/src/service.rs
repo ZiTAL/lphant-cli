@@ -16,12 +16,19 @@ use std::time::{Duration, Instant};
 use crate::id::NodeId;
 use crate::messages::{KadContact, KadMessage};
 use crate::node::KadNode;
-use crate::values::{KadKeyword, KadSource, KadValue};
+use crate::values::{KadKeyword, KadNote, KadSource, KadValue};
 
 /// How often the background loop expires nodes and pings stale buckets.
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(60);
 /// Nodes not seen for this long are dropped.
 const MAX_NODE_AGE: u64 = 3_600;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LookupKind {
+    Sources,
+    Keywords,
+    Notes,
+}
 
 /// Snapshot of a running Kad node for `kad status`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,12 +187,12 @@ impl KadService {
     /// The receive loop is paused for the duration of the call (the node
     /// mutex is held), so the answers are collected here.
     pub fn lookup_sources(&self, key: NodeId, timeout: Duration) -> io::Result<Vec<KadSource>> {
-        let values = self.lookup_values(key, timeout, false)?;
+        let values = self.lookup_values(key, timeout, LookupKind::Sources)?;
         Ok(values
             .into_iter()
             .filter_map(|value| match value {
                 KadValue::Source(source) => Some(source),
-                KadValue::Keyword(_) => None,
+                _ => None,
             })
             .collect())
     }
@@ -195,12 +202,24 @@ impl KadService {
     /// Mirrors [`Self::lookup_sources`] with `SearchKey` requests and
     /// returns only the [`KadKeyword`] values found under `key`.
     pub fn lookup_keywords(&self, key: NodeId, timeout: Duration) -> io::Result<Vec<KadKeyword>> {
-        let values = self.lookup_values(key, timeout, true)?;
+        let values = self.lookup_values(key, timeout, LookupKind::Keywords)?;
         Ok(values
             .into_iter()
             .filter_map(|value| match value {
                 KadValue::Keyword(keyword) => Some(keyword),
-                KadValue::Source(_) => None,
+                _ => None,
+            })
+            .collect())
+    }
+
+    /// Iterative notes lookup (`KADEMLIA2_SEARCH_NOTES_REQ`).
+    pub fn lookup_notes(&self, key: NodeId, timeout: Duration) -> io::Result<Vec<KadNote>> {
+        let values = self.lookup_values(key, timeout, LookupKind::Notes)?;
+        Ok(values
+            .into_iter()
+            .filter_map(|value| match value {
+                KadValue::Note(note) => Some(note),
+                _ => None,
             })
             .collect())
     }
@@ -209,7 +228,7 @@ impl KadService {
         &self,
         key: NodeId,
         timeout: Duration,
-        keywords: bool,
+        kind: LookupKind,
     ) -> io::Result<Vec<KadValue>> {
         self.with_node(|node| {
             let deadline = Instant::now() + timeout;
@@ -277,10 +296,10 @@ impl KadService {
                     break;
                 }
                 for contact in &batch {
-                    if keywords {
-                        node.search_key(&key, contact)?;
-                    } else {
-                        node.get_peers(&key, contact)?;
+                    match kind {
+                        LookupKind::Sources => node.get_peers(&key, contact)?,
+                        LookupKind::Keywords => node.search_key(&key, contact)?,
+                        LookupKind::Notes => node.search_notes(&key, 0, contact)?,
                     }
                 }
 
@@ -293,10 +312,10 @@ impl KadService {
                             } = &message
                             {
                                 for value in returned {
-                                    let wanted = if keywords {
-                                        value.is_keyword()
-                                    } else {
-                                        value.is_source()
+                                    let wanted = match kind {
+                                        LookupKind::Sources => value.is_source(),
+                                        LookupKind::Keywords => value.is_keyword(),
+                                        LookupKind::Notes => value.is_note(),
                                     };
                                     if wanted && !values.contains(value) {
                                         values.push(value.clone());
@@ -331,6 +350,19 @@ impl KadService {
             }
             Ok(contacts.len())
         })
+    }
+
+    /// Publishes a comment/rating note for `key` using our local Kad id.
+    pub fn publish_note(
+        &self,
+        key: NodeId,
+        name: &str,
+        comment: &str,
+        rating: u8,
+        size: u64,
+    ) -> io::Result<usize> {
+        let note = KadNote::new(self.id.0, name, comment, rating, size);
+        self.publish(key, KadValue::Note(note))
     }
 }
 

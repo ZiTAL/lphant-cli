@@ -11,7 +11,9 @@ use flate2::read::ZlibDecoder;
 
 use crate::id::NodeId;
 use crate::routing::RoutingTable;
-use crate::values::{read_tag_list, write_tag_list, KadKeyword, KadSource, KadValue, ValueStore};
+use crate::values::{
+    read_tag_list, write_tag_list, KadKeyword, KadNote, KadSource, KadValue, ValueStore,
+};
 use crate::wire::{invalid, ip_from_wire, ip_to_wire, Reader};
 
 /// Plain Kad protocol byte.
@@ -45,9 +47,11 @@ pub enum KadOpcode {
     FindNodeResponse = 0x29,
     SearchKeyRequest = 0x33,
     SearchSourceRequest = 0x34,
+    SearchNotesRequest = 0x35,
     SearchResponse = 0x3B,
     PublishKeyRequest = 0x43,
     PublishSourceRequest = 0x44,
+    PublishNotesRequest = 0x45,
     PublishResponse = 0x4B,
     FirewallRequest = 0x50,
     Firewall2Request = 0x53,
@@ -65,9 +69,11 @@ impl KadOpcode {
             0x29 => Self::FindNodeResponse,
             0x33 => Self::SearchKeyRequest,
             0x34 => Self::SearchSourceRequest,
+            0x35 => Self::SearchNotesRequest,
             0x3B => Self::SearchResponse,
             0x43 => Self::PublishKeyRequest,
             0x44 => Self::PublishSourceRequest,
+            0x45 => Self::PublishNotesRequest,
             0x4B => Self::PublishResponse,
             0x50 => Self::FirewallRequest,
             0x53 => Self::Firewall2Request,
@@ -179,6 +185,8 @@ pub enum KadMessage {
     GetPeers { key: NodeId },
     /// `KADEMLIA2_SEARCH_KEY_REQ` (keyword hash target, start=0).
     SearchKey { key: NodeId },
+    /// `KADEMLIA2_SEARCH_NOTES_REQ` (file hash target + optional size).
+    SearchNotes { key: NodeId, file_size: u64 },
     /// `KADEMLIA2_SEARCH_RES`: values for `key`.
     GetPeersResponse {
         sender: NodeId,
@@ -196,6 +204,8 @@ pub enum KadMessage {
         key: NodeId,
         entries: Vec<KadKeyword>,
     },
+    /// `KADEMLIA2_PUBLISH_NOTES_REQ`.
+    PublishNotes { key: NodeId, note: KadNote },
     /// `KADEMLIA2_PUBLISH_RES`.
     PublishResponse { key: NodeId, load: u8 },
     /// `KADEMLIA_FIREWALLED_REQ`.
@@ -221,9 +231,11 @@ impl KadMessage {
             Self::BootstrapResponse { .. } => KadOpcode::BootstrapResponse,
             Self::GetPeers { .. } => KadOpcode::SearchSourceRequest,
             Self::SearchKey { .. } => KadOpcode::SearchKeyRequest,
+            Self::SearchNotes { .. } => KadOpcode::SearchNotesRequest,
             Self::GetPeersResponse { .. } => KadOpcode::SearchResponse,
             Self::PublishSource { .. } => KadOpcode::PublishSourceRequest,
             Self::PublishKeyword { .. } => KadOpcode::PublishKeyRequest,
+            Self::PublishNotes { .. } => KadOpcode::PublishNotesRequest,
             Self::PublishResponse { .. } => KadOpcode::PublishResponse,
             Self::FirewallRequest { .. } => KadOpcode::FirewallRequest,
             Self::Firewall2Request { .. } => KadOpcode::Firewall2Request,
@@ -277,6 +289,10 @@ impl KadMessage {
                 out.extend_from_slice(&key.0);
                 out.extend_from_slice(&0u16.to_le_bytes());
             }
+            Self::SearchNotes { key, file_size } => {
+                out.extend_from_slice(&key.0);
+                out.extend_from_slice(&file_size.to_le_bytes());
+            }
             Self::GetPeersResponse {
                 sender,
                 key,
@@ -310,6 +326,12 @@ impl KadMessage {
                     let value = KadValue::Keyword(entry.clone());
                     write_tag_list(&mut out, &value.tags(false));
                 }
+            }
+            Self::PublishNotes { key, note } => {
+                out.extend_from_slice(&key.0);
+                out.extend_from_slice(&note.source_id);
+                let value = KadValue::Note(note.clone());
+                write_tag_list(&mut out, &value.tags(false));
             }
             Self::PublishResponse { key, load } => {
                 out.extend_from_slice(&key.0);
@@ -434,6 +456,12 @@ impl KadMessage {
                 // Optional restrictive search tree bytes are ignored.
                 Self::SearchKey { key }
             }
+            KadOpcode::SearchNotesRequest => {
+                let key = read_id(&mut reader)?;
+                let file_size = reader.read_u64_le()?;
+                require_empty(&reader, "SearchNotes")?;
+                Self::SearchNotes { key, file_size }
+            }
             KadOpcode::SearchResponse => {
                 let sender = read_id(&mut reader)?;
                 let key = read_id(&mut reader)?;
@@ -489,6 +517,18 @@ impl KadMessage {
                 }
                 require_empty(&reader, "PublishKeyword")?;
                 Self::PublishKeyword { key, entries }
+            }
+            KadOpcode::PublishNotesRequest => {
+                let key = read_id(&mut reader)?;
+                let source_id = read_id(&mut reader)?;
+                let tags = read_tag_list(&mut reader)?;
+                require_empty(&reader, "PublishNotes")?;
+                let Some(KadValue::Note(mut note)) = KadValue::from_tags(source_id, &tags, 0)
+                else {
+                    return Err(invalid("PublishNotes tags do not describe a note"));
+                };
+                note.source_id = source_id.0;
+                Self::PublishNotes { key, note }
             }
             KadOpcode::PublishResponse => {
                 let key = read_id(&mut reader)?;
@@ -583,6 +623,30 @@ pub fn handle_search_key(store: &ValueStore, sender: NodeId, key: &NodeId) -> Ka
         sender,
         key: *key,
         values: store.get(key).to_vec(),
+    }
+}
+
+/// Builds a notes search response for `key`, optionally filtering to a
+/// known file size.
+pub fn handle_search_notes(
+    store: &ValueStore,
+    sender: NodeId,
+    key: &NodeId,
+    file_size: u64,
+) -> KadMessage {
+    let values = store
+        .get(key)
+        .iter()
+        .filter(|value| match value {
+            KadValue::Note(note) => file_size == 0 || note.size == 0 || note.size == file_size,
+            _ => false,
+        })
+        .cloned()
+        .collect();
+    KadMessage::GetPeersResponse {
+        sender,
+        key: *key,
+        values,
     }
 }
 

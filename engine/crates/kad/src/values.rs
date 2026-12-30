@@ -19,6 +19,10 @@ pub const TAG_FILENAME: u8 = 0x01;
 pub const TAG_FILESIZE: u8 = 0x02;
 /// Tag id of `TAG_SOURCES`.
 pub const TAG_SOURCES: u8 = 0x15;
+/// Tag id of `TAG_DESCRIPTION` (Kad note comment).
+pub const TAG_DESCRIPTION: u8 = 0x0B;
+/// Tag id of `TAG_FILERATING` (Kad note rating).
+pub const TAG_FILERATING: u8 = 0xF7;
 /// Tag id of `TAG_ENCRYPTION`.
 pub const TAG_ENCRYPTION: u8 = 0xF3;
 /// Tag id of `TAG_SOURCEUPORT`.
@@ -297,11 +301,40 @@ impl KadKeyword {
     }
 }
 
+/// A comment/rating note attached to a file hash by a Kad node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KadNote {
+    pub source_id: [u8; 16],
+    pub name: String,
+    pub comment: String,
+    pub rating: u8,
+    pub size: u64,
+}
+
+impl KadNote {
+    pub fn new(
+        source_id: [u8; 16],
+        name: impl Into<String>,
+        comment: impl Into<String>,
+        rating: u8,
+        size: u64,
+    ) -> Self {
+        Self {
+            source_id,
+            name: name.into(),
+            comment: comment.into(),
+            rating: rating.min(5),
+            size,
+        }
+    }
+}
+
 /// One value stored under a Kad key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KadValue {
     Source(KadSource),
     Keyword(KadKeyword),
+    Note(KadNote),
 }
 
 impl KadValue {
@@ -313,10 +346,15 @@ impl KadValue {
         matches!(self, Self::Keyword(_))
     }
 
+    pub fn is_note(&self) -> bool {
+        matches!(self, Self::Note(_))
+    }
+
     pub(crate) fn answer_id(&self) -> NodeId {
         match self {
             Self::Keyword(keyword) => NodeId(keyword.file_hash),
             Self::Source(_) => NodeId([0u8; 16]),
+            Self::Note(note) => NodeId(note.source_id),
         }
     }
 
@@ -340,6 +378,22 @@ impl KadValue {
                 KadTag::string(TAG_FILENAME, keyword.name.clone()),
                 KadTag::int(TAG_FILESIZE, keyword.size),
             ],
+            Self::Note(note) => {
+                let mut tags = Vec::with_capacity(4);
+                if !note.name.is_empty() {
+                    tags.push(KadTag::string(TAG_FILENAME, note.name.clone()));
+                }
+                if note.size > 0 {
+                    tags.push(KadTag::int(TAG_FILESIZE, note.size));
+                }
+                if note.rating > 0 {
+                    tags.push(KadTag::int(TAG_FILERATING, u64::from(note.rating)));
+                }
+                if !note.comment.is_empty() {
+                    tags.push(KadTag::string(TAG_DESCRIPTION, note.comment.clone()));
+                }
+                tags
+            }
         }
     }
 
@@ -377,16 +431,29 @@ impl KadValue {
         let name = tags
             .iter()
             .find(|tag| tag.is_id(TAG_FILENAME))
-            .and_then(KadTag::as_str)?;
+            .and_then(KadTag::as_str);
         let size = tags
             .iter()
             .find(|tag| tag.is_id(TAG_FILESIZE))
-            .and_then(KadTag::as_u64)?;
-        Some(Self::Keyword(KadKeyword::new(
-            answer_id.0,
-            name.to_string(),
-            size,
-        )))
+            .and_then(KadTag::as_u64);
+        let comment = tags
+            .iter()
+            .find(|tag| tag.is_id(TAG_DESCRIPTION))
+            .and_then(KadTag::as_str);
+        let rating = tags
+            .iter()
+            .find(|tag| tag.is_id(TAG_FILERATING))
+            .and_then(KadTag::as_u64);
+        if comment.is_some() || rating.is_some() {
+            return Some(Self::Note(KadNote::new(
+                answer_id.0,
+                name.unwrap_or(""),
+                comment.unwrap_or(""),
+                rating.unwrap_or(0).min(5) as u8,
+                size.unwrap_or(0),
+            )));
+        }
+        Some(Self::Keyword(KadKeyword::new(answer_id.0, name?, size?)))
     }
 }
 
@@ -404,6 +471,17 @@ impl ValueStore {
     /// Stores `value` under `key`; returns `true` if it was newly added.
     pub fn store(&mut self, key: NodeId, value: KadValue) -> bool {
         let values = self.entries.entry(key).or_default();
+        if let KadValue::Note(note) = &value {
+            if let Some(existing) = values.iter_mut().find(|current| {
+                matches!(current, KadValue::Note(known) if known.source_id == note.source_id)
+            }) {
+                if *existing == value {
+                    return false;
+                }
+                *existing = value;
+                return true;
+            }
+        }
         if values.contains(&value) {
             false
         } else {
@@ -531,5 +609,27 @@ mod tests {
         assert!(store.contains(&other));
         store.clear();
         assert!(store.is_empty());
+    }
+    #[test]
+    fn note_tags_round_trip_and_replace_by_source_id() {
+        let source_id = NodeId([0x42; 16]);
+        let value = KadValue::Note(KadNote::new(
+            source_id.0,
+            "note.bin",
+            "buen archivo",
+            4,
+            4096,
+        ));
+        let tags = round_trip_tags(&value);
+        let parsed = KadValue::from_tags(source_id, &tags, 0).unwrap();
+        assert_eq!(parsed, value);
+
+        let key = NodeId([0x99; 16]);
+        let mut store = ValueStore::new();
+        assert!(store.store(key, value.clone()));
+        assert!(!store.store(key, value.clone()));
+        let updated = KadValue::Note(KadNote::new(source_id.0, "note.bin", "excelente", 5, 4096));
+        assert!(store.store(key, updated.clone()));
+        assert_eq!(store.get(&key), &[updated]);
     }
 }

@@ -17,4 +17,4 @@ pub use messages::{
 pub use node::KadNode;
 pub use routing::{Node, RoutingTable};
 pub use service::{KadService, KadStatus};
-pub use values::{KadKeyword, KadSource, KadValue, ValueStore};
+pub use values::{KadKeyword, KadNote, KadSource, KadValue, ValueStore};
