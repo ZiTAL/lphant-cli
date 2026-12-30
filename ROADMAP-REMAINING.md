@@ -1588,6 +1588,17 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.47 GB`, backups podados prev70/prev71.
 
+## BQ. Release v0.5.63 (2026-12-30) — [x]
+
+- Comentarios/ratings eDonkey: `OP_FILEDESC` saliente en uploads y
+  recepción en downloader, persistencia `.part.met` (tags nombrados),
+  rating de resultados de búsqueda, `setcomment`/`setrating`,
+  `filecomments`/`filenames` enriquecidos y `set_shared_note`.
+- Tests: **539** (+6); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `615747c2e88ee9d8c76789be9b48d415a04957c8eaa3e6ff96cc7845f20e9ec2`);
+  release `v0.5.63` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

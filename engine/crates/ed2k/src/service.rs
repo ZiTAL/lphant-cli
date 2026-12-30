@@ -23,9 +23,10 @@ use lphant_core::rate_limit::TokenBucket;
 use lphant_ipfilter::IpFilterHandle;
 
 use crate::client::{
-    parse_found_sources, parse_found_sources_obfuscated, AcceptUploadRequest, BlockRequest,
-    BlockRequestI64, ClientHello, FileStatus, HelloInfo, SetRequestFileId, Source, SourcesRequest,
-    SourcesResult, StartUploadRequest, MAX_SOURCE_EXCHANGE_SOURCES,
+    file_description_packet, parse_found_sources, parse_found_sources_obfuscated,
+    AcceptUploadRequest, BlockRequest, BlockRequestI64, ClientHello, FileStatus, HelloInfo,
+    SetRequestFileId, Source, SourcesRequest, SourcesResult, StartUploadRequest,
+    MAX_SOURCE_EXCHANGE_SOURCES,
 };
 use crate::connection::{Connection, ServerConnection};
 use crate::dead_sources::{DeadSources, FailureKind};
@@ -111,6 +112,10 @@ pub struct SharedFile {
     /// slots for peers requesting this file. Inherited from
     /// `Download.up_priority` when the file is shared from a download.
     pub priority: u8,
+    /// Shared-file comment sent via eMule `OP_FILEDESC`.
+    pub comment: String,
+    /// Shared-file rating `0..=5` sent via eMule `OP_FILEDESC`.
+    pub rating: u8,
 }
 
 impl SharedFile {
@@ -121,6 +126,8 @@ impl SharedFile {
             size,
             path,
             priority: PRIORITY_NORMAL,
+            comment: String::new(),
+            rating: 0,
         }
     }
 
@@ -133,6 +140,8 @@ impl SharedFile {
             size: download.size,
             path,
             priority: download.up_priority,
+            comment: download.comment.clone(),
+            rating: download.rating.min(5),
         }
     }
 }
@@ -485,6 +494,18 @@ impl Ed2kService {
         match lock(&self.shared).get_mut(file_hash) {
             Some(shared) => {
                 shared.priority = priority;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Updates the comment/rating sent to peers for a shared file.
+    pub fn set_shared_note(&self, file_hash: &[u8; 16], comment: &str, rating: u8) -> bool {
+        match lock(&self.shared).get_mut(file_hash) {
+            Some(shared) => {
+                shared.comment = comment.to_string();
+                shared.rating = rating.min(5);
                 true
             }
             None => false,
@@ -862,6 +883,17 @@ fn no_file_packet(file_hash: [u8; 16]) -> Packet {
     )
 }
 
+fn send_file_description(
+    connection: &mut Connection,
+    shared: &SharedFile,
+    comments_version: u32,
+) -> io::Result<()> {
+    if comments_version >= 1 && (shared.rating > 0 || !shared.comment.is_empty()) {
+        connection.send(&file_description_packet(shared.rating, &shared.comment))?;
+    }
+    Ok(())
+}
+
 fn file_name_answer_packet(shared: &SharedFile) -> Packet {
     let mut payload = shared.file_hash.to_vec();
     let mut bytes = shared.name.as_bytes();
@@ -958,6 +990,7 @@ fn handle_upload_peer(
 
     let user_hash = hello.user_hash;
     let requester_exchange_version = hello.source_exchange_version();
+    let requester_comments_version = hello.comments_version();
     let requester_id = hello.user_id;
     let requester_port = hello.tcp_port;
     let user_name = hello
@@ -1127,6 +1160,15 @@ fn handle_upload_peer(
                     {
                         break;
                     }
+                    if send_file_description(
+                        &mut connection,
+                        &shared_file,
+                        requester_comments_version,
+                    )
+                    .is_err()
+                    {
+                        break;
+                    }
                 } else if connection.send(&no_file_packet(file_hash)).is_err() {
                     break;
                 }
@@ -1152,12 +1194,17 @@ fn handle_upload_peer(
                 let Ok(start) = StartUploadRequest::parse(&packet.payload) else {
                     break;
                 };
-                if !lock(shared).contains_key(&start.file_hash) {
+                let Some(shared_file) = lock(shared).get(&start.file_hash).cloned() else {
                     let _ = connection.send(&no_file_packet(start.file_hash));
                     break;
-                }
+                };
                 requested = Some(start.file_hash);
                 if connection.send(&AcceptUploadRequest.to_packet()).is_err() {
+                    break;
+                }
+                if send_file_description(&mut connection, &shared_file, requester_comments_version)
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -4657,6 +4704,8 @@ mod tests {
             size: data.len() as u64,
             path: path.clone(),
             priority: PRIORITY_NORMAL,
+            comment: String::new(),
+            rating: 0,
         };
         let packet = hashset_answer_packet(&shared).unwrap();
         assert_eq!(packet.command, ClientCommand::HashSetAnswer as u8);
@@ -5626,5 +5675,76 @@ mod reputation_integration_tests {
             now
         ));
         assert_eq!(lock(&reputation).stats(now).corrupt_bytes, 10_000);
+    }
+    #[test]
+    fn upload_peer_sends_file_description_to_new_clients() {
+        let hash = [0x91; 16];
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let config = Ed2kConfig::new(addr);
+        let mut shared_file =
+            SharedFile::new(hash, "rated.bin", 10, std::path::PathBuf::from("/dev/null"));
+        shared_file.comment = "muy bueno".into();
+        shared_file.rating = 4;
+        let shared = Arc::new(Mutex::new(HashMap::from([(hash, shared_file)])));
+        let sources = Arc::new(Mutex::new(HashMap::new()));
+        let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
+        let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
+        let credits = Arc::new(Mutex::new(CreditLedger::default()));
+        let file_uploaded = Arc::new(Mutex::new(HashMap::new()));
+        let reputation = Arc::new(Mutex::new(PeerReputation::default()));
+        let worker = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            handle_upload_peer(
+                stream,
+                &config,
+                &shared,
+                &sources,
+                &uploads,
+                &fair_uploads,
+                &credits,
+                &file_uploaded,
+                &reputation,
+            );
+        });
+        let mut client = Connection::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let hello = ClientHello {
+            user_hash: [0x66; 16],
+            user_id: u32::from_le_bytes([10, 0, 0, 50]),
+            tcp_port: 6000,
+            user_name: "requester".into(),
+            udp_port: 0,
+            server_ip: 0,
+            server_port: 0,
+            response: false,
+        };
+        client.send(&hello.to_packet()).unwrap();
+        let answer = client.recv().unwrap();
+        assert_eq!(answer.command, ClientCommand::HelloAnswer as u8);
+        client
+            .send(&SetRequestFileId { file_hash: hash }.to_packet())
+            .unwrap();
+        assert_eq!(
+            client.recv().unwrap().command,
+            ClientCommand::FileState as u8
+        );
+        client
+            .send(&StartUploadRequest { file_hash: hash }.to_packet())
+            .unwrap();
+        let mut description = None;
+        for _ in 0..2 {
+            let packet = client.recv().unwrap();
+            if packet.protocol == ProtocolType::EMule
+                && packet.command == ClientCommandExt::FileDescription as u8
+            {
+                description = Some(crate::client::parse_file_description(&packet.payload).unwrap());
+            }
+        }
+        assert_eq!(description, Some((4, "muy bueno".to_string())));
+        drop(client);
+        worker.join().unwrap();
     }
 }

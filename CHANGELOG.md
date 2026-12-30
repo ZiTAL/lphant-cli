@@ -1,3 +1,29 @@
+## 0.5.63 — 2026-12-30
+
+Release de comentarios, valoraciones y nombres alternativos de ficheros
+eDonkey (publicada en GitHub el 2026-12-30).
+
+### Added
+- Intercambio eMule `OP_FILEDESC`: el downloader adjunta al `Download`
+  comentario/rating recibidos de peers; el uploader envía comentario/rating
+  de `SharedFile` si el peer anuncia `comments_version >= 1` (hello `0xFA`).
+- `Download.comment`/`Download.rating` persistidos como tags nombrados
+  `lphantComment`/`lphantRating` en `.part.met`, con parser tolerante a
+  UTF-8/Latin-1 y rating limitado a `0..=5`.
+- Rating de resultados de búsqueda eDonkey (`0xF7`, byte bajo / 51) visible
+  en `displaysearch`.
+- Comandos `setcomment <n> <texto>` y `setrating <n> <0-5>`; `filecomments`
+  muestra rating/comentario y `filenames` incluye nombres alternativos de
+  resultados eDonkey/Kad para el mismo hash.
+- `Ed2kService::set_shared_note` sincroniza notas con ficheros compartidos
+  (incluido el refresco de `SharedFolders`).
+
+### Changed
+- Tests: **539** (+6); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.63` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `615747c2e88ee9d8c76789be9b48d415a04957c8eaa3e6ff96cc7845f20e9ec2`).
+
 ## 0.5.62 — 2026-12-30
 
 Release que sirve contenido de ficheros compartidos por HTTP con `Range`

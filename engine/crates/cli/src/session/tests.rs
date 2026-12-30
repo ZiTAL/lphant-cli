@@ -5378,3 +5378,47 @@ fn alt_speed_schedule_parses_and_activates_window() {
     let status = session.render_status();
     assert!(status.contains("Alt speeds: active") || status.contains("Alt speeds: inactive"));
 }
+
+#[test]
+fn file_comments_ratings_and_alternative_names_update_and_render() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.add_link(&sample_link("info.bin", 0x22, 20));
+    assert_eq!(session.downloads.len(), 1);
+    session.set_search_results(vec![match_search_item("alt-info.bin", 20, [0x22; 16])]);
+    session
+        .kad_search_results
+        .push(KadKeyword::new([0x22; 16], "kad-info.bin", 20));
+
+    let names = session.handle(Command::FileNames { index: 0 });
+    assert!(names.contains("info.bin"), "{names}");
+    assert!(names.contains("alt-info.bin"), "{names}");
+    assert!(names.contains("kad-info.bin"), "{names}");
+
+    let output = session.set_file_comment(0, "muy bueno".into());
+    assert!(output.contains("muy bueno"), "{output}");
+    let output = session.set_file_rating(0, 4);
+    assert!(output.contains("4/5"), "{output}");
+    let comments = session.handle(Command::FileComments { index: 0 });
+    assert!(comments.contains("Rating: 4/5"), "{comments}");
+    assert!(comments.contains("Comment: muy bueno"), "{comments}");
+    assert!(session.set_file_rating(0, 9).contains("between 0 and 5"));
+    assert!(session
+        .render_file_comments(9)
+        .contains("invalid file index"));
+
+    assert_eq!(
+        crate::command::parse("setcomment 0 hola mundo").unwrap(),
+        Command::SetFileComment {
+            index: 0,
+            comment: "hola mundo".into(),
+        }
+    );
+    assert_eq!(
+        crate::command::parse("setrating 0 5").unwrap(),
+        Command::SetFileRating {
+            index: 0,
+            rating: 5
+        }
+    );
+    assert!(crate::command::parse("setrating 0 6").is_err());
+}

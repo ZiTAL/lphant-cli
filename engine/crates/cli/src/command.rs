@@ -140,6 +140,14 @@ pub enum Command {
     FileComments {
         index: usize,
     },
+    SetFileComment {
+        index: usize,
+        comment: String,
+    },
+    SetFileRating {
+        index: usize,
+        rating: u8,
+    },
     Cancel {
         index: usize,
     },
@@ -229,6 +237,7 @@ pub enum ParseError {
     InvalidKadAction(String),
     InvalidBtAction(String),
     InvalidIpFilterAction(String),
+    InvalidRating(String),
 }
 
 impl fmt::Display for ParseError {
@@ -242,6 +251,7 @@ impl fmt::Display for ParseError {
             Self::InvalidKadAction(value) => write!(f, "invalid kad action: {value}"),
             Self::InvalidBtAction(value) => write!(f, "invalid bt action: {value}"),
             Self::InvalidIpFilterAction(value) => write!(f, "invalid ipfilter action: {value}"),
+            Self::InvalidRating(value) => write!(f, "invalid rating: {value}"),
         }
     }
 }
@@ -310,6 +320,25 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         "filecomments" => Command::FileComments {
             index: parse_usize(rest)?,
         },
+        "setcomment" => {
+            let (index, comment) = split_head(rest.trim_start());
+            Command::SetFileComment {
+                index: parse_usize(index)?,
+                comment: comment.trim().to_string(),
+            }
+        }
+        "setrating" => {
+            let (index, rating) = split_head(rest.trim());
+            let index = parse_usize(index)?;
+            let value = rating.trim();
+            let rating: u8 = value
+                .parse()
+                .map_err(|_| ParseError::InvalidRating(value.to_string()))?;
+            if rating > 5 {
+                return Err(ParseError::InvalidRating(value.to_string()));
+            }
+            Command::SetFileRating { index, rating }
+        }
         "cancel" => Command::Cancel {
             index: parse_usize(rest)?,
         },
@@ -761,6 +790,8 @@ exit or quit or bye or close : exit lphant
 fileinfo <n> : display file information, 'n' is the index
 filecomments <n> : display file comments, 'n' is the index
 filenames <n> : display file names, 'n' is the index
+setcomment <n> <text> : set the comment for file 'n'
+setrating <n> <0-5> : set the rating for file 'n' 
 files [/started] [/stopped] [/L] [/D]: display downloads
 help : this help
 memory : display memory usage

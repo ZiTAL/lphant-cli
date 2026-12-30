@@ -2042,6 +2042,8 @@ impl Session {
             Command::FileInfo { index } => self.render_file_info(index),
             Command::FileNames { index } => self.render_file_names(index),
             Command::FileComments { index } => self.render_file_comments(index),
+            Command::SetFileComment { index, comment } => self.set_file_comment(index, comment),
+            Command::SetFileRating { index, rating } => self.set_file_rating(index, rating),
             Command::DisplaySearch {
                 limit,
                 sort,
@@ -3244,17 +3246,91 @@ impl Session {
     }
 
     pub fn render_file_names(&self, index: usize) -> String {
-        match self.downloads.get(index) {
-            Some(download) => format!("Names for file {}:\n  {}\n", download.name, download.name),
-            None => "filenames: invalid file index\n".to_string(),
+        let Some(download) = self.downloads.get(index) else {
+            return "filenames: invalid file index\n".to_string();
+        };
+        let mut names = vec![download.name.clone()];
+        for item in &self.search_results {
+            if item.hash == download.file_hash {
+                if let Some(name) = item.name() {
+                    if !names.iter().any(|known| known == name) {
+                        names.push(name.to_string());
+                    }
+                }
+            }
         }
+        for keyword in &self.kad_search_results {
+            if keyword.file_hash == download.file_hash
+                && !names.iter().any(|known| known == &keyword.name)
+            {
+                names.push(keyword.name.clone());
+            }
+        }
+        let mut out = format!("Names for file {}:\n", download.name);
+        for name in names {
+            let _ = writeln!(out, "  {name}");
+        }
+        out
     }
 
     pub fn render_file_comments(&self, index: usize) -> String {
-        match self.downloads.get(index) {
-            Some(download) => format!("Comments for file {}:\nNone\n", download.name),
-            None => "filecomments: invalid file index\n".to_string(),
+        let Some(download) = self.downloads.get(index) else {
+            return "filecomments: invalid file index\n".to_string();
+        };
+        if download.comment.is_empty() && download.rating == 0 {
+            return format!("Comments for file {}:\nNone\n", download.name);
         }
+        let mut out = format!("Comments for file {}:\n", download.name);
+        if download.rating > 0 {
+            let _ = writeln!(out, "  Rating: {}/5", download.rating);
+        }
+        if !download.comment.is_empty() {
+            let _ = writeln!(out, "  Comment: {}", download.comment);
+        }
+        out
+    }
+
+    pub fn set_file_comment(&mut self, index: usize, comment: String) -> String {
+        let Some(download) = self.downloads.get_mut(index) else {
+            return "setcomment: invalid file index\n".to_string();
+        };
+        download.comment = comment.trim().to_string();
+        let hash = download.file_hash;
+        let name = download.name.clone();
+        let comment = download.comment.clone();
+        let rating = download.rating;
+        if let Some(service) = &self.ed2k {
+            service.set_shared_note(&hash, &comment, rating);
+        }
+        if let Err(error) = self.persist_downloads() {
+            return format!("setcomment: {error}\n");
+        }
+        let shown = if comment.is_empty() {
+            "None"
+        } else {
+            comment.as_str()
+        };
+        format!("Comment for file {name}: {shown}\n")
+    }
+
+    pub fn set_file_rating(&mut self, index: usize, rating: u8) -> String {
+        if rating > 5 {
+            return "setrating: rating must be between 0 and 5\n".to_string();
+        }
+        let Some(download) = self.downloads.get_mut(index) else {
+            return "setrating: invalid file index\n".to_string();
+        };
+        download.rating = rating;
+        let hash = download.file_hash;
+        let name = download.name.clone();
+        let comment = download.comment.clone();
+        if let Some(service) = &self.ed2k {
+            service.set_shared_note(&hash, &comment, rating);
+        }
+        if let Err(error) = self.persist_downloads() {
+            return format!("setrating: {error}\n");
+        }
+        format!("Rating for file {name}: {rating}/5\n")
     }
 
     pub fn display_search(
@@ -4526,6 +4602,7 @@ impl Session {
                         service,
                         &self.config,
                         &self.completed_paths,
+                        &self.downloads,
                         &result.files,
                         &result.deferred,
                     );
@@ -5947,12 +6024,17 @@ impl Session {
 
         let mut out = String::new();
         for (index, item) in results.iter().enumerate() {
+            let rating = item
+                .rating()
+                .filter(|rating| *rating > 0)
+                .map(|rating| format!(" rating={rating}/5"))
+                .unwrap_or_default();
             let _ = writeln!(
                 out,
-                "{index:>4}: {} ({} bytes) sources={}",
+                "{index:>4}: {} ({} bytes) sources={}{rating}",
                 item.name().unwrap_or("(unnamed)"),
                 item.size64().unwrap_or(0),
-                item.sources().unwrap_or(0)
+                item.sources().unwrap_or(0),
             );
         }
         out
@@ -6574,6 +6656,7 @@ fn sync_shared_folders(
     service: &Ed2kService,
     config: &Config,
     completed_paths: &HashMap<[u8; 16], PathBuf>,
+    downloads: &DownloadQueue,
     desired: &[SharedFolderFile],
     deferred: &[PathBuf],
 ) {
@@ -6628,6 +6711,12 @@ fn sync_shared_folders(
             let _ = service.share_file_with_priority(hash, name, size, path, *priority);
         } else {
             let _ = service.share_file(hash, name, size, path);
+        }
+        if let Some(download) = downloads
+            .find_by_hash(&hash)
+            .and_then(|index| downloads.get(index))
+        {
+            service.set_shared_note(&hash, &download.comment, download.rating);
         }
     }
 }

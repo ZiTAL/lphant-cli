@@ -9,9 +9,10 @@ use lphant_core::md4::md4;
 use lphant_core::partfile::BlockStore;
 
 use crate::client::{
-    AcceptUploadRequest, BlockRequest, BlockRequestI64, ClientHello, CompressedPart,
-    CompressedPartI64, FileStatus, HashSetRequest, HashSetResponse, HelloInfo, SendingPart,
-    SendingPartI64, SetRequestFileId, Source, SourcesRequest, SourcesResult, StartUploadRequest,
+    parse_file_description, AcceptUploadRequest, BlockRequest, BlockRequestI64, ClientHello,
+    CompressedPart, CompressedPartI64, FileStatus, HashSetRequest, HashSetResponse, HelloInfo,
+    SendingPart, SendingPartI64, SetRequestFileId, Source, SourcesRequest, SourcesResult,
+    StartUploadRequest,
 };
 use crate::connection::Connection;
 use crate::download::Download;
@@ -275,14 +276,34 @@ fn wait_for_hello_answer(connection: &mut Connection) -> io::Result<HelloInfo> {
     }
 }
 
+fn apply_file_description(packet: &Packet, download: &mut Download) -> bool {
+    if packet.protocol != ProtocolType::EMule
+        || packet.command != ClientCommandExt::FileDescription as u8
+    {
+        return false;
+    }
+    if let Ok((rating, comment)) = parse_file_description(&packet.payload) {
+        if rating > 0 {
+            download.rating = rating;
+        }
+        if !comment.is_empty() {
+            download.comment = comment;
+        }
+    }
+    true
+}
+
 fn wait_for_file_status(
     connection: &mut Connection,
-    download: &Download,
+    download: &mut Download,
     exchange_version: u32,
     on_sources: &mut dyn FnMut(Vec<Source>),
 ) -> io::Result<FileStatus> {
     loop {
         let packet = connection.recv()?;
+        if apply_file_description(&packet, download) {
+            continue;
+        }
         if handle_source_exchange_packet(
             &packet,
             &download.file_hash,
@@ -315,7 +336,7 @@ fn wait_for_file_status(
 
 fn wait_for_upload_slot(
     connection: &mut Connection,
-    download: &Download,
+    download: &mut Download,
     exchange_version: u32,
     on_sources: &mut dyn FnMut(Vec<Source>),
     should_stop: &dyn Fn() -> bool,
@@ -354,6 +375,9 @@ fn wait_for_upload_slot(
             }
             Err(error) => return Err(error),
         };
+        if apply_file_description(&packet, download) {
+            continue;
+        }
         if handle_source_exchange_packet(
             &packet,
             &download.file_hash,
@@ -422,6 +446,9 @@ pub fn request_hashset(
 
     loop {
         let packet = connection.recv()?;
+        if apply_file_description(&packet, download) {
+            continue;
+        }
         if handle_source_exchange_packet(
             &packet,
             &download.file_hash,
@@ -625,6 +652,10 @@ fn download_chunk(
         }
 
         let packet = connection.recv()?;
+
+        if apply_file_description(&packet, download) {
+            continue;
+        }
 
         if handle_source_exchange_packet(
             &packet,
@@ -1492,5 +1523,13 @@ mod tests {
         drop(connection);
         peer.join().unwrap();
         let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn receives_peer_file_description_into_download() {
+        let mut download = Download::new([0x31; 16], 100, vec![[0x32; 16]]);
+        let packet = crate::client::file_description_packet(5, "excelente");
+        assert!(apply_file_description(&packet, &mut download));
+        assert_eq!(download.rating, 5);
+        assert_eq!(download.comment, "excelente");
     }
 }

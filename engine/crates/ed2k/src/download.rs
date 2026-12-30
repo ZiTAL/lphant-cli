@@ -46,6 +46,10 @@ pub struct Download {
     pub up_priority: u8,
     /// `Protocol.FileState` value (`.met` tag `State`).
     pub state: u8,
+    /// Local or peer-provided comment (persisted as named `.met` tag).
+    pub comment: String,
+    /// Local or peer-provided rating in `0..=5`.
+    pub rating: u8,
 }
 
 impl Download {
@@ -61,6 +65,8 @@ impl Download {
             down_priority: PRIORITY_NORMAL,
             up_priority: PRIORITY_NORMAL,
             state: STATE_READY,
+            comment: String::new(),
+            rating: 0,
         }
     }
 
@@ -75,6 +81,10 @@ impl Download {
         };
         let mut download = Self::new(item.hash, size, chunk_hashes);
         download.name = item.name().unwrap_or("").to_string();
+        download.rating = item.rating().unwrap_or(0);
+        if let Some(comment) = item.comment() {
+            download.comment = comment.to_string();
+        }
         Some(download)
     }
 
@@ -198,6 +208,27 @@ impl Download {
             }
         }
 
+        if !self.comment.is_empty()
+            && !tags
+                .iter()
+                .any(|tag| tag.id == TagId::Name("lphantComment".to_string()))
+        {
+            tags.push(Tag::new(
+                TagId::Name("lphantComment".to_string()),
+                TagValue::String(self.comment.clone()),
+            ));
+        }
+        if self.rating > 0
+            && !tags
+                .iter()
+                .any(|tag| tag.id == TagId::Name("lphantRating".to_string()))
+        {
+            tags.push(Tag::new(
+                TagId::Name("lphantRating".to_string()),
+                TagValue::Uint8(self.rating.min(5)),
+            ));
+        }
+
         for (index, &(start, end)) in self.gaps.ranges().iter().enumerate() {
             if large {
                 tags.push(Tag::new(
@@ -246,7 +277,17 @@ impl Download {
         let mut down_priority = PRIORITY_NORMAL;
         let mut up_priority = PRIORITY_NORMAL;
         let mut state = STATE_READY;
+        let mut comment = String::new();
+        let mut rating = 0u8;
         for tag in &part.tags {
+            if let TagId::Name(name) = &tag.id {
+                match (name.as_str(), &tag.value) {
+                    ("lphantComment", TagValue::String(value)) => comment = value.clone(),
+                    ("lphantRating", TagValue::Uint8(value)) => rating = (*value).min(5),
+                    ("lphantRating", TagValue::Uint32(value)) => rating = (*value).min(5) as u8,
+                    _ => {}
+                }
+            }
             if let TagId::Id(id) = tag.id {
                 let value = match &tag.value {
                     TagValue::Uint8(value) => Some(*value),
@@ -303,6 +344,8 @@ impl Download {
             down_priority,
             up_priority,
             state,
+            comment,
+            rating,
         }
     }
 }
@@ -872,5 +915,18 @@ mod tests {
         assert_eq!(loaded.get(0).unwrap().progress_bytes(), 0);
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+    #[test]
+    fn comment_and_rating_round_trip_through_part_met() {
+        let mut download = Download::new([0x11; 16], 1_000, vec![[0x22; 16]]);
+        download.comment = "buen archivo".into();
+        download.rating = 4;
+        let part = download.to_part_file(1_700_000_000, Vec::new());
+        let mut bytes = Vec::new();
+        part.write(&mut bytes).unwrap();
+        let parsed = PartFile::read(&mut std::io::Cursor::new(&bytes)).unwrap();
+        let restored = Download::from_part_file(&parsed);
+        assert_eq!(restored.comment, "buen archivo");
+        assert_eq!(restored.rating, 4);
     }
 }

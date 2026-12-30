@@ -856,6 +856,29 @@ impl SearchResultItem {
         }
     }
 
+    /// eDonkey server search result rating: low byte is `average * 51`.
+    pub fn rating(&self) -> Option<u8> {
+        let decode = |byte: u8| {
+            if byte <= 5 {
+                byte
+            } else {
+                (byte / 51).min(5)
+            }
+        };
+        match self.tag_value(FileTag::FileRating)? {
+            TagValue::Uint32(raw) => Some(decode((*raw & 0xFF) as u8)),
+            TagValue::Uint8(raw) => Some(decode(*raw)),
+            _ => None,
+        }
+    }
+
+    pub fn comment(&self) -> Option<&str> {
+        match self.tag_value(FileTag::Description)? {
+            TagValue::String(comment) if !comment.is_empty() => Some(comment),
+            _ => None,
+        }
+    }
+
     fn uint_tag(&self, id: FileTag) -> Option<u32> {
         match self.tag_value(id)? {
             TagValue::Uint8(value) => Some(u32::from(*value)),
@@ -1364,5 +1387,28 @@ mod tests {
                 let _ = crate::client::parse_found_sources(&bytes);
             }
         }
+    }
+    #[test]
+    fn parses_search_result_rating_from_server_tag() {
+        let mut payload = 1u32.to_le_bytes().to_vec();
+        payload.extend_from_slice(&[0x33; 16]);
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        payload.extend_from_slice(&0u16.to_le_bytes());
+        payload.extend_from_slice(&2u32.to_le_bytes());
+        Tag::new(
+            TagId::Id(FileTag::Name as u8),
+            TagValue::String("rated.bin".into()),
+        )
+        .write(&mut payload)
+        .unwrap();
+        // Low byte 204 = 4 * 51, high byte source share.
+        Tag::new(
+            TagId::Id(FileTag::FileRating as u8),
+            TagValue::Uint32(0x0000_80CC),
+        )
+        .write(&mut payload)
+        .unwrap();
+        let item = SearchResultItem::parse_all(&payload).unwrap().remove(0);
+        assert_eq!(item.rating(), Some(4));
     }
 }

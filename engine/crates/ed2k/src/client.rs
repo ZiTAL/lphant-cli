@@ -149,6 +149,57 @@ impl HelloInfo {
             _ => 0,
         }
     }
+
+    /// eMule comment/rating exchange version advertised in hello tag `0xFA`
+    /// (`Emule_MiscOptions1`, nibble 1). Zero when absent/unsupported.
+    pub fn comments_version(&self) -> u32 {
+        match self.tag_value(0xFA) {
+            Some(TagValue::Uint32(value)) => (value >> 4) & 0xF,
+            _ => 0,
+        }
+    }
+}
+
+/// Maximum accepted remote comment length (bytes), matching eMule's cap.
+const MAX_FILE_DESCRIPTION_BYTES: usize = 4096;
+
+/// Builds an eMule `OP_FILEDESC` packet: rating (0..5) followed by a
+/// UTF-8 string with a 32-bit byte length.
+pub fn file_description_packet(rating: u8, comment: &str) -> Packet {
+    let bytes = comment.as_bytes();
+    let length = bytes.len().min(MAX_FILE_DESCRIPTION_BYTES);
+    let mut payload = Vec::with_capacity(5 + length);
+    payload.push(rating.min(5));
+    payload.extend_from_slice(&(length as u32).to_le_bytes());
+    payload.extend_from_slice(&bytes[..length]);
+    Packet::with_protocol(
+        ClientCommandExt::FileDescription as u8,
+        ProtocolType::EMule,
+        payload,
+    )
+}
+
+/// Parses an eMule `OP_FILEDESC` payload. Strings are UTF-8 when valid and
+/// otherwise decoded as Latin-1 (legacy clients without Unicode support).
+pub fn parse_file_description(payload: &[u8]) -> io::Result<(u8, String)> {
+    if payload.len() < 5 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file description shorter than 5 bytes",
+        ));
+    }
+    let rating = if payload[0] <= 5 { payload[0] } else { 0 };
+    let declared = u32::from_le_bytes([payload[1], payload[2], payload[3], payload[4]]) as usize;
+    let available = &payload[5..];
+    let length = declared
+        .min(available.len())
+        .min(MAX_FILE_DESCRIPTION_BYTES);
+    let raw = &available[..length];
+    let comment = match std::str::from_utf8(raw) {
+        Ok(text) => text.to_string(),
+        Err(_) => raw.iter().map(|byte| char::from(*byte)).collect(),
+    };
+    Ok((rating, comment))
 }
 
 /// `SetRequestFileID` (client command 0x4F): ask the peer to select a shared
@@ -1517,5 +1568,38 @@ mod tests {
                 let _ = SourcesResult::parse(&bytes, 2);
             }
         }
+    }
+    #[test]
+    fn file_description_round_trips_and_hello_advertises_comments() {
+        let packet = file_description_packet(4, "hola ñandú");
+        assert_eq!(packet.protocol, ProtocolType::EMule);
+        assert_eq!(packet.command, ClientCommandExt::FileDescription as u8);
+        assert_eq!(
+            parse_file_description(&packet.payload).unwrap(),
+            (4, "hola ñandú".to_string())
+        );
+        // Legacy Latin-1 payload without UTF-8 sequences.
+        let mut latin = vec![3];
+        latin.extend_from_slice(&2u32.to_le_bytes());
+        latin.extend_from_slice(&[0xF1, b'!']);
+        assert_eq!(
+            parse_file_description(&latin).unwrap(),
+            (3, "ñ!".to_string())
+        );
+        assert!(parse_file_description(&[1, 2]).is_err());
+
+        let hello = ClientHello {
+            user_hash: [1; 16],
+            user_id: 7,
+            tcp_port: 4662,
+            user_name: "tester".into(),
+            udp_port: 4672,
+            server_ip: 0,
+            server_port: 0,
+            response: false,
+        };
+        let info = HelloInfo::parse(&hello.to_packet().payload, false).unwrap();
+        assert_eq!(info.comments_version(), 1);
+        assert_eq!(info.source_exchange_version(), 2);
     }
 }
