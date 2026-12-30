@@ -1640,8 +1640,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   renovación/borrado y fallback NAT-PMP → PCP → UPnP.
 - Tests: **544** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `beba19d2ab38d29ae664fbe4fae19b2a384ff363418e0710f785dbbf97f63e4d`);
-  release `v0.5.66` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `beba19d2ab38d29ae664fbe4fae19b2a384ff363418e0710f785dbbf97f63e4d`);
+  release `v0.5.66` publicada en GitHub (commit `239418e`, tag anotado), CI
+  verde `52848597022`.
+- `opi5` (ARM64) actualizado a `0.5.66` (SHA-256
+  `ed4b97a2bf8de8d3a8a6e3b24ce370cbee7caf63fb31f1f72ae53f2e6641736f`,
+  backup `prev75`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.37 GB`, backups podados prev74/prev75.
 
 ## Criterio de terminación del bucle
 
