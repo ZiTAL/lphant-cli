@@ -1420,8 +1420,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
 - `UserName` usado como nick eDonkey real.
 - Tests: **515** (+13); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `b0c96a7acd9da12726cf8330a4947e69b50c246b239aa275633225a183548ebd`);
-  release `v0.5.53` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `b0c96a7acd9da12726cf8330a4947e69b50c246b239aa275633225a183548ebd`);
+  release `v0.5.53` publicada en GitHub (commit `d3f4b2b`, tag anotado), CI
+  verde `52818513638`.
+- `opi5` (ARM64) actualizado a `0.5.53` (SHA-256
+  `9a3174415a71dc8e90a058325dd02b26bbf89dca734275a28c9b4e2306678add`,
+  backup `prev62`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto (`IPFilterEnabled=False`), publicación verificada
+  (`Shared offered: 3`; `Kad shared: 3 source(s), 19 keyword(s)`), backups
+  podados prev61/prev62.
 
 ## Criterio de terminación del bucle
 

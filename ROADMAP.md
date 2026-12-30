@@ -599,6 +599,29 @@ verde).
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
 
+## Handoff post-v0.5.53 — estado para el siguiente agente (2026-12-30)
+
+- **Repositorio**: `main` con la release `v0.5.53` (commit `d3f4b2b`, CI verde
+  `52818513638`) más el cierre documental; tag anotado `v0.5.53` publicado.
+- **Tests**: **515** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` verdes.
+- **Release**: `v0.5.53` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256
+  `b0c96a7acd9da12726cf8330a4947e69b50c246b239aa275633225a183548ebd`);
+  publicación de compartidos eDonkey (`OP_OFFERFILES`) y Kad (fuentes +
+  keywords), `lphant-ipfilter` con recarga en caliente y `ipfilter`
+  CLI/Status web, y `UserName` como nick real.
+- **`opi5`**: binario ARM64 `0.5.53` desplegado (SHA-256
+  `9a3174415a71dc8e90a058325dd02b26bbf89dca734275a28c9b4e2306678add`,
+  backup `/home/pi/lphant-engine.bak-0.5.52-prev62`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `HighID: True`, cola vacía, `config.xml` intacto
+  (`3d44cf34...c234d7b3e`, `IPFilterEnabled=False`), publicación verificada
+  (`Shared offered: 3`; `Kad shared: 3 source(s), 19 keyword(s)`), backups
+  podados prev61/prev62.
+- **MCP**: 22 herramientas activas; recargable con `opencode reload`.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.52 — estado para el siguiente agente (2026-12-30)
 
 - **Repositorio**: `main` con la release `v0.5.52` (commit `50551ce`, CI verde
