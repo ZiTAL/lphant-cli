@@ -1681,8 +1681,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   superar inactividad.
 - Tests: **546** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `7247128fc053dff475baf8d376d568e504733c38fa3e9c9e037f8064e06a5629`);
-  release `v0.5.68` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `7247128fc053dff475baf8d376d568e504733c38fa3e9c9e037f8064e06a5629`);
+  release `v0.5.68` publicada en GitHub (commit `3fa81c5`, tag anotado), CI
+  verde `52850754955`.
+- `opi5` (ARM64) actualizado a `0.5.68` (SHA-256
+  `e7b70eace656067875919e8ec5264b74c9b7ffe8dd00d357123d6f5606155dc0`,
+  backup `prev77`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.3 GB`, backups podados prev76/prev77.
 
 ## Criterio de terminación del bucle
 
