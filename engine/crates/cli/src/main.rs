@@ -92,6 +92,7 @@ fn main() {
         web_port,
         web_password,
         ed2k_server,
+        enable_port_forwarding: true,
     };
 
     if stop {

@@ -16,5 +16,6 @@ lphant-ed2k = { path = "../ed2k" }
 lphant-kad = { path = "../kad" }
 lphant-bittorrent = { path = "../bittorrent" }
 lphant-hybrid = { path = "../hybrid" }
+lphant-portmap = { path = "../portmap" }
 lphant-web = { path = "../web" }
 serde_json = "1.0"

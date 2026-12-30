@@ -1,0 +1,9 @@
+[package]
+name = "lphant-portmap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "NAT-PMP and UPnP IGD port forwarding for the Lphant Rust engine"
+
+[dependencies]
+quick-xml = "0.42.0"

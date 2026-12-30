@@ -37,9 +37,11 @@ use lphant_hybrid::{
     MatchConfidence,
 };
 use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
+use lphant_portmap::{PortForwardService, PortForwardStatus, PortProtocol, PortRequest};
 use lphant_web::{
     AutoMatchRow, BtDhtRow, BtPeerRow, BtRow, BtTrackerRow, DownloadRow, Ed2kConnectionRow, KadRow,
-    MatchRow, Network, SearchRow, ServerRow, SharedRow, UploadRow, WebServer, WebState,
+    MatchRow, Network, PortForwardRow, SearchRow, ServerRow, SharedRow, UploadRow, WebServer,
+    WebState,
 };
 
 use crate::command::{
@@ -85,6 +87,8 @@ pub struct ServiceConfig {
     pub web_password: Option<String>,
     /// eDonkey server kept alive by the background service.
     pub ed2k_server: Option<SocketAddr>,
+    /// Start NAT-PMP/UPnP port forwarding when `UPNPEnabled` is true.
+    pub enable_port_forwarding: bool,
 }
 
 pub struct Session {
@@ -150,6 +154,7 @@ pub struct Session {
     pub web_error: Option<String>,
     pub ed2k: Option<Ed2kService>,
     pub ed2k_error: Option<String>,
+    port_forward: Option<PortForwardService>,
     /// Last transfer error per file hash.
     pub transfer_errors: HashMap<[u8; 16], String>,
     /// Hashes of downloads scheduled to (re)start, with their next attempt.
@@ -455,6 +460,93 @@ fn resolve_hybrid_listen_port(override_port: Option<u16>, configured: Option<u16
     }
 }
 
+/// Builds the port mappings requested from the gateway. Only ports with an
+/// active listener are included; duplicates (for example a shared eDonkey/Kad
+/// UDP port) are mapped once.
+fn build_port_mapping_requests(
+    config: &Config,
+    ed2k_active: bool,
+    kad_port: Option<u16>,
+    bt_listen_port: Option<u16>,
+    hybrid_listen_port: Option<u16>,
+) -> Vec<PortRequest> {
+    let mut requests = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push = |protocol: PortProtocol, port: u16, description: &str| {
+        if port != 0 && seen.insert((protocol, port)) {
+            requests.push(PortRequest::new(protocol, port, description));
+        }
+    };
+    if ed2k_active {
+        push(
+            PortProtocol::Tcp,
+            config.get_ushort("TCPPort").unwrap_or(4662),
+            "lphant-ed2k",
+        );
+        push(
+            PortProtocol::Udp,
+            config.get_ushort("UDPPort").unwrap_or(4672),
+            "lphant-ed2k",
+        );
+    }
+    if let Some(port) = kad_port {
+        push(PortProtocol::Udp, port, "lphant-kad");
+    }
+    if let Some(port) = bt_listen_port {
+        push(PortProtocol::Tcp, port, "lphant-bt");
+        push(PortProtocol::Udp, port, "lphant-bt");
+    }
+    if let Some(port) = hybrid_listen_port {
+        push(PortProtocol::Tcp, port, "lphant-hybrid");
+    }
+    requests
+}
+
+fn format_port_forward_status(status: &PortForwardStatus) -> String {
+    let details = match (&status.backend, &status.last_error) {
+        (Some(backend), error) => {
+            let mut parts = vec![backend.as_str().to_string()];
+            if let Some(gateway) = status.gateway {
+                parts.push(format!("gateway {gateway}"));
+            }
+            if let Some(local) = status.local_ip {
+                parts.push(format!("local {local}"));
+            }
+            if let Some(external) = status.external_ip {
+                parts.push(format!("external {external}"));
+            }
+            if !status.mappings.is_empty() {
+                let mappings = status
+                    .mappings
+                    .iter()
+                    .map(|mapping| {
+                        if mapping.external_port == mapping.internal_port {
+                            format!("{} {}", mapping.protocol.as_str(), mapping.internal_port)
+                        } else {
+                            format!(
+                                "{} {}→{}",
+                                mapping.protocol.as_str(),
+                                mapping.internal_port,
+                                mapping.external_port
+                            )
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                parts.push(mappings);
+            }
+            let mut line = parts.join(" · ");
+            if let Some(error) = error {
+                line.push_str(&format!(" ({error})"));
+            }
+            line
+        }
+        (None, Some(error)) => format!("Unavailable: {error}"),
+        (None, None) => "Discovering...".to_string(),
+    };
+    format!("Port mapping: {details}\n")
+}
+
 /// Ensures `path` exists and parses, creating it with defaults when missing.
 pub fn ensure_config_file(path: &Path) -> Result<(), String> {
     load_or_create_config(path).map(|_| ())
@@ -507,6 +599,7 @@ impl Session {
             web_error: None,
             ed2k: None,
             ed2k_error: None,
+            port_forward: None,
             transfer_errors: HashMap::new(),
             pending_transfers: HashMap::new(),
             kad_source_queries: Vec::new(),
@@ -668,9 +761,12 @@ impl Session {
         let bt_enabled = services.bt_port.is_some()
             || services.bt_dir.is_some()
             || self.config.get_bool("BitTorrentEnabled").unwrap_or(false);
+        let bt_listen_port = if bt_enabled {
+            resolve_bt_listen_port(services.bt_port, self.config.get_ushort("BTListenPort"))
+        } else {
+            None
+        };
         if bt_enabled {
-            let port =
-                resolve_bt_listen_port(services.bt_port, self.config.get_ushort("BTListenPort"));
             let dir = services
                 .bt_dir
                 .clone()
@@ -700,7 +796,7 @@ impl Session {
             };
             let bt_config = BtConfig {
                 download_dir: dir,
-                listen_port: port,
+                listen_port: bt_listen_port,
                 enable_dht: true,
                 download_limit_bps: bt_download_bps,
                 upload_limit_bps: bt_upload_bps,
@@ -744,6 +840,35 @@ impl Session {
         }
         self.start_pending_hybrids();
         self.apply_rate_limits();
+
+        self.port_forward = None;
+        if services.enable_port_forwarding && self.config.get_bool("UPNPEnabled").unwrap_or(true) {
+            let kad_listen_port = self
+                .kad
+                .as_ref()
+                .map(|kad| kad.status().addr.port())
+                .filter(|port| *port != 0);
+            let active_bt_port = if self.bittorrent.is_some() {
+                bt_listen_port
+            } else {
+                None
+            };
+            let requests = build_port_mapping_requests(
+                &self.config,
+                self.ed2k.is_some(),
+                kad_listen_port,
+                active_bt_port,
+                self.hybrid_listen_port,
+            );
+            if !requests.is_empty() {
+                self.port_forward = Some(PortForwardService::start(requests));
+            }
+        }
+    }
+
+    /// Snapshot of the NAT-PMP/UPnP port-forwarding service, when enabled.
+    pub fn port_forward_status(&self) -> Option<PortForwardStatus> {
+        self.port_forward.as_ref().map(PortForwardService::status)
     }
 
     fn start_pending_hybrids(&mut self) {
@@ -974,6 +1099,29 @@ impl Session {
             }),
             (None, None) => None,
         };
+        state.port_forward = self.port_forward_status().map(|status| PortForwardRow {
+            backend: status.backend.map(|backend| backend.as_str().to_string()),
+            gateway: status.gateway.map(|ip| ip.to_string()),
+            local_ip: status.local_ip.map(|ip| ip.to_string()),
+            external_ip: status.external_ip.map(|ip| ip.to_string()),
+            mappings: status
+                .mappings
+                .iter()
+                .map(|mapping| {
+                    if mapping.external_port == mapping.internal_port {
+                        format!("{} {}", mapping.protocol.as_str(), mapping.internal_port)
+                    } else {
+                        format!(
+                            "{} {}→{}",
+                            mapping.protocol.as_str(),
+                            mapping.internal_port,
+                            mapping.external_port
+                        )
+                    }
+                })
+                .collect(),
+            error: status.last_error,
+        });
         state.bittorrent = self
             .bittorrent
             .as_ref()
@@ -4619,11 +4767,16 @@ impl Session {
             edk_up,
             bt.up_rate,
         );
+        let port_forward = self
+            .port_forward_status()
+            .map(|status| format_port_forward_status(&status))
+            .unwrap_or_default();
         format!(
             "Connected to: {server} (Files: {} Users: 0)\n\
              HighID: {high_id}\n\
              {transfer_lines}\
-             Connections:{active} (EDK: {active})(BT: 0)\n",
+             Connections:{active} (EDK: {active})(BT: 0)\n\
+             {port_forward}",
             self.downloads.len(),
         )
     }

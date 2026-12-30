@@ -5108,3 +5108,38 @@ fn bt_probe_handler_forwards_to_daemon_socket() {
     assert!(!state.read().unwrap().bt_probe_pending);
     let _ = std::fs::remove_file(&socket_path);
 }
+
+#[test]
+fn status_page_renders_port_forwarding_summary() {
+    let state = WebState {
+        port_forward: Some(PortForwardRow {
+            backend: Some("NAT-PMP".into()),
+            gateway: Some("192.168.1.1".into()),
+            local_ip: Some("192.168.1.10".into()),
+            external_ip: Some("203.0.113.5".into()),
+            mappings: vec!["TCP 4662".into(), "UDP 4672".into()],
+            error: None,
+        }),
+        ..WebState::default()
+    };
+    let html = render_status(&state);
+    assert!(html.contains("<th>Port mapping</th>"), "{html}");
+    assert!(
+        html.contains(
+            "NAT-PMP · gateway 192.168.1.1 · local 192.168.1.10 · external 203.0.113.5 · TCP 4662, UDP 4672"
+        ),
+        "{html}"
+    );
+
+    let unavailable = render_status(&WebState {
+        port_forward: Some(PortForwardRow {
+            error: Some("no gateway".into()),
+            ..PortForwardRow::default()
+        }),
+        ..WebState::default()
+    });
+    assert!(
+        unavailable.contains("Unavailable: no gateway"),
+        "{unavailable}"
+    );
+}

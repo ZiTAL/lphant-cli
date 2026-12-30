@@ -1388,6 +1388,18 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   backup `prev60`): servicio activo, web 302, `HighID: True`, backups podados
   prev59/prev60.
 
+## BF. Release v0.5.52 (2026-12-30) — [x]
+
+- Port forwarding NAT-PMP/UPnP IGD (`crates/portmap`) activado por
+  `UPNPEnabled`: mapeo de eDonkey TCP/UDP, Kad UDP, BitTorrent TCP/UDP e
+  híbrido TCP con renovación de leases, reintentos y limpieza al parar; estado
+  en `status` y **Status** web (i18n es/eu/fr).
+- Tests: **502** (+17); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `c860d291d3c09e64d228dd38153615909cff2fe7b2c445e69d98956724ae9f61`);
+  release `v0.5.52` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

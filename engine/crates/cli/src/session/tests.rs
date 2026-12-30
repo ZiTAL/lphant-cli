@@ -4947,3 +4947,76 @@ fn shared_rate_limits_apply_from_config_and_update_live() {
     assert_eq!(session.rate.edk_download_limiter.limit_bps(), None);
     assert_eq!(session.rate.edk_upload_limiter.limit_bps(), None);
 }
+
+#[test]
+fn port_mapping_requests_follow_active_services_and_dedupe() {
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(4662));
+    config.set("UDPPort", "ushort", Value::UShort(4672));
+    let requests = build_port_mapping_requests(&config, true, Some(4672), Some(51413), Some(51414));
+    let summary: Vec<(PortProtocol, u16, &str)> = requests
+        .iter()
+        .map(|request| {
+            (
+                request.protocol,
+                request.internal_port,
+                request.description.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (PortProtocol::Tcp, 4662, "lphant-ed2k"),
+            (PortProtocol::Udp, 4672, "lphant-ed2k"),
+            (PortProtocol::Tcp, 51413, "lphant-bt"),
+            (PortProtocol::Udp, 51413, "lphant-bt"),
+            (PortProtocol::Tcp, 51414, "lphant-hybrid"),
+        ]
+    );
+    assert!(build_port_mapping_requests(&config, false, None, None, None).is_empty());
+}
+
+#[test]
+fn formats_port_forwarding_status() {
+    let status = PortForwardStatus {
+        enabled: true,
+        running: true,
+        backend: Some(lphant_portmap::MappingBackend::NatPmp),
+        gateway: Some(Ipv4Addr::new(192, 168, 1, 1)),
+        local_ip: Some(Ipv4Addr::new(192, 168, 1, 10)),
+        external_ip: Some(Ipv4Addr::new(203, 0, 113, 5)),
+        mappings: vec![lphant_portmap::MappedPort {
+            protocol: PortProtocol::Tcp,
+            internal_port: 4662,
+            external_port: 4662,
+            description: "lphant-ed2k".into(),
+            lease_secs: 3600,
+        }],
+        last_error: None,
+    };
+    let line = format_port_forward_status(&status);
+    assert_eq!(
+        line,
+        "Port mapping: NAT-PMP · gateway 192.168.1.1 · local 192.168.1.10 · external 203.0.113.5 · TCP 4662\n"
+    );
+    let unavailable = PortForwardStatus {
+        backend: None,
+        last_error: Some("no gateway".into()),
+        ..PortForwardStatus::default()
+    };
+    assert_eq!(
+        format_port_forward_status(&unavailable),
+        "Port mapping: Unavailable: no gateway\n"
+    );
+}
+
+#[test]
+fn port_forwarding_is_not_started_by_default_in_service_config() {
+    let mut session = Session::new(Config::lphant_defaults(), Vec::new());
+    session.start_services(&ServiceConfig {
+        kad_port: Some(0),
+        ..ServiceConfig::default()
+    });
+    assert!(session.port_forward_status().is_none());
+}

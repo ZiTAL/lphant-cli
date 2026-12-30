@@ -397,6 +397,17 @@ pub struct BtTrackerRow {
     pub checked_secs_ago: Option<u64>,
 }
 
+/// NAT-PMP/UPnP port-forwarding status shown on the Status page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PortForwardRow {
+    pub backend: Option<String>,
+    pub gateway: Option<String>,
+    pub local_ip: Option<String>,
+    pub external_ip: Option<String>,
+    pub mappings: Vec<String>,
+    pub error: Option<String>,
+}
+
 pub struct WebState {
     pub version: String,
     pub downloads: Vec<DownloadRow>,
@@ -423,6 +434,8 @@ pub struct WebState {
     pub bt_trackers: Vec<BtTrackerRow>,
     /// Incoming seeding listeners of attached hybrid downloads.
     pub hybrid_listeners: Vec<HybridListenerRow>,
+    /// NAT-PMP/UPnP port-forwarding status (`None` when disabled).
+    pub port_forward: Option<PortForwardRow>,
     /// A foreground probe command is queued for the REPL loop.
     pub bt_probe_pending: bool,
     pub ed2k_search_query: String,
@@ -470,6 +483,7 @@ impl Default for WebState {
             bt_trackers_enabled: false,
             bt_trackers: Vec::new(),
             hybrid_listeners: Vec::new(),
+            port_forward: None,
             bt_probe_pending: false,
             ed2k_search_query: String::new(),
             ed2k_search_results: Vec::new(),
@@ -4958,11 +4972,48 @@ fn render_runtime_details(state: &WebState) -> String {
         "<tr><th>eDonkey ID</th><td>{}</td></tr>\
          <tr><th>eDonkey Username</th><td>{}</td></tr>\
          <tr><th>Kad ID</th><td>{}</td></tr>\
-         <tr><th>Kad IP</th><td>{}</td></tr>",
+         <tr><th>Kad IP</th><td>{}</td></tr>{}",
         escape(&ed2k_id),
         ed2k_username,
         escape(&kad_id),
-        escape(&kad_ip)
+        escape(&kad_ip),
+        render_port_forward_details(state)
+    )
+}
+
+fn render_port_forward_details(state: &WebState) -> String {
+    let Some(row) = &state.port_forward else {
+        return String::new();
+    };
+    let lang = state.lang();
+    let value = match (&row.backend, &row.error) {
+        (Some(backend), error) => {
+            let mut parts = vec![backend.clone()];
+            if let Some(gateway) = &row.gateway {
+                parts.push(format!("gateway {gateway}"));
+            }
+            if let Some(local) = &row.local_ip {
+                parts.push(format!("local {local}"));
+            }
+            if let Some(external) = &row.external_ip {
+                parts.push(format!("external {external}"));
+            }
+            if !row.mappings.is_empty() {
+                parts.push(row.mappings.join(", "));
+            }
+            let mut value = parts.join(" · ");
+            if let Some(error) = error {
+                value.push_str(&format!(" ({error})"));
+            }
+            value
+        }
+        (None, Some(error)) => format!("{}: {error}", tr(lang, "Unavailable")),
+        (None, None) => tr(lang, "Discovering…").to_string(),
+    };
+    format!(
+        "<tr><th>{}</th><td>{}</td></tr>",
+        escape(tr(lang, "Port mapping")),
+        escape(&value)
     )
 }
 

@@ -1,3 +1,29 @@
+## 0.5.52 — 2026-12-30
+
+Release que activa el **port forwarding NAT-PMP/UPnP IGD** para eDonkey, Kad
+y BitTorrent (publicada en GitHub el 2026-12-30).
+
+### Added
+- Nuevo crate `lphant-portmap`: cliente NAT-PMP (RFC 6886: dirección externa,
+  mapeo TCP/UDP, renovación y borrado con reintentos) y UPnP IGD (SSDP,
+  descripción XML, WANIPConnection/WANPPPConnection, AddPortMapping con
+  reintento en conflicto 718, DeletePortMapping y GetExternalIPAddress, HTTP
+  con chunked).
+- `UPNPEnabled` (activo por defecto) arranca el mapeo en segundo plano de los
+  listeners activos: eDonkey TCP/UDP, Kad UDP, BitTorrent TCP/UDP e híbrido
+  TCP; renueva leases, reintenta tras fallos y elimina los mapeos al parar.
+- `status` CLI y **Status** web muestran backend, gateway, IP local/externa,
+  puertos mapeados y último error; etiquetas traducidas en es/eu/fr.
+
+### Changed
+- `ServiceConfig::enable_port_forwarding` activa el servicio desde el binario;
+  los tests con `ServiceConfig::default()` no lanzan descubrimientos de red.
+- Tests: **502** (+17: 13 de `portmap`, 3 de sesión/estado y 1 de UI);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.52` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256
+  `c860d291d3c09e64d228dd38153615909cff2fe7b2c445e69d98956724ae9f61`).
+
 ## 0.5.51 — 2026-12-28
 
 Release que revierte la página BitTorrent dedicada y deja `/bittorrent` como

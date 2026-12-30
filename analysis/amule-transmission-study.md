@@ -1,6 +1,9 @@
 # Estudio aMule y Transmission — ideas para lphant-cli
 
 Fecha: 2026-12-30
+Estado: propuesta 1 (port forwarding NAT-PMP/UPnP IGD) implementada en
+`v0.5.52` (`crates/portmap`); el resto queda como backlog.
+
 Referencias locales (solo lectura, fuera del repo):
 - `/home/projects/amule` — `amule-org/amule`, commit `37d2a9199` (2026-12-30), GPLv2+.
 - `/home/projects/transmission` — `transmission/transmission`, commit `f2eae34df`
