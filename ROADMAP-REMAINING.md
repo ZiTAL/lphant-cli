@@ -1714,8 +1714,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `BtSession::listen_addr()`; prueba de conexión IPv4+IPv6.
 - Tests: **548** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `588cc2b6f1366ebe366124fab2205e9f15ee8d3066e130cf73510c572e8b7b1d`);
-  release `v0.5.70` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `588cc2b6f1366ebe366124fab2205e9f15ee8d3066e130cf73510c572e8b7b1d`);
+  release `v0.5.70` publicada en GitHub (commit `6a28c97`, tag anotado), CI
+  verde `52853040261`.
+- `opi5` (ARM64) actualizado a `0.5.70` (SHA-256
+  `9a3e379a10fb3c83afdf200ebdd2ef762fee437f5fd95b9ea8f1093dca58adc2`,
+  backup `prev79`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)` (publicado en el reintento de 60 s), `Disk free: 404.24 GB`,
+  backups podados prev78/prev79.
 
 ## Criterio de terminación del bucle
 
