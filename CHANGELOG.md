@@ -1,3 +1,24 @@
+## 0.5.54 — 2026-12-30
+
+Release que limita y espacia las consultas UDP globales de fuentes
+(`GlobalGetSources`) para no saturar ni ser bloqueado por servidores públicos
+(publicada en GitHub el 2026-12-30).
+
+### Added
+- Nuevo `lphant_ed2k::GlobalSourceScheduler` inspirado en `GlobalSourceQueue`
+  de aMule: presupuesto por servidor de 35 hashes/1300 s y 5 paquetes/min con
+  recarga gradual, gap de 15 s para hashes nuevos y 60 s para antiguos,
+  supresión del mismo hash durante 1300 s y round-robin de servidores por
+  tick; los servidores conectados se excluyen del UDP global.
+- Estado de tests: **520** (+5: 4 del scheduler y 1 del TTL global).
+
+### Changed
+- TTL de re-consulta de fuentes: 30 min para Kad y 15 min para UDP global
+  (antes 60 s para ambos), evitando reasks agresivos.
+- Tests: `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.54` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `c1b23a5322a1487a600da41a7668af17d17b9deda0e25b9f7966ecdb8dd53152`).
+
 ## 0.5.53 — 2026-12-30
 
 Release que publica los ficheros compartidos en eDonkey/Kad y activa el

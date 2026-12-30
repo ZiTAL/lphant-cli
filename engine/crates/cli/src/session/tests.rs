@@ -71,6 +71,20 @@ fn kad_source_lookup_is_repeated_after_ttl() {
 }
 
 #[test]
+fn global_source_lookup_is_repeated_after_ttl() {
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let hash = [0xCD; 16];
+    let now = Instant::now();
+    assert!(session.global_lookup_due(&hash, now));
+    session.global_lookup_done.insert(hash, now);
+    assert!(!session.global_lookup_due(
+        &hash,
+        now + GLOBAL_SOURCE_LOOKUP_TTL - Duration::from_secs(1)
+    ));
+    assert!(session.global_lookup_due(&hash, now + GLOBAL_SOURCE_LOOKUP_TTL));
+}
+
+#[test]
 fn web_snapshot_maps_the_session_state() {
     let mut session = Session::new(Config::new("0.02"), Vec::new());
     session

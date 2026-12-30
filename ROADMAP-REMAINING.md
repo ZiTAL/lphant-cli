@@ -1431,6 +1431,17 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   (`Shared offered: 3`; `Kad shared: 3 source(s), 19 keyword(s)`), backups
   podados prev61/prev62.
 
+## BH. Release v0.5.54 (2026-12-30) — [x]
+
+- `GlobalSourceScheduler` en `ed2k`: presupuesto por servidor (35
+  hashes/1300 s, 5 paquetes/min), gaps 15 s nuevos / 60 s antiguos,
+  supresión de reask 1300 s, servidores conectados excluidos del UDP global
+  y TTL 30 min Kad / 15 min UDP.
+- Tests: **520** (+5); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `c1b23a5322a1487a600da41a7668af17d17b9deda0e25b9f7966ecdb8dd53152`);
+  release `v0.5.54` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

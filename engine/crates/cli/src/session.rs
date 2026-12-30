@@ -29,8 +29,8 @@ use lphant_ed2k::servermet::{
 use lphant_ed2k::service::{Ed2kConfig, Ed2kService, SharedFile, TransferEvent};
 use lphant_ed2k::{
     global_search_udp, global_sources_udp, merge_search_results, parse_server_list, CreditLedger,
-    Download, IdChange, LoginRequest, SearchResultItem, ServerCommand, ServerConnection,
-    ServerIdent, ServerListEntry, UploadQueue,
+    Download, GlobalSourceScheduler, IdChange, LoginRequest, SearchResultItem, ServerCommand,
+    ServerConnection, ServerIdent, ServerListEntry, UploadQueue,
 };
 use lphant_hybrid::{
     format_ed2k_link, match_confidence, BtHybridWorker, HybridBtConfig, HybridFile, HybridSpec,
@@ -176,6 +176,7 @@ pub struct Session {
     global_lookup_inflight: HashSet<[u8; 16]>,
     global_lookup_done: HashMap<[u8; 16], Instant>,
     global_source_cache: HashMap<[u8; 16], Vec<Source>>,
+    global_source_scheduler: GlobalSourceScheduler,
     /// Final paths of completed downloads (after `.part` -> real name).
     completed_paths: HashMap<[u8; 16], PathBuf>,
     /// Last observed paths/metadata of SharedFolders files used to trigger
@@ -393,8 +394,10 @@ fn write_config_file(path: &Path, config: &Config) -> Result<(), String> {
 /// Obsolete legacy keys removed from the schema; existing `config.xml` files
 /// are migrated by dropping them when loaded.
 /// How long a completed Kad source lookup suppresses another lookup for the
-/// same file hash before retries query Kad again.
-const KAD_SOURCE_LOOKUP_TTL: Duration = Duration::from_secs(60);
+/// same file hash before retries query Kad again (aMule default 30 min).
+const KAD_SOURCE_LOOKUP_TTL: Duration = Duration::from_secs(30 * 60);
+/// eDonkey source re-ask interval for global UDP lookups (aMule default 15m).
+const GLOBAL_SOURCE_LOOKUP_TTL: Duration = Duration::from_secs(15 * 60);
 
 pub const OBSOLETE_CONFIG_KEYS: [&str; 15] = [
     "StartNextStoppedFile",
@@ -726,6 +729,7 @@ impl Session {
             global_lookup_inflight: HashSet::new(),
             global_lookup_done: HashMap::new(),
             global_source_cache: HashMap::new(),
+            global_source_scheduler: GlobalSourceScheduler::default(),
             completed_paths: HashMap::new(),
             shared_folders_stamp: Vec::new(),
             shared_folders_checked_at: Instant::now(),
@@ -4454,12 +4458,20 @@ impl Session {
     }
 
     fn source_udp_targets(&self) -> Vec<SocketAddr> {
+        let connected = self.ed2k.as_ref().and_then(|service| {
+            let status = service.status();
+            (status.connected).then_some(status.server).flatten()
+        });
         self.servers
             .iter()
             .filter_map(|server| {
                 let udp_port = server.port.checked_add(4)?;
                 let ip = Ipv4Addr::from(server.ip.to_le_bytes());
                 if self.ip_filter.contains(IpAddr::V4(ip)) {
+                    return None;
+                }
+                let tcp = SocketAddr::V4(SocketAddrV4::new(ip, server.port));
+                if connected == Some(tcp) {
                     return None;
                 }
                 Some(SocketAddr::V4(SocketAddrV4::new(ip, udp_port)))
@@ -4505,7 +4517,7 @@ impl Session {
 
     fn global_lookup_due(&self, file_hash: &[u8; 16], now: Instant) -> bool {
         match self.global_lookup_done.get(file_hash) {
-            Some(done) => now.saturating_duration_since(*done) >= KAD_SOURCE_LOOKUP_TTL,
+            Some(done) => now.saturating_duration_since(*done) >= GLOBAL_SOURCE_LOOKUP_TTL,
             None => true,
         }
     }
@@ -4517,6 +4529,16 @@ impl Session {
         }
         if self.global_lookup_inflight.contains(&file_hash) {
             return true;
+        }
+        if !self.global_lookup_done.contains_key(&file_hash) {
+            self.global_source_scheduler.note_new(file_hash);
+        }
+        let now = Instant::now();
+        let targets = self
+            .global_source_scheduler
+            .select_targets(now, &targets, file_hash);
+        if targets.is_empty() {
+            return false;
         }
         self.global_lookup_inflight.insert(file_hash);
         let (sender, receiver) = mpsc::channel();
