@@ -1456,8 +1456,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   uploads entrantes baneados; línea `Peer reputation` en `status`.
 - Tests: **524** (+4); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `16aecea8a9c8a1a7b992ff37dc8e6ec19a8a711311a07aa2c472b3d7fc581713`);
-  release `v0.5.55` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `16aecea8a9c8a1a7b992ff37dc8e6ec19a8a711311a07aa2c472b3d7fc581713`);
+  release `v0.5.55` publicada en GitHub (commit `d3da3e4`, tag anotado), CI
+  verde `52833723663`.
+- `opi5` (ARM64) actualizado a `0.5.55` (SHA-256
+  `907af3388c43f0b26f8422cd089fb19f8370f20491379a24bc4a7b9d0343269e`,
+  backup `prev64`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, backups podados prev63/prev64.
 
 ## Criterio de terminación del bucle
 
