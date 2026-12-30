@@ -4118,7 +4118,7 @@ fn web_snapshot_maps_server_priority_and_connection_defaults() {
 #[test]
 fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
     let mut session = Session::load(None, None);
-    assert_eq!(session.config.properties.len(), 43);
+    assert_eq!(session.config.properties.len(), 49);
     assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
     assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
     // `AutoReconnectKad` defaults to True, so loading starts Kad on
@@ -4160,8 +4160,8 @@ fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
 
     session.start_web(0, None).unwrap();
     let snapshot = session.web_snapshot();
-    assert_eq!(snapshot.config.len(), 43);
-    assert_eq!(snapshot.config_types.len(), 43);
+    assert_eq!(snapshot.config.len(), 49);
+    assert_eq!(snapshot.config_types.len(), 49);
     assert!(snapshot
         .config_types
         .iter()
@@ -4202,7 +4202,7 @@ fn config_file_is_created_with_defaults_when_missing() {
     assert_eq!(session.config_error, None);
     assert!(path.exists());
     let created = Config::parse_file(&path).unwrap();
-    assert_eq!(created.properties.len(), 43);
+    assert_eq!(created.properties.len(), 49);
     assert_eq!(created.get_ushort("TCPPort"), Some(4662));
     assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
 
@@ -4339,7 +4339,7 @@ fn corrupt_config_file_is_reported_and_preserved() {
         .config_error
         .as_deref()
         .is_some_and(|message| message.contains("load")));
-    assert_eq!(session.config.properties.len(), 43);
+    assert_eq!(session.config.properties.len(), 49);
     assert_eq!(std::fs::read(&path).unwrap(), broken);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -5300,4 +5300,81 @@ fn bt_watch_dir_imports_new_torrents_and_respects_toggles() {
     drop(session);
     drop(disabled);
     std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn alt_speed_schedule_parses_and_activates_window() {
+    assert_eq!(parse_schedule_minutes("00:00"), Some(0));
+    assert_eq!(parse_schedule_minutes("07:30"), Some(450));
+    assert_eq!(parse_schedule_minutes("24:00"), Some(1440));
+    assert_eq!(parse_schedule_minutes("24:01"), None);
+    assert_eq!(parse_schedule_minutes("7"), None);
+    assert_eq!(parse_schedule_days("weekdays"), Some(0b0001_1111));
+    assert_eq!(parse_schedule_days("Sat,Sun"), Some(0b0110_0000));
+    assert_eq!(parse_schedule_days("Funday"), None);
+    assert_eq!(parse_schedule_days(""), None);
+
+    let daytime = parse_schedule_window("08:00", "18:00", "Mon,Tue,Wed,Thu,Fri").unwrap();
+    let monday_noon = LocalClock {
+        weekday: 0,
+        minutes: 12 * 60,
+    };
+    let monday_early = LocalClock {
+        weekday: 0,
+        minutes: 7 * 60,
+    };
+    let saturday_noon = LocalClock {
+        weekday: 5,
+        minutes: 12 * 60,
+    };
+    assert!(schedule_window_active(daytime, monday_noon));
+    assert!(!schedule_window_active(daytime, monday_early));
+    assert!(!schedule_window_active(daytime, saturday_noon));
+
+    // Overnight Friday 23:00 -> Saturday 06:00 includes Friday's selected
+    // day after midnight in Saturday's early hours.
+    let overnight = parse_schedule_window("23:00", "06:00", "Fri").unwrap();
+    let friday_late = LocalClock {
+        weekday: 4,
+        minutes: 23 * 60 + 30,
+    };
+    let saturday_early = LocalClock {
+        weekday: 5,
+        minutes: 5 * 60,
+    };
+    let saturday_late = LocalClock {
+        weekday: 5,
+        minutes: 23 * 60 + 30,
+    };
+    assert!(schedule_window_active(overnight, friday_late));
+    assert!(schedule_window_active(overnight, saturday_early));
+    assert!(!schedule_window_active(overnight, saturday_late));
+
+    let mut config = Config::lphant_defaults();
+    config.set("AltSpeedEnabled", "bool", Value::Bool(true));
+    config.set("AltDownloadRate", "float", Value::Float(10.0));
+    config.set("AltUploadRate", "float", Value::Float(20.0));
+    config.set("AltScheduleStart", "string", Value::String("08:00".into()));
+    config.set("AltScheduleEnd", "string", Value::String("18:00".into()));
+    config.set("AltScheduleDays", "string", Value::String("Mon".into()));
+    assert_eq!(
+        RateControl::limits_at(&config, Some(monday_noon)),
+        (Some(10 * 1024), Some(20 * 1024), true)
+    );
+    assert_eq!(
+        RateControl::limits_at(&config, Some(monday_early)),
+        (Some(55 * 1024), Some(1024 * 1024), false)
+    );
+    config.set("AltSpeedEnabled", "bool", Value::Bool(false));
+    assert_eq!(
+        RateControl::limits_at(&config, Some(monday_noon)),
+        (Some(55 * 1024), Some(1024 * 1024), false)
+    );
+
+    let mut session = Session::new(config, Vec::new());
+    session
+        .config
+        .set("AltSpeedEnabled", "bool", Value::Bool(true));
+    let status = session.render_status();
+    assert!(status.contains("Alt speeds: active") || status.contains("Alt speeds: inactive"));
 }

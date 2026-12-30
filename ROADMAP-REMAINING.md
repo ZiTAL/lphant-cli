@@ -1536,6 +1536,18 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.58 GB`, backups podados prev67/prev68.
 
+## BN. Release v0.5.60 (2026-12-30) — [x]
+
+- Límites alternativos con horario semanal: 6 claves (`AltSpeedEnabled`,
+  `AltDownloadRate`, `AltUploadRate`, `AltScheduleStart`, `AltScheduleEnd`,
+  `AltScheduleDays`; esquema 49 claves), parser de horas/días, soporte
+  nocturno, `localtime_r`, `RateControl::limits_at` en `tick`/setconfig y
+  línea `Alt speeds` en `status`.
+- Tests: **531** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `f040e86ca3bcbd1c3fef169ebe31587f34aa7e3d54a74f385a7da9cf4d99e58f`);
+  release `v0.5.60` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

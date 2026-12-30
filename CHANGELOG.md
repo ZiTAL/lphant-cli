@@ -1,3 +1,24 @@
+## 0.5.60 — 2026-12-30
+
+Release que añade límites alternativos con horario semanal al estilo
+Transmission (publicada en GitHub el 2026-12-30).
+
+### Added
+- Seis propiedades de configuración (esquema pasa a 49 claves):
+  `AltSpeedEnabled`, `AltDownloadRate`, `AltUploadRate`,
+  `AltScheduleStart`, `AltScheduleEnd` y `AltScheduleDays`.
+- Scheduler local (`localtime_r`, `HH:MM`, días `Mon..Sun`/`weekdays`/
+  `weekends`) con ventanas diurnas y nocturnas que cruzan medianoche.
+- `RateControl` recalcula los límites efectivos en `tick` y al cambiar
+  configuración, aplicándolos a eDonkey y BitTorrent; `status` muestra
+  `Alt speeds: active|inactive (inicio–fin, días)`.
+
+### Changed
+- Tests: **531** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.60` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `f040e86ca3bcbd1c3fef169ebe31587f34aa7e3d54a74f385a7da9cf4d99e58f`).
+
 ## 0.5.59 — 2026-12-30
 
 Release que añade carpeta vigilada de torrents (`BTWatchDir`) al estilo

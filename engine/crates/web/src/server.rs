@@ -5338,9 +5338,9 @@ fn config_group(key: &str) -> ConfigGroup {
         | "BTCopyToIncoming"
         | "BTSeedRatio"
         | "BTWatchDir" => ConfigGroup::BitTorrent,
-        "UPNPEnabled" | "IPFilterEnabled" | "MaxDownloadRate" | "MaxUploadRate" => {
-            ConfigGroup::Network
-        }
+        "UPNPEnabled" | "IPFilterEnabled" | "MaxDownloadRate" | "MaxUploadRate"
+        | "AltSpeedEnabled" | "AltDownloadRate" | "AltUploadRate" | "AltScheduleStart"
+        | "AltScheduleEnd" | "AltScheduleDays" => ConfigGroup::Network,
         "SharedFolders" | "TempFolders" | "AllowViewShared" => ConfigGroup::Files,
         "WebInterfaceEnabled"
         | "WebInterfacePort"
@@ -5472,6 +5472,8 @@ fn config_numeric_bounds(
             | "MaxSourcesPerFile"
             | "MaxDownloadRate"
             | "MaxUploadRate"
+            | "AltDownloadRate"
+            | "AltUploadRate"
             | "QueueLength"
             | "MaxServerFails"
             | "BTMaxConnectionsTotal"
@@ -5490,7 +5492,7 @@ fn config_numeric_bounds(
 
 fn config_unit(key: &str) -> Option<&'static str> {
     match key {
-        "MaxDownloadRate" | "MaxUploadRate" => Some("KB/s"),
+        "MaxDownloadRate" | "MaxUploadRate" | "AltDownloadRate" | "AltUploadRate" => Some("KB/s"),
         "MaxConnections" | "BTMaxConnectionsTotal" => Some("connections"),
         "BTMaxConnectionsPerFile" => Some("connections/file"),
         "MaxSourcesPerFile" => Some("sources"),

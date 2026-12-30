@@ -301,9 +301,125 @@ const BT_STATE_MAGIC: &[u8] = b"LPHBT1\n";
 const BT_STATE_MAX_ENTRY_BYTES: usize = 64 * 1024 * 1024;
 
 /// Combined bandwidth budget shared by eDonkey and BitTorrent.
+/// Local clock values needed by the alternative speed schedule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LocalClock {
+    /// `0` = Monday .. `6` = Sunday.
+    weekday: u8,
+    minutes: u16,
+}
+
+/// Alternative speed schedule window parsed from config strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScheduleWindow {
+    start_minutes: u16,
+    end_minutes: u16,
+    /// Bit 0 = Monday .. bit 6 = Sunday.
+    days_mask: u8,
+}
+
+fn parse_schedule_minutes(raw: &str) -> Option<u16> {
+    let (hour, minute) = raw.trim().split_once(':')?;
+    let hour: u16 = hour.trim().parse().ok()?;
+    let minute: u16 = minute.trim().parse().ok()?;
+    if hour > 24 || minute > 59 || (hour == 24 && minute != 0) {
+        return None;
+    }
+    Some(hour * 60 + minute)
+}
+
+fn parse_schedule_days(raw: &str) -> Option<u8> {
+    let mut mask = 0u8;
+    for token in raw.split(',') {
+        let token = token.trim().to_ascii_lowercase();
+        if token.is_empty() {
+            continue;
+        }
+        let bit = match token.as_str() {
+            "mon" | "monday" | "0" => 0,
+            "tue" | "tuesday" | "1" => 1,
+            "wed" | "wednesday" | "2" => 2,
+            "thu" | "thursday" | "3" => 3,
+            "fri" | "friday" | "4" => 4,
+            "sat" | "saturday" | "5" => 5,
+            "sun" | "sunday" | "6" => 6,
+            "weekdays" => {
+                mask |= 0b0001_1111;
+                continue;
+            }
+            "weekends" => {
+                mask |= 0b0110_0000;
+                continue;
+            }
+            _ => return None,
+        };
+        mask |= 1 << bit;
+    }
+    (mask != 0).then_some(mask)
+}
+
+fn parse_schedule_window(start: &str, end: &str, days: &str) -> Option<ScheduleWindow> {
+    let start_minutes = parse_schedule_minutes(start)?;
+    let end_minutes = parse_schedule_minutes(end)?;
+    let days_mask = parse_schedule_days(days)?;
+    (start_minutes != end_minutes).then_some(ScheduleWindow {
+        start_minutes,
+        end_minutes,
+        days_mask,
+    })
+}
+
+fn schedule_window_active(window: ScheduleWindow, clock: LocalClock) -> bool {
+    let day_bit = |weekday: u8| 1u8 << (weekday % 7);
+    let minute = clock.minutes;
+    if window.start_minutes < window.end_minutes {
+        return window.days_mask & day_bit(clock.weekday) != 0
+            && minute >= window.start_minutes
+            && minute < window.end_minutes;
+    }
+    // Overnight window: after start belongs to today, before end to the
+    // previous day's selected slot.
+    if minute >= window.start_minutes {
+        return window.days_mask & day_bit(clock.weekday) != 0;
+    }
+    if minute < window.end_minutes {
+        return window.days_mask & day_bit((clock.weekday + 6) % 7) != 0;
+    }
+    false
+}
+
+fn local_clock_now() -> Option<LocalClock> {
+    #[cfg(unix)]
+    {
+        let seconds = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as libc::time_t;
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        // SAFETY: `tm` is valid writable storage and `localtime_r` is
+        // thread-safe on Unix.
+        if unsafe { libc::localtime_r(&seconds, &mut tm) }.is_null() {
+            return None;
+        }
+        let weekday = match tm.tm_wday {
+            0 => 6, // Sunday -> index 6
+            1..=6 => (tm.tm_wday - 1) as u8,
+            _ => return None,
+        };
+        let hour = u16::try_from(tm.tm_hour).ok()?;
+        let minute = u16::try_from(tm.tm_min).ok()?;
+        Some(LocalClock {
+            weekday,
+            minutes: hour * 60 + minute,
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
 struct RateControl {
     total_download_bps: Option<u64>,
     total_upload_bps: Option<u64>,
+    alt_active: bool,
     edk_download_limiter: Arc<TokenBucket>,
     edk_upload_limiter: Arc<TokenBucket>,
     bt_download_bps: Option<u64>,
@@ -329,14 +445,39 @@ impl RateControl {
         Some(bytes.clamp(1.0, u64::MAX as f64) as u64)
     }
 
+    fn limits_at(config: &Config, clock: Option<LocalClock>) -> (Option<u64>, Option<u64>, bool) {
+        let base_download = Self::parse_bps(config, "MaxDownloadRate");
+        let base_upload = Self::parse_bps(config, "MaxUploadRate");
+        let alt_active = config.get_bool("AltSpeedEnabled").unwrap_or(false)
+            && clock.is_some_and(|clock| {
+                let start = config.get_string("AltScheduleStart").unwrap_or("00:00");
+                let end = config.get_string("AltScheduleEnd").unwrap_or("07:00");
+                let days = config
+                    .get_string("AltScheduleDays")
+                    .unwrap_or("Mon,Tue,Wed,Thu,Fri,Sat,Sun");
+                parse_schedule_window(start, end, days)
+                    .is_some_and(|window| schedule_window_active(window, clock))
+            });
+        if alt_active {
+            (
+                Self::parse_bps(config, "AltDownloadRate").or(base_download),
+                Self::parse_bps(config, "AltUploadRate").or(base_upload),
+                true,
+            )
+        } else {
+            (base_download, base_upload, false)
+        }
+    }
+
     fn new(config: &Config) -> Self {
-        let total_download_bps = Self::parse_bps(config, "MaxDownloadRate");
-        let total_upload_bps = Self::parse_bps(config, "MaxUploadRate");
+        let (total_download_bps, total_upload_bps, alt_active) =
+            Self::limits_at(config, local_clock_now());
         let (edk_down, bt_down) = allocate_rate_limits(total_download_bps, false, false, 0, 0);
         let (edk_up, bt_up) = allocate_rate_limits(total_upload_bps, false, false, 0, 0);
         Self {
             total_download_bps,
             total_upload_bps,
+            alt_active,
             edk_download_limiter: Arc::new(TokenBucket::new(edk_down)),
             edk_upload_limiter: Arc::new(TokenBucket::new(edk_up)),
             bt_download_bps: bt_down,
@@ -353,12 +494,14 @@ impl RateControl {
         }
     }
 
-    fn refresh_totals(&mut self, config: &Config) -> bool {
-        let download = Self::parse_bps(config, "MaxDownloadRate");
-        let upload = Self::parse_bps(config, "MaxUploadRate");
-        let changed = download != self.total_download_bps || upload != self.total_upload_bps;
+    fn refresh_totals(&mut self, config: &Config, clock: Option<LocalClock>) -> bool {
+        let (download, upload, alt_active) = Self::limits_at(config, clock);
+        let changed = download != self.total_download_bps
+            || upload != self.total_upload_bps
+            || alt_active != self.alt_active;
         self.total_download_bps = download;
         self.total_upload_bps = upload;
+        self.alt_active = alt_active;
         changed
     }
 }
@@ -2608,7 +2751,17 @@ impl Session {
             self.sync_web_password(&hash);
         }
         self.config.set(key, &ty, value.clone());
-        if matches!(key, "MaxDownloadRate" | "MaxUploadRate") {
+        if matches!(
+            key,
+            "MaxDownloadRate"
+                | "MaxUploadRate"
+                | "AltSpeedEnabled"
+                | "AltDownloadRate"
+                | "AltUploadRate"
+                | "AltScheduleStart"
+                | "AltScheduleEnd"
+                | "AltScheduleDays"
+        ) {
             self.refresh_rate_totals();
         }
         if key == "SharedFolders" {
@@ -4352,6 +4505,7 @@ impl Session {
         self.sample_disk_space();
         self.sample_rate_usage();
         self.sample_upload_speeds();
+        self.refresh_rate_totals();
         self.apply_rate_limits();
         self.enforce_bt_seed_ratio();
         self.poll_bt_watch_dir();
@@ -4827,7 +4981,7 @@ impl Session {
     }
 
     fn refresh_rate_totals(&mut self) {
-        if self.rate.refresh_totals(&self.config) {
+        if self.rate.refresh_totals(&self.config, local_clock_now()) {
             self.apply_rate_limits();
         }
     }
@@ -5157,6 +5311,25 @@ impl Session {
             .disk_free_bytes
             .map(|free| format!("Disk free: {}\n", size_to_string(free)))
             .unwrap_or_default();
+        let alt_speed = if self.config.get_bool("AltSpeedEnabled").unwrap_or(false) {
+            format!(
+                "Alt speeds: {} ({}–{}, {})\n",
+                if self.rate.alt_active {
+                    "active"
+                } else {
+                    "inactive"
+                },
+                self.config
+                    .get_string("AltScheduleStart")
+                    .unwrap_or("00:00"),
+                self.config.get_string("AltScheduleEnd").unwrap_or("07:00"),
+                self.config
+                    .get_string("AltScheduleDays")
+                    .unwrap_or("Mon,Tue,Wed,Thu,Fri,Sat,Sun")
+            )
+        } else {
+            String::new()
+        };
         let shared_offered = self
             .ed2k
             .as_ref()
@@ -5212,7 +5385,7 @@ impl Session {
              HighID: {high_id}\n\
              {transfer_lines}\
              Connections:{active} (EDK: {active})(BT: 0)\n\
-             {port_forward}{shared_offered}{kad_published}{reputation}{disk}{ip_filter}",
+             {port_forward}{shared_offered}{kad_published}{reputation}{disk}{alt_speed}{ip_filter}",
             self.downloads.len(),
         )
     }
