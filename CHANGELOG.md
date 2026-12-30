@@ -1,3 +1,20 @@
+## 0.5.61 — 2026-12-30
+
+Release de API web versionada y eventos en tiempo real (publicada en GitHub
+el 2026-12-30).
+
+### Added
+- Alias `GET /api/v1/status` con el mismo JSON de estado que `/api/status`.
+- `GET /api/v1/events` (SSE autenticado): evento inicial `status`, nuevos
+  eventos cuando cambia el JSON, `id` incremental, `retry: 5000` y
+  keepalive cada 2 s mientras el cliente siga conectado.
+
+### Changed
+- Tests: **532** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.61` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `6f5e79527a9c045f276d0a23ef243d9c17fbc0b7bbebb30461b77a61f585a037`).
+
 ## 0.5.60 — 2026-12-30
 
 Release que añade límites alternativos con horario semanal al estilo

@@ -1555,6 +1555,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.54 GB`, backups podados prev68/prev69.
 
+## BO. Release v0.5.61 (2026-12-30) — [x]
+
+- Alias `GET /api/v1/status` y SSE autenticado `GET /api/v1/events`
+  (evento inicial, cambios de JSON, id incremental, retry y keepalive).
+- Tests: **532** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `6f5e79527a9c045f276d0a23ef243d9c17fbc0b7bbebb30461b77a61f585a037`);
+  release `v0.5.61` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

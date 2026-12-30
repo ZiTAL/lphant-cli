@@ -5212,3 +5212,80 @@ fn metrics_endpoint_renders_prometheus_gauges_behind_login() {
     assert!(response.contains("lphant_reputation_banned_peers 1"));
     assert!(response.contains("lphant_port_forward_active 1"));
 }
+
+#[test]
+fn api_v1_status_alias_and_sse_events_stream_json() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    {
+        let state = server.state();
+        let mut state = state.write().unwrap();
+        state.downloads.push(DownloadRow {
+            name: "stream.bin".into(),
+            size: 100,
+            progress: 50,
+            speed: 5,
+            network: Network::Ed2k,
+            stopped: false,
+            peers_downloading: 1,
+            peers_connected: 1,
+            error: None,
+            known_sources: 2,
+            retry_pending: false,
+        });
+    }
+    let worker = std::thread::spawn(move || {
+        server.serve_once().unwrap();
+        server.serve_once().unwrap();
+    });
+    let alias = http_request(address, "GET", "/api/v1/status", None, "");
+    assert!(alias.starts_with("HTTP/1.1 200 OK"), "{alias}");
+    assert!(alias.contains("\"downloads\":[{\"name\":\"stream.bin\""));
+    assert!(alias.contains("\"disk_free_bytes\":null"));
+    assert!(alias.contains("\"reputation\":null"));
+
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    stream
+        .write_all(b"GET /api/v1/events HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut response = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                response.extend_from_slice(&chunk[..read]);
+                let text = String::from_utf8_lossy(&response);
+                if text.contains("event: status\ndata: ") {
+                    break;
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                break;
+            }
+            Err(error) => panic!("sse read failed: {error}"),
+        }
+    }
+    let response = String::from_utf8_lossy(&response);
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(
+        response.contains("Content-Type: text/event-stream"),
+        "{response}"
+    );
+    assert!(response.contains("retry: 5000"), "{response}");
+    assert!(
+        response.contains("id: 1\nevent: status\ndata: {"),
+        "{response}"
+    );
+    assert!(response.contains("\"name\":\"stream.bin\""), "{response}");
+    drop(stream);
+    worker.join().unwrap();
+}

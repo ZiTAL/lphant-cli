@@ -3,7 +3,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::i18n::{js_script, tr, tr_fmt, Lang};
 
@@ -705,6 +705,18 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         );
     }
 
+    if request.path == "/api/v1/events" {
+        if request.method != "GET" {
+            return respond(
+                &mut stream,
+                405,
+                "text/plain; charset=utf-8",
+                "method not allowed\n",
+            );
+        }
+        return handle_events(&mut stream, state);
+    }
+
     if request.path == "/servers/export" && request.method == "GET" {
         return handle_servers_export(&mut stream, state);
     }
@@ -880,7 +892,7 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         html(render_files(&state))
     } else if is_config_path(&request.path) {
         html(render_config(&state))
-    } else if request.path == "/api/status" {
+    } else if request.path == "/api/status" || request.path == "/api/v1/status" {
         respond(
             &mut stream,
             200,
@@ -889,6 +901,48 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         )
     } else {
         respond(&mut stream, 404, "text/plain; charset=utf-8", "not found")
+    }
+}
+
+/// Streams server-sent status events until the client disconnects.
+/// Sends an immediate `status` event, another whenever the JSON payload
+/// changes, and a keepalive comment while idle.
+fn handle_events(stream: &mut TcpStream, state: &Arc<RwLock<WebState>>) -> io::Result<()> {
+    const HEARTBEAT: Duration = Duration::from_secs(2);
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    stream.write_all(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\nretry: 5000\n\n",
+    )?;
+    stream.flush()?;
+    let mut event_id = 0u64;
+    let mut last_payload = String::new();
+    let mut last_sent = Instant::now();
+    loop {
+        let payload = {
+            let state = state
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            render_json(&state)
+        };
+        let frame = if event_id == 0 || payload != last_payload {
+            event_id += 1;
+            last_payload = payload;
+            last_sent = Instant::now();
+            Some(format!(
+                "id: {event_id}\nevent: status\ndata: {last_payload}\n\n"
+            ))
+        } else if last_sent.elapsed() >= HEARTBEAT {
+            last_sent = Instant::now();
+            Some(": keepalive\n\n".to_string())
+        } else {
+            None
+        };
+        if let Some(frame) = frame {
+            if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
+                return Ok(());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
 }
 
