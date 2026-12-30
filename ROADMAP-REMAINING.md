@@ -1473,8 +1473,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   híbridas, muestreo cacheado 30 s y `Disk free` en `status`.
 - Tests: **526** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `e49af1e4fa30f360d0f264dc1bcb869f4e24051a1b1c08dad4dba46dd02bef87`);
-  release `v0.5.56` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `e49af1e4fa30f360d0f264dc1bcb869f4e24051a1b1c08dad4dba46dd02bef87`);
+  release `v0.5.56` publicada en GitHub (commit `0e67bc1`, tag anotado), CI
+  verde `52834812668`.
+- `opi5` (ARM64) actualizado a `0.5.56` (SHA-256
+  `07cf2c27a4ad91e32484592e337c2157c0428476421854b6d817748d1d3010d5`,
+  backup `prev65`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.69 GB`, backups podados prev64/prev65.
 
 ## Criterio de terminación del bucle
 
