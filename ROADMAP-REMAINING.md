@@ -1698,8 +1698,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `add_url_paused` respetan `BTAutostartTorrents=False`.
 - Tests: **547** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `081d7e97eee16ab3f7bcd2c3931445fdb3e7422284d46fd60b504d479456a69f`);
-  release `v0.5.69` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `081d7e97eee16ab3f7bcd2c3931445fdb3e7422284d46fd60b504d479456a69f`);
+  release `v0.5.69` publicada en GitHub (commit `92d2e79`, tag anotado), CI
+  verde `52851799962`.
+- `opi5` (ARM64) actualizado a `0.5.69` (SHA-256
+  `e7eed63c767f51a2fd7e3c79309b093e3fb3c8595d071ac072099a85e3ab454c`,
+  backup `prev78`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.26 GB`, backups podados prev77/prev78.
 
 ## Criterio de terminación del bucle
 
