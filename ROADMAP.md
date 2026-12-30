@@ -599,6 +599,23 @@ verde).
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
 
+## Handoff post-v0.5.58 — estado para el siguiente agente (2026-12-30)
+
+- **Repositorio**: `main` con la release `v0.5.58` (commit `a0e4e22`, CI verde
+  `52838587326`) más el cierre documental; tag anotado `v0.5.58` publicado.
+- **Tests**: **529** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` verdes.
+- **Release**: `v0.5.58` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256
+  `efd5b72cc5403af66f11eb64ea6d046811371a4337976539ed3d731f4f7c5e49`);
+  límite de ratio de siembra `BTSeedRatio` aplicado en `tick`.
+- **`opi5`**: binario ARM64 `0.5.58` desplegado (SHA-256
+  `81eb7b970e074f1654254375367bdf79d670fa7ec00f7c1374e16585833fbe91`,
+  backup `/home/pi/lphant-engine.bak-0.5.57-prev67`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `HighID: True`, cola vacía, `config.xml` intacto,
+  `Shared offered: 3`, `Kad shared: 3 source(s), 19 keyword(s)`, `Disk free:
+  404.62 GB`, backups podados prev66/prev67.
+
 ## Handoff post-v0.5.57 — estado para el siguiente agente (2026-12-30)
 
 - **Repositorio**: `main` con la release `v0.5.57` (commit `55b3633`, CI verde

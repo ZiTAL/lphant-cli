@@ -1508,8 +1508,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   bytes descargados no pausa).
 - `Session::tick` aplica el ratio y registra el pause; tests: **529** (+1).
 - `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `efd5b72cc5403af66f11eb64ea6d046811371a4337976539ed3d731f4f7c5e49`);
-  release `v0.5.58` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `efd5b72cc5403af66f11eb64ea6d046811371a4337976539ed3d731f4f7c5e49`);
+  release `v0.5.58` publicada en GitHub (commit `a0e4e22`, tag anotado), CI
+  verde `52838587326`.
+- `opi5` (ARM64) actualizado a `0.5.58` (SHA-256
+  `81eb7b970e074f1654254375367bdf79d670fa7ec00f7c1374e16585833fbe91`,
+  backup `prev67`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.62 GB`, backups podados prev66/prev67.
 
 ## Criterio de terminación del bucle
 
