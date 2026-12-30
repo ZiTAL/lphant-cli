@@ -238,6 +238,36 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.67 (2026-12-30)
+- Release `v0.5.67` publicada en GitHub (commit `21f2d5c`, tag anotado,
+  paquete `lphant-engine-20261230.tar.gz`, SHA-256
+  `dca5ae485fe9c9a3cf5f3556d45f274a945c52b77e667199f8af63cf0923b8a2`, CI
+  verde `52849755643`) y desplegada en `opi5` (ARM64, SHA-256
+  `0672beeeb7e89e11a78210373a5fa5d62d0739292d1af764ae4eb6ddb083fe8e`,
+  backup `prev76`): `BTCopyToIncoming`; 545 tests; servicio activo, web 302,
+  `HighID: True`, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.33 GB`, backups prev75/prev76.
+
+### Cierre v0.5.66 (2026-12-30)
+- Release `v0.5.66` publicada en GitHub (commit `239418e`, tag anotado,
+  paquete `lphant-engine-20261230.tar.gz`, SHA-256
+  `beba19d2ab38d29ae664fbe4fae19b2a384ff363418e0710f785dbbf97f63e4d`, CI
+  verde `52848597022`) y desplegada en `opi5` (ARM64, SHA-256
+  `ed4b97a2bf8de8d3a8a6e3b24ce370cbee7caf63fb31f1f72ae53f2e6641736f`,
+  backup `prev75`): PCP RFC 6887; 544 tests; servicio activo, web 302,
+  `HighID: True`, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.37 GB`, backups prev74/prev75.
+
+### Cierre v0.5.65 (2026-12-30)
+- Release `v0.5.65` publicada en GitHub (commit `a528b0f`, tag anotado,
+  paquete `lphant-engine-20261230.tar.gz`, SHA-256
+  `b807fa596c8b1289c7f0277cd72e9fd2f5071e8a6416230b2d9f951509abc44b`, CI
+  verde `52847429171`) y desplegada en `opi5` (ARM64, SHA-256
+  `4e9b3345dd5e252ca5e277a604f63764eb67e86034949aca00432f5de7f926b2`,
+  backup `prev74`): persistencia de notas; 542 tests; servicio activo, web
+  302, `HighID: True`, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.4 GB`, backups prev73/prev74.
+
 ### Cierre v0.5.64 (2026-12-30)
 - Release `v0.5.64` publicada en GitHub (commit `d35c284`, tag anotado,
   paquete `lphant-engine-20261230.tar.gz`, SHA-256

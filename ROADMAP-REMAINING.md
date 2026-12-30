@@ -1630,8 +1630,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   eventos y limpieza al vaciar comentario/rating.
 - Tests: **542** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `b807fa596c8b1289c7f0277cd72e9fd2f5071e8a6416230b2d9f951509abc44b`);
-  release `v0.5.65` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `b807fa596c8b1289c7f0277cd72e9fd2f5071e8a6416230b2d9f951509abc44b`);
+  release `v0.5.65` publicada en GitHub (commit `a528b0f`, tag anotado), CI
+  verde `52847429171`.
+- `opi5` (ARM64) actualizado a `0.5.65` (SHA-256
+  `4e9b3345dd5e252ca5e277a604f63764eb67e86034949aca00432f5de7f926b2`,
+  backup `prev74`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.4 GB`, backups podados prev73/prev74.
 
 ## BT. Release v0.5.66 (2026-12-30) — [x]
 
@@ -1657,8 +1664,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   de fallos cada 60 s.
 - Tests: **545** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `dca5ae485fe9c9a3cf5f3556d45f274a945c52b77e667199f8af63cf0923b8a2`);
-  release `v0.5.67` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `dca5ae485fe9c9a3cf5f3556d45f274a945c52b77e667199f8af63cf0923b8a2`);
+  release `v0.5.67` publicada en GitHub (commit `21f2d5c`, tag anotado), CI
+  verde `52849755643`.
+- `opi5` (ARM64) actualizado a `0.5.67` (SHA-256
+  `0672beeeb7e89e11a78210373a5fa5d62d0739292d1af764ae4eb6ddb083fe8e`,
+  backup `prev76`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.33 GB`, backups podados prev75/prev76.
 
 ## Criterio de terminación del bucle
 
