@@ -36,6 +36,7 @@ use crate::downloader::{
 use crate::obfuscation::random_client_material;
 use crate::packet::Packet;
 use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, ServerCommand};
+use crate::reputation::{PeerReputation, ReputationStats};
 use crate::server::{
     is_high_id, parse_server_list, CallbackResponse, IdChange, LoginRequest, LowIdRetryHelper,
     OfferFilesRequest, OfferedFile, SearchResultItem, ServerIdent, ServerListEntry,
@@ -214,6 +215,7 @@ pub struct Ed2kService {
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     dead_sources: Arc<Mutex<DeadSources>>,
+    reputation: Arc<Mutex<PeerReputation>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -269,6 +271,7 @@ impl Ed2kService {
         let sources = Arc::new(Mutex::new(HashMap::new()));
         let active_sources = Arc::new(Mutex::new(HashMap::new()));
         let dead_sources = Arc::new(Mutex::new(DeadSources::default()));
+        let reputation = Arc::new(Mutex::new(PeerReputation::default()));
         let events = Arc::new(Mutex::new(Vec::new()));
         let transfers = Arc::new(Mutex::new(HashMap::new()));
         let workers = Arc::new(Mutex::new(HashMap::new()));
@@ -303,6 +306,7 @@ impl Ed2kService {
                 let listener_fair_uploads = Arc::clone(&fair_uploads);
                 let listener_credits = Arc::clone(&credits);
                 let listener_file_uploaded = Arc::clone(&file_uploaded);
+                let listener_reputation = Arc::clone(&reputation);
                 listener_thread = Some(
                     thread::Builder::new()
                         .name("lphant-ed2k-uploads".to_string())
@@ -317,6 +321,7 @@ impl Ed2kService {
                                 listener_fair_uploads,
                                 listener_credits,
                                 listener_file_uploaded,
+                                listener_reputation,
                             )
                         })?,
                 );
@@ -327,6 +332,7 @@ impl Ed2kService {
         let thread_sources = Arc::clone(&sources);
         let thread_active_sources = Arc::clone(&active_sources);
         let thread_dead_sources = Arc::clone(&dead_sources);
+        let thread_reputation = Arc::clone(&reputation);
         let thread_events = Arc::clone(&events);
         let thread_transfers = Arc::clone(&transfers);
         let thread_workers = Arc::clone(&workers);
@@ -345,6 +351,7 @@ impl Ed2kService {
                     thread_sources,
                     thread_active_sources,
                     thread_dead_sources,
+                    thread_reputation,
                     thread_events,
                     thread_transfers,
                     thread_workers,
@@ -361,6 +368,7 @@ impl Ed2kService {
             sources,
             active_sources,
             dead_sources,
+            reputation,
             events,
             transfers,
             workers,
@@ -506,6 +514,11 @@ impl Ed2kService {
     /// Total bytes uploaded by this service.
     pub fn uploaded_bytes(&self) -> u64 {
         lock(&self.credits).uploaded
+    }
+
+    /// Snapshot of per-peer corruption reputation/bans.
+    pub fn reputation_stats(&self) -> ReputationStats {
+        lock(&self.reputation).stats(Instant::now())
     }
 
     /// Total bytes uploaded for one shared file.
@@ -805,6 +818,7 @@ fn upload_listener(
     fair_uploads: Arc<Mutex<UploadFairQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
     file_uploaded: Arc<Mutex<HashMap<[u8; 16], u64>>>,
+    reputation: Arc<Mutex<PeerReputation>>,
 ) {
     while !stop.load(Ordering::Relaxed) {
         match listener.accept() {
@@ -816,6 +830,7 @@ fn upload_listener(
                 let fair_uploads = Arc::clone(&fair_uploads);
                 let credits = Arc::clone(&credits);
                 let file_uploaded = Arc::clone(&file_uploaded);
+                let reputation = Arc::clone(&reputation);
                 let _ = thread::Builder::new()
                     .name("lphant-ed2k-upload".to_string())
                     .spawn(move || {
@@ -828,6 +843,7 @@ fn upload_listener(
                             &fair_uploads,
                             &credits,
                             &file_uploaded,
+                            &reputation,
                         )
                     });
             }
@@ -897,10 +913,16 @@ fn handle_upload_peer(
     fair_uploads: &Mutex<UploadFairQueue>,
     credits: &Mutex<CreditLedger>,
     file_uploaded: &Mutex<HashMap<[u8; 16], u64>>,
+    reputation: &Mutex<PeerReputation>,
 ) {
     if let Ok(address) = stream.peer_addr() {
         if address_blocked(&config.ip_filter, address.ip()) {
             return;
+        }
+        if let IpAddr::V4(ip) = address.ip() {
+            if lock(reputation).is_banned(u32::from_le_bytes(ip.octets()), Instant::now()) {
+                return;
+            }
         }
     }
     let mut connection = Connection::from_stream(stream);
@@ -1155,6 +1177,7 @@ fn run(
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     dead_sources: Arc<Mutex<DeadSources>>,
+    reputation: Arc<Mutex<PeerReputation>>,
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -1247,6 +1270,7 @@ fn run(
             &sources,
             &active_sources,
             &dead_sources,
+            &reputation,
             &events,
             &transfers,
             &workers,
@@ -1336,6 +1360,7 @@ fn session_loop(
     sources: &Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     active_sources: &Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     dead_sources: &Arc<Mutex<DeadSources>>,
+    reputation: &Arc<Mutex<PeerReputation>>,
     events: &Arc<Mutex<Vec<TransferEvent>>>,
     transfers: &Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: &Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
@@ -1486,6 +1511,7 @@ fn session_loop(
                         let worker_events = Arc::clone(events);
                         let worker_active_sources = Arc::clone(active_sources);
                         let worker_dead_sources = Arc::clone(dead_sources);
+                        let worker_reputation = Arc::clone(reputation);
                         let worker_transfers = Arc::clone(transfers);
                         let worker_known_sources = Arc::clone(sources);
                         let worker_commands = worker_commands.clone();
@@ -1531,6 +1557,7 @@ fn session_loop(
                                     worker_events,
                                     worker_active_sources,
                                     worker_dead_sources,
+                                    worker_reputation,
                                     worker_transfers,
                                     worker_known_sources,
                                     worker_commands,
@@ -1926,6 +1953,7 @@ struct PeerWorkerContext {
     events: Arc<Mutex<Vec<TransferEvent>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     dead_sources: Arc<Mutex<DeadSources>>,
+    reputation: Arc<Mutex<PeerReputation>>,
     sources: Arc<Mutex<VecDeque<Source>>>,
     known_sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     cancel: Arc<AtomicBool>,
@@ -1977,6 +2005,18 @@ fn address_blocked(filter: &Option<IpFilterHandle>, ip: IpAddr) -> bool {
 fn source_blocked(filter: &Option<IpFilterHandle>, source: &Source) -> bool {
     let ip = IpAddr::V4(Ipv4Addr::from(source.ip.to_le_bytes()));
     address_blocked(filter, ip)
+}
+
+fn source_banned(reputation: &Mutex<PeerReputation>, source: &Source, now: Instant) -> bool {
+    lock(reputation).is_banned(source.ip, now)
+}
+
+fn filter_reputation_sources(
+    sources: &mut Vec<Source>,
+    reputation: &Mutex<PeerReputation>,
+    now: Instant,
+) {
+    sources.retain(|source| !source_banned(reputation, source, now));
 }
 
 fn filter_dead_sources(
@@ -2095,7 +2135,9 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
         let Some(source) = lock(&ctx.sources).pop_front() else {
             return;
         };
-        if source_blocked(&ctx.ip_filter, &source) {
+        if source_blocked(&ctx.ip_filter, &source)
+            || source_banned(&ctx.reputation, &source, Instant::now())
+        {
             continue;
         }
         {
@@ -2149,6 +2191,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
         let max_sources = ctx.max_sources;
         let current_source = source;
         let ip_filter = ctx.ip_filter.clone();
+        let reputation = Arc::clone(&ctx.reputation);
         let mut on_sources = move |incoming: Vec<Source>| {
             let now = Instant::now();
             let mut fresh = Vec::new();
@@ -2165,6 +2208,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                 for candidate in incoming {
                     if !valid_peer_source(&candidate)
                         || source_blocked(&ip_filter, &candidate)
+                        || source_banned(&reputation, &candidate, now)
                         || dead.is_dead(&file_hash, &candidate, now)
                         || (candidate.ip == current_source.ip
                             && candidate.port == current_source.port)
@@ -2331,6 +2375,11 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                         false,
                     );
                     note_source_success(&ctx.dead_sources, &file_hash, source);
+                    lock(&ctx.reputation).record_good(
+                        source.ip,
+                        chunk_end.saturating_sub(chunk_start),
+                        Instant::now(),
+                    );
                     let mut progress = lock(&ctx.progress);
                     progress.claimed.remove(&index);
                     progress.download.gaps.fill(chunk_start, chunk_end);
@@ -2403,6 +2452,20 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                         },
                     );
                     *lock(&ctx.last_error) = format!("{address}: {error}");
+                    if error.kind() == io::ErrorKind::InvalidData
+                        && error.to_string().contains("hash mismatch")
+                    {
+                        let banned = lock(&ctx.reputation).record_bad(
+                            source.ip,
+                            chunk_end.saturating_sub(chunk_start),
+                            Instant::now(),
+                        );
+                        if banned {
+                            eprintln!(
+                                "ed2k: peer {address} banned for corrupt data (32% threshold)"
+                            );
+                        }
+                    }
                     note_source_failure(
                         &ctx.dead_sources,
                         &ctx.known_sources,
@@ -2432,6 +2495,7 @@ fn transfer_worker(
     events: Arc<Mutex<Vec<TransferEvent>>>,
     active_sources: Arc<Mutex<HashMap<[u8; 16], Vec<ActiveSource>>>>,
     dead_sources: Arc<Mutex<DeadSources>>,
+    reputation: Arc<Mutex<PeerReputation>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     known_sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     commands: Sender<Command>,
@@ -2478,6 +2542,7 @@ fn transfer_worker(
         ip_filter.as_ref(),
         Instant::now(),
     );
+    filter_reputation_sources(&mut current_sources, &reputation, Instant::now());
     if max_sources > 0 {
         current_sources.truncate(max_sources);
     }
@@ -2495,6 +2560,7 @@ fn transfer_worker(
             ip_filter.as_ref(),
             Instant::now(),
         );
+        filter_reputation_sources(&mut current_sources, &reputation, Instant::now());
         if max_sources > 0 {
             current_sources.truncate(max_sources);
         }
@@ -2516,6 +2582,7 @@ fn transfer_worker(
                 events: Arc::clone(&events),
                 active_sources: Arc::clone(&active_sources),
                 dead_sources: Arc::clone(&dead_sources),
+                reputation: Arc::clone(&reputation),
                 sources: Arc::clone(&queue),
                 known_sources: Arc::clone(&known_sources),
                 cancel: Arc::clone(&cancel),
@@ -2552,6 +2619,7 @@ fn transfer_worker(
                 ip_filter.as_ref(),
                 Instant::now(),
             );
+            filter_reputation_sources(&mut current_sources, &reputation, Instant::now());
             if max_sources > 0 {
                 current_sources.truncate(max_sources);
             }
@@ -2576,6 +2644,7 @@ fn transfer_worker(
                     ip_filter.as_ref(),
                     Instant::now(),
                 );
+                filter_reputation_sources(&mut fresh, &reputation, Instant::now());
                 if !fresh.is_empty() {
                     current_sources = merge_sources(fresh, current_sources);
                 }
@@ -2587,6 +2656,7 @@ fn transfer_worker(
                 ip_filter.as_ref(),
                 Instant::now(),
             );
+            filter_reputation_sources(&mut current_sources, &reputation, Instant::now());
             if max_sources > 0 {
                 current_sources.truncate(max_sources);
             }
@@ -3738,6 +3808,7 @@ mod tests {
         let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
         let file_uploaded = Arc::new(Mutex::new(HashMap::new()));
+        let reputation = Arc::new(Mutex::new(PeerReputation::default()));
         let worker = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             handle_upload_peer(
@@ -3749,6 +3820,7 @@ mod tests {
                 &fair_uploads,
                 &credits,
                 &file_uploaded,
+                &reputation,
             );
         });
         let mut client = Connection::connect(addr).unwrap();
@@ -5524,5 +5596,35 @@ mod tests {
             io::ErrorKind::NotConnected | io::ErrorKind::TimedOut
         ));
         drop(listener);
+    }
+}
+
+#[cfg(test)]
+mod reputation_integration_tests {
+    use super::*;
+
+    #[test]
+    fn banned_peer_is_removed_from_source_lists() {
+        let now = Instant::now();
+        let bad_ip = u32::from_le_bytes([10, 0, 0, 1]);
+        let good_ip = u32::from_le_bytes([10, 0, 0, 2]);
+        let mut reputation = PeerReputation::default();
+        assert!(reputation.record_bad(bad_ip, 10_000, now));
+        let reputation = Mutex::new(reputation);
+        let mut sources = vec![Source::plain(bad_ip, 5000), Source::plain(good_ip, 5001)];
+        filter_reputation_sources(&mut sources, &reputation, now);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].ip, good_ip);
+        assert!(source_banned(
+            &reputation,
+            &Source::plain(bad_ip, 5000),
+            now
+        ));
+        assert!(!source_banned(
+            &reputation,
+            &Source::plain(good_ip, 5001),
+            now
+        ));
+        assert_eq!(lock(&reputation).stats(now).corrupt_bytes, 10_000);
     }
 }

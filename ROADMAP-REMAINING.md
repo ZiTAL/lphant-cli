@@ -1449,6 +1449,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, backups podados prev62/prev63.
 
+## BI. Release v0.5.55 (2026-12-30) — [x]
+
+- `PeerReputation` (umbral 32%, ban temporal 1 h, reseteo al expirar) +
+  atribución de hash MD4 incorrecto, filtrado de fuentes y rechazo de
+  uploads entrantes baneados; línea `Peer reputation` en `status`.
+- Tests: **524** (+4); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `16aecea8a9c8a1a7b992ff37dc8e6ec19a8a711311a07aa2c472b3d7fc581713`);
+  release `v0.5.55` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

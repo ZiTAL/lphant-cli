@@ -1,3 +1,26 @@
+## 0.5.55 — 2026-12-30
+
+Release que añade reputación de peers por corrupción y bans temporales
+(publicada en GitHub el 2026-12-30).
+
+### Added
+- Nuevo `lphant_ed2k::PeerReputation` (umbral 32% de bytes corruptos al estilo
+  `CorruptionBlackBox` de aMule): suma bytes buenos/corruptos por IP, banea
+  1 h al superar el umbral, ignora bytes buenos durante el ban, resetea
+  contadores al expirar y purga registros caducados.
+- Integración en descargas eDonkey: el hash MD4 incorrecto de un chunk
+  atribuye bytes corruptos a la fuente, el éxito suma bytes buenos, las
+  fuentes baneadas se filtran de listas/cache/refrescos y los uploads
+  entrantes de peers baneados se rechazan.
+- `status` muestra `Peer reputation: N banned, X corrupt bytes (M tracked)`
+  cuando hay actividad.
+
+### Changed
+- Tests: **524** (+4: 3 de reputación y 1 de integración); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.55` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `16aecea8a9c8a1a7b992ff37dc8e6ec19a8a711311a07aa2c472b3d7fc581713`).
+
 ## 0.5.54 — 2026-12-30
 
 Release que limita y espacia las consultas UDP globales de fuentes

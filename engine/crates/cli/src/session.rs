@@ -5046,6 +5046,18 @@ impl Session {
         } else {
             String::new()
         };
+        let reputation = self
+            .ed2k
+            .as_ref()
+            .map(Ed2kService::reputation_stats)
+            .filter(|stats| stats.corrupt_bytes > 0 || stats.banned_peers > 0)
+            .map(|stats| {
+                format!(
+                    "Peer reputation: {} banned, {} corrupt bytes ({} tracked)\n",
+                    stats.banned_peers, stats.corrupt_bytes, stats.tracked_peers
+                )
+            })
+            .unwrap_or_default();
         let ip_filter = if self.config.get_bool("IPFilterEnabled").unwrap_or(false) {
             let stats = self.ip_filter.stats();
             let mut line = format!(
@@ -5070,7 +5082,7 @@ impl Session {
              HighID: {high_id}\n\
              {transfer_lines}\
              Connections:{active} (EDK: {active})(BT: 0)\n\
-             {port_forward}{shared_offered}{kad_published}{ip_filter}",
+             {port_forward}{shared_offered}{kad_published}{reputation}{ip_filter}",
             self.downloads.len(),
         )
     }
