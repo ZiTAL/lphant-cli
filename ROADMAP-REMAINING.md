@@ -1578,8 +1578,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `Accept-Ranges`/`Content-Range`.
 - Tests: **533** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `a07bb46038b163709089c881bb42ed43669c18df724a50754c757ee69b4dbf27`);
-  release `v0.5.62` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `a07bb46038b163709089c881bb42ed43669c18df724a50754c757ee69b4dbf27`);
+  release `v0.5.62` publicada en GitHub (commit `b7a64a9`, tag anotado), CI
+  verde `52843290853`.
+- `opi5` (ARM64) actualizado a `0.5.62` (SHA-256
+  `208713677262461b1e701571cafdbf0ef365356b6f9fa9c497c057769e483ecd`,
+  backup `prev71`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.47 GB`, backups podados prev70/prev71.
 
 ## Criterio de terminación del bucle
 
