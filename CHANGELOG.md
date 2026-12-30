@@ -1,3 +1,21 @@
+## 0.5.67 — 2026-12-30
+
+Release que implementa `BTCopyToIncoming` para copiar torrents completados a
+la carpeta de compartidos (publicada en GitHub el 2026-12-30).
+
+### Added
+- `Session::poll_bt_copy_to_incoming` en `tick`: cuando
+  `BTCopyToIncoming=True`, copia cada torrent completado (fichero o árbol de
+  directorios, sin sobrescribir existentes) desde el directorio BitTorrent a
+  `SharedFolders[0]`, registra `bt_copied` por info-hash y reintenta fallos
+  cada 60 s.
+
+### Changed
+- Tests: **545** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.67` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `dca5ae485fe9c9a3cf5f3556d45f274a945c52b77e667199f8af63cf0923b8a2`).
+
 ## 0.5.66 — 2026-12-30
 
 Release que añade PCP (RFC 6887) como backend de port forwarding entre

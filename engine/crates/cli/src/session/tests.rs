@@ -5499,3 +5499,74 @@ fn file_notes_persist_and_restore_with_downloads() {
     drop(cleared);
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn bt_copy_to_incoming_copies_finished_torrent_only_when_enabled() {
+    let dir = unique_path("bt-copy-incoming");
+    let downloads = dir.join("downloads");
+    let shared = dir.join("shared");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    let data = b"copy me to incoming";
+    let source = downloads.join("copied.bin");
+    std::fs::write(&source, data).unwrap();
+    let torrent = watched_test_torrent("copied.bin", data);
+
+    let mut config = Config::lphant_defaults();
+    config.set("AutoReconnectKad", "bool", Value::Bool(false));
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    config.set("BTCopyToIncoming", "bool", Value::Bool(false));
+    let mut session = Session::new(config, Vec::new());
+    session.bt_download_dir = Some(downloads.clone());
+    session.bittorrent = Some(Arc::new(
+        BtSession::new(BtConfig {
+            download_dir: downloads.clone(),
+            disable_trackers: true,
+            ..BtConfig::default()
+        })
+        .unwrap(),
+    ));
+    let id = session
+        .bittorrent
+        .as_ref()
+        .unwrap()
+        .add_torrent_file(torrent)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if session
+            .bittorrent
+            .as_ref()
+            .unwrap()
+            .get(id)
+            .is_some_and(|torrent| torrent.finished)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(session
+        .bittorrent
+        .as_ref()
+        .unwrap()
+        .get(id)
+        .is_some_and(|torrent| torrent.finished));
+
+    session.poll_bt_copy_to_incoming();
+    assert!(!shared.join("copied.bin").exists());
+    assert!(session.bt_copied.is_empty());
+
+    session
+        .config
+        .set("BTCopyToIncoming", "bool", Value::Bool(true));
+    session.poll_bt_copy_to_incoming();
+    assert_eq!(std::fs::read(shared.join("copied.bin")).unwrap(), data);
+    assert_eq!(session.bt_copied.len(), 1);
+
+    drop(session);
+    std::fs::remove_dir_all(dir).ok();
+}

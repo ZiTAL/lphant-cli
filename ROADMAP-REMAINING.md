@@ -1650,6 +1650,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.37 GB`, backups podados prev74/prev75.
 
+## BU. Release v0.5.67 (2026-12-30) — [x]
+
+- `BTCopyToIncoming`: copia de torrents completados (fichero/árbol) a
+  `SharedFolders[0]` sin sobrescribir, `bt_copied` por info-hash y reintento
+  de fallos cada 60 s.
+- Tests: **545** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `dca5ae485fe9c9a3cf5f3556d45f274a945c52b77e667199f8af63cf0923b8a2`);
+  release `v0.5.67` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

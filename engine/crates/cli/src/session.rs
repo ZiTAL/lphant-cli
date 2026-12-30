@@ -138,6 +138,12 @@ pub struct Session {
     /// Directory holding librqbit persistence and the cumulative BitTorrent
     /// uploaded-bytes sidecar.
     bt_persistence_dir: Option<PathBuf>,
+    /// Download directory used by the BitTorrent session.
+    bt_download_dir: Option<PathBuf>,
+    /// BitTorrent info hashes already copied to the incoming shared folder.
+    bt_copied: HashSet<String>,
+    /// Failed copy attempts keyed by info hash, with retry deadline.
+    bt_copy_failed: HashMap<String, Instant>,
     /// Cumulative uploaded bytes per BitTorrent info hash, surviving restart.
     bt_uploaded_totals: HashMap<String, BtUploadedTotal>,
     bt_uploaded_dirty: bool,
@@ -884,6 +890,9 @@ impl Session {
             pending_hybrid_attachments: Vec::new(),
             hybrid_listen_port: None,
             bt_persistence_dir: None,
+            bt_download_dir: None,
+            bt_copied: HashSet::new(),
+            bt_copy_failed: HashMap::new(),
             bt_uploaded_totals: HashMap::new(),
             bt_uploaded_dirty: false,
             bt_uploaded_last_save: Instant::now(),
@@ -1098,6 +1107,7 @@ impl Session {
                 .or_else(|| self.download_dir.clone())
                 .unwrap_or_else(|| PathBuf::from("."));
             let persistence_dir = self.bt_persistence_dir(&dir);
+            self.bt_download_dir = Some(dir.clone());
             let stats_path = persistence_dir.join("uploaded.stats");
             self.bt_uploaded_totals = load_bt_uploaded_stats(&stats_path);
             self.bt_uploaded_dirty = false;
@@ -4633,6 +4643,60 @@ impl Session {
         self.bt_watch_seen.retain(|path, _| path.exists());
     }
 
+    fn poll_bt_copy_to_incoming(&mut self) {
+        if !self.config.get_bool("BTCopyToIncoming").unwrap_or(false) {
+            return;
+        }
+        let Some(session) = self.bittorrent.clone() else {
+            return;
+        };
+        let Some(incoming) = self.first_config_path("SharedFolders") else {
+            return;
+        };
+        let Some(download_dir) = self
+            .bt_download_dir
+            .clone()
+            .or_else(|| self.download_dir.clone())
+        else {
+            return;
+        };
+        let now = Instant::now();
+        for torrent in session.list() {
+            if !torrent.finished || self.bt_copied.contains(&torrent.info_hash) {
+                continue;
+            }
+            if self
+                .bt_copy_failed
+                .get(&torrent.info_hash)
+                .is_some_and(|retry| now < *retry)
+            {
+                continue;
+            }
+            let Some(name) = torrent.name.clone().filter(|name| !name.trim().is_empty()) else {
+                continue;
+            };
+            let source = download_dir.join(&name);
+            if !source.exists() {
+                self.bt_copy_failed
+                    .insert(torrent.info_hash.clone(), now + Duration::from_secs(60));
+                continue;
+            }
+            if let Err(error) = copy_to_shared(&source, &incoming) {
+                eprintln!("bt copy: {}: {error}", source.display());
+                self.bt_copy_failed
+                    .insert(torrent.info_hash.clone(), now + Duration::from_secs(60));
+                continue;
+            }
+            self.bt_copy_failed.remove(&torrent.info_hash);
+            self.bt_copied.insert(torrent.info_hash.clone());
+            eprintln!(
+                "bt copy: copied {} to {}",
+                source.display(),
+                incoming.display()
+            );
+        }
+    }
+
     fn enforce_bt_seed_ratio(&mut self) {
         let Some(bittorrent) = self.bittorrent.clone() else {
             return;
@@ -4697,6 +4761,7 @@ impl Session {
         self.apply_rate_limits();
         self.enforce_bt_seed_ratio();
         self.poll_bt_watch_dir();
+        self.poll_bt_copy_to_incoming();
         self.update_bt_uploaded_totals();
         self.persist_bt_uploaded_totals_if_due(false);
         self.refresh_web();
@@ -6877,6 +6942,52 @@ fn sync_shared_folders(
             service.set_shared_note(&hash, &note.comment, note.rating);
         }
     }
+}
+
+fn copy_to_shared(source: &Path, incoming: &Path) -> Result<(), String> {
+    fs::create_dir_all(incoming)
+        .map_err(|error| format!("create {}: {error}", incoming.display()))?;
+    if source.is_file() {
+        let Some(name) = source.file_name() else {
+            return Err("source has no file name".to_string());
+        };
+        let destination = incoming.join(name);
+        if destination.exists() {
+            return Ok(());
+        }
+        fs::copy(source, &destination)
+            .map(|_| ())
+            .map_err(|error| format!("copy to {}: {error}", destination.display()))?;
+        return Ok(());
+    }
+    if source.is_dir() {
+        let Some(name) = source.file_name() else {
+            return Err("source has no directory name".to_string());
+        };
+        let destination = incoming.join(name);
+        fs::create_dir_all(&destination)
+            .map_err(|error| format!("create {}: {error}", destination.display()))?;
+        let entries =
+            fs::read_dir(source).map_err(|error| format!("read {}: {error}", source.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("read {}: {error}", source.display()))?;
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("stat {}: {error}", path.display()))?;
+            if file_type.is_dir() {
+                copy_to_shared(&path, &destination)?;
+            } else if file_type.is_file() {
+                let child_dest = destination.join(entry.file_name());
+                if !child_dest.exists() {
+                    fs::copy(&path, &child_dest)
+                        .map_err(|error| format!("copy to {}: {error}", child_dest.display()))?;
+                }
+            }
+        }
+        return Ok(());
+    }
+    Err("source is neither a file nor a directory".to_string())
 }
 
 const FILE_NOTES_MAGIC: &[u8] = b"LPHNOTE1\n";
