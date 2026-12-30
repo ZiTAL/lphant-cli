@@ -1526,8 +1526,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   duplicar ficheros ya vistos.
 - Tests: **530** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `3ee21b9523ab48a7378560f194f61b81c575b31543daed3e16ffe1218342db93`);
-  release `v0.5.59` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `3ee21b9523ab48a7378560f194f61b81c575b31543daed3e16ffe1218342db93`);
+  release `v0.5.59` publicada en GitHub (commit `25ad517`, tag anotado), CI
+  verde `52839732419`.
+- `opi5` (ARM64) actualizado a `0.5.59` (SHA-256
+  `88e1511b3b659dab0ec428402badbc49e95283decbaf2d68758cbb5592c1eb33`,
+  backup `prev68`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.58 GB`, backups podados prev67/prev68.
 
 ## Criterio de terminación del bucle
 
