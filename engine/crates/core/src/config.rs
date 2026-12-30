@@ -84,7 +84,7 @@ impl Config {
 
     /// Standard Lphant 3.51 configuration properties with obsolete legacy
     /// options removed, plus the engine's `BTListenPort` and `HybridListenPort`
-    /// extensions (50 keys)
+    /// extensions (51 keys)
     /// with default values. Used when no `config.xml` is supplied/readable so
     /// the CLI and web configuration page start with a complete, editable
     /// schema.
@@ -93,7 +93,7 @@ impl Config {
     /// and the folder arrays use portable `/tmp/Lphant/...` defaults.
     pub fn lphant_defaults() -> Self {
         use Value::{Bool, Float, Int, Short, String as Text, StringArray, UInt, UShort};
-        let entries: [(&str, &str, Value); 50] = [
+        let entries: [(&str, &str, Value); 51] = [
             ("MaxSourcesPerFile", "int", Int(20)),
             ("ClientObfuscationEnabled", "bool", Bool(true)),
             ("MaxDownloadRate", "float", Float(55.0)),
@@ -150,6 +150,7 @@ impl Config {
             ("UDPPort", "ushort", UShort(4672)),
             ("BTSeedRatio", "int", Int(200)),
             ("BTSeedIdleTimeout", "int", Int(0)),
+            ("BTCompletedScript", "string", Text(String::new())),
             ("BTWatchDir", "string", Text(String::new())),
             ("MessageFilter", "string[]", StringArray(Vec::new())),
             ("UPNPEnabled", "bool", Bool(true)),
@@ -503,11 +504,11 @@ mod tests {
     #[test]
     fn lphant_defaults_has_all_standard_properties() {
         let config = Config::lphant_defaults();
-        assert_eq!(config.properties.len(), 50);
+        assert_eq!(config.properties.len(), 51);
         let mut keys: Vec<&str> = config.properties.iter().map(|p| p.key.as_str()).collect();
         keys.sort_unstable();
         keys.dedup();
-        assert_eq!(keys.len(), 50, "default keys must be unique");
+        assert_eq!(keys.len(), 51, "default keys must be unique");
 
         assert_eq!(config.get_bool("ClientObfuscationEnabled"), Some(true));
         assert_eq!(config.get_bool("WebInterfaceEnabled"), Some(false));
@@ -522,6 +523,7 @@ mod tests {
         assert_eq!(config.get_int("BTMaxConnectionsTotal"), Some(100));
         assert_eq!(config.get_int("BTSeedRatio"), Some(200));
         assert_eq!(config.get_int("BTSeedIdleTimeout"), Some(0));
+        assert_eq!(config.get_string("BTCompletedScript"), Some(""));
         assert_eq!(config.get_string("BTWatchDir"), Some(""));
         assert_eq!(config.get_bool("AltSpeedEnabled"), Some(false));
         assert_eq!(config.get_float("AltDownloadRate"), Some(50.0));
@@ -543,7 +545,7 @@ mod tests {
         );
 
         let parsed = Config::parse(&config.to_xml()).unwrap();
-        assert_eq!(parsed.properties.len(), 50);
+        assert_eq!(parsed.properties.len(), 51);
         assert_eq!(parsed.get_int("MaxConnections"), Some(100));
     }
 

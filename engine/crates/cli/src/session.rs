@@ -146,6 +146,8 @@ pub struct Session {
     bt_copy_failed: HashMap<String, Instant>,
     /// Seeding idle tracker per info hash: last activity time and uploaded bytes.
     bt_seed_idle: HashMap<String, (Instant, u64)>,
+    /// Completed torrents already seen for completion-script dispatch.
+    bt_completed_seen: HashSet<String>,
     /// Cumulative uploaded bytes per BitTorrent info hash, surviving restart.
     bt_uploaded_totals: HashMap<String, BtUploadedTotal>,
     bt_uploaded_dirty: bool,
@@ -896,6 +898,7 @@ impl Session {
             bt_copied: HashSet::new(),
             bt_copy_failed: HashMap::new(),
             bt_seed_idle: HashMap::new(),
+            bt_completed_seen: HashSet::new(),
             bt_uploaded_totals: HashMap::new(),
             bt_uploaded_dirty: false,
             bt_uploaded_last_save: Instant::now(),
@@ -1149,6 +1152,12 @@ impl Session {
                     let session = Arc::new(session);
                     self.bittorrent = Some(Arc::clone(&session));
                     self.migrate_legacy_bittorrent_state(&session);
+                    self.bt_completed_seen = session
+                        .list()
+                        .into_iter()
+                        .filter(|torrent| torrent.finished)
+                        .map(|torrent| torrent.info_hash)
+                        .collect();
                 }
                 Err(error) => self.bt_error = Some(error.to_string()),
             }
@@ -4689,6 +4698,62 @@ impl Session {
             .retain(|info_hash, _| active.contains(info_hash));
     }
 
+    fn poll_bt_completed_scripts(&mut self) {
+        let script = self
+            .config
+            .get_string("BTCompletedScript")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let Some(session) = self.bittorrent.clone() else {
+            return;
+        };
+        let download_dir = self
+            .bt_download_dir
+            .clone()
+            .or_else(|| self.download_dir.clone())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let mut active = HashSet::new();
+        for torrent in session.list() {
+            if !torrent.finished {
+                continue;
+            }
+            active.insert(torrent.info_hash.clone());
+            if script.is_empty() || !self.bt_completed_seen.insert(torrent.info_hash.clone()) {
+                continue;
+            }
+            let name = torrent
+                .name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| torrent.info_hash.clone());
+            let path = download_dir.join(&name).display().to_string();
+            let dir = download_dir.display().to_string();
+            let hash = torrent.info_hash.clone();
+            let script = script.clone();
+            eprintln!(
+                "bt script: running {script} for {name} (torrent {})",
+                torrent.id
+            );
+            std::thread::spawn(move || {
+                match std::process::Command::new(&script)
+                    .arg(&path)
+                    .arg(&hash)
+                    .arg(&dir)
+                    .status()
+                {
+                    Ok(status) if status.success() => {
+                        eprintln!("bt script: {script} exited successfully");
+                    }
+                    Ok(status) => eprintln!("bt script: {script} exited with {status}"),
+                    Err(error) => eprintln!("bt script: {script}: {error}"),
+                }
+            });
+        }
+        self.bt_completed_seen
+            .retain(|info_hash| active.contains(info_hash));
+    }
+
     fn poll_bt_copy_to_incoming(&mut self) {
         if !self.config.get_bool("BTCopyToIncoming").unwrap_or(false) {
             return;
@@ -4809,6 +4874,7 @@ impl Session {
         self.enforce_bt_seed_idle();
         self.poll_bt_watch_dir();
         self.poll_bt_copy_to_incoming();
+        self.poll_bt_completed_scripts();
         self.update_bt_uploaded_totals();
         self.persist_bt_uploaded_totals_if_due(false);
         self.refresh_web();
@@ -6193,8 +6259,13 @@ impl Session {
                         }
                     }
                 };
+                let autostart = self.config.get_bool("BTAutostartTorrents").unwrap_or(true);
                 let result = match &source {
-                    BtSource::Url(url) => session.add_url(url),
+                    BtSource::Url(url) if autostart => session.add_url(url),
+                    BtSource::Url(url) => session.add_url_paused(url),
+                    BtSource::File(bytes) if !autostart => {
+                        session.add_torrent_file_paused(bytes.clone())
+                    }
                     BtSource::File(bytes) => session.add_torrent_file(bytes.clone()),
                 };
                 match result {

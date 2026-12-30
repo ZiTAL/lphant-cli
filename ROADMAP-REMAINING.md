@@ -1691,6 +1691,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.3 GB`, backups podados prev76/prev77.
 
+## BW. Release v0.5.69 (2026-12-30) — [x]
+
+- `BTCompletedScript` (51 claves config) ejecuta script por torrent
+  completado con ruta/hash/directorio en hilo propio; `bt add` y
+  `add_url_paused` respetan `BTAutostartTorrents=False`.
+- Tests: **547** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `081d7e97eee16ab3f7bcd2c3931445fdb3e7422284d46fd60b504d479456a69f`);
+  release `v0.5.69` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

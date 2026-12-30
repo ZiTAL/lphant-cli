@@ -4118,7 +4118,7 @@ fn web_snapshot_maps_server_priority_and_connection_defaults() {
 #[test]
 fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
     let mut session = Session::load(None, None);
-    assert_eq!(session.config.properties.len(), 50);
+    assert_eq!(session.config.properties.len(), 51);
     assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
     assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
     // `AutoReconnectKad` defaults to True, so loading starts Kad on
@@ -4160,8 +4160,8 @@ fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
 
     session.start_web(0, None).unwrap();
     let snapshot = session.web_snapshot();
-    assert_eq!(snapshot.config.len(), 50);
-    assert_eq!(snapshot.config_types.len(), 50);
+    assert_eq!(snapshot.config.len(), 51);
+    assert_eq!(snapshot.config_types.len(), 51);
     assert!(snapshot
         .config_types
         .iter()
@@ -4202,7 +4202,7 @@ fn config_file_is_created_with_defaults_when_missing() {
     assert_eq!(session.config_error, None);
     assert!(path.exists());
     let created = Config::parse_file(&path).unwrap();
-    assert_eq!(created.properties.len(), 50);
+    assert_eq!(created.properties.len(), 51);
     assert_eq!(created.get_ushort("TCPPort"), Some(4662));
     assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
 
@@ -4339,7 +4339,7 @@ fn corrupt_config_file_is_reported_and_preserved() {
         .config_error
         .as_deref()
         .is_some_and(|message| message.contains("load")));
-    assert_eq!(session.config.properties.len(), 50);
+    assert_eq!(session.config.properties.len(), 51);
     assert_eq!(std::fs::read(&path).unwrap(), broken);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -5648,6 +5648,109 @@ fn bt_seed_idle_timeout_pauses_inactive_finished_torrents() {
         "paused"
     );
     assert!(session.bt_seed_idle.is_empty());
+
+    drop(session);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn bt_completed_script_runs_once_per_finished_torrent() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = unique_path("bt-script");
+    let downloads = dir.join("downloads");
+    std::fs::create_dir_all(&downloads).unwrap();
+    let marker = dir.join("marker.txt");
+    let script = dir.join("done.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let data = b"scripted torrent";
+    std::fs::write(downloads.join("scripted.bin"), data).unwrap();
+    let torrent = watched_test_torrent("scripted.bin", data);
+
+    let mut config = Config::lphant_defaults();
+    config.set("AutoReconnectKad", "bool", Value::Bool(false));
+    config.set(
+        "BTCompletedScript",
+        "string",
+        Value::String(script.display().to_string()),
+    );
+    let mut session = Session::new(config, Vec::new());
+    session.bt_download_dir = Some(downloads.clone());
+    session.bittorrent = Some(Arc::new(
+        BtSession::new(BtConfig {
+            download_dir: downloads.clone(),
+            disable_trackers: true,
+            ..BtConfig::default()
+        })
+        .unwrap(),
+    ));
+    let id = session
+        .bittorrent
+        .as_ref()
+        .unwrap()
+        .add_torrent_file(torrent)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if session
+            .bittorrent
+            .as_ref()
+            .unwrap()
+            .get(id)
+            .is_some_and(|torrent| torrent.finished)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let info_hash = session
+        .bittorrent
+        .as_ref()
+        .unwrap()
+        .get(id)
+        .unwrap()
+        .info_hash;
+    session.poll_bt_completed_scripts();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && !marker.exists() {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let first = std::fs::read_to_string(&marker).unwrap();
+    assert_eq!(first.lines().count(), 1, "script should run once: {first}");
+    assert!(first.contains("scripted.bin"), "{first}");
+    assert!(first.contains(&info_hash), "{first}");
+    session.poll_bt_completed_scripts();
+    thread::sleep(Duration::from_millis(100));
+    let second = std::fs::read_to_string(&marker).unwrap();
+    assert_eq!(second, first);
+
+    // BTAutostartTorrents=false adds manually via `bt add` in paused state.
+    let paused_torrent = watched_test_torrent("paused.bin", b"paused payload");
+    let paused_path = dir.join("paused.torrent");
+    std::fs::write(&paused_path, paused_torrent).unwrap();
+    session
+        .config
+        .set("BTAutostartTorrents", "bool", Value::Bool(false));
+    let output = session.handle(Command::BitTorrent(BtAction::Add(
+        paused_path.display().to_string(),
+    )));
+    assert!(output.contains("added torrent"), "{output}");
+    let paused = session
+        .bittorrent
+        .as_ref()
+        .unwrap()
+        .list()
+        .into_iter()
+        .find(|torrent| torrent.name.as_deref() == Some("paused.bin"))
+        .unwrap();
+    assert_ne!(paused.state, "live");
 
     drop(session);
     std::fs::remove_dir_all(dir).ok();

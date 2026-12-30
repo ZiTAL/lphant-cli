@@ -289,6 +289,17 @@ impl BtSession {
         self.add(AddTorrent::from_url(link), AddTorrentOptions::default())
     }
 
+    /// Adds a magnet link or URL in paused state.
+    pub fn add_url_paused(&self, link: &str) -> Result<usize, BtError> {
+        self.add(
+            AddTorrent::from_url(link),
+            AddTorrentOptions {
+                paused: true,
+                ..AddTorrentOptions::default()
+            },
+        )
+    }
+
     /// Applies new aggregate download/upload limits in bytes/s to the
     /// underlying librqbit session (`None` = unlimited). Takes effect
     /// immediately for active peers.

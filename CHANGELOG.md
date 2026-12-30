@@ -1,3 +1,23 @@
+## 0.5.69 — 2026-12-30
+
+Release que añade script de finalización de torrents y respeta
+`BTAutostartTorrents` al añadir manualmente (publicada en GitHub el
+2026-12-30).
+
+### Added
+- Nueva propiedad `BTCompletedScript` (ruta de ejecutable, vacía = desactivada;
+  esquema pasa a 51 claves; grupo BitTorrent en la web): al completarse un
+  torrent se ejecuta una vez por info-hash con argumentos `ruta`, `hash` y
+  `directorio`, en hilo propio y sin bloquear `tick`.
+- `BtSession::add_url_paused` y `bt add` pausado cuando
+  `BTAutostartTorrents=False`.
+
+### Changed
+- Tests: **547** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.69` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `081d7e97eee16ab3f7bcd2c3931445fdb3e7422284d46fd60b504d479456a69f`).
+
 ## 0.5.68 — 2026-12-30
 
 Release que añade límite de siembra inactiva en BitTorrent (publicada en

@@ -5517,6 +5517,7 @@ fn config_group(key: &str) -> ConfigGroup {
         | "BTCopyToIncoming"
         | "BTSeedRatio"
         | "BTSeedIdleTimeout"
+        | "BTCompletedScript"
         | "BTWatchDir" => ConfigGroup::BitTorrent,
         "UPNPEnabled" | "IPFilterEnabled" | "MaxDownloadRate" | "MaxUploadRate"
         | "AltSpeedEnabled" | "AltDownloadRate" | "AltUploadRate" | "AltScheduleStart"
@@ -5564,6 +5565,9 @@ fn config_label(key: &str) -> String {
     }
     if key == "HybridListenPort" {
         return "Hybrid Seeding Listen Port".to_string();
+    }
+    if key == "BTCompletedScript" {
+        return "BitTorrent Completed Script".to_string();
     }
     let chars: Vec<char> = key.chars().collect();
     let mut out = String::with_capacity(key.len() + 4);
