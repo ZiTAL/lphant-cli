@@ -1518,6 +1518,17 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.62 GB`, backups podados prev66/prev67.
 
+## BM. Release v0.5.59 (2026-12-30) — [x]
+
+- `BTWatchDir` (default vacío, 43 claves de config) + `poll_bt_watch_dir`
+  cada 2 s: importa `.torrent` nuevos/modificados, respeta
+  `BTAutoaddTorrents` y `BTAutostartTorrents` (pausado si false), sin
+  duplicar ficheros ya vistos.
+- Tests: **530** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `3ee21b9523ab48a7378560f194f61b81c575b31543daed3e16ffe1218342db93`);
+  release `v0.5.59` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

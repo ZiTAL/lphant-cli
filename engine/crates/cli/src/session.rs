@@ -160,6 +160,9 @@ pub struct Session {
     ip_filter_error: Option<String>,
     disk_free_bytes: Option<u64>,
     disk_checked_at: Option<Instant>,
+    /// Last `(mtime, len)` imported per `.torrent` path from `BTWatchDir`.
+    bt_watch_seen: HashMap<PathBuf, (Option<SystemTime>, u64)>,
+    bt_watch_checked_at: Instant,
     kad_shared_publisher: KadSharedPublisher,
     /// Last transfer error per file hash.
     pub transfer_errors: HashMap<[u8; 16], String>,
@@ -722,6 +725,8 @@ impl Session {
             ip_filter_error: None,
             disk_free_bytes: None,
             disk_checked_at: None,
+            bt_watch_seen: HashMap::new(),
+            bt_watch_checked_at: Instant::now(),
             kad_shared_publisher: KadSharedPublisher::default(),
             transfer_errors: HashMap::new(),
             pending_transfers: HashMap::new(),
@@ -4224,6 +4229,69 @@ impl Session {
         total
     }
 
+    fn poll_bt_watch_dir(&mut self) {
+        const WATCH_INTERVAL: Duration = Duration::from_secs(2);
+        if self.bt_watch_checked_at.elapsed() < WATCH_INTERVAL {
+            return;
+        }
+        self.bt_watch_checked_at = Instant::now();
+        if !self.config.get_bool("BTAutoaddTorrents").unwrap_or(true) {
+            return;
+        }
+        let Some(session) = self.bittorrent.clone() else {
+            return;
+        };
+        let Some(dir) = self
+            .config
+            .get_string("BTWatchDir")
+            .map(str::trim)
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+        else {
+            return;
+        };
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.is_file()
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"))
+            })
+            .collect();
+        paths.sort();
+        let autostart = self.config.get_bool("BTAutostartTorrents").unwrap_or(true);
+        for path in paths {
+            let stamp = match fs::metadata(&path) {
+                Ok(metadata) => (metadata.modified().ok(), metadata.len()),
+                Err(_) => continue,
+            };
+            if self.bt_watch_seen.get(&path) == Some(&stamp) {
+                continue;
+            }
+            self.bt_watch_seen.insert(path.clone(), stamp);
+            let result = fs::read(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| {
+                    if autostart {
+                        session.add_torrent_file(bytes)
+                    } else {
+                        session.add_torrent_file_paused(bytes)
+                    }
+                    .map_err(|error| error.to_string())
+                });
+            match result {
+                Ok(id) => eprintln!("bt watch: added torrent {id} from {}", path.display()),
+                Err(error) => eprintln!("bt watch: {}: {error}", path.display()),
+            }
+        }
+        self.bt_watch_seen.retain(|path, _| path.exists());
+    }
+
     fn enforce_bt_seed_ratio(&mut self) {
         let Some(bittorrent) = self.bittorrent.clone() else {
             return;
@@ -4286,6 +4354,7 @@ impl Session {
         self.sample_upload_speeds();
         self.apply_rate_limits();
         self.enforce_bt_seed_ratio();
+        self.poll_bt_watch_dir();
         self.update_bt_uploaded_totals();
         self.persist_bt_uploaded_totals_if_due(false);
         self.refresh_web();

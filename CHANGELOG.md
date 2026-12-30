@@ -1,3 +1,22 @@
+## 0.5.59 — 2026-12-30
+
+Release que añade carpeta vigilada de torrents (`BTWatchDir`) al estilo
+Transmission (publicada en GitHub el 2026-12-30).
+
+### Added
+- Nueva propiedad por defecto `BTWatchDir` (string vacío = desactivada;
+  el esquema pasa a 43 claves), agrupada en BitTorrent en la web.
+- `Session::poll_bt_watch_dir` en `tick` (cada 2 s): importa `.torrent`
+  nuevos/modificados de `BTWatchDir`, respeta `BTAutoaddTorrents` y
+  `BTAutostartTorrents` (si es `false` los añade pausados), no duplica
+  ficheros ya procesados sin cambios y registra errores por ruta.
+
+### Changed
+- Tests: **530** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.59` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `3ee21b9523ab48a7378560f194f61b81c575b31543daed3e16ffe1218342db93`).
+
 ## 0.5.58 — 2026-12-30
 
 Release que aplica el límite de ratio de siembra de BitTorrent (publicada en

@@ -5336,7 +5336,8 @@ fn config_group(key: &str) -> ConfigGroup {
         | "BTAutoaddTorrents"
         | "BTAutostartTorrents"
         | "BTCopyToIncoming"
-        | "BTSeedRatio" => ConfigGroup::BitTorrent,
+        | "BTSeedRatio"
+        | "BTWatchDir" => ConfigGroup::BitTorrent,
         "UPNPEnabled" | "IPFilterEnabled" | "MaxDownloadRate" | "MaxUploadRate" => {
             ConfigGroup::Network
         }

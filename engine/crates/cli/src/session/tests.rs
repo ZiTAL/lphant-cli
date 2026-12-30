@@ -4118,7 +4118,7 @@ fn web_snapshot_maps_server_priority_and_connection_defaults() {
 #[test]
 fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
     let mut session = Session::load(None, None);
-    assert_eq!(session.config.properties.len(), 42);
+    assert_eq!(session.config.properties.len(), 43);
     assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
     assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
     // `AutoReconnectKad` defaults to True, so loading starts Kad on
@@ -4160,8 +4160,8 @@ fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
 
     session.start_web(0, None).unwrap();
     let snapshot = session.web_snapshot();
-    assert_eq!(snapshot.config.len(), 42);
-    assert_eq!(snapshot.config_types.len(), 42);
+    assert_eq!(snapshot.config.len(), 43);
+    assert_eq!(snapshot.config_types.len(), 43);
     assert!(snapshot
         .config_types
         .iter()
@@ -4202,7 +4202,7 @@ fn config_file_is_created_with_defaults_when_missing() {
     assert_eq!(session.config_error, None);
     assert!(path.exists());
     let created = Config::parse_file(&path).unwrap();
-    assert_eq!(created.properties.len(), 42);
+    assert_eq!(created.properties.len(), 43);
     assert_eq!(created.get_ushort("TCPPort"), Some(4662));
     assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
 
@@ -4339,7 +4339,7 @@ fn corrupt_config_file_is_reported_and_preserved() {
         .config_error
         .as_deref()
         .is_some_and(|message| message.contains("load")));
-    assert_eq!(session.config.properties.len(), 42);
+    assert_eq!(session.config.properties.len(), 43);
     assert_eq!(std::fs::read(&path).unwrap(), broken);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -5212,4 +5212,92 @@ fn web_snapshot_copy_preserves_telemetry_rows() {
     );
     assert_eq!(target.ip_filter.as_deref(), Some("7 entries"));
     assert!(target.port_forward.is_some());
+}
+
+fn watched_test_torrent(name: &str, data: &[u8]) -> Vec<u8> {
+    use std::collections::BTreeMap;
+    let mut info = BTreeMap::new();
+    info.insert(
+        "length".to_string(),
+        lphant_bittorrent::Value::int(data.len() as i64),
+    );
+    info.insert("name".to_string(), lphant_bittorrent::Value::text(name));
+    info.insert(
+        "piece length".to_string(),
+        lphant_bittorrent::Value::int(16_384),
+    );
+    info.insert(
+        "pieces".to_string(),
+        lphant_bittorrent::Value::bytes(lphant_bittorrent::sha1(data).to_vec()),
+    );
+    let mut root = BTreeMap::new();
+    root.insert("announce".to_string(), lphant_bittorrent::Value::text(""));
+    root.insert("info".to_string(), lphant_bittorrent::Value::dict(info));
+    lphant_bittorrent::bencode::encode(&lphant_bittorrent::Value::dict(root))
+}
+
+#[test]
+fn bt_watch_dir_imports_new_torrents_and_respects_toggles() {
+    let dir = unique_path("bt-watch");
+    let watch = dir.join("watch");
+    let downloads = dir.join("downloads");
+    std::fs::create_dir_all(&watch).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    let torrent = watched_test_torrent("watched.bin", b"watched payload");
+    std::fs::write(watch.join("first.torrent"), &torrent).unwrap();
+
+    let mut config = Config::lphant_defaults();
+    config.set(
+        "BTWatchDir",
+        "string",
+        Value::String(watch.display().to_string()),
+    );
+    config.set("BTAutoaddTorrents", "bool", Value::Bool(true));
+    config.set("BTAutostartTorrents", "bool", Value::Bool(false));
+    let mut session = Session::new(config, Vec::new());
+    session.bittorrent = Some(Arc::new(
+        BtSession::new(BtConfig {
+            download_dir: downloads.clone(),
+            disable_trackers: true,
+            ..BtConfig::default()
+        })
+        .unwrap(),
+    ));
+    session.bt_watch_checked_at = Instant::now() - Duration::from_secs(5);
+    session.tick();
+    let torrents = session.bittorrent.as_ref().unwrap().list();
+    assert_eq!(torrents.len(), 1, "{torrents:?}");
+    assert_eq!(torrents[0].name.as_deref(), Some("watched.bin"));
+    assert_eq!(session.bt_watch_seen.len(), 1);
+
+    // Re-scanning the same unchanged file does not duplicate the torrent.
+    session.bt_watch_checked_at = Instant::now() - Duration::from_secs(5);
+    session.tick();
+    assert_eq!(session.bittorrent.as_ref().unwrap().list().len(), 1);
+
+    // Disabling BTAutoaddTorrents skips new files.
+    let mut disabled_config = Config::lphant_defaults();
+    disabled_config.set(
+        "BTWatchDir",
+        "string",
+        Value::String(watch.display().to_string()),
+    );
+    disabled_config.set("BTAutoaddTorrents", "bool", Value::Bool(false));
+    disabled_config.set("BTAutostartTorrents", "bool", Value::Bool(true));
+    let mut disabled = Session::new(disabled_config, Vec::new());
+    disabled.bittorrent = Some(Arc::new(
+        BtSession::new(BtConfig {
+            download_dir: downloads.clone(),
+            disable_trackers: true,
+            ..BtConfig::default()
+        })
+        .unwrap(),
+    ));
+    disabled.bt_watch_checked_at = Instant::now() - Duration::from_secs(5);
+    disabled.tick();
+    assert!(disabled.bittorrent.as_ref().unwrap().list().is_empty());
+
+    drop(session);
+    drop(disabled);
+    std::fs::remove_dir_all(dir).ok();
 }

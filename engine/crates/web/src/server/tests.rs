@@ -1764,7 +1764,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
 #[test]
 fn config_catalog_covers_all_default_keys() {
     let config = lphant_core::config::Config::lphant_defaults();
-    assert_eq!(config.properties.len(), 42);
+    assert_eq!(config.properties.len(), 43);
     assert!(config.get("StartNextStoppedFile").is_none());
     for property in &config.properties {
         assert!(
@@ -1810,6 +1810,7 @@ fn config_catalog_covers_all_default_keys() {
     assert_eq!(config_group("ServerMetUri"), ConfigGroup::Others);
     assert_eq!(config_group("DownloadServerMet"), ConfigGroup::Others);
     assert_eq!(config_group("BTSeedRatio"), ConfigGroup::BitTorrent);
+    assert_eq!(config_group("BTWatchDir"), ConfigGroup::BitTorrent);
     assert_eq!(config_group("Language"), ConfigGroup::Others);
     assert_eq!(config_group("MessageFilter"), ConfigGroup::Others);
     assert_eq!(config_group("TempFolders"), ConfigGroup::Files);
