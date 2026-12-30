@@ -1466,6 +1466,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, backups podados prev63/prev64.
 
+## BJ. Release v0.5.56 (2026-12-30) — [x]
+
+- Seguridad de disco: módulo `disk` con `statvfs`, reserva 16 MiB,
+  comprobación `size - progress` al iniciar/reanudar descargas eDonkey e
+  híbridas, muestreo cacheado 30 s y `Disk free` en `status`.
+- Tests: **526** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `e49af1e4fa30f360d0f264dc1bcb869f4e24051a1b1c08dad4dba46dd02bef87`);
+  release `v0.5.56` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

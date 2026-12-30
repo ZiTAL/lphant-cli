@@ -158,6 +158,8 @@ pub struct Session {
     port_forward: Option<PortForwardService>,
     ip_filter: IpFilterHandle,
     ip_filter_error: Option<String>,
+    disk_free_bytes: Option<u64>,
+    disk_checked_at: Option<Instant>,
     kad_shared_publisher: KadSharedPublisher,
     /// Last transfer error per file hash.
     pub transfer_errors: HashMap<[u8; 16], String>,
@@ -718,6 +720,8 @@ impl Session {
             port_forward: None,
             ip_filter: IpFilterHandle::default(),
             ip_filter_error: None,
+            disk_free_bytes: None,
+            disk_checked_at: None,
             kad_shared_publisher: KadSharedPublisher::default(),
             transfer_errors: HashMap::new(),
             pending_transfers: HashMap::new(),
@@ -1048,6 +1052,29 @@ impl Session {
             let _ = writeln!(out, "IP filter error: {error}");
         }
         out
+    }
+
+    fn sample_disk_space(&mut self) {
+        const INTERVAL: Duration = Duration::from_secs(30);
+        if self
+            .disk_checked_at
+            .is_some_and(|checked| checked.elapsed() < INTERVAL)
+        {
+            return;
+        }
+        let dir = self.temp_download_dir();
+        let _ = fs::create_dir_all(&dir);
+        self.disk_free_bytes = crate::disk::available_bytes(&dir);
+        self.disk_checked_at = Some(Instant::now());
+    }
+
+    fn check_disk_for(&self, download: &Download, part_path: &Path) -> Result<(), String> {
+        let needed = download.size.saturating_sub(download.progress_bytes());
+        if needed == 0 {
+            return Ok(());
+        }
+        let dir = part_path.parent().unwrap_or_else(|| Path::new("."));
+        crate::disk::check_space(dir, needed)
     }
 
     fn source_allowed(&self, source: &Source) -> bool {
@@ -3342,6 +3369,7 @@ impl Session {
         download: &Download,
         entry: &mut HybridDownload,
     ) -> Result<usize, String> {
+        self.check_disk_for(download, &entry.part_path)?;
         entry.edk_active = false;
         if let Some(service) = &self.ed2k {
             let shared: Arc<dyn lphant_ed2k::SharedDownload> = entry.file.clone();
@@ -4228,6 +4256,7 @@ impl Session {
         self.retry_pending_transfers();
         self.refresh_shared_folders_if_changed();
         self.publish_shared_kad_if_due();
+        self.sample_disk_space();
         self.sample_rate_usage();
         self.sample_upload_speeds();
         self.apply_rate_limits();
@@ -4859,6 +4888,7 @@ impl Session {
             return Ok(0);
         };
         let path = self.part_path_for(download)?;
+        self.check_disk_for(download, &path)?;
         let initial_sources = self.filter_allowed_sources(initial_sources);
         service
             .download(download.clone(), path, initial_sources, attempts)
@@ -4875,6 +4905,7 @@ impl Session {
             return Ok(0);
         };
         let path = self.part_path_for(download)?;
+        self.check_disk_for(download, &path)?;
         let initial_sources = self.filter_allowed_sources(initial_sources);
         service
             .download_with_server_sources(download.clone(), path, initial_sources, attempts)
@@ -5027,6 +5058,10 @@ impl Session {
             .port_forward_status()
             .map(|status| format_port_forward_status(&status))
             .unwrap_or_default();
+        let disk = self
+            .disk_free_bytes
+            .map(|free| format!("Disk free: {}\n", size_to_string(free)))
+            .unwrap_or_default();
         let shared_offered = self
             .ed2k
             .as_ref()
@@ -5082,7 +5117,7 @@ impl Session {
              HighID: {high_id}\n\
              {transfer_lines}\
              Connections:{active} (EDK: {active})(BT: 0)\n\
-             {port_forward}{shared_offered}{kad_published}{reputation}{ip_filter}",
+             {port_forward}{shared_offered}{kad_published}{reputation}{disk}{ip_filter}",
             self.downloads.len(),
         )
     }

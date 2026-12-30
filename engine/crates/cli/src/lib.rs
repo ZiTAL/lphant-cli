@@ -5,6 +5,7 @@
 
 pub mod command;
 pub mod daemon;
+pub mod disk;
 pub mod mcp;
 pub mod session;
 pub mod signal;

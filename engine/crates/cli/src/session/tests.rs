@@ -5164,3 +5164,24 @@ fn kad_shared_publisher_publishes_sources_and_keywords() {
         .published_keywords
         .contains(&(file_hash, keyword_key.0)));
 }
+
+#[test]
+fn disk_space_check_rejects_impossible_download() {
+    let dir = unique_path("disk-check");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    let hash = [0x5A; 16];
+    let mut download = Download::new(hash, u64::MAX / 2, Vec::new());
+    download.name = "huge.bin".into();
+    let error = session
+        .check_disk_for(&download, &dir.join("huge.part"))
+        .unwrap_err();
+    assert!(error.contains("insufficient disk space"), "{error}");
+    let small = Download::new(hash, 16, Vec::new());
+    assert!(session
+        .check_disk_for(&small, &dir.join("small.part"))
+        .is_ok());
+    session.disk_free_bytes = Some(1234);
+    assert!(session.render_status().contains("Disk free:"));
+    std::fs::remove_dir_all(dir).ok();
+}

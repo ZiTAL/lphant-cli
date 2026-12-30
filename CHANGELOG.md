@@ -1,3 +1,23 @@
+## 0.5.56 — 2026-12-30
+
+Release que protege el disco con comprobación de espacio libre antes de
+iniciar/reanudar descargas (publicada en GitHub el 2026-12-30).
+
+### Added
+- Nuevo módulo `disk` en CLI: sonda `statvfs` del directorio temporal con
+  reserva de seguridad de 16 MiB y error explícito `insufficient disk space`
+  indicando bytes necesarios/disponibles.
+- `start_transfer`, `start_transfer_with_sources` y el arranque de descargas
+  híbridas comprueban el espacio restante (`size - progress`) antes de lanzar
+  workers; muestreo cacheado cada 30 s en `tick` y línea `Disk free` en
+  `status`.
+
+### Changed
+- Tests: **526** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.56` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `e49af1e4fa30f360d0f264dc1bcb869f4e24051a1b1c08dad4dba46dd02bef87`).
+
 ## 0.5.55 — 2026-12-30
 
 Release que añade reputación de peers por corrupción y bans temporales
