@@ -6,6 +6,7 @@
 //! shutdown. The current state is exposed through [`PortForwardService::status`].
 
 mod natpmp;
+mod pcp;
 mod route;
 mod upnp;
 
@@ -18,6 +19,10 @@ use std::time::{Duration, Instant};
 pub use natpmp::{
     encode_external_address_request, encode_map_request, parse_external_address_response,
     parse_map_response, NatPmpClient, NatPmpExternal, NatPmpMapping, NATPMP_PORT,
+};
+pub use pcp::{
+    encode_map_request as encode_pcp_map_request, parse_map_response as parse_pcp_map_response,
+    PcpClient, PcpMapping, PCP_PORT,
 };
 pub use route::{default_gateway_ipv4, local_ipv4, local_ipv4_for, parse_default_gateway};
 pub use upnp::{HttpUrl, UpnpGateway};
@@ -70,6 +75,7 @@ impl PortRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MappingBackend {
     NatPmp,
+    Pcp,
     Upnp,
 }
 
@@ -77,6 +83,7 @@ impl MappingBackend {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NatPmp => "NAT-PMP",
+            Self::Pcp => "PCP",
             Self::Upnp => "UPnP",
         }
     }
@@ -118,6 +125,13 @@ enum Backend {
         external_ip: Option<Ipv4Addr>,
         mappings: Vec<MappedPort>,
     },
+    Pcp {
+        gateway: Ipv4Addr,
+        client: PcpClient,
+        local_ip: Ipv4Addr,
+        external_ip: Option<Ipv4Addr>,
+        leases: Vec<PcpLease>,
+    },
     Upnp {
         gateway: Option<Ipv4Addr>,
         client: UpnpGateway,
@@ -125,6 +139,13 @@ enum Backend {
         external_ip: Option<Ipv4Addr>,
         mappings: Vec<MappedPort>,
     },
+}
+
+type PcpLease = (MappedPort, [u8; 12]);
+type Renewal = (Option<Ipv4Addr>, Vec<MappedPort>, Option<Vec<PcpLease>>);
+
+fn mappings_of(leases: &[PcpLease]) -> Vec<MappedPort> {
+    leases.iter().map(|(mapping, _)| mapping.clone()).collect()
 }
 
 struct BackendSnapshot {
@@ -136,6 +157,7 @@ impl Backend {
     fn backend_kind(&self) -> MappingBackend {
         match self {
             Self::NatPmp { .. } => MappingBackend::NatPmp,
+            Self::Pcp { .. } => MappingBackend::Pcp,
             Self::Upnp { .. } => MappingBackend::Upnp,
         }
     }
@@ -143,6 +165,7 @@ impl Backend {
     fn gateway(&self) -> Option<Ipv4Addr> {
         match self {
             Self::NatPmp { gateway, .. } => Some(*gateway),
+            Self::Pcp { gateway, .. } => Some(*gateway),
             Self::Upnp { gateway, .. } => *gateway,
         }
     }
@@ -150,23 +173,32 @@ impl Backend {
     fn local_ip(&self) -> Option<Ipv4Addr> {
         match self {
             Self::NatPmp { local_ip, .. } => *local_ip,
+            Self::Pcp { local_ip, .. } => Some(*local_ip),
             Self::Upnp { local_ip, .. } => Some(*local_ip),
         }
     }
 
     fn external_ip(&self) -> Option<Ipv4Addr> {
         match self {
-            Self::NatPmp { external_ip, .. } | Self::Upnp { external_ip, .. } => *external_ip,
+            Self::NatPmp { external_ip, .. }
+            | Self::Pcp { external_ip, .. }
+            | Self::Upnp { external_ip, .. } => *external_ip,
         }
     }
 
-    fn mappings(&self) -> &[MappedPort] {
+    fn mappings(&self) -> Vec<MappedPort> {
         match self {
-            Self::NatPmp { mappings, .. } | Self::Upnp { mappings, .. } => mappings,
+            Self::NatPmp { mappings, .. } | Self::Upnp { mappings, .. } => mappings.clone(),
+            Self::Pcp { leases, .. } => mappings_of(leases),
         }
     }
 
-    fn set_refreshed(&mut self, external_ip: Option<Ipv4Addr>, mappings: Vec<MappedPort>) {
+    fn set_refreshed(
+        &mut self,
+        external_ip: Option<Ipv4Addr>,
+        mappings: Vec<MappedPort>,
+        pcp_leases: Option<Vec<PcpLease>>,
+    ) {
         match self {
             Self::NatPmp {
                 external_ip: current_external,
@@ -183,14 +215,37 @@ impl Backend {
                 }
                 *current_mappings = mappings;
             }
+            Self::Pcp {
+                external_ip: current_external,
+                leases,
+                ..
+            } => {
+                if external_ip.is_some() {
+                    *current_external = external_ip;
+                }
+                if let Some(pcp_leases) = pcp_leases {
+                    *leases = pcp_leases;
+                } else {
+                    *leases = mappings
+                        .into_iter()
+                        .map(|mapping| {
+                            let nonce = leases
+                                .iter()
+                                .find(|(known, _)| {
+                                    known.protocol == mapping.protocol
+                                        && known.internal_port == mapping.internal_port
+                                })
+                                .map(|(_, nonce)| *nonce)
+                                .unwrap_or([0u8; 12]);
+                            (mapping, nonce)
+                        })
+                        .collect();
+                }
+            }
         }
     }
 
-    fn renew(
-        &self,
-        requests: &[PortRequest],
-        stop: &AtomicBool,
-    ) -> Result<(Option<Ipv4Addr>, Vec<MappedPort>), String> {
+    fn renew(&self, requests: &[PortRequest], stop: &AtomicBool) -> Result<Renewal, String> {
         match self {
             Self::NatPmp {
                 client,
@@ -199,13 +254,19 @@ impl Backend {
             } => {
                 let (external, mappings) =
                     install_natpmp(client, *external_ip, requests, stop, false)?;
-                Ok((external, mappings))
+                Ok((external, mappings, None))
+            }
+            Self::Pcp {
+                client, local_ip, ..
+            } => {
+                let (external, leases) = install_pcp(client, *local_ip, requests, stop, false)?;
+                Ok((external, mappings_of(&leases), Some(leases)))
             }
             Self::Upnp {
                 client, local_ip, ..
             } => {
                 let (external, mappings) = install_upnp(client, *local_ip, requests, stop, false)?;
-                Ok((external, mappings))
+                Ok((external, mappings, None))
             }
         }
     }
@@ -233,6 +294,29 @@ impl Backend {
                             request.protocol,
                             request.internal_port,
                             request.external_port,
+                        );
+                    }
+                }
+            }
+            Self::Pcp { client, leases, .. } => {
+                for (mapping, nonce) in leases {
+                    let _ = client.delete_port(
+                        mapping.protocol,
+                        mapping.internal_port,
+                        mapping.external_port,
+                        *nonce,
+                    );
+                }
+                for request in requests {
+                    if !leases.iter().any(|(mapping, _)| {
+                        mapping.protocol == request.protocol
+                            && mapping.internal_port == request.internal_port
+                    }) {
+                        let _ = client.delete_port(
+                            request.protocol,
+                            request.internal_port,
+                            request.external_port,
+                            [0u8; 12],
                         );
                     }
                 }
@@ -323,6 +407,74 @@ fn delete_natpmp_mappings(client: &NatPmpClient, mappings: &[MappedPort]) {
             mapping.protocol,
             mapping.internal_port,
             mapping.external_port,
+        );
+    }
+}
+
+fn install_pcp(
+    client: &PcpClient,
+    _local_ip: Ipv4Addr,
+    requests: &[PortRequest],
+    stop: &AtomicBool,
+    cleanup_on_error: bool,
+) -> Result<(Option<Ipv4Addr>, Vec<PcpLease>), String> {
+    let mut leases = Vec::new();
+    let mut external = None;
+    for request in requests {
+        if stop.load(Ordering::Relaxed) {
+            if cleanup_on_error {
+                delete_pcp_leases(client, &leases);
+            }
+            return Err("stopped".to_string());
+        }
+        let suggested = if request.external_port == 0 {
+            request.internal_port
+        } else {
+            request.external_port
+        };
+        match client.map_port(
+            request.protocol,
+            request.internal_port,
+            suggested,
+            REQUESTED_LEASE_SECS,
+        ) {
+            Ok(mapping) => {
+                if mapping.external_ip != Ipv4Addr::UNSPECIFIED {
+                    external = Some(mapping.external_ip);
+                }
+                leases.push((
+                    MappedPort {
+                        protocol: request.protocol,
+                        internal_port: request.internal_port,
+                        external_port: mapping.external_port,
+                        description: request.description.clone(),
+                        lease_secs: mapping.lifetime_secs.max(1),
+                    },
+                    mapping.nonce,
+                ));
+            }
+            Err(error) => {
+                if cleanup_on_error {
+                    delete_pcp_leases(client, &leases);
+                }
+                return Err(format!(
+                    "map {} {}: {error}",
+                    request.protocol.as_str(),
+                    request.internal_port
+                ));
+            }
+        }
+    }
+    Ok((external, leases))
+}
+
+fn delete_pcp_leases(client: &PcpClient, leases: &[PcpLease]) {
+    for (mapping, nonce) in leases {
+        let _ = client.delete_port(
+            mapping.protocol,
+            mapping.internal_port,
+            mapping.external_port,
+            *nonce,
         );
     }
 }
@@ -430,6 +582,32 @@ fn establish(
     if stop.load(Ordering::Relaxed) {
         return Err("stopped".to_string());
     }
+    if let (Some(gateway), Some(local_ip)) = (gateway, local_ip) {
+        let client = PcpClient::new(gateway, local_ip);
+        match install_pcp(&client, local_ip, requests, stop, true) {
+            Ok((external_ip, leases)) => {
+                let mappings = mappings_of(&leases);
+                let renew_after = renew_delay(&mappings);
+                return Ok(BackendSnapshot {
+                    backend: Backend::Pcp {
+                        gateway,
+                        client,
+                        local_ip,
+                        external_ip,
+                        leases,
+                    },
+                    renew_after,
+                });
+            }
+            Err(error) => errors.push(format!("PCP: {error}")),
+        }
+    } else {
+        errors.push("PCP: no default IPv4 gateway or local address".to_string());
+    }
+
+    if stop.load(Ordering::Relaxed) {
+        return Err("stopped".to_string());
+    }
     if let Some(local_ip) = local_ip {
         let discovery = UpnpGateway::discover(SSDP_TIMEOUT, stop);
         match discovery {
@@ -472,7 +650,7 @@ fn set_status_from_backend(status: &Arc<Mutex<PortForwardStatus>>, backend: &Bac
     guard.gateway = backend.gateway();
     guard.local_ip = backend.local_ip();
     guard.external_ip = backend.external_ip();
-    guard.mappings = backend.mappings().to_vec();
+    guard.mappings = backend.mappings();
     guard.last_error = None;
 }
 
@@ -513,11 +691,12 @@ fn run_worker(
             if now >= deadline {
                 if let Some(current) = backend.as_ref() {
                     match current.renew(&requests, &stop) {
-                        Ok((external_ip, mappings)) => {
+                        Ok((external_ip, mappings, pcp_leases)) => {
                             if let Some(current) = backend.as_mut() {
-                                current.set_refreshed(external_ip, mappings);
+                                current.set_refreshed(external_ip, mappings, pcp_leases);
+                                let renew_after = renew_delay(&current.mappings());
                                 set_status_from_backend(&status, current);
-                                next_renew = Some(Instant::now() + renew_delay(current.mappings()));
+                                next_renew = Some(Instant::now() + renew_after);
                             }
                         }
                         Err(error) => {

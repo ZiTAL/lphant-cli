@@ -1,3 +1,22 @@
+## 0.5.66 — 2026-12-30
+
+Release que añade PCP (RFC 6887) como backend de port forwarding entre
+NAT-PMP y UPnP (publicada en GitHub el 2026-12-30).
+
+### Added
+- Nuevo `crates/portmap/src/pcp.rs`: codificación/parseo de MAP (60 bytes,
+  IPv4-mapped), códigos de resultado, nonce aleatorio de 12 bytes y cliente
+  UDP/5351 con reintentos.
+- `MappingBackend::Pcp`, backend `Pcp` con leases/nonces para renovar y
+  borrar mappings (`lifetime=0`, mismo nonce), integrado en
+  `PortForwardService` como fallback tras NAT-PMP y antes de UPnP IGD.
+
+### Changed
+- Tests: **544** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.66` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `beba19d2ab38d29ae664fbe4fae19b2a384ff363418e0710f785dbbf97f63e4d`).
+
 ## 0.5.65 — 2026-12-30
 
 Release que persiste los comentarios/valoraciones locales y aprendidos de

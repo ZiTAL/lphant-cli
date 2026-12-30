@@ -1633,6 +1633,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
 - Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `b807fa596c8b1289c7f0277cd72e9fd2f5071e8a6416230b2d9f951509abc44b`);
   release `v0.5.65` publicada en GitHub.
 
+## BT. Release v0.5.66 (2026-12-30) — [x]
+
+- PCP RFC 6887 en `portmap`: `pcp.rs` (MAP request/response, nonces,
+  cliente UDP/5351), `MappingBackend::Pcp`, leases con nonce para
+  renovación/borrado y fallback NAT-PMP → PCP → UPnP.
+- Tests: **544** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `beba19d2ab38d29ae664fbe4fae19b2a384ff363418e0710f785dbbf97f63e4d`);
+  release `v0.5.66` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin
