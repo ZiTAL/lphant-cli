@@ -1545,8 +1545,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   línea `Alt speeds` en `status`.
 - Tests: **531** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `f040e86ca3bcbd1c3fef169ebe31587f34aa7e3d54a74f385a7da9cf4d99e58f`);
-  release `v0.5.60` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `f040e86ca3bcbd1c3fef169ebe31587f34aa7e3d54a74f385a7da9cf4d99e58f`);
+  release `v0.5.60` publicada en GitHub (commit `e3357ae`, tag anotado), CI
+  verde `52840814830`.
+- `opi5` (ARM64) actualizado a `0.5.60` (SHA-256
+  `c78262b856e2bf96ace7a6786833ad012bea8eee5a904bd1d96bfe902abfef36`,
+  backup `prev69`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.54 GB`, backups podados prev68/prev69.
 
 ## Criterio de terminación del bucle
 
