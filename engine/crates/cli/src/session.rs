@@ -92,6 +92,12 @@ pub struct ServiceConfig {
     pub enable_port_forwarding: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileNote {
+    comment: String,
+    rating: u8,
+}
+
 pub struct Session {
     pub config: Config,
     pub servers: Vec<ServerMetEntry>,
@@ -160,6 +166,8 @@ pub struct Session {
     ip_filter_error: Option<String>,
     disk_free_bytes: Option<u64>,
     disk_checked_at: Option<Instant>,
+    /// Persistent comment/rating notes keyed by eDonkey file hash.
+    file_notes: HashMap<[u8; 16], FileNote>,
     /// Last `(mtime, len)` imported per `.torrent` path from `BTWatchDir`.
     bt_watch_seen: HashMap<PathBuf, (Option<SystemTime>, u64)>,
     bt_watch_checked_at: Instant,
@@ -900,6 +908,7 @@ impl Session {
             ip_filter_error: None,
             disk_free_bytes: None,
             disk_checked_at: None,
+            file_notes: HashMap::new(),
             bt_watch_seen: HashMap::new(),
             bt_watch_checked_at: Instant::now(),
             kad_shared_publisher: KadSharedPublisher::default(),
@@ -980,7 +989,9 @@ impl Session {
         if let Some(dir) = download_dir {
             session.download_dir = Some(dir.to_path_buf());
         }
+        session.load_file_notes();
         session.load_persisted_downloads();
+        session.apply_file_notes_to_downloads();
         session.start_services(services);
         session
     }
@@ -1711,6 +1722,73 @@ impl Session {
         self.download_dir.is_some()
             || self.first_config_path("SharedFolders").is_some()
             || self.first_config_path("TempFolders").is_some()
+    }
+
+    fn file_notes_path(&self) -> Option<PathBuf> {
+        let config_path = self.config_path.as_ref()?;
+        Some(
+            config_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("file_notes.state"),
+        )
+    }
+
+    fn load_file_notes(&mut self) {
+        let Some(path) = self.file_notes_path() else {
+            return;
+        };
+        let Ok(bytes) = fs::read(&path) else {
+            return;
+        };
+        if let Some(notes) = decode_file_notes(&bytes) {
+            self.file_notes = notes;
+        }
+    }
+
+    fn save_file_notes(&self) -> Result<(), String> {
+        let Some(path) = self.file_notes_path() else {
+            return Ok(());
+        };
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("create {}: {error}", parent.display()))?;
+        }
+        fs::write(&path, encode_file_notes(&self.file_notes))
+            .map_err(|error| format!("write {}: {error}", path.display()))
+    }
+
+    fn apply_file_notes_to_downloads(&mut self) {
+        for (hash, note) in &self.file_notes {
+            let Some(index) = self.downloads.find_by_hash(hash) else {
+                continue;
+            };
+            if let Some(download) = self.downloads.get_mut(index) {
+                if download.comment.is_empty() {
+                    download.comment = note.comment.clone();
+                }
+                if download.rating == 0 {
+                    download.rating = note.rating;
+                }
+            }
+        }
+    }
+
+    fn remember_file_note(&mut self, hash: [u8; 16], comment: &str, rating: u8) {
+        if comment.is_empty() && rating == 0 {
+            if self.file_notes.remove(&hash).is_some() {
+                let _ = self.save_file_notes();
+            }
+            return;
+        }
+        let note = FileNote {
+            comment: comment.to_string(),
+            rating: rating.min(5),
+        };
+        if self.file_notes.get(&hash) != Some(&note) {
+            self.file_notes.insert(hash, note);
+            let _ = self.save_file_notes();
+        }
     }
 
     /// Saves incomplete downloads (`.part` + `.part.met`) into the
@@ -3334,6 +3412,7 @@ impl Session {
         if let Some(service) = &self.ed2k {
             service.set_shared_note(&hash, &comment, rating);
         }
+        self.remember_file_note(hash, &comment, rating);
         if let Err(error) = self.persist_downloads() {
             return format!("setcomment: {error}\n");
         }
@@ -3359,6 +3438,7 @@ impl Session {
         if let Some(service) = &self.ed2k {
             service.set_shared_note(&hash, &comment, rating);
         }
+        self.remember_file_note(hash, &comment, rating);
         if let Err(error) = self.persist_downloads() {
             return format!("setrating: {error}\n");
         }
@@ -4635,6 +4715,7 @@ impl Session {
                         &self.config,
                         &self.completed_paths,
                         &self.downloads,
+                        &self.file_notes,
                         &result.files,
                         &result.deferred,
                     );
@@ -5305,14 +5386,26 @@ impl Session {
                     if complete {
                         sample.per_sec = 0;
                     }
+                    let mut learned_note = false;
                     if let Some(index) = self.downloads.find_by_hash(&file_hash) {
                         if let Some(existing) = self.downloads.get_mut(index) {
                             existing.gaps = download.gaps;
                             existing.chunk_hashes = download.chunk_hashes;
+                            if existing.comment.is_empty() && !download.comment.is_empty() {
+                                existing.comment = download.comment.clone();
+                                learned_note = true;
+                            }
+                            if existing.rating == 0 && download.rating > 0 {
+                                existing.rating = download.rating;
+                                learned_note = true;
+                            }
                             if complete {
                                 existing.state = STATE_COMPLETE;
                             }
                         }
+                    }
+                    if learned_note {
+                        self.remember_file_note(file_hash, &download.comment, download.rating);
                     }
                     if complete {
                         self.transfer_errors.remove(&file_hash);
@@ -6717,6 +6810,7 @@ fn sync_shared_folders(
     config: &Config,
     completed_paths: &HashMap<[u8; 16], PathBuf>,
     downloads: &DownloadQueue,
+    file_notes: &HashMap<[u8; 16], FileNote>,
     desired: &[SharedFolderFile],
     deferred: &[PathBuf],
 ) {
@@ -6772,13 +6866,71 @@ fn sync_shared_folders(
         } else {
             let _ = service.share_file(hash, name, size, path);
         }
-        if let Some(download) = downloads
+        let download = downloads
             .find_by_hash(&hash)
-            .and_then(|index| downloads.get(index))
+            .and_then(|index| downloads.get(index));
+        if let Some(download) =
+            download.filter(|download| !download.comment.is_empty() || download.rating > 0)
         {
             service.set_shared_note(&hash, &download.comment, download.rating);
+        } else if let Some(note) = file_notes.get(&hash) {
+            service.set_shared_note(&hash, &note.comment, note.rating);
         }
     }
+}
+
+const FILE_NOTES_MAGIC: &[u8] = b"LPHNOTE1\n";
+const FILE_NOTES_MAX_BYTES: usize = 8 * 1024 * 1024;
+const FILE_NOTES_MAX_COMMENT_BYTES: usize = 64 * 1024;
+
+fn encode_file_notes(notes: &HashMap<[u8; 16], FileNote>) -> Vec<u8> {
+    let mut entries: Vec<_> = notes.iter().collect();
+    entries.sort_by_key(|(hash, _)| **hash);
+    let mut bytes = FILE_NOTES_MAGIC.to_vec();
+    bytes.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for (hash, note) in entries {
+        bytes.extend_from_slice(hash);
+        let comment = note.comment.as_bytes();
+        let len = comment.len().min(FILE_NOTES_MAX_COMMENT_BYTES);
+        bytes.extend_from_slice(&(len as u32).to_le_bytes());
+        bytes.extend_from_slice(&comment[..len]);
+        bytes.push(note.rating.min(5));
+    }
+    bytes
+}
+
+fn decode_file_notes(bytes: &[u8]) -> Option<HashMap<[u8; 16], FileNote>> {
+    if bytes.len() > FILE_NOTES_MAX_BYTES || !bytes.starts_with(FILE_NOTES_MAGIC) {
+        return None;
+    }
+    let mut pos = FILE_NOTES_MAGIC.len();
+    let count = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;
+    pos += 4;
+    if count > bytes.len() / 21 {
+        return None;
+    }
+    let mut notes = HashMap::with_capacity(count);
+    for _ in 0..count {
+        let hash: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
+        pos += 16;
+        let len = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;
+        pos += 4;
+        if len > FILE_NOTES_MAX_COMMENT_BYTES {
+            return None;
+        }
+        let comment = String::from_utf8_lossy(bytes.get(pos..pos + len)?).into_owned();
+        pos += len;
+        let rating = *bytes.get(pos)?;
+        pos += 1;
+        notes.insert(
+            hash,
+            FileNote {
+                comment,
+                rating: rating.min(5),
+            },
+        );
+    }
+    (pos == bytes.len()).then_some(notes)
 }
 
 const SHARED_HASH_MAGIC: &[u8] = b"LPHFSH1\n";

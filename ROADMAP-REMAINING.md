@@ -1623,6 +1623,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.44 GB`, backups podados prev72/prev73.
 
+## BS. Release v0.5.65 (2026-12-30) — [x]
+
+- Persistencia `file_notes.state` (`LPHNOTE1`): carga/guardado, aplicación a
+  descargas restauradas y compartidos, aprendizaje de notas de peers en
+  eventos y limpieza al vaciar comentario/rating.
+- Tests: **542** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `b807fa596c8b1289c7f0277cd72e9fd2f5071e8a6416230b2d9f951509abc44b`);
+  release `v0.5.65` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

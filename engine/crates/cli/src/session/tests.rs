@@ -5442,3 +5442,60 @@ fn file_comments_ratings_and_alternative_names_update_and_render() {
     );
     assert!(crate::command::parse("setrating 0 6").is_err());
 }
+
+#[test]
+fn file_notes_persist_and_restore_with_downloads() {
+    let dir = unique_path("notes-persist");
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.xml");
+    let temp = dir.join("temp");
+    let mut config = Config::lphant_defaults();
+    config.set("AutoReconnectKad", "bool", Value::Bool(false));
+    config.set("AutoReconnect", "bool", Value::Bool(false));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![dir.join("shared").display().to_string()]),
+    );
+    config.write_file(&config_path).unwrap();
+
+    let mut session = Session::load(Some(&config_path), None);
+    session.add_link(&sample_link("noted.bin", 0x44, 100));
+    assert!(session
+        .set_file_comment(0, "nota local".into())
+        .contains("nota local"));
+    assert!(session.set_file_rating(0, 4).contains("4/5"));
+    let hash = [0x44; 16];
+    assert_eq!(
+        session.file_notes.get(&hash).map(|note| note.rating),
+        Some(4)
+    );
+    assert!(dir.join("file_notes.state").exists());
+    drop(session);
+
+    let restored = Session::load(Some(&config_path), None);
+    assert_eq!(restored.downloads.len(), 1);
+    assert_eq!(restored.downloads.get(0).unwrap().comment, "nota local");
+    assert_eq!(restored.downloads.get(0).unwrap().rating, 4);
+    assert_eq!(
+        restored
+            .file_notes
+            .get(&hash)
+            .map(|note| note.comment.as_str()),
+        Some("nota local")
+    );
+    assert!(decode_file_notes(b"garbage").is_none());
+
+    // Clearing both fields removes the persistent note.
+    let mut cleared = restored;
+    cleared.set_file_comment(0, String::new());
+    cleared.set_file_rating(0, 0);
+    assert!(!cleared.file_notes.contains_key(&hash));
+    drop(cleared);
+    std::fs::remove_dir_all(dir).ok();
+}

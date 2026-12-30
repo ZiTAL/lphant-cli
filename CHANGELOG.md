@@ -1,3 +1,23 @@
+## 0.5.65 — 2026-12-30
+
+Release que persiste los comentarios/valoraciones locales y aprendidos de
+peers en `file_notes.state` (publicada en GitHub el 2026-12-30).
+
+### Added
+- Sidecar `file_notes.state` (magic `LPHNOTE1`) junto a `config.xml` con
+  hash, comentario y rating por fichero; carga tolerante a ficheros ausentes
+  o corruptos y escritura ordenada determinista.
+- `Session` aplica las notas guardadas a descargas restauradas y a ficheros
+  compartidos (`sync_shared_folders`), recuerda notas recibidas de peers vía
+  `OP_FILEDESC` en eventos de transferencia y elimina la entrada al limpiar
+  comentario y rating.
+
+### Changed
+- Tests: **542** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.65` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `b807fa596c8b1289c7f0277cd72e9fd2f5071e8a6416230b2d9f951509abc44b`).
+
 ## 0.5.64 — 2026-12-30
 
 Release de notas Kad (comentarios/valoraciones distribuidas) para ficheros
