@@ -302,6 +302,8 @@ const ENTRIES: &[Entry] = &[
     ("UPNP Enabled", "UPnP activado", "UPnP gaituta", "UPnP activé"),
     ("Port mapping", "Mapeo de puertos", "Portu-mapatzea", "Mappage de ports"),
     ("IP filter", "Filtro IP", "IP iragazkia", "Filtre IP"),
+    ("Peer reputation", "Reputación de peers", "Peeren ospea", "Réputation des pairs"),
+    ("Disk free", "Espacio libre", "Leku librea", "Espace libre"),
     ("Discovering…", "Descubriendo…", "Aurkintzen…", "Découverte…"),
     ("Unavailable", "No disponible", "Ez dago erabilgarri", "Indisponible"),
     ("Web Interface Port", "Puerto de la interfaz web", "Web interfaze portua", "Port de l'interface web"),

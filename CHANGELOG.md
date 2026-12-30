@@ -1,3 +1,28 @@
+## 0.5.57 — 2026-12-30
+
+Release de observabilidad web: endpoint Prometheus `/metrics`, estado de
+disco/reputación en la API/UI y copia completa de telemetría al snapshot web
+(publicada en GitHub el 2026-12-30).
+
+### Added
+- `GET /metrics` autenticado (misma sesión que la web) con formato de texto
+  Prometheus 0.0.4: build, conexión eDonkey/HighID, descargas/uploads por
+  estado, velocidades, bytes, compartidos, BitTorrent, Kad, disco libre,
+  reputación por corrupción y port forwarding.
+- `WebState` expone `disk_free_bytes` y `reputation` (`ReputationRow`);
+  `render_json` añade `disk_free_bytes` y `reputation`; la página de estado
+  muestra `Disk free` y `Peer reputation` (i18n es/eu/fr).
+
+### Fixed
+- `copy_snapshot` conserva `port_forward`, `ip_filter`, `disk_free_bytes` y
+  `reputation` al refrescar el estado web (antes se perdían en cada refresco).
+
+### Changed
+- Tests: **528** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.57` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `7a62cf3b95d090818777a2ae7bae782dfcbe7eabd27ed12cbb6af5bb9e643668`).
+
 ## 0.5.56 — 2026-12-30
 
 Release que protege el disco con comprobación de espacio libre antes de

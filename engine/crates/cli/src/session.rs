@@ -1369,6 +1369,17 @@ impl Session {
                 .collect(),
             error: status.last_error,
         });
+        state.disk_free_bytes = self.disk_free_bytes;
+        state.reputation = self
+            .ed2k
+            .as_ref()
+            .map(Ed2kService::reputation_stats)
+            .filter(|stats| stats.corrupt_bytes > 0 || stats.banned_peers > 0)
+            .map(|stats| lphant_web::ReputationRow {
+                corrupt_bytes: stats.corrupt_bytes,
+                banned_peers: stats.banned_peers,
+                tracked_peers: stats.tracked_peers,
+            });
         state.bittorrent = self
             .bittorrent
             .as_ref()
@@ -6646,6 +6657,10 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.match_candidates = snapshot.match_candidates;
     target.match_error = snapshot.match_error;
     target.auto_matches = snapshot.auto_matches;
+    target.port_forward = snapshot.port_forward;
+    target.ip_filter = snapshot.ip_filter;
+    target.disk_free_bytes = snapshot.disk_free_bytes;
+    target.reputation = snapshot.reputation;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

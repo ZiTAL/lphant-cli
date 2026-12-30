@@ -5155,3 +5155,57 @@ fn status_page_renders_ip_filter_summary() {
         "{filtered}"
     );
 }
+
+#[test]
+fn metrics_endpoint_renders_prometheus_gauges_behind_login() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    {
+        let state = server.state();
+        let mut state = state.write().unwrap();
+        state.password = Some(lphant_core::md5::md5_hex(b"secret"));
+        state.downloads.push(DownloadRow {
+            name: "file.bin".into(),
+            size: 1_000,
+            progress: 250,
+            speed: 42,
+            network: Network::Ed2k,
+            stopped: false,
+            peers_downloading: 1,
+            peers_connected: 1,
+            error: None,
+            known_sources: 2,
+            retry_pending: false,
+        });
+        state.disk_free_bytes = Some(9_000);
+        state.reputation = Some(ReputationRow {
+            corrupt_bytes: 300,
+            banned_peers: 1,
+            tracked_peers: 3,
+        });
+        state.port_forward = Some(PortForwardRow {
+            backend: Some("natpmp".into()),
+            ..Default::default()
+        });
+    }
+
+    let worker = std::thread::spawn(move || {
+        for _ in 0..3 {
+            server.serve_once().unwrap();
+        }
+    });
+    let response = http_request(address, "GET", "/metrics", None, "");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    let login = http_request(address, "POST", "/login", None, "password=secret");
+    let cookie = session_cookie(&login);
+    let response = http_request(address, "GET", "/metrics", Some(&cookie), "");
+    worker.join().unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.contains("text/plain; version=0.0.4"), "{response}");
+    assert!(response.contains("lphant_download_speed_bytes_per_second 42"));
+    assert!(response.contains("lphant_downloads{state=\"active\"} 1"));
+    assert!(response.contains("lphant_disk_free_bytes 9000"));
+    assert!(response.contains("lphant_reputation_corrupt_bytes 300"));
+    assert!(response.contains("lphant_reputation_banned_peers 1"));
+    assert!(response.contains("lphant_port_forward_active 1"));
+}

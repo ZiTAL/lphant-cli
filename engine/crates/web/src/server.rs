@@ -397,6 +397,14 @@ pub struct BtTrackerRow {
     pub checked_secs_ago: Option<u64>,
 }
 
+/// Per-peer corruption reputation summary shown on the Status page/API.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReputationRow {
+    pub corrupt_bytes: u64,
+    pub banned_peers: usize,
+    pub tracked_peers: usize,
+}
+
 /// NAT-PMP/UPnP port-forwarding status shown on the Status page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PortForwardRow {
@@ -438,6 +446,10 @@ pub struct WebState {
     pub port_forward: Option<PortForwardRow>,
     /// IP filter/blocklist summary (`None` when disabled without errors).
     pub ip_filter: Option<String>,
+    /// Cached free bytes on the download filesystem.
+    pub disk_free_bytes: Option<u64>,
+    /// Peer corruption reputation summary (`None` when no activity).
+    pub reputation: Option<ReputationRow>,
     /// A foreground probe command is queued for the REPL loop.
     pub bt_probe_pending: bool,
     pub ed2k_search_query: String,
@@ -487,6 +499,8 @@ impl Default for WebState {
             hybrid_listeners: Vec::new(),
             port_forward: None,
             ip_filter: None,
+            disk_free_bytes: None,
+            reputation: None,
             bt_probe_pending: false,
             ed2k_search_query: String::new(),
             ed2k_search_results: Vec::new(),
@@ -677,6 +691,18 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
 
     if !authenticated {
         return redirect(&mut stream, "/login", None);
+    }
+
+    if request.path == "/metrics" && request.method == "GET" {
+        let state = state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        return respond(
+            &mut stream,
+            200,
+            "text/plain; version=0.0.4; charset=utf-8",
+            &render_metrics(&state),
+        );
     }
 
     if request.path == "/servers/export" && request.method == "GET" {
@@ -4982,17 +5008,42 @@ fn render_runtime_details(state: &WebState) -> String {
             )
         })
         .unwrap_or_default();
+    let reputation = state
+        .reputation
+        .as_ref()
+        .map(|row| {
+            format!(
+                "<tr><th>{}</th><td>{} banned, {} corrupt bytes ({} tracked)</td></tr>",
+                escape(tr(state.lang(), "Peer reputation")),
+                row.banned_peers,
+                row.corrupt_bytes,
+                row.tracked_peers
+            )
+        })
+        .unwrap_or_default();
+    let disk = state
+        .disk_free_bytes
+        .map(|free| {
+            format!(
+                "<tr><th>{}</th><td title=\"{free} bytes\">{}</td></tr>",
+                escape(tr(state.lang(), "Disk free")),
+                format_size(free)
+            )
+        })
+        .unwrap_or_default();
     format!(
         "<tr><th>eDonkey ID</th><td>{}</td></tr>\
          <tr><th>eDonkey Username</th><td>{}</td></tr>\
          <tr><th>Kad ID</th><td>{}</td></tr>\
-         <tr><th>Kad IP</th><td>{}</td></tr>{}{}",
+         <tr><th>Kad IP</th><td>{}</td></tr>{}{}{}{}",
         escape(&ed2k_id),
         ed2k_username,
         escape(&kad_id),
         escape(&kad_ip),
         render_port_forward_details(state),
-        ip_filter
+        ip_filter,
+        reputation,
+        disk
     )
 }
 
@@ -5691,6 +5742,226 @@ const CONFIG_SCRIPT: &str = r#"<script>
 })();
 </script>"#;
 
+fn render_metrics(state: &WebState) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let mut metric = |name: &str, kind: &str, help: &str, samples: &[String]| {
+        let _ = writeln!(out, "# HELP {name} {help}");
+        let _ = writeln!(out, "# TYPE {name} {kind}");
+        for sample in samples {
+            let _ = writeln!(out, "{sample}");
+        }
+    };
+
+    let version = state.version.replace('\\', "\\\\").replace('"', "\\\"");
+    metric(
+        "lphant_build_info",
+        "gauge",
+        "Lphant engine version metadata.",
+        &[format!("lphant_build_info{{version=\"{version}\"}} 1")],
+    );
+    metric(
+        "lphant_ed2k_connected",
+        "gauge",
+        "Whether the eDonkey server connection is active.",
+        &[format!(
+            "lphant_ed2k_connected {}",
+            u8::from(state.ed2k_connection.connected)
+        )],
+    );
+    metric(
+        "lphant_ed2k_high_id",
+        "gauge",
+        "Whether the eDonkey session has a HighID.",
+        &[format!(
+            "lphant_ed2k_high_id {}",
+            u8::from(state.ed2k_connection.high_id)
+        )],
+    );
+    let active_downloads = state.downloads.iter().filter(|d| !d.stopped).count();
+    let stopped_downloads = state.downloads.iter().filter(|d| d.stopped).count();
+    metric(
+        "lphant_downloads",
+        "gauge",
+        "Download queue entries by state.",
+        &[
+            format!("lphant_downloads{{state=\"active\"}} {active_downloads}"),
+            format!("lphant_downloads{{state=\"stopped\"}} {stopped_downloads}"),
+        ],
+    );
+    let download_size: u64 = state.downloads.iter().map(|d| d.size).sum();
+    let download_progress: u64 = state.downloads.iter().map(|d| d.progress).sum();
+    let download_speed: u64 = state
+        .downloads
+        .iter()
+        .map(|d| d.speed)
+        .fold(0u64, u64::saturating_add);
+    metric(
+        "lphant_download_bytes",
+        "gauge",
+        "Total bytes in the download queue (size/progress).",
+        &[
+            format!("lphant_download_bytes{{kind=\"size\"}} {download_size}"),
+            format!("lphant_download_bytes{{kind=\"progress\"}} {download_progress}"),
+        ],
+    );
+    metric(
+        "lphant_download_speed_bytes_per_second",
+        "gauge",
+        "Current download speed in bytes per second.",
+        &[format!(
+            "lphant_download_speed_bytes_per_second {download_speed}"
+        )],
+    );
+    let active_uploads = state
+        .uploads
+        .iter()
+        .filter(|u| u.status == "uploading")
+        .count();
+    let waiting_uploads = state
+        .uploads
+        .iter()
+        .filter(|u| u.status == "waiting")
+        .count();
+    let upload_speed = state
+        .uploads
+        .iter()
+        .map(|u| u.speed)
+        .fold(0u64, u64::saturating_add);
+    metric(
+        "lphant_uploads",
+        "gauge",
+        "Upload queue entries by state.",
+        &[
+            format!("lphant_uploads{{state=\"uploading\"}} {active_uploads}"),
+            format!("lphant_uploads{{state=\"waiting\"}} {waiting_uploads}"),
+        ],
+    );
+    metric(
+        "lphant_upload_speed_bytes_per_second",
+        "gauge",
+        "Current upload speed in bytes per second.",
+        &[format!(
+            "lphant_upload_speed_bytes_per_second {upload_speed}"
+        )],
+    );
+    let shared_count = state.shared_files.len();
+    let shared_size: u64 = state.shared_files.iter().map(|f| f.size).sum();
+    let shared_uploaded: u64 = state
+        .shared_files
+        .iter()
+        .map(|f| f.uploaded)
+        .fold(0u64, u64::saturating_add);
+    metric(
+        "lphant_shared_files",
+        "gauge",
+        "Number of locally shared files.",
+        &[format!("lphant_shared_files {shared_count}")],
+    );
+    metric(
+        "lphant_shared_bytes",
+        "gauge",
+        "Bytes represented by locally shared files.",
+        &[
+            format!("lphant_shared_bytes{{kind=\"size\"}} {shared_size}"),
+            format!("lphant_shared_bytes{{kind=\"uploaded\"}} {shared_uploaded}"),
+        ],
+    );
+    let bt_total = state.bittorrent.len();
+    let bt_downloading = state.bittorrent.iter().filter(|t| !t.finished).count();
+    let bt_seeding = state.bittorrent.iter().filter(|t| t.finished).count();
+    let bt_uploaded: u64 = state
+        .bittorrent
+        .iter()
+        .map(|t| t.uploaded_bytes)
+        .fold(0u64, u64::saturating_add);
+    metric(
+        "lphant_bittorrent_torrents",
+        "gauge",
+        "Managed BitTorrent torrents by phase.",
+        &[
+            format!("lphant_bittorrent_torrents{{phase=\"downloading\"}} {bt_downloading}"),
+            format!("lphant_bittorrent_torrents{{phase=\"seeding\"}} {bt_seeding}"),
+            format!("lphant_bittorrent_torrents{{phase=\"total\"}} {bt_total}"),
+        ],
+    );
+    metric(
+        "lphant_bittorrent_uploaded_bytes",
+        "gauge",
+        "Cumulative uploaded bytes across managed torrents.",
+        &[format!("lphant_bittorrent_uploaded_bytes {bt_uploaded}")],
+    );
+    let (kad_present, kad_nodes, kad_values) = match &state.kad {
+        Some(kad) => (1u8, kad.nodes, kad.value_keys),
+        None => (0, 0, 0),
+    };
+    metric(
+        "lphant_kad_enabled",
+        "gauge",
+        "Whether the Kad node is running.",
+        &[format!("lphant_kad_enabled {kad_present}")],
+    );
+    metric(
+        "lphant_kad_nodes",
+        "gauge",
+        "Known Kad contacts in the routing table.",
+        &[format!("lphant_kad_nodes {kad_nodes}")],
+    );
+    metric(
+        "lphant_kad_value_keys",
+        "gauge",
+        "Keys in the local Kad value store.",
+        &[format!("lphant_kad_value_keys {kad_values}")],
+    );
+    metric(
+        "lphant_disk_free_bytes",
+        "gauge",
+        "Cached free bytes on the temporary download filesystem.",
+        &[format!(
+            "lphant_disk_free_bytes {}",
+            state.disk_free_bytes.unwrap_or(0)
+        )],
+    );
+    let (corrupt, banned, tracked) = state
+        .reputation
+        .as_ref()
+        .map(|row| (row.corrupt_bytes, row.banned_peers, row.tracked_peers))
+        .unwrap_or((0, 0, 0));
+    metric(
+        "lphant_reputation_corrupt_bytes",
+        "counter",
+        "Cumulative corrupt bytes attributed to peers.",
+        &[format!("lphant_reputation_corrupt_bytes {corrupt}")],
+    );
+    metric(
+        "lphant_reputation_banned_peers",
+        "gauge",
+        "Peers currently banned for corrupt data.",
+        &[format!("lphant_reputation_banned_peers {banned}")],
+    );
+    metric(
+        "lphant_reputation_tracked_peers",
+        "gauge",
+        "Peers with a corruption reputation record.",
+        &[format!("lphant_reputation_tracked_peers {tracked}")],
+    );
+    let port_forward_active = state
+        .port_forward
+        .as_ref()
+        .and_then(|row| row.backend.as_ref())
+        .is_some();
+    metric(
+        "lphant_port_forward_active",
+        "gauge",
+        "Whether NAT-PMP/UPnP port forwarding has an active backend.",
+        &[format!(
+            "lphant_port_forward_active {}",
+            u8::from(port_forward_active)
+        )],
+    );
+    out
+}
+
 fn render_json(state: &WebState) -> String {
     let downloads: Vec<String> = state
         .downloads
@@ -5946,8 +6217,22 @@ fn render_json(state: &WebState) -> String {
         })
         .collect();
 
+    let disk_free = state
+        .disk_free_bytes
+        .map(|bytes| bytes.to_string())
+        .unwrap_or_else(|| "null".to_string());
+    let reputation = state
+        .reputation
+        .as_ref()
+        .map(|row| {
+            format!(
+                "{{\"corrupt_bytes\":{},\"banned_peers\":{},\"tracked_peers\":{}}}",
+                row.corrupt_bytes, row.banned_peers, row.tracked_peers
+            )
+        })
+        .unwrap_or_else(|| "null".to_string());
     format!(
-        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"hybrid_listeners\":[{}],\"auto_matches\":[{}],\"ed2k_connection\":{},\"shared\":[{}]}}",
+        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"hybrid_listeners\":[{}],\"auto_matches\":[{}],\"ed2k_connection\":{},\"shared\":[{}],\"disk_free_bytes\":{},\"reputation\":{}}}",
         escape_json(&state.version),
         downloads.join(","),
         servers.join(","),
@@ -5963,7 +6248,9 @@ fn render_json(state: &WebState) -> String {
         hybrid_listeners.join(","),
         auto_matches.join(","),
         ed2k_connection,
-        shared_files.join(",")
+        shared_files.join(","),
+        disk_free,
+        reputation
     )
 }
 

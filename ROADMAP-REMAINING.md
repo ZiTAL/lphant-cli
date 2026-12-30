@@ -1483,6 +1483,17 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.69 GB`, backups podados prev64/prev65.
 
+## BK. Release v0.5.57 (2026-12-30) — [x]
+
+- `/metrics` Prometheus autenticado con build, eDonkey, descargas/uploads,
+  compartidos, BitTorrent, Kad, disco, reputación y port forwarding.
+- `disk_free_bytes`/`reputation` en `WebState`, JSON y UI traducida;
+  `copy_snapshot` completo (conserva port_forward/ip_filter/telemetría).
+- Tests: **528** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `7a62cf3b95d090818777a2ae7bae782dfcbe7eabd27ed12cbb6af5bb9e643668`);
+  release `v0.5.57` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

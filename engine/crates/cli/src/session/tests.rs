@@ -5185,3 +5185,31 @@ fn disk_space_check_rejects_impossible_download() {
     assert!(session.render_status().contains("Disk free:"));
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn web_snapshot_copy_preserves_telemetry_rows() {
+    let mut snapshot = WebState {
+        disk_free_bytes: Some(4096),
+        reputation: Some(lphant_web::ReputationRow {
+            corrupt_bytes: 512,
+            banned_peers: 1,
+            tracked_peers: 2,
+        }),
+        ip_filter: Some("7 entries".into()),
+        port_forward: Some(lphant_web::PortForwardRow {
+            backend: Some("natpmp".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    snapshot.version = "9.9.9".into();
+    let mut target = WebState::default();
+    copy_snapshot(&mut target, snapshot);
+    assert_eq!(target.disk_free_bytes, Some(4096));
+    assert_eq!(
+        target.reputation.as_ref().map(|row| row.corrupt_bytes),
+        Some(512)
+    );
+    assert_eq!(target.ip_filter.as_deref(), Some("7 entries"));
+    assert!(target.port_forward.is_some());
+}
