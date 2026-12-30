@@ -1,3 +1,35 @@
+## 0.5.53 — 2026-12-30
+
+Release que publica los ficheros compartidos en eDonkey/Kad y activa el
+filtro de IPs/bloqueo de pares (publicada en GitHub el 2026-12-30).
+
+### Added
+- Publicación eDonkey `OP_OFFERFILES` (0x15): anuncia los ficheros
+  compartidos con nombre, tamaño, `FileSizeHi` para >4 GiB y tipo; respeta
+  `SRV_TCPFLG_LARGEFILES`, usa marcadores de fichero completo con
+  `SRV_TCPFLG_COMPRESSION` y limita los lotes a 200 ficheros con pacing de
+  60 s; se envía tras `IDChange` y al cambiar la lista compartida.
+- Publicador Kad automático de ficheros compartidos: publica fuentes
+  (`KadValue::Source`) y hasta 8 keywords del nombre por fichero, con
+  intervalo de 5 h y reintento de 60 s si no hay nodos.
+- Nuevo crate `lphant-ipfilter`: parser de `ipfilter.dat`/`ipfilter_static.dat`
+  (eMule DAT IPv4/IPv6 con niveles, P2P plaintext, CIDR y `.gz`), reglas
+  “la última gana” con umbral de nivel, `IpFilterHandle` para recarga en
+  caliente y bloqueo en servidor eDonkey, fuentes/peers eDonkey, listener de
+  subida y fuentes/objetivos UDP de sesión.
+- CLI `ipfilter [status|reload]`; `IPFilterEnabled` recarga el filtro desde el
+  directorio de `config.xml`; estado en `status` y en **Status** web
+  (i18n es/eu/fr). `status` muestra `Shared offered`, `Kad shared` e
+  `IP filter` cuando aplica.
+
+### Changed
+- `UserName` se usa como nick real en `ClientHello`/login eDonkey (antes se
+  enviaba siempre `lphant-engine`).
+- Tests: **515** (+13: 6 de `ipfilter`, 4 de eDonkey, 2 de sesión y 1 de UI);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.53` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `b0c96a7acd9da12726cf8330a4947e69b50c246b239aa275633225a183548ebd`).
+
 ## 0.5.52 — 2026-12-30
 
 Release que activa el **port forwarding NAT-PMP/UPnP IGD** para eDonkey, Kad

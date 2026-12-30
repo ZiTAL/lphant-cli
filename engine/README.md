@@ -3,11 +3,14 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2026-12-30): port completado en la versión `0.5.52` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.52` activa
-el **port forwarding NAT-PMP/UPnP IGD** (`crates/portmap`) según
-`UPNPEnabled`, con renovación/borrado de mapeos y estado en `status`/web;
-`0.5.47` añade
+(2026-12-30): port completado en la versión `0.5.53` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.53` añade
+la publicación de compartidos en eDonkey (`OP_OFFERFILES`) y Kad (fuentes y
+keywords), el **IP filter/blocklist** (`crates/ipfilter`, DAT IPv4/IPv6,
+P2P/CIDR/gzip, recarga en caliente y comando `ipfilter`) y usa `UserName`
+como nick eDonkey; `0.5.52` activa el **port forwarding NAT-PMP/UPnP IGD**
+(`crates/portmap`) según `UPNPEnabled`, con renovación/borrado de mapeos y
+estado en `status`/web; `0.5.47` añade
 **Download all** en **Search**; `0.5.46` pule
 **Status** (sin kicker redundante, refresco cada 5 s); `0.5.45` simplifica
 la tabla de **Servers** quitando Ping/Description; `0.5.44` espera
@@ -101,6 +104,7 @@ logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
 | `crates/core` | `config.xml` (lectura/escritura, tipos 1.01/3.51) | ✅ con tests |
 | `crates/core` | `RateLimiter` compartido (token bucket + reparto justo eDonkey/BitTorrent) | ✅ con tests |
 | `crates/core` | `GapList` y `.part` store posicional | ✅ con tests |
+| `crates/ipfilter` | IP filter/blocklist DAT IPv4/IPv6, P2P, CIDR, gzip y handle en caliente | ✅ con tests |
 | `crates/portmap` | NAT-PMP y UPnP IGD (SSDP, SOAP, leases, renovación y borrado) | ✅ con tests |
 | `crates/ed2k` | Constantes del protocolo eDonkey/eMule | ✅ con tests |
 | `crates/ed2k` | `DonkeyHeader` + codec de tags (`Tag`/`TagValue`) | ✅ con tests |

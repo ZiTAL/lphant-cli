@@ -2,7 +2,10 @@
 
 Fecha: 2026-12-30
 Estado: propuesta 1 (port forwarding NAT-PMP/UPnP IGD) implementada en
-`v0.5.52` (`crates/portmap`); el resto queda como backlog.
+`v0.5.52` (`crates/portmap`); en `v0.5.53` se implementan además la
+publicación de compartidos en eDonkey/Kad (`OP_OFFERFILES` + Kad sources y
+keywords) y el IP filter/blocklist (`crates/ipfilter`); el resto queda como
+backlog.
 
 Referencias locales (solo lectura, fuera del repo):
 - `/home/projects/amule` — `amule-org/amule`, commit `37d2a9199` (2026-12-30), GPLv2+.

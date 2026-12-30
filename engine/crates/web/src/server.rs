@@ -436,6 +436,8 @@ pub struct WebState {
     pub hybrid_listeners: Vec<HybridListenerRow>,
     /// NAT-PMP/UPnP port-forwarding status (`None` when disabled).
     pub port_forward: Option<PortForwardRow>,
+    /// IP filter/blocklist summary (`None` when disabled without errors).
+    pub ip_filter: Option<String>,
     /// A foreground probe command is queued for the REPL loop.
     pub bt_probe_pending: bool,
     pub ed2k_search_query: String,
@@ -484,6 +486,7 @@ impl Default for WebState {
             bt_trackers: Vec::new(),
             hybrid_listeners: Vec::new(),
             port_forward: None,
+            ip_filter: None,
             bt_probe_pending: false,
             ed2k_search_query: String::new(),
             ed2k_search_results: Vec::new(),
@@ -4968,16 +4971,28 @@ fn render_runtime_details(state: &WebState) -> String {
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| "—".to_string());
+    let ip_filter = state
+        .ip_filter
+        .as_ref()
+        .map(|summary| {
+            format!(
+                "<tr><th>{}</th><td>{}</td></tr>",
+                escape(tr(state.lang(), "IP filter")),
+                escape(summary)
+            )
+        })
+        .unwrap_or_default();
     format!(
         "<tr><th>eDonkey ID</th><td>{}</td></tr>\
          <tr><th>eDonkey Username</th><td>{}</td></tr>\
          <tr><th>Kad ID</th><td>{}</td></tr>\
-         <tr><th>Kad IP</th><td>{}</td></tr>{}",
+         <tr><th>Kad IP</th><td>{}</td></tr>{}{}",
         escape(&ed2k_id),
         ed2k_username,
         escape(&kad_id),
         escape(&kad_ip),
-        render_port_forward_details(state)
+        render_port_forward_details(state),
+        ip_filter
     )
 }
 

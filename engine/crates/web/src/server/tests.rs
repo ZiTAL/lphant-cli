@@ -5143,3 +5143,15 @@ fn status_page_renders_port_forwarding_summary() {
         "{unavailable}"
     );
 }
+
+#[test]
+fn status_page_renders_ip_filter_summary() {
+    let filtered = render_status(&WebState {
+        ip_filter: Some("12 entries from 2 file(s), 3 blocked ranges".into()),
+        ..WebState::default()
+    });
+    assert!(
+        filtered.contains("<th>IP filter</th><td>12 entries from 2 file(s), 3 blocked ranges</td>"),
+        "{filtered}"
+    );
+}

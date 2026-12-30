@@ -6,8 +6,8 @@ Motor **Lphant** en Rust: cliente de consola y front-end web para eDonkey2000,
 Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
-`bittorrent`, `hybrid`, `portmap`, `web` y `cli`, y el binario `lphant-engine`.
-Incluye **502 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
+`lphant-engine`. Incluye **515 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -37,6 +37,13 @@ forwarding** NAT-PMP/UPnP IGD (`crates/portmap`) para los puertos de
 eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
+
+En `0.5.53` (release publicada en GitHub el 2026-12-30) los ficheros
+compartidos se publican en el servidor eDonkey (`OP_OFFERFILES`, con soporte
+de >4 GiB y pacing) y periódicamente en Kad (fuentes y keywords), se añade el
+**IP filter/blocklist** (`crates/ipfilter`: DAT IPv4/IPv6, P2P plaintext, CIDR
+y gzip, con recarga en caliente, comando `ipfilter` y bloqueo en servidores,
+peers y subidas) y `UserName` pasa a usarse como nick eDonkey.
 
 En `0.5.12` (release publicada en GitHub el 2026-12-23) el refresco en
 caliente de `SharedFolders` escanea y hashea en segundo plano, cachea por

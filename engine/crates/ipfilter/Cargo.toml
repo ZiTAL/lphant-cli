@@ -1,0 +1,9 @@
+[package]
+name = "lphant-ipfilter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "IP filter/blocklist parser and matcher for the Lphant Rust engine"
+
+[dependencies]
+flate2 = "1"

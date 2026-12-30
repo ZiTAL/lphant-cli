@@ -5020,3 +5020,133 @@ fn port_forwarding_is_not_started_by_default_in_service_config() {
     });
     assert!(session.port_forward_status().is_none());
 }
+
+#[test]
+fn ip_filter_loads_reloads_and_blocks_servers_and_sources() {
+    let dir = unique_path("ipfilter");
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.xml");
+    let mut config = Config::lphant_defaults();
+    config.set("IPFilterEnabled", "bool", Value::Bool(true));
+    let mut session = Session::new(config, Vec::new());
+    session.config_path = Some(config_path);
+    std::fs::write(
+        dir.join("ipfilter.dat"),
+        "10.0.0.0 - 10.0.0.255 , 100 , blocked\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("ipfilter_static.dat"),
+        "10.0.0.10 - 10.0.0.10 , 255 , allowed\n",
+    )
+    .unwrap();
+    session.reload_ip_filter();
+
+    assert!(session.ip_filter_error.is_none());
+    assert!(session.ip_filter.contains("10.0.0.1".parse().unwrap()));
+    assert!(!session.ip_filter.contains("10.0.0.10".parse().unwrap()));
+    assert!(!session.ip_filter.contains("11.0.0.1".parse().unwrap()));
+    assert_eq!(session.ip_filter.stats().files, 2);
+    assert_eq!(session.ip_filter.stats().entries, 2);
+    let status = session.render_status();
+    assert!(
+        status.contains("IP filter: 2 entries from 2 file(s), 2 blocked ranges (v4 2, v6 0)"),
+        "{status}"
+    );
+
+    session
+        .servers
+        .push(lphant_ed2k::servermet::ServerMetEntry {
+            ip: u32::from_le_bytes([10, 0, 0, 1]),
+            port: 4661,
+            tags: Vec::new(),
+        });
+    session.server_priorities.push(1);
+    let blocked = session.connect_to(0).unwrap_err();
+    assert!(blocked.contains("blocked by IP filter"), "{blocked}");
+
+    session.set_config_value("IPFilterEnabled", "False");
+    assert!(session.ip_filter.stats().entries == 0);
+    assert!(!session.ip_filter.contains("10.0.0.1".parse().unwrap()));
+    assert!(!session.render_status().contains("IP filter:"));
+    std::fs::write(
+        dir.join("ipfilter.dat"),
+        "203.0.113.0 - 203.0.113.255 , 100 , updated\n",
+    )
+    .unwrap();
+    let command = session.handle(Command::IpFilter(IpFilterAction::Status));
+    assert!(
+        command.contains("0 entries") && command.contains("[disabled]"),
+        "{command}"
+    );
+    session.set_config_value("IPFilterEnabled", "True");
+    let command = session.handle(Command::IpFilter(IpFilterAction::Reload));
+    assert!(session.ip_filter.contains("203.0.113.1".parse().unwrap()));
+    assert!(command.contains("1 blocked ranges"), "{command}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn kad_shared_publisher_publishes_sources_and_keywords() {
+    let a = KadService::start(NodeId([0x11; 16]), "127.0.0.1:0").unwrap();
+    let b = KadService::start(NodeId([0x22; 16]), "127.0.0.1:0").unwrap();
+    a.bootstrap(b.local_addr()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && a.status().nodes == 0 {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(a.status().nodes >= 1, "Kad bootstrap failed");
+
+    let file_hash = [0x77; 16];
+    let shared = SharedFile::new(
+        file_hash,
+        "Ubuntu Test Image.iso",
+        4096,
+        PathBuf::from("/tmp/ubuntu-test.iso"),
+    );
+    let mut publisher = KadSharedPublisher::default();
+    publisher.publish_if_due(&a, &[shared], 4662, 4672);
+
+    let key = NodeId(file_hash);
+    let mut found_sources = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let sources = a.lookup_sources(key, Duration::from_secs(2)).unwrap();
+        if sources
+            .iter()
+            .any(|source| source.tcp_port == 4662 && source.udp_port == 4672)
+        {
+            found_sources = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(found_sources, "published Kad source not found");
+
+    let keyword_key = kad_keyword_node_id("ubuntu");
+    let mut found_keyword = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let keywords = a
+            .lookup_keywords(keyword_key, Duration::from_secs(2))
+            .unwrap();
+        if keywords.iter().any(|keyword| {
+            keyword.file_hash == file_hash
+                && keyword.name == "Ubuntu Test Image.iso"
+                && keyword.size == 4096
+        }) {
+            found_keyword = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(found_keyword, "published Kad keyword not found");
+
+    // Already published entries are not immediately re-sent.
+    assert_eq!(publisher.source_next.len(), 1);
+    assert!(publisher.source_next[&file_hash] > Instant::now());
+    assert!(publisher.published_sources.contains(&file_hash));
+    assert!(publisher
+        .published_keywords
+        .contains(&(file_hash, keyword_key.0)));
+}

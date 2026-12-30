@@ -8,9 +8,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -20,6 +20,7 @@ use lphant_core::ed2k::PART_SIZE;
 use lphant_core::md4::md4;
 use lphant_core::partfile::{BlockStore, PartFileStore};
 use lphant_core::rate_limit::TokenBucket;
+use lphant_ipfilter::IpFilterHandle;
 
 use crate::client::{
     parse_found_sources, parse_found_sources_obfuscated, AcceptUploadRequest, BlockRequest,
@@ -37,7 +38,7 @@ use crate::packet::Packet;
 use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, ServerCommand};
 use crate::server::{
     is_high_id, parse_server_list, CallbackResponse, IdChange, LoginRequest, LowIdRetryHelper,
-    SearchResultItem, ServerIdent, ServerListEntry,
+    OfferFilesRequest, OfferedFile, SearchResultItem, ServerIdent, ServerListEntry,
 };
 use crate::shared::{SharedBlockStore, SharedDownload};
 use crate::tags::{TagId, TagValue};
@@ -72,6 +73,8 @@ pub struct Ed2kConfig {
     pub upload_stats_path: Option<PathBuf>,
     /// Maximum sources kept per file (0 = unlimited).
     pub max_sources_per_file: usize,
+    /// Shared IP filter/blocklist applied to servers and peers.
+    pub ip_filter: Option<IpFilterHandle>,
 }
 
 impl Ed2kConfig {
@@ -91,6 +94,7 @@ impl Ed2kConfig {
             upload_limiter: None,
             upload_stats_path: None,
             max_sources_per_file: 20,
+            ip_filter: None,
         }
     }
 }
@@ -160,6 +164,8 @@ pub struct Ed2kStatus {
     pub connected: bool,
     pub client_id: Option<u32>,
     pub high_id: bool,
+    pub server_tcp_flags: u32,
+    pub offered_files: usize,
     pub last_error: Option<String>,
     pub reconnects: u64,
 }
@@ -212,6 +218,7 @@ pub struct Ed2kService {
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
     shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
+    shared_generation: Arc<AtomicU64>,
     uploads: Arc<Mutex<UploadQueue>>,
     fair_uploads: Arc<Mutex<UploadFairQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
@@ -266,6 +273,7 @@ impl Ed2kService {
         let transfers = Arc::new(Mutex::new(HashMap::new()));
         let workers = Arc::new(Mutex::new(HashMap::new()));
         let shared = Arc::new(Mutex::new(HashMap::new()));
+        let shared_generation = Arc::new(AtomicU64::new(1));
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
@@ -322,6 +330,8 @@ impl Ed2kService {
         let thread_events = Arc::clone(&events);
         let thread_transfers = Arc::clone(&transfers);
         let thread_workers = Arc::clone(&workers);
+        let thread_shared = Arc::clone(&shared);
+        let thread_shared_generation = Arc::clone(&shared_generation);
         let thread_stop = Arc::clone(&stop);
         // Transfer workers ask the server thread for fresh sources between
         // attempts, so the server thread needs a sender of its own.
@@ -338,6 +348,8 @@ impl Ed2kService {
                     thread_events,
                     thread_transfers,
                     thread_workers,
+                    thread_shared,
+                    thread_shared_generation,
                     receiver,
                     thread_commands,
                     thread_stop,
@@ -353,6 +365,7 @@ impl Ed2kService {
             transfers,
             workers,
             shared,
+            shared_generation,
             uploads,
             fair_uploads,
             credits,
@@ -441,6 +454,7 @@ impl Ed2kService {
         );
         shared.priority = priority;
         lock(&self.shared).insert(file_hash, shared);
+        self.shared_generation.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
@@ -453,6 +467,7 @@ impl Ed2kService {
             shared.size = metadata.len();
         }
         lock(&self.shared).insert(shared.file_hash, shared);
+        self.shared_generation.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
@@ -470,7 +485,9 @@ impl Ed2kService {
 
     /// Stops sharing `file_hash`.
     pub fn unshare_file(&self, file_hash: &[u8; 16]) {
-        lock(&self.shared).remove(file_hash);
+        if lock(&self.shared).remove(file_hash).is_some() {
+            self.shared_generation.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Shared files, sorted by name.
@@ -881,6 +898,11 @@ fn handle_upload_peer(
     credits: &Mutex<CreditLedger>,
     file_uploaded: &Mutex<HashMap<[u8; 16], u64>>,
 ) {
+    if let Ok(address) = stream.peer_addr() {
+        if address_blocked(&config.ip_filter, address.ip()) {
+            return;
+        }
+    }
     let mut connection = Connection::from_stream(stream);
     connection.set_rate_limiters(
         config.download_limiter.clone(),
@@ -1136,6 +1158,8 @@ fn run(
     events: Arc<Mutex<Vec<TransferEvent>>>,
     transfers: Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
+    shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
+    shared_generation: Arc<AtomicU64>,
     commands: Receiver<Command>,
     worker_commands: Sender<Command>,
     stop: Arc<AtomicBool>,
@@ -1173,6 +1197,15 @@ fn run(
             continue;
         }
 
+        if address_blocked(&config.ip_filter, server.ip()) {
+            update(&status, |status| {
+                status.connected = false;
+                status.client_id = None;
+                status.last_error = Some(format!("server {server} blocked by IP filter"));
+            });
+            wait_before_retry(&config, &commands, &stop, &status, &mut server, &mut wanted);
+            continue;
+        }
         let connection = ServerConnection::connect(server).and_then(|mut connection| {
             connection.set_read_timeout(Some(Duration::from_millis(100)))?;
             connection.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -1191,6 +1224,8 @@ fn run(
                 update(&status, |status| {
                     status.connected = false;
                     status.client_id = None;
+                    status.server_tcp_flags = 0;
+                    status.offered_files = 0;
                     status.last_error = Some(format!("connect {server}: {error}"));
                 });
                 wait_before_retry(&config, &commands, &stop, &status, &mut server, &mut wanted);
@@ -1201,6 +1236,8 @@ fn run(
         update(&status, |status| {
             status.server = Some(server);
             status.connected = true;
+            status.server_tcp_flags = 0;
+            status.offered_files = 0;
             status.last_error = None;
         });
 
@@ -1213,6 +1250,8 @@ fn run(
             &events,
             &transfers,
             &workers,
+            &shared,
+            &shared_generation,
             &config,
             &commands,
             &worker_commands,
@@ -1225,6 +1264,8 @@ fn run(
             status.connected = false;
             status.client_id = None;
             status.high_id = false;
+            status.server_tcp_flags = 0;
+            status.offered_files = 0;
             if let Some(error) = reason {
                 status.last_error = Some(error);
             }
@@ -1298,6 +1339,8 @@ fn session_loop(
     events: &Arc<Mutex<Vec<TransferEvent>>>,
     transfers: &Arc<Mutex<HashMap<[u8; 16], Arc<AtomicBool>>>>,
     workers: &Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
+    shared: &Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
+    shared_generation: &Arc<AtomicU64>,
     config: &Ed2kConfig,
     commands: &Receiver<Command>,
     worker_commands: &Sender<Command>,
@@ -1306,6 +1349,7 @@ fn session_loop(
     wanted: &mut bool,
     low_id_retry: &mut LowIdRetryHelper,
 ) -> Option<String> {
+    let mut offer_state = OfferFilesState::default();
     loop {
         if stop.load(Ordering::Relaxed) {
             return None;
@@ -1344,6 +1388,7 @@ fn session_loop(
                             found,
                             config.max_sources_per_file,
                             dead_sources,
+                            config.ip_filter.as_ref(),
                             Instant::now(),
                         )
                     });
@@ -1399,6 +1444,7 @@ fn session_loop(
                                     found,
                                     config.max_sources_per_file,
                                     dead_sources,
+                                    config.ip_filter.as_ref(),
                                     now,
                                 );
                                 peers.extend(live);
@@ -1418,7 +1464,13 @@ fn session_loop(
                         }
                     }
                     dedupe_sources(&mut peers);
-                    filter_dead_sources(&file_hash, &mut peers, dead_sources, now);
+                    filter_dead_sources(
+                        &file_hash,
+                        &mut peers,
+                        dead_sources,
+                        config.ip_filter.as_ref(),
+                        now,
+                    );
                     if config.max_sources_per_file > 0 {
                         peers.truncate(config.max_sources_per_file);
                     }
@@ -1443,6 +1495,7 @@ fn session_loop(
                         let download_limiter = config.download_limiter.clone();
                         let upload_limiter = config.upload_limiter.clone();
                         let max_sources_per_file = config.max_sources_per_file;
+                        let ip_filter = config.ip_filter.clone();
                         let client_id = lock(status).client_id.unwrap_or(0);
                         let (server_ip, server_port) = match config.server {
                             SocketAddr::V4(address) => {
@@ -1488,6 +1541,7 @@ fn session_loop(
                                     upload_limiter,
                                     max_sources_per_file,
                                     shared,
+                                    ip_filter,
                                 )
                             })
                             .ok();
@@ -1519,6 +1573,16 @@ fn session_loop(
             }
             Err(error) if is_timeout(&error) => {}
             Err(error) => return Some(format!("connection {server}: {error}")),
+        }
+        if let Err(error) = publish_shared_files_if_due(
+            connection,
+            status,
+            shared,
+            shared_generation,
+            config.tcp_port,
+            &mut offer_state,
+        ) {
+            return Some(format!("offer files to {server}: {error}"));
         }
     }
 }
@@ -1871,6 +1935,7 @@ struct PeerWorkerContext {
     download_limiter: Option<Arc<TokenBucket>>,
     upload_limiter: Option<Arc<TokenBucket>>,
     shared: Option<Arc<dyn SharedDownload>>,
+    ip_filter: Option<IpFilterHandle>,
     last_error: Arc<Mutex<String>>,
 }
 
@@ -1905,15 +1970,31 @@ fn failure_kind(error: &io::Error) -> FailureKind {
     }
 }
 
+fn address_blocked(filter: &Option<IpFilterHandle>, ip: IpAddr) -> bool {
+    filter.as_ref().is_some_and(|filter| filter.contains(ip))
+}
+
+fn source_blocked(filter: &Option<IpFilterHandle>, source: &Source) -> bool {
+    let ip = IpAddr::V4(Ipv4Addr::from(source.ip.to_le_bytes()));
+    address_blocked(filter, ip)
+}
+
 fn filter_dead_sources(
     file_hash: &[u8; 16],
     sources: &mut Vec<Source>,
     dead_sources: &Mutex<DeadSources>,
+    ip_filter: Option<&IpFilterHandle>,
     now: Instant,
 ) {
     let mut dead = lock(dead_sources);
     dead.purge_expired(now);
-    sources.retain(|source| !dead.is_dead(file_hash, source, now) && valid_peer_source(source));
+    sources.retain(|source| {
+        !dead.is_dead(file_hash, source, now)
+            && valid_peer_source(source)
+            && !ip_filter.is_some_and(|filter| {
+                filter.contains(IpAddr::V4(Ipv4Addr::from(source.ip.to_le_bytes())))
+            })
+    });
 }
 
 fn remove_known_source(
@@ -1968,10 +2049,11 @@ fn ingest_known_sources(
     mut found: Vec<Source>,
     max_sources: usize,
     dead_sources: &Mutex<DeadSources>,
+    ip_filter: Option<&IpFilterHandle>,
     now: Instant,
 ) -> Vec<Source> {
     dedupe_sources(&mut found);
-    filter_dead_sources(&file_hash, &mut found, dead_sources, now);
+    filter_dead_sources(&file_hash, &mut found, dead_sources, ip_filter, now);
     let cap = if max_sources > 0 {
         max_sources.min(MAX_SOURCE_EXCHANGE_SOURCES)
     } else {
@@ -2013,6 +2095,9 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
         let Some(source) = lock(&ctx.sources).pop_front() else {
             return;
         };
+        if source_blocked(&ctx.ip_filter, &source) {
+            continue;
+        }
         {
             let now = Instant::now();
             let mut dead = lock(&ctx.dead_sources);
@@ -2063,6 +2148,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
         let dead_sources = Arc::clone(&ctx.dead_sources);
         let max_sources = ctx.max_sources;
         let current_source = source;
+        let ip_filter = ctx.ip_filter.clone();
         let mut on_sources = move |incoming: Vec<Source>| {
             let now = Instant::now();
             let mut fresh = Vec::new();
@@ -2078,6 +2164,7 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
                 };
                 for candidate in incoming {
                     if !valid_peer_source(&candidate)
+                        || source_blocked(&ip_filter, &candidate)
                         || dead.is_dead(&file_hash, &candidate, now)
                         || (candidate.ip == current_source.ip
                             && candidate.port == current_source.port)
@@ -2355,6 +2442,7 @@ fn transfer_worker(
     upload_limiter: Option<Arc<TokenBucket>>,
     max_sources_per_file: usize,
     shared: Option<Arc<dyn SharedDownload>>,
+    ip_filter: Option<IpFilterHandle>,
 ) {
     let file_hash = download.file_hash;
     if shared.is_none() {
@@ -2387,6 +2475,7 @@ fn transfer_worker(
         &file_hash,
         &mut current_sources,
         &dead_sources,
+        ip_filter.as_ref(),
         Instant::now(),
     );
     if max_sources > 0 {
@@ -2403,6 +2492,7 @@ fn transfer_worker(
             &file_hash,
             &mut current_sources,
             &dead_sources,
+            ip_filter.as_ref(),
             Instant::now(),
         );
         if max_sources > 0 {
@@ -2435,6 +2525,7 @@ fn transfer_worker(
                 download_limiter: download_limiter.clone(),
                 upload_limiter: upload_limiter.clone(),
                 shared: shared.clone(),
+                ip_filter: ip_filter.clone(),
                 last_error: Arc::clone(&last_error),
             };
             if let Ok(handle) = thread::Builder::new()
@@ -2458,6 +2549,7 @@ fn transfer_worker(
                 &file_hash,
                 &mut current_sources,
                 &dead_sources,
+                ip_filter.as_ref(),
                 Instant::now(),
             );
             if max_sources > 0 {
@@ -2477,7 +2569,13 @@ fn transfer_worker(
                         &cancel,
                     );
                 }
-                filter_dead_sources(&file_hash, &mut fresh, &dead_sources, Instant::now());
+                filter_dead_sources(
+                    &file_hash,
+                    &mut fresh,
+                    &dead_sources,
+                    ip_filter.as_ref(),
+                    Instant::now(),
+                );
                 if !fresh.is_empty() {
                     current_sources = merge_sources(fresh, current_sources);
                 }
@@ -2486,6 +2584,7 @@ fn transfer_worker(
                 &file_hash,
                 &mut current_sources,
                 &dead_sources,
+                ip_filter.as_ref(),
                 Instant::now(),
             );
             if max_sources > 0 {
@@ -2631,6 +2730,70 @@ fn finish_transfer(
     }
 }
 
+#[derive(Default)]
+struct OfferFilesState {
+    offered: HashMap<[u8; 16], (String, u64)>,
+    last_attempt: Option<Instant>,
+    shared_generation: u64,
+}
+
+const OFFER_FILES_INTERVAL: Duration = Duration::from_secs(60);
+
+fn publish_shared_files_if_due(
+    connection: &mut ServerConnection,
+    status: &Mutex<Ed2kStatus>,
+    shared: &Mutex<HashMap<[u8; 16], SharedFile>>,
+    shared_generation: &AtomicU64,
+    tcp_port: u16,
+    state: &mut OfferFilesState,
+) -> io::Result<()> {
+    let (connected, client_id, server_flags) = {
+        let status = lock(status);
+        (status.connected, status.client_id, status.server_tcp_flags)
+    };
+    let Some(client_id) = client_id else {
+        return Ok(());
+    };
+    if !connected {
+        return Ok(());
+    }
+    let now = Instant::now();
+    let generation = shared_generation.load(Ordering::Relaxed);
+    let changed = generation != state.shared_generation;
+    let due = state
+        .last_attempt
+        .is_none_or(|attempt| now.duration_since(attempt) >= OFFER_FILES_INTERVAL);
+    if !changed && !due {
+        return Ok(());
+    }
+    state.shared_generation = generation;
+    state.last_attempt = Some(now);
+    let pending: Vec<OfferedFile> = {
+        let files = lock(shared);
+        let mut list: Vec<OfferedFile> = files
+            .values()
+            .map(|file| OfferedFile::new(file.file_hash, file.name.clone(), file.size))
+            .filter(|file| {
+                state.offered.get(&file.file_hash) != Some(&(file.name.clone(), file.size))
+                    && OfferFilesRequest::file_supported(file, server_flags)
+            })
+            .collect();
+        list.sort_by(|left, right| left.name.cmp(&right.name));
+        list.truncate(OfferFilesRequest::MAX_FILES_PER_PACKET);
+        list
+    };
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let request = OfferFilesRequest::new(pending.clone(), client_id, tcp_port, server_flags);
+    connection.send(&request.to_packet())?;
+    for file in pending {
+        state.offered.insert(file.file_hash, (file.name, file.size));
+    }
+    update(status, |status| status.offered_files = state.offered.len());
+    Ok(())
+}
+
 fn handle_packet(
     command: u8,
     payload: &[u8],
@@ -2641,6 +2804,9 @@ fn handle_packet(
     match ServerCommand::from_u8(command) {
         Some(ServerCommand::IDChange) => {
             if let Ok(change) = IdChange::parse(payload) {
+                update(status, |status| {
+                    status.server_tcp_flags = change.tcp_flags.unwrap_or(0);
+                });
                 if change.id == 0 {
                     update(status, |status| {
                         status.client_id = Some(0);
@@ -3490,23 +3656,23 @@ mod tests {
 
         note_source_failure(&dead, &known, &file_a, source_a, &timeout);
         let mut sources = vec![source_a, source_b];
-        filter_dead_sources(&file_a, &mut sources, &dead, Instant::now());
+        filter_dead_sources(&file_a, &mut sources, &dead, None, Instant::now());
         assert_eq!(sources, vec![source_b]);
 
         // Quarantine is per file: another file can still try source_a.
         let mut sources = vec![source_a, source_b];
-        filter_dead_sources(&file_b, &mut sources, &dead, Instant::now());
+        filter_dead_sources(&file_b, &mut sources, &dead, None, Instant::now());
         assert_eq!(sources.len(), 2);
 
         // With every source dead the candidate set is empty (no busy retry).
         note_source_failure(&dead, &known, &file_a, source_b, &timeout);
         let mut sources = vec![source_a, source_b];
-        filter_dead_sources(&file_a, &mut sources, &dead, Instant::now());
+        filter_dead_sources(&file_a, &mut sources, &dead, None, Instant::now());
         assert!(sources.is_empty());
 
         note_source_success(&dead, &file_a, source_a);
         let mut sources = vec![source_a];
-        filter_dead_sources(&file_a, &mut sources, &dead, Instant::now());
+        filter_dead_sources(&file_a, &mut sources, &dead, None, Instant::now());
         assert_eq!(sources.len(), 1);
     }
 
@@ -3528,6 +3694,7 @@ mod tests {
             vec![dead_source, live_source],
             1,
             &dead,
+            None,
             now,
         );
         assert_eq!(live, vec![live_source]);
@@ -3535,7 +3702,8 @@ mod tests {
 
         // Once the TTL expires, a server/SourceExchange reply can re-add it.
         let later = now + Duration::from_secs(61);
-        let live = ingest_known_sources(&known, file_hash, vec![dead_source], 2, &dead, later);
+        let live =
+            ingest_known_sources(&known, file_hash, vec![dead_source], 2, &dead, None, later);
         assert_eq!(live, vec![dead_source]);
     }
 
@@ -5194,6 +5362,150 @@ mod tests {
         assert_eq!(callback.socket_addr().to_string(), "127.0.0.9:5000");
         drop(service);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn publishes_shared_files_to_server_after_id_change() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let normal_hash = [0x11; 16];
+        let large_hash = [0x22; 16];
+        let (seen_tx, seen_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let login = Packet::read(&mut stream).unwrap();
+            assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+            let mut payload = 0x1234_5678u32.to_le_bytes().to_vec();
+            payload.extend_from_slice(
+                &(crate::server::SRV_TCPFLG_LARGEFILES | crate::server::SRV_TCPFLG_TYPETAGINTEGER)
+                    .to_le_bytes(),
+            );
+            Packet::new(ServerCommand::IDChange as u8, payload)
+                .write(&mut stream)
+                .unwrap();
+            let offer = Packet::read(&mut stream).unwrap();
+            assert_eq!(offer.command, ServerCommand::OfferFiles as u8);
+            let mut cursor = std::io::Cursor::new(offer.payload.as_slice());
+            let count = crate::tags::read_u32(&mut cursor).unwrap();
+            assert_eq!(count, 2);
+            let mut seen = Vec::new();
+            for _ in 0..count {
+                let mut hash = [0u8; 16];
+                cursor.read_exact(&mut hash).unwrap();
+                let client_id = crate::tags::read_u32(&mut cursor).unwrap();
+                let port = crate::tags::read_u16(&mut cursor).unwrap();
+                assert_eq!(client_id, 0x1234_5678);
+                assert_eq!(port, 4662);
+                let tags = crate::tags::read_u32(&mut cursor).unwrap();
+                let mut name = None;
+                let mut size_hi = None;
+                for _ in 0..tags {
+                    let tag = crate::tags::Tag::read(&mut cursor).unwrap();
+                    match (tag.id, tag.value) {
+                        (crate::tags::TagId::Id(1), crate::tags::TagValue::String(value)) => {
+                            name = Some(value)
+                        }
+                        (crate::tags::TagId::Id(0x3A), crate::tags::TagValue::Uint32(value)) => {
+                            size_hi = Some(value)
+                        }
+                        _ => {}
+                    }
+                }
+                seen.push((hash, name, size_hi));
+            }
+            seen_tx.send(seen).unwrap();
+            thread::sleep(Duration::from_millis(300));
+        });
+
+        let mut config = Ed2kConfig::new(addr);
+        config.tcp_port = 4662;
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| service.status().client_id == Some(0x1234_5678)));
+        let normal_path = temp_part_path("offer-normal");
+        let large_path = temp_part_path("offer-large");
+        std::fs::write(&normal_path, b"n").unwrap();
+        std::fs::write(&large_path, b"l").unwrap();
+        service
+            .share_file(normal_hash, "ubuntu.iso", 1234, normal_path.clone())
+            .unwrap();
+        service
+            .share_file(
+                large_hash,
+                "movie.mkv",
+                (4u64 << 30) + 1,
+                large_path.clone(),
+            )
+            .unwrap();
+        let seen = seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(service.status().offered_files, 2);
+        drop(service);
+        server.join().unwrap();
+        let _ = std::fs::remove_file(normal_path);
+        let _ = std::fs::remove_file(large_path);
+        assert!(seen.iter().any(|(hash, name, hi)| {
+            *hash == normal_hash && name.as_deref() == Some("ubuntu.iso") && hi.is_none()
+        }));
+        assert!(seen.iter().any(|(hash, name, hi)| {
+            *hash == large_hash && name.as_deref() == Some("movie.mkv") && *hi == Some(1)
+        }));
+    }
+
+    #[test]
+    fn ip_filter_blocks_server_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let filter = IpFilterHandle::new(lphant_ipfilter::IpFilter::from_text(
+            "127.0.0.0 - 127.0.0.255 , 100 , local\n",
+            lphant_ipfilter::DEFAULT_FILTER_LEVEL,
+        ));
+        let mut config = Ed2kConfig::new(addr);
+        config.reconnect_delay = Duration::from_millis(20);
+        config.ip_filter = Some(filter);
+        let service = Ed2kService::start(config).unwrap();
+        assert!(wait_for(|| {
+            service
+                .status()
+                .last_error
+                .as_deref()
+                .is_some_and(|error| error.contains("blocked by IP filter"))
+        }));
+        assert!(!service.status().connected);
+        drop(service);
+    }
+
+    #[test]
+    fn ip_filter_filters_known_and_dead_sources() {
+        let filter = IpFilterHandle::new(lphant_ipfilter::IpFilter::from_text(
+            "10.0.0.0 - 10.0.0.255 , 100 , blocked\n",
+            lphant_ipfilter::DEFAULT_FILTER_LEVEL,
+        ));
+        let file_hash = [0xAB; 16];
+        let blocked = Source::plain(u32::from_le_bytes([10, 0, 0, 1]), 5000);
+        let allowed = Source::plain(u32::from_le_bytes([10, 0, 1, 1]), 5001);
+        let dead = Mutex::new(DeadSources::default());
+        let mut sources = vec![blocked, allowed];
+        filter_dead_sources(
+            &file_hash,
+            &mut sources,
+            &dead,
+            Some(&filter),
+            Instant::now(),
+        );
+        assert_eq!(sources, vec![allowed]);
+        let known = Mutex::new(HashMap::new());
+        let live = ingest_known_sources(
+            &known,
+            file_hash,
+            vec![blocked, allowed],
+            10,
+            &dead,
+            Some(&filter),
+            Instant::now(),
+        );
+        assert_eq!(live, vec![allowed]);
     }
 
     #[test]

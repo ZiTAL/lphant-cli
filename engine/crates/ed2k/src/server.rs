@@ -151,6 +151,124 @@ impl LoginRequest {
     }
 }
 
+/// Server TCP capability flags advertised in `IDChange`/server metadata.
+pub const SRV_TCPFLG_COMPRESSION: u32 = 0x0000_0001;
+pub const SRV_TCPFLG_TYPETAGINTEGER: u32 = 0x0000_0080;
+pub const SRV_TCPFLG_LARGEFILES: u32 = 0x0000_0100;
+
+/// One shared file advertised to an eDonkey server in `OP_OFFERFILES`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedFile {
+    pub file_hash: [u8; 16],
+    pub name: String,
+    pub size: u64,
+}
+
+impl OfferedFile {
+    pub fn new(file_hash: [u8; 16], name: impl Into<String>, size: u64) -> Self {
+        Self {
+            file_hash,
+            name: name.into(),
+            size,
+        }
+    }
+}
+
+/// `OfferFiles` (server command 0x15): advertises locally shared files so
+/// the server can index them for searches and source requests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferFilesRequest {
+    pub files: Vec<OfferedFile>,
+    pub client_id: u32,
+    pub tcp_port: u16,
+    pub server_flags: u32,
+}
+
+impl OfferFilesRequest {
+    /// Maximum files per offer packet used by long-standing servers and
+    /// emulated by aMule's legacy pacing.
+    pub const MAX_FILES_PER_PACKET: usize = 200;
+
+    pub fn new(files: Vec<OfferedFile>, client_id: u32, tcp_port: u16, server_flags: u32) -> Self {
+        Self {
+            files,
+            client_id,
+            tcp_port,
+            server_flags,
+        }
+    }
+
+    /// Whether a file can be offered on a connection with `server_flags`.
+    pub fn file_supported(file: &OfferedFile, server_flags: u32) -> bool {
+        file.size <= u32::MAX as u64 || server_flags & SRV_TCPFLG_LARGEFILES != 0
+    }
+
+    /// Builds the packet, silently skipping files the server cannot index
+    /// (large files without `SRV_TCPFLG_LARGEFILES`) and capping the batch.
+    pub fn to_packet(&self) -> Packet {
+        let files: Vec<&OfferedFile> = self
+            .files
+            .iter()
+            .filter(|file| Self::file_supported(file, self.server_flags))
+            .take(Self::MAX_FILES_PER_PACKET)
+            .collect();
+        let (client_id, client_port) = if self.server_flags & SRV_TCPFLG_COMPRESSION != 0 {
+            // eMule's marker for a complete file when compression is used.
+            (0xfbfb_fbfb, 0xfbfb)
+        } else if is_high_id(self.client_id) {
+            (self.client_id, self.tcp_port)
+        } else {
+            (0, 0)
+        };
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&(files.len() as u32).to_le_bytes());
+        for file in files {
+            payload.extend_from_slice(&file.file_hash);
+            payload.extend_from_slice(&client_id.to_le_bytes());
+            payload.extend_from_slice(&client_port.to_le_bytes());
+            let mut tags = vec![
+                Tag::new(TagId::Id(1), TagValue::String(file.name.clone())),
+                Tag::new(TagId::Id(2), TagValue::Uint32(file.size as u32)),
+            ];
+            if file.size > u32::MAX as u64 {
+                tags.push(Tag::new(
+                    TagId::Id(0x3A),
+                    TagValue::Uint32((file.size >> 32) as u32),
+                ));
+            }
+            if let Some(file_type) = ed2k_file_type(&file.name) {
+                tags.push(Tag::new(
+                    TagId::Id(3),
+                    TagValue::String(file_type.to_string()),
+                ));
+            }
+            payload.extend_from_slice(&(tags.len() as u32).to_le_bytes());
+            for tag in tags {
+                tag.write(&mut payload)
+                    .expect("in-memory OfferFiles tag write");
+            }
+        }
+        Packet::new(ServerCommand::OfferFiles as u8, payload)
+    }
+}
+
+fn ed2k_file_type(name: &str) -> Option<&'static str> {
+    let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    let kind = match extension.as_str() {
+        "mp3" | "flac" | "ogg" | "oga" | "opus" | "wav" | "m4a" | "aac" | "wma" | "ape" | "mid"
+        | "midi" => "Audio",
+        "avi" | "mkv" | "mp4" | "m4v" | "mpg" | "mpeg" | "mov" | "wmv" | "webm" | "flv" | "ts"
+        | "m2ts" | "ogm" => "Video",
+        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "tif" | "tiff" | "webp" | "svg" => "Image",
+        "pdf" | "epub" | "mobi" | "azw" | "azw3" | "chm" | "doc" | "docx" | "odt" | "txt"
+        | "rtf" | "djvu" => "Doc",
+        "exe" | "msi" | "apk" | "dmg" | "iso" | "img" | "bin" | "zip" | "rar" | "7z" | "tar"
+        | "gz" | "bz2" | "xz" | "cbr" | "cbz" => "Pro",
+        _ => return None,
+    };
+    Some(kind)
+}
+
 /// `IDChange` (server command 0x40).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdChange {
@@ -965,6 +1083,93 @@ mod tests {
         assert_eq!(change.id, 0x1234_5678);
         assert_eq!(change.tcp_flags, Some(0x40));
         assert_eq!(change.main_port, Some(5000));
+    }
+
+    #[test]
+    fn offer_files_packet_encodes_files_limits_and_large_tags() {
+        let normal = OfferedFile::new([0x11; 16], "ubuntu.iso", 4096);
+        let large = OfferedFile::new([0x22; 16], "movie.mkv", (4u64 << 30) + 1);
+        let restricted = OfferFilesRequest::new(
+            vec![normal.clone(), large.clone()],
+            0x1234_5678,
+            4662,
+            SRV_TCPFLG_TYPETAGINTEGER,
+        )
+        .to_packet();
+        assert_eq!(restricted.command, ServerCommand::OfferFiles as u8);
+        let mut cursor = Cursor::new(restricted.payload.as_slice());
+        let count = u32::from_le_bytes(cursor.get_ref()[0..4].try_into().unwrap());
+        assert_eq!(count, 1);
+        cursor.set_position(4);
+        let mut hash = [0u8; 16];
+        cursor.read_exact(&mut hash).unwrap();
+        assert_eq!(hash, normal.file_hash);
+        assert_eq!(read_u32(&mut cursor).unwrap(), 0x1234_5678);
+        assert_eq!(read_u16(&mut cursor).unwrap(), 4662);
+        let tag_count = read_u32(&mut cursor).unwrap();
+        assert_eq!(tag_count, 3);
+        let mut tags = Vec::new();
+        for _ in 0..tag_count {
+            tags.push(Tag::read(&mut cursor).unwrap());
+        }
+        assert!(tags.iter().any(|tag| {
+            matches!((&tag.id, &tag.value), (TagId::Id(1), TagValue::String(name)) if name == "ubuntu.iso")
+        }));
+        assert!(tags.iter().any(|tag| {
+            matches!(tag.id, TagId::Id(3)) && tag.value == TagValue::String("Pro".into())
+        }));
+
+        let allowed = OfferFilesRequest::new(
+            vec![normal, large],
+            0x1234_5678,
+            4662,
+            SRV_TCPFLG_LARGEFILES,
+        )
+        .to_packet();
+        let mut cursor = Cursor::new(allowed.payload.as_slice());
+        let count = read_u32(&mut cursor).unwrap();
+        assert_eq!(count, 2);
+        let mut second_tags = Vec::new();
+        for index in 0..2 {
+            let mut hash = [0u8; 16];
+            cursor.read_exact(&mut hash).unwrap();
+            let _id = read_u32(&mut cursor).unwrap();
+            let _port = read_u16(&mut cursor).unwrap();
+            let tag_count = read_u32(&mut cursor).unwrap();
+            let mut tags = Vec::new();
+            for _ in 0..tag_count {
+                tags.push(Tag::read(&mut cursor).unwrap());
+            }
+            if index == 0 {
+                assert_eq!(hash, [0x11; 16]);
+            } else {
+                assert_eq!(hash, [0x22; 16]);
+                second_tags = tags;
+            }
+        }
+        assert!(second_tags.iter().any(|tag| {
+            matches!(
+                (&tag.id, &tag.value),
+                (TagId::Id(0x3A), TagValue::Uint32(1))
+            )
+        }));
+        assert!(second_tags
+            .iter()
+            .any(|tag| { matches!((&tag.id, &tag.value), (TagId::Id(2), TagValue::Uint32(1))) }));
+
+        let compressed = OfferFilesRequest::new(
+            vec![OfferedFile::new([0x33; 16], "file.mp3", 10)],
+            0x1234_5678,
+            4662,
+            SRV_TCPFLG_COMPRESSION,
+        )
+        .to_packet();
+        let mut cursor = Cursor::new(compressed.payload.as_slice());
+        assert_eq!(read_u32(&mut cursor).unwrap(), 1);
+        let mut hash = [0u8; 16];
+        cursor.read_exact(&mut hash).unwrap();
+        assert_eq!(read_u32(&mut cursor).unwrap(), 0xfbfb_fbfb);
+        assert_eq!(read_u16(&mut cursor).unwrap(), 0xfbfb);
     }
 
     #[test]

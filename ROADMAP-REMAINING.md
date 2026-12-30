@@ -1407,6 +1407,22 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   local 192.168.2.25, external 91.116.161.248; puertos externos
   4663/4673/51414), backups podados prev60/prev61.
 
+## BG. Release v0.5.53 (2026-12-30) — [x]
+
+- Publicación de compartidos: `OP_OFFERFILES` eDonkey con tags de
+  nombre/tamaño/`FileSizeHi`/tipo, límites >4 GiB y compresión, pacing de
+  60 s y republish al cambiar `SharedFolders`/completados; publicador Kad de
+  fuentes y keywords con TTL/reintentos.
+- `lphant-ipfilter`: DAT IPv4/IPv6 con niveles, P2P plaintext, CIDR y gzip;
+  reglas “la última gana”; `IpFilterHandle` en caliente; bloqueo de
+  servidores/fuentes/peers/subidas; `ipfilter [status|reload]`,
+  `IPFilterEnabled` y estado en `status`/web.
+- `UserName` usado como nick eDonkey real.
+- Tests: **515** (+13); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `b0c96a7acd9da12726cf8330a4947e69b50c246b239aa275633225a183548ebd`);
+  release `v0.5.53` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

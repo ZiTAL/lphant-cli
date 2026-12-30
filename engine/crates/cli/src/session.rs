@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::io::Write as _;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, RwLock};
@@ -26,7 +26,7 @@ use lphant_ed2k::downloader::download_from_peer;
 use lphant_ed2k::servermet::{
     merge_server_list, parse_server_met, serialize_server_met, ServerMetEntry,
 };
-use lphant_ed2k::service::{Ed2kConfig, Ed2kService, TransferEvent};
+use lphant_ed2k::service::{Ed2kConfig, Ed2kService, SharedFile, TransferEvent};
 use lphant_ed2k::{
     global_search_udp, global_sources_udp, merge_search_results, parse_server_list, CreditLedger,
     Download, IdChange, LoginRequest, SearchResultItem, ServerCommand, ServerConnection,
@@ -36,6 +36,7 @@ use lphant_hybrid::{
     format_ed2k_link, match_confidence, BtHybridWorker, HybridBtConfig, HybridFile, HybridSpec,
     MatchConfidence,
 };
+use lphant_ipfilter::{IpFilter, IpFilterHandle, DEFAULT_FILTER_LEVEL};
 use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
 use lphant_portmap::{PortForwardService, PortForwardStatus, PortProtocol, PortRequest};
 use lphant_web::{
@@ -45,8 +46,8 @@ use lphant_web::{
 };
 
 use crate::command::{
-    help_text, BtAction, Command, FilesFilter, KadAction, MatchEngine, MatchRequest,
-    PriorityTarget, SearchSort,
+    help_text, BtAction, Command, FilesFilter, IpFilterAction, KadAction, MatchEngine,
+    MatchRequest, PriorityTarget, SearchSort,
 };
 
 /// 3.51 `CTelnetSession` table borders/headers for `files`, `servers` and
@@ -155,6 +156,9 @@ pub struct Session {
     pub ed2k: Option<Ed2kService>,
     pub ed2k_error: Option<String>,
     port_forward: Option<PortForwardService>,
+    ip_filter: IpFilterHandle,
+    ip_filter_error: Option<String>,
+    kad_shared_publisher: KadSharedPublisher,
     /// Last transfer error per file hash.
     pub transfer_errors: HashMap<[u8; 16], String>,
     /// Hashes of downloads scheduled to (re)start, with their next attempt.
@@ -502,6 +506,115 @@ fn build_port_mapping_requests(
     requests
 }
 
+const KAD_SHARE_REPUBLISH_INTERVAL: Duration = Duration::from_secs(5 * 60 * 60);
+const KAD_SHARE_RETRY_INTERVAL: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct KadSharedPublisher {
+    source_next: HashMap<[u8; 16], Instant>,
+    keyword_next: HashMap<([u8; 16], [u8; 16]), Instant>,
+    published_sources: HashSet<[u8; 16]>,
+    published_keywords: HashSet<([u8; 16], [u8; 16])>,
+}
+
+impl KadSharedPublisher {
+    fn publish_if_due(
+        &mut self,
+        kad: &KadService,
+        files: &[SharedFile],
+        tcp_port: u16,
+        udp_port: u16,
+    ) {
+        let now = Instant::now();
+        let present: HashSet<[u8; 16]> = files.iter().map(|file| file.file_hash).collect();
+        self.source_next.retain(|hash, _| present.contains(hash));
+        self.keyword_next
+            .retain(|(file_hash, _), _| present.contains(file_hash));
+        self.published_sources.retain(|hash| present.contains(hash));
+        self.published_keywords
+            .retain(|(file_hash, _)| present.contains(file_hash));
+        for file in files {
+            let source_due = self
+                .source_next
+                .get(&file.file_hash)
+                .is_none_or(|next| now >= *next);
+            if source_due {
+                let source = KadSource::new(0, udp_port, tcp_port);
+                let next = match kad.publish(NodeId(file.file_hash), KadValue::Source(source)) {
+                    Ok(count) if count > 0 => {
+                        self.published_sources.insert(file.file_hash);
+                        now + KAD_SHARE_REPUBLISH_INTERVAL
+                    }
+                    _ => {
+                        self.published_sources.remove(&file.file_hash);
+                        now + KAD_SHARE_RETRY_INTERVAL
+                    }
+                };
+                self.source_next.insert(file.file_hash, next);
+            }
+            for keyword in shared_file_keywords(&file.name) {
+                let key = kad_keyword_node_id(&keyword);
+                let map_key = (file.file_hash, key.0);
+                let due = self
+                    .keyword_next
+                    .get(&map_key)
+                    .is_none_or(|next| now >= *next);
+                if !due {
+                    continue;
+                }
+                let value = KadValue::Keyword(KadKeyword::new(
+                    file.file_hash,
+                    file.name.clone(),
+                    file.size,
+                ));
+                let next = match kad.publish(key, value) {
+                    Ok(count) if count > 0 => {
+                        self.published_keywords.insert(map_key);
+                        now + KAD_SHARE_REPUBLISH_INTERVAL
+                    }
+                    _ => {
+                        self.published_keywords.remove(&map_key);
+                        now + KAD_SHARE_RETRY_INTERVAL
+                    }
+                };
+                self.keyword_next.insert(map_key, next);
+            }
+        }
+    }
+}
+
+fn shared_file_keywords(name: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut keywords = Vec::new();
+    for token in name
+        .to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+    {
+        if token.len() >= 3 && seen.insert(token.to_string()) {
+            keywords.push(token.to_string());
+            if keywords.len() >= 8 {
+                break;
+            }
+        }
+    }
+    keywords
+}
+
+fn kad_keyword_node_id(query: &str) -> NodeId {
+    let digest = lphant_core::md4::md4(query.as_bytes());
+    let mut bytes = [0u8; 16];
+    for index in 0..4 {
+        let base = index * 4;
+        bytes[base..base + 4].copy_from_slice(&[
+            digest[base + 3],
+            digest[base + 2],
+            digest[base + 1],
+            digest[base],
+        ]);
+    }
+    NodeId(bytes)
+}
+
 fn format_port_forward_status(status: &PortForwardStatus) -> String {
     let details = match (&status.backend, &status.last_error) {
         (Some(backend), error) => {
@@ -600,6 +713,9 @@ impl Session {
             ed2k: None,
             ed2k_error: None,
             port_forward: None,
+            ip_filter: IpFilterHandle::default(),
+            ip_filter_error: None,
+            kad_shared_publisher: KadSharedPublisher::default(),
             transfer_errors: HashMap::new(),
             pending_transfers: HashMap::new(),
             kad_source_queries: Vec::new(),
@@ -685,6 +801,7 @@ impl Session {
     /// `kad_error`/`bt_error` and reported by `kad status`/`bt list`
     /// instead of preventing the engine from running.
     pub fn start_services(&mut self, services: &ServiceConfig) {
+        self.reload_ip_filter();
         self.hybrid_listen_port = resolve_hybrid_listen_port(
             services.hybrid_port,
             self.config.get_ushort("HybridListenPort"),
@@ -728,6 +845,14 @@ impl Session {
         });
         if let Some(server) = ed2k_server {
             let mut config = Ed2kConfig::new(server);
+            if let Some(nick) = self
+                .config
+                .get_string("UserName")
+                .map(str::trim)
+                .filter(|nick| !nick.is_empty())
+            {
+                config.nick = nick.to_string();
+            }
             config.tcp_port = self.config.get_ushort("TCPPort").unwrap_or(4662);
             config.udp_port = self.config.get_ushort("UDPPort").unwrap_or(4672);
             config.listen_port = Some(config.tcp_port);
@@ -742,6 +867,7 @@ impl Session {
                 .download_dir
                 .as_ref()
                 .map(|dir| dir.join("uploaded.stats"));
+            config.ip_filter = Some(self.ip_filter.clone());
             match Ed2kService::start(config) {
                 Ok(service) => {
                     register_completed_downloads(&service, &self.downloads, &self.completed_paths);
@@ -869,6 +995,81 @@ impl Session {
     /// Snapshot of the NAT-PMP/UPnP port-forwarding service, when enabled.
     pub fn port_forward_status(&self) -> Option<PortForwardStatus> {
         self.port_forward.as_ref().map(PortForwardService::status)
+    }
+
+    /// Reloads `ipfilter.dat` / `ipfilter_static.dat` from the config
+    /// directory. Missing lists leave an empty filter; `IPFilterEnabled`
+    /// decides whether the loaded ranges block peers.
+    pub fn reload_ip_filter(&mut self) {
+        if !self.config.get_bool("IPFilterEnabled").unwrap_or(false) {
+            self.ip_filter.replace(IpFilter::empty());
+            self.ip_filter_error = None;
+            return;
+        }
+        let dir = self
+            .config_path
+            .as_deref()
+            .and_then(Path::parent)
+            .unwrap_or_else(|| Path::new("."));
+        let paths = [
+            dir.join("ipfilter.dat"),
+            dir.join("ipfilter.dat.gz"),
+            dir.join("ipfilter_static.dat"),
+        ];
+        match IpFilter::from_paths(&paths, DEFAULT_FILTER_LEVEL) {
+            Ok(filter) => {
+                self.ip_filter.replace(filter);
+                self.ip_filter_error = None;
+            }
+            Err(error) => {
+                self.ip_filter.replace(IpFilter::empty());
+                self.ip_filter_error = Some(error);
+            }
+        }
+    }
+
+    pub fn render_ip_filter(&self) -> String {
+        let enabled = self.config.get_bool("IPFilterEnabled").unwrap_or(false);
+        let stats = self.ip_filter.stats();
+        let mut out = format!(
+            "IP filter: {} entries from {} file(s), {} blocked ranges (v4 {}, v6 {}){}\n",
+            stats.entries,
+            stats.files,
+            stats.blocked_ranges_v4 + stats.blocked_ranges_v6,
+            stats.blocked_ranges_v4,
+            stats.blocked_ranges_v6,
+            if enabled { "" } else { " [disabled]" },
+        );
+        if let Some(error) = &self.ip_filter_error {
+            let _ = writeln!(out, "IP filter error: {error}");
+        }
+        out
+    }
+
+    fn source_allowed(&self, source: &Source) -> bool {
+        !self
+            .ip_filter
+            .contains(IpAddr::V4(Ipv4Addr::from(source.ip.to_le_bytes())))
+    }
+
+    fn filter_allowed_sources(&self, mut sources: Vec<Source>) -> Vec<Source> {
+        sources.retain(|source| self.source_allowed(source));
+        sources
+    }
+
+    fn publish_shared_kad_if_due(&mut self) {
+        let Some(kad) = self.kad.clone() else {
+            return;
+        };
+        let files = self
+            .ed2k
+            .as_ref()
+            .map(Ed2kService::shared_files)
+            .unwrap_or_default();
+        let tcp_port = self.config.get_ushort("TCPPort").unwrap_or(4662);
+        let udp_port = self.config.get_ushort("UDPPort").unwrap_or(4672);
+        self.kad_shared_publisher
+            .publish_if_due(&kad, &files, tcp_port, udp_port);
     }
 
     fn start_pending_hybrids(&mut self) {
@@ -1099,6 +1300,21 @@ impl Session {
             }),
             (None, None) => None,
         };
+        let ip_filter_enabled = self.config.get_bool("IPFilterEnabled").unwrap_or(false);
+        if ip_filter_enabled || self.ip_filter_error.is_some() {
+            let stats = self.ip_filter.stats();
+            let mut summary = format!(
+                "{} entries from {} file(s), {} blocked ranges{}",
+                stats.entries,
+                stats.files,
+                stats.blocked_ranges_v4 + stats.blocked_ranges_v6,
+                if ip_filter_enabled { "" } else { " [disabled]" }
+            );
+            if let Some(error) = &self.ip_filter_error {
+                summary.push_str(&format!(" ({error})"));
+            }
+            state.ip_filter = Some(summary);
+        }
         state.port_forward = self.port_forward_status().map(|status| PortForwardRow {
             backend: status.backend.map(|backend| backend.as_str().to_string()),
             gateway: status.gateway.map(|ip| ip.to_string()),
@@ -1657,6 +1873,12 @@ impl Session {
             Command::MatchAttach { torrent_id, index } => self.match_attach(torrent_id, index),
             Command::Kad(action) => self.handle_kad(action),
             Command::BitTorrent(action) => self.handle_bt(action),
+            Command::IpFilter(action) => {
+                if action == IpFilterAction::Reload {
+                    self.reload_ip_filter();
+                }
+                self.render_ip_filter()
+            }
             other => format!("not implemented yet: {other:?}\n"),
         };
         self.poll_auto_matches();
@@ -1689,6 +1911,9 @@ impl Session {
             .get(index)
             .ok_or_else(|| "invalid server index".to_string())?;
         let address = SocketAddrV4::new(Ipv4Addr::from(server.ip.to_le_bytes()), server.port);
+        if self.ip_filter.contains(IpAddr::V4(*address.ip())) {
+            return Err(format!("server {address} blocked by IP filter"));
+        }
 
         if let Some(service) = &self.ed2k {
             service
@@ -2347,6 +2572,9 @@ impl Session {
             self.shared_folders_started_at = SystemTime::now();
             self.shared_folders_deferred = false;
             self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
+        }
+        if key == "IPFilterEnabled" {
+            self.reload_ip_filter();
         }
         if let Err(error) = self.save_config() {
             return format!("setconfig: {error}\n");
@@ -3995,6 +4223,7 @@ impl Session {
         self.poll_global_source_queries();
         self.retry_pending_transfers();
         self.refresh_shared_folders_if_changed();
+        self.publish_shared_kad_if_due();
         self.sample_rate_usage();
         self.sample_upload_speeds();
         self.apply_rate_limits();
@@ -4230,6 +4459,9 @@ impl Session {
             .filter_map(|server| {
                 let udp_port = server.port.checked_add(4)?;
                 let ip = Ipv4Addr::from(server.ip.to_le_bytes());
+                if self.ip_filter.contains(IpAddr::V4(ip)) {
+                    return None;
+                }
                 Some(SocketAddr::V4(SocketAddrV4::new(ip, udp_port)))
             })
             .collect()
@@ -4605,6 +4837,7 @@ impl Session {
             return Ok(0);
         };
         let path = self.part_path_for(download)?;
+        let initial_sources = self.filter_allowed_sources(initial_sources);
         service
             .download(download.clone(), path, initial_sources, attempts)
             .map_err(|error| error.to_string())
@@ -4620,6 +4853,7 @@ impl Session {
             return Ok(0);
         };
         let path = self.part_path_for(download)?;
+        let initial_sources = self.filter_allowed_sources(initial_sources);
         service
             .download_with_server_sources(download.clone(), path, initial_sources, attempts)
             .map_err(|error| error.to_string())
@@ -4771,12 +5005,50 @@ impl Session {
             .port_forward_status()
             .map(|status| format_port_forward_status(&status))
             .unwrap_or_default();
+        let shared_offered = self
+            .ed2k
+            .as_ref()
+            .map(Ed2kService::status)
+            .filter(|status| status.connected && status.offered_files > 0)
+            .map(|status| format!("Shared offered: {}\n", status.offered_files))
+            .unwrap_or_default();
+        let kad_published = if self.kad.is_some()
+            && (!self.kad_shared_publisher.published_sources.is_empty()
+                || !self.kad_shared_publisher.published_keywords.is_empty())
+        {
+            format!(
+                "Kad shared: {} source(s), {} keyword(s)\n",
+                self.kad_shared_publisher.published_sources.len(),
+                self.kad_shared_publisher.published_keywords.len()
+            )
+        } else {
+            String::new()
+        };
+        let ip_filter = if self.config.get_bool("IPFilterEnabled").unwrap_or(false) {
+            let stats = self.ip_filter.stats();
+            let mut line = format!(
+                "IP filter: {} entries from {} file(s), {} blocked ranges (v4 {}, v6 {})",
+                stats.entries,
+                stats.files,
+                stats.blocked_ranges_v4 + stats.blocked_ranges_v6,
+                stats.blocked_ranges_v4,
+                stats.blocked_ranges_v6,
+            );
+            if let Some(error) = &self.ip_filter_error {
+                line.push_str(&format!(" (error: {error})"));
+            }
+            format!("{line}\n")
+        } else if let Some(error) = &self.ip_filter_error {
+            format!("IP filter: disabled ({error})\n")
+        } else {
+            String::new()
+        };
         format!(
             "Connected to: {server} (Files: {} Users: 0)\n\
              HighID: {high_id}\n\
              {transfer_lines}\
              Connections:{active} (EDK: {active})(BT: 0)\n\
-             {port_forward}",
+             {port_forward}{shared_offered}{kad_published}{ip_filter}",
             self.downloads.len(),
         )
     }
@@ -5704,18 +5976,7 @@ fn candidates_for_torrent(
 }
 
 fn kad_keyword_key(query: &str) -> String {
-    let digest = lphant_core::md4::md4(query.as_bytes());
-    let mut bytes = [0u8; 16];
-    for index in 0..4 {
-        let base = index * 4;
-        bytes[base..base + 4].copy_from_slice(&[
-            digest[base + 3],
-            digest[base + 2],
-            digest[base + 1],
-            digest[base],
-        ]);
-    }
-    hex(&bytes)
+    hex(&kad_keyword_node_id(query).0)
 }
 
 fn hybrid_peer_id(file_hash: &[u8; 16]) -> [u8; 20] {

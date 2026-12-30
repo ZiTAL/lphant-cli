@@ -94,6 +94,12 @@ pub enum MatchRequest {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpFilterAction {
+    Status,
+    Reload,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Exit,
@@ -191,6 +197,7 @@ pub enum Command {
     },
     Kad(KadAction),
     BitTorrent(BtAction),
+    IpFilter(IpFilterAction),
     /// `attach <n> <elink>`: hybrid torrent ↔ ed2k link attachment.
     Attach {
         index: usize,
@@ -221,6 +228,7 @@ pub enum ParseError {
     InvalidSort(String),
     InvalidKadAction(String),
     InvalidBtAction(String),
+    InvalidIpFilterAction(String),
 }
 
 impl fmt::Display for ParseError {
@@ -233,6 +241,7 @@ impl fmt::Display for ParseError {
             Self::InvalidSort(value) => write!(f, "invalid sort: {value}"),
             Self::InvalidKadAction(value) => write!(f, "invalid kad action: {value}"),
             Self::InvalidBtAction(value) => write!(f, "invalid bt action: {value}"),
+            Self::InvalidIpFilterAction(value) => write!(f, "invalid ipfilter action: {value}"),
         }
     }
 }
@@ -363,6 +372,11 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         }
         "kad" => Command::Kad(parse_kad(rest)?),
         "bt" | "bittorrent" => Command::BitTorrent(parse_bt(rest)?),
+        "ipfilter" => Command::IpFilter(match rest.trim().to_ascii_lowercase().as_str() {
+            "reload" => IpFilterAction::Reload,
+            "" | "status" => IpFilterAction::Status,
+            _ => return Err(ParseError::InvalidIpFilterAction(rest.trim().to_string())),
+        }),
         "torrent" => {
             let target = rest.trim();
             if target.is_empty() {
@@ -769,6 +783,7 @@ stbt [<n>]|[/all] : stop the bittorrent sources of a hybrid file, 'n' is the ind
 uploads : display uploads
 shared : display your shared files
 kad [status|bootstrap <ip:port>|refresh|firewall|getpeers <key-hex>|search <key-hex>|searchkey <key-hex>|download <n>|publish <key-hex> <ip> <tcp> <udp>] : Kad node
+ipfilter [status|reload] : show or reload ipfilter.dat / ipfilter_static.dat
 bt [list|add <file.torrent|url|magnet>|pause <n>|resume <n>|remove <n> [/delete]] : BitTorrent
 bt dht : show librqbit DHT diagnostics and tracker/DHT enabled flags
 bt trackers <n> : show configured trackers and last probe for torrent <n>
@@ -873,6 +888,14 @@ mod tests {
             Ok(Command::Kad(KadAction::Download(3)))
         );
         assert_eq!(parse("bt"), Ok(Command::BitTorrent(BtAction::List)));
+        assert_eq!(
+            parse("ipfilter"),
+            Ok(Command::IpFilter(IpFilterAction::Status))
+        );
+        assert_eq!(
+            parse("ipfilter reload"),
+            Ok(Command::IpFilter(IpFilterAction::Reload))
+        );
         assert_eq!(
             parse("bittorrent add magnet:?xt=urn:btih:abc"),
             Ok(Command::BitTorrent(BtAction::Add(
