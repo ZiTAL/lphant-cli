@@ -1596,8 +1596,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `filecomments`/`filenames` enriquecidos y `set_shared_note`.
 - Tests: **539** (+6); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `615747c2e88ee9d8c76789be9b48d415a04957c8eaa3e6ff96cc7845f20e9ec2`);
-  release `v0.5.63` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `615747c2e88ee9d8c76789be9b48d415a04957c8eaa3e6ff96cc7845f20e9ec2`);
+  release `v0.5.63` publicada en GitHub (commit `d4570e7`, tag anotado), CI
+  verde `52845011768`.
+- `opi5` (ARM64) actualizado a `0.5.63` (SHA-256
+  `e7afd2efbb12d4f7ef4580aacff02c78b228777adc3975759fdd50787c595861`,
+  backup `prev72`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.43 GB`, backups podados prev71/prev72.
 
 ## Criterio de terminación del bucle
 
