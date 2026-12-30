@@ -1708,6 +1708,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.26 GB`, backups podados prev77/prev78.
 
+## BX. Release v0.5.70 (2026-12-30) — [x]
+
+- Listener BitTorrent dual-stack IPv6/IPv4 con fallback a IPv4 y
+  `BtSession::listen_addr()`; prueba de conexión IPv4+IPv6.
+- Tests: **548** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `588cc2b6f1366ebe366124fab2205e9f15ee8d3066e130cf73510c572e8b7b1d`);
+  release `v0.5.70` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

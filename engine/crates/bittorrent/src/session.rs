@@ -8,7 +8,7 @@
 //! `tracker` and `peer` modules stay as the wire model and for tests.
 
 use std::fmt;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -212,58 +212,84 @@ impl BtSession {
             .build()
             .map_err(|error| BtError(format!("tokio runtime: {error}")))?;
 
-        let mut options = SessionOptions {
-            disable_trackers: config.disable_trackers,
-            dht: if config.enable_dht {
-                Some(DhtSessionConfig::default())
-            } else {
-                None
-            },
-            fastresume: config.fastresume,
-            persistence: config
-                .persistence_dir
-                .map(|folder| SessionPersistenceConfig::Json {
-                    folder: Some(folder),
-                }),
-            peer_limit: config.peer_limit,
-            ratelimits: LimitsConfig {
-                download_bps: nonzero_limit(config.download_limit_bps),
-                upload_bps: nonzero_limit(config.upload_limit_bps),
-            },
-            ..SessionOptions::default()
-        };
-        if let Some(max_request_window) = config.max_request_window {
-            options.connect = Some(ConnectionOptions {
-                peer_opts: Some(PeerConnectionOptions {
-                    max_request_window: Some(max_request_window.max(1)),
-                    ..PeerConnectionOptions::default()
-                }),
-                ..ConnectionOptions::default()
-            });
-        }
-        if let Some(port) = config.listen_port {
-            options.listen = Some(ListenerOptions {
-                listen_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
-                ..ListenerOptions::default()
-            });
-        }
-        for tracker in &config.trackers {
-            match tracker.parse() {
-                Ok(url) => {
-                    options.trackers.insert(url);
-                }
-                Err(error) => {
-                    return Err(BtError(format!("invalid tracker {tracker:?}: {error}")));
-                }
-            }
-        }
-
         let trackers_enabled = !config.disable_trackers;
         let dht_enabled = config.enable_dht;
         let listen_port = config.listen_port;
         let global_trackers = config.trackers.clone();
-        let download_dir = config.download_dir;
-        let session = runtime.block_on(Session::new_with_opts(download_dir, options))?;
+        let download_dir = config.download_dir.clone();
+        let build_options = |listen_addr: Option<SocketAddr>| -> Result<SessionOptions, BtError> {
+            let mut options = SessionOptions {
+                disable_trackers: config.disable_trackers,
+                dht: if config.enable_dht {
+                    Some(DhtSessionConfig::default())
+                } else {
+                    None
+                },
+                fastresume: config.fastresume,
+                persistence: config.persistence_dir.clone().map(|folder| {
+                    SessionPersistenceConfig::Json {
+                        folder: Some(folder),
+                    }
+                }),
+                peer_limit: config.peer_limit,
+                ratelimits: LimitsConfig {
+                    download_bps: nonzero_limit(config.download_limit_bps),
+                    upload_bps: nonzero_limit(config.upload_limit_bps),
+                },
+                ..SessionOptions::default()
+            };
+            if let Some(max_request_window) = config.max_request_window {
+                options.connect = Some(ConnectionOptions {
+                    peer_opts: Some(PeerConnectionOptions {
+                        max_request_window: Some(max_request_window.max(1)),
+                        ..PeerConnectionOptions::default()
+                    }),
+                    ..ConnectionOptions::default()
+                });
+            }
+            if let Some(listen_addr) = listen_addr {
+                options.listen = Some(ListenerOptions {
+                    listen_addr,
+                    ..ListenerOptions::default()
+                });
+            }
+            for tracker in &config.trackers {
+                match tracker.parse() {
+                    Ok(url) => {
+                        options.trackers.insert(url);
+                    }
+                    Err(error) => {
+                        return Err(BtError(format!("invalid tracker {tracker:?}: {error}")));
+                    }
+                }
+            }
+            Ok(options)
+        };
+
+        // Prefer a dual-stack IPv6 wildcard listener, falling back to IPv4
+        // when the host has IPv6 disabled.
+        let attempts = match config.listen_port {
+            Some(port) => vec![
+                Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port))),
+                Some(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))),
+            ],
+            None => vec![None],
+        };
+        let mut last_error = None;
+        let mut session = None;
+        for listen_addr in attempts {
+            let options = build_options(listen_addr)?;
+            match runtime.block_on(Session::new_with_opts(download_dir.clone(), options)) {
+                Ok(created) => {
+                    session = Some(created);
+                    break;
+                }
+                Err(error) => last_error = Some(BtError::from(error)),
+            }
+        }
+        let session = session.ok_or_else(|| {
+            last_error.unwrap_or_else(|| BtError("BitTorrent session startup failed".to_string()))
+        })?;
         Ok(Self {
             session,
             runtime,
@@ -272,6 +298,11 @@ impl BtSession {
             listen_port,
             global_trackers,
         })
+    }
+
+    /// Actual bound incoming listener address, when enabled.
+    pub fn listen_addr(&self) -> Option<SocketAddr> {
+        self.session.listen_addr()
     }
 
     /// Adds a `.torrent` file from its bytes and returns its id.
@@ -989,6 +1020,35 @@ mod tests {
         assert!(request.contains("info_hash="), "{request}");
         assert!(request.contains("port=51413"), "{request}");
         session.remove(id, false).unwrap();
+        drop(session);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn dual_stack_listener_binds_and_accepts_connections() {
+        let dir = unique_dir("dual-stack");
+        let session = BtSession::new(BtConfig {
+            download_dir: dir.clone(),
+            listen_port: Some(0),
+            enable_dht: false,
+            disable_trackers: true,
+            trackers: Vec::new(),
+            ..BtConfig::default()
+        })
+        .unwrap();
+        let addr = session.listen_addr().expect("listener address");
+        assert_ne!(addr.port(), 0);
+        let port = addr.port();
+        let v4 = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+        assert!(v4.is_ok(), "IPv4 listener failed: {v4:?}");
+        if addr.is_ipv6() {
+            let v6 = std::net::TcpStream::connect(std::net::SocketAddrV6::new(
+                Ipv6Addr::LOCALHOST,
+                port,
+                0,
+                0,
+            ));
+            assert!(v6.is_ok(), "IPv6 listener failed: {v6:?}");
+        }
         drop(session);
         let _ = std::fs::remove_dir_all(dir);
     }

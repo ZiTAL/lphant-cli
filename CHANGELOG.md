@@ -1,3 +1,19 @@
+## 0.5.70 — 2026-12-30
+
+Release con listener BitTorrent dual-stack IPv4/IPv6 (publicada en GitHub el
+2026-12-30).
+
+### Added
+- `BtSession::new` intenta bind dual-stack `[::]:BTListenPort` (IPv6 wildcard
+  con dual-stack de librqbit) y cae a `0.0.0.0` si IPv6 no está disponible;
+  `BtSession::listen_addr()` expone la dirección real enlazada.
+
+### Changed
+- Tests: **548** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.70` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `588cc2b6f1366ebe366124fab2205e9f15ee8d3066e130cf73510c572e8b7b1d`).
+
 ## 0.5.69 — 2026-12-30
 
 Release que añade script de finalización de torrents y respeta
