@@ -238,6 +238,17 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.57 (2026-12-30)
+- Release `v0.5.57` publicada en GitHub (commit `55b3633`, tag anotado,
+  paquete `lphant-engine-20261230.tar.gz`, SHA-256
+  `7a62cf3b95d090818777a2ae7bae782dfcbe7eabd27ed12cbb6af5bb9e643668`, CI
+  verde `52837478246`) y desplegada en `opi5` (ARM64, SHA-256
+  `183ff0a025bb93b42c6cd06909d45d761f8bb6156c165898d6e219d7c295f549`,
+  backup `prev66`): `/metrics` Prometheus, telemetría disco/reputación en
+  API+UI y snapshot web completo; 528 tests; servicio activo, web 302,
+  `HighID: True`, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.65 GB`, backups prev65/prev66.
+
 ### Cierre v0.5.56 (2026-12-30)
 - Release `v0.5.56` publicada en GitHub (commit `0e67bc1`, tag anotado,
   paquete `lphant-engine-20261230.tar.gz`, SHA-256

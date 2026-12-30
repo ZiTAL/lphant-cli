@@ -1491,8 +1491,15 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `copy_snapshot` completo (conserva port_forward/ip_filter/telemetría).
 - Tests: **528** (+2); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
-- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `7a62cf3b95d090818777a2ae7bae782dfcbe7eabd27ed12cbb6af5bb9e643668`);
-  release `v0.5.57` publicada en GitHub.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256
+  `7a62cf3b95d090818777a2ae7bae782dfcbe7eabd27ed12cbb6af5bb9e643668`);
+  release `v0.5.57` publicada en GitHub (commit `55b3633`, tag anotado), CI
+  verde `52837478246`.
+- `opi5` (ARM64) actualizado a `0.5.57` (SHA-256
+  `183ff0a025bb93b42c6cd06909d45d761f8bb6156c165898d6e219d7c295f549`,
+  backup `prev66`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
+  keyword(s)`, `Disk free: 404.65 GB`, backups podados prev65/prev66.
 
 ## Criterio de terminación del bucle
 
