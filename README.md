@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **532 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **533 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -37,6 +37,9 @@ forwarding** NAT-PMP/UPnP IGD (`crates/portmap`) para los puertos de
 eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
+
+En `0.5.62` (release publicada en GitHub el 2026-12-30) se añade descarga
+de compartidos con `Range` en `/api/v1/shared/{hash}/content`.
 
 En `0.5.61` (release publicada en GitHub el 2026-12-30) se añade
 `/api/v1/status` y el stream SSE autenticado `/api/v1/events`.

@@ -1,3 +1,23 @@
+## 0.5.62 — 2026-12-30
+
+Release que sirve contenido de ficheros compartidos por HTTP con `Range`
+(publicada en GitHub el 2026-12-30).
+
+### Added
+- `GET /api/v1/shared/{hash}/content` autenticado: descarga completa
+  (`200 OK`) o parcial (`206 Partial Content`) con `Accept-Ranges`,
+  `Content-Length`, `Content-Range` y streaming por bloques sin cargar el
+  fichero en memoria.
+- Soporte de `bytes=inicio-fin`, `bytes=inicio-` y sufijo `bytes=-N`;
+  rangos inválidos/múltiples responden `416 Range Not Satisfiable` con
+  `Content-Range: bytes */tamaño`.
+
+### Changed
+- Tests: **533** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.62` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `a07bb46038b163709089c881bb42ed43669c18df724a50754c757ee69b4dbf27`).
+
 ## 0.5.61 — 2026-12-30
 
 Release de API web versionada y eventos en tiempo real (publicada en GitHub

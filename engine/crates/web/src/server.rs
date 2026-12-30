@@ -1,4 +1,4 @@
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -593,6 +593,7 @@ struct Request {
     /// variables from the query string).
     query: String,
     cookie: String,
+    range: Option<String>,
     body: Vec<u8>,
 }
 
@@ -703,6 +704,20 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
             "text/plain; version=0.0.4; charset=utf-8",
             &render_metrics(&state),
         );
+    }
+
+    if let Some(rest) = request.path.strip_prefix("/api/v1/shared/") {
+        if let Some(hash) = rest.strip_suffix("/content") {
+            if request.method != "GET" {
+                return respond(
+                    &mut stream,
+                    405,
+                    "text/plain; charset=utf-8",
+                    "method not allowed\n",
+                );
+            }
+            return handle_shared_content(&mut stream, state, &request, hash);
+        }
     }
 
     if request.path == "/api/v1/events" {
@@ -902,6 +917,112 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     } else {
         respond(&mut stream, 404, "text/plain; charset=utf-8", "not found")
     }
+}
+
+/// Parses a single HTTP `Range` header against `size`.
+/// Returns `Ok(None)` for an absent header, `Ok(Some((start, end)))` for a
+/// satisfiable inclusive range, and `Err(())` for malformed/unsatisfiable
+/// ranges (responded as 416).
+fn parse_byte_range(value: Option<&str>, size: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let value = value.trim();
+    let spec = value
+        .strip_prefix("bytes=")
+        .or_else(|| value.strip_prefix("BYTES="))
+        .ok_or(())?;
+    if spec.contains(',') {
+        return Err(());
+    }
+    let (start_raw, end_raw) = spec.split_once('-').ok_or(())?;
+    let start_raw = start_raw.trim();
+    let end_raw = end_raw.trim();
+    if size == 0 {
+        return Err(());
+    }
+    if start_raw.is_empty() {
+        let suffix: u64 = end_raw.parse().map_err(|_| ())?;
+        if suffix == 0 {
+            return Err(());
+        }
+        let start = size.saturating_sub(suffix);
+        return Ok(Some((start, size - 1)));
+    }
+    let start: u64 = start_raw.parse().map_err(|_| ())?;
+    if start >= size {
+        return Err(());
+    }
+    let end = if end_raw.is_empty() {
+        size - 1
+    } else {
+        end_raw.parse::<u64>().map_err(|_| ())?.min(size - 1)
+    };
+    if end < start {
+        return Err(());
+    }
+    Ok(Some((start, end)))
+}
+
+fn handle_shared_content(
+    stream: &mut TcpStream,
+    state: &Arc<RwLock<WebState>>,
+    request: &Request,
+    hash: &str,
+) -> io::Result<()> {
+    let row = {
+        let state = state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state
+            .shared_files
+            .iter()
+            .find(|row| row.hash.eq_ignore_ascii_case(hash))
+            .map(|row| (row.path.clone(), row.size))
+    };
+    let Some((path, size)) = row else {
+        return respond(stream, 404, "text/plain; charset=utf-8", "not found\n");
+    };
+    let mut file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(_) => return respond(stream, 404, "text/plain; charset=utf-8", "not found\n"),
+    };
+    let actual_size = file
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or(size);
+    let range = match parse_byte_range(request.range.as_deref(), actual_size) {
+        Ok(range) => range,
+        Err(()) => {
+            let response = format!(
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{actual_size}\r\nContent-Length: 0\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes())?;
+            return stream.flush();
+        }
+    };
+    let (status, start, length, content_range) = match range {
+        Some((start, end)) => (
+            "206 Partial Content",
+            start,
+            end - start + 1,
+            Some(format!(
+                "Content-Range: bytes {start}-{end}/{actual_size}\r\n"
+            )),
+        ),
+        None => ("200 OK", 0, actual_size, None),
+    };
+    file.seek(SeekFrom::Start(start))?;
+    let mut headers = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n"
+    );
+    if let Some(content_range) = content_range {
+        headers.push_str(&content_range);
+    }
+    headers.push_str("\r\n");
+    stream.write_all(headers.as_bytes())?;
+    io::copy(&mut file.take(length), stream)?;
+    stream.flush()
 }
 
 /// Streams server-sent status events until the client disconnects.
@@ -2064,6 +2185,7 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
 
     let mut content_length: Option<usize> = None;
     let mut cookie = String::new();
+    let mut range: Option<String> = None;
     let mut header_count = 0usize;
     loop {
         let header = read_line_limited(&mut reader, MAX_HEADER_LINE)?
@@ -2103,6 +2225,8 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
             content_length = Some(parsed);
         } else if lower.starts_with("cookie:") {
             cookie = header["cookie:".len()..].trim().to_string();
+        } else if lower.starts_with("range:") {
+            range = Some(header["range:".len()..].trim().to_string());
         }
     }
 
@@ -2117,6 +2241,7 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
         path,
         query,
         cookie,
+        range,
         body,
     }))
 }

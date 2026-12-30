@@ -3310,6 +3310,7 @@ fn search_order_parses_and_serializes_pagination() {
         path: "/search".into(),
         query: "page=2&per_page=50&sort=size&dir=desc".into(),
         cookie: String::new(),
+        range: None,
         body: Vec::new(),
     };
     let order = SearchOrder::from_request(&request);
@@ -5288,4 +5289,93 @@ fn api_v1_status_alias_and_sse_events_stream_json() {
     assert!(response.contains("\"name\":\"stream.bin\""), "{response}");
     drop(stream);
     worker.join().unwrap();
+}
+
+fn http_request_with_range(address: SocketAddr, path: &str, range: &str) -> Vec<u8> {
+    let mut stream = TcpStream::connect(address).unwrap();
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nRange: {range}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    response
+}
+
+#[test]
+fn shared_content_endpoint_serves_full_and_range_requests() {
+    let dir = std::env::temp_dir().join(format!(
+        "lphant-web-range-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file_path = dir.join("range.bin");
+    std::fs::write(&file_path, b"0123456789").unwrap();
+    let hash = "41414141414141414141414141414141";
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    {
+        let state = server.state();
+        let mut state = state.write().unwrap();
+        state.shared_files.push(SharedRow {
+            name: "range.bin".into(),
+            size: 10,
+            hash: hash.into(),
+            priority: 2,
+            path: file_path.display().to_string(),
+            uploading: 0,
+            waiting: 0,
+            uploaded: 0,
+            edk_uploaded: 0,
+            bt_uploaded: 0,
+        });
+    }
+    let worker = std::thread::spawn(move || {
+        for _ in 0..5 {
+            server.serve_once().unwrap();
+        }
+    });
+    let path = format!("/api/v1/shared/{hash}/content");
+
+    let full = http_request(address, "GET", &path, None, "");
+    assert!(full.starts_with("HTTP/1.1 200 OK"), "{full}");
+    assert!(full.contains("Accept-Ranges: bytes"), "{full}");
+    assert!(full.contains("Content-Length: 10"), "{full}");
+    assert!(full.ends_with("\r\n\r\n0123456789"), "{full}");
+
+    let partial = String::from_utf8(http_request_with_range(address, &path, "bytes=2-5")).unwrap();
+    assert!(
+        partial.starts_with("HTTP/1.1 206 Partial Content"),
+        "{partial}"
+    );
+    assert!(partial.contains("Content-Range: bytes 2-5/10"), "{partial}");
+    assert!(partial.contains("Content-Length: 4"), "{partial}");
+    assert!(partial.ends_with("\r\n\r\n2345"), "{partial}");
+
+    let open = String::from_utf8(http_request_with_range(address, &path, "bytes=7-")).unwrap();
+    assert!(open.starts_with("HTTP/1.1 206 Partial Content"), "{open}");
+    assert!(open.contains("Content-Range: bytes 7-9/10"), "{open}");
+    assert!(open.ends_with("\r\n\r\n789"), "{open}");
+
+    let suffix = String::from_utf8(http_request_with_range(address, &path, "bytes=-3")).unwrap();
+    assert!(
+        suffix.starts_with("HTTP/1.1 206 Partial Content"),
+        "{suffix}"
+    );
+    assert!(suffix.contains("Content-Range: bytes 7-9/10"), "{suffix}");
+    assert!(suffix.ends_with("\r\n\r\n789"), "{suffix}");
+
+    let bad = String::from_utf8(http_request_with_range(address, &path, "bytes=99-")).unwrap();
+    assert!(
+        bad.starts_with("HTTP/1.1 416 Range Not Satisfiable"),
+        "{bad}"
+    );
+    assert!(bad.contains("Content-Range: bytes */10"), "{bad}");
+
+    worker.join().unwrap();
+    std::fs::remove_dir_all(dir).ok();
 }
