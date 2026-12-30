@@ -3,10 +3,10 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
-Estado actual (2026-12-30): **528 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2026-12-30): **529 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.57`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con `/metrics` Prometheus, comprobación de espacio libre, reputación de peers por corrupción y `GlobalSourceScheduler` (presupuesto/gaps por servidor y TTL
+completas; **`v0.5.58`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con ratio de siembra `BTSeedRatio`, `/metrics` Prometheus, comprobación de espacio libre, reputación de peers por corrupción y `GlobalSourceScheduler` (presupuesto/gaps por servidor y TTL
 30 min Kad/15 min UDP); `v0.5.53` dejó la publicación de compartidos en
 eDonkey/Kad e IP filter/blocklist
 (`v0.5.52` dejó el **port forwarding NAT-PMP/UPnP IGD**; `v0.5.51` dejó `/bittorrent` revertido a alias de Home; `v0.5.50` había añadido

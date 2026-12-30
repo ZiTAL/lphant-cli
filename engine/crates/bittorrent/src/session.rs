@@ -186,6 +186,12 @@ impl BtTorrent {
     }
 }
 
+fn ratio_reached(uploaded: u64, downloaded: u64, ratio_percent: u32) -> bool {
+    ratio_percent > 0
+        && downloaded > 0
+        && u128::from(uploaded) * 100 >= u128::from(downloaded) * u128::from(ratio_percent)
+}
+
 /// Blocking BitTorrent session backed by librqbit.
 pub struct BtSession {
     // Declared before `runtime`: fields drop in declaration order and the
@@ -629,6 +635,37 @@ impl BtSession {
             .ok_or_else(|| BtError(format!("no such torrent: {id}")))
     }
 
+    /// Pauses live finished torrents whose upload/download ratio has reached
+    /// `ratio_percent` (e.g. `200` = 2.0). A value of `0` disables the check;
+    /// torrents that have not downloaded/checked any bytes are left seeding.
+    /// Returns the ids that were paused by this call.
+    pub fn enforce_seed_ratio(&self, ratio_percent: u32) -> Vec<usize> {
+        if ratio_percent == 0 {
+            return Vec::new();
+        }
+        let candidates: Vec<usize> = self.session.with_torrents(|iter| {
+            iter.filter_map(|(id, handle)| {
+                let stats = handle.stats();
+                if !stats.finished || !matches!(stats.state, TorrentStatsState::Live) {
+                    return None;
+                }
+                let downloaded = stats
+                    .live
+                    .as_ref()
+                    .map_or(0, |live| live.snapshot.downloaded_and_checked_bytes);
+                ratio_reached(stats.uploaded_bytes, downloaded, ratio_percent).then_some(id)
+            })
+            .collect()
+        });
+        let mut paused = Vec::new();
+        for id in candidates {
+            if self.pause(id).is_ok() {
+                paused.push(id);
+            }
+        }
+        paused
+    }
+
     /// Removes a torrent, optionally deleting its files.
     pub fn remove(&self, id: usize, delete_files: bool) -> Result<(), BtError> {
         self.runtime
@@ -714,6 +751,18 @@ mod tests {
     }
 
     #[test]
+    fn seed_ratio_threshold_uses_upload_over_downloaded() {
+        assert!(!ratio_reached(0, 0, 200));
+        assert!(!ratio_reached(1_000, 0, 200));
+        assert!(!ratio_reached(199, 100, 200));
+        assert!(ratio_reached(200, 100, 200));
+        assert!(ratio_reached(300, 100, 200));
+        assert!(!ratio_reached(50, 100, 100));
+        assert!(ratio_reached(100, 100, 100));
+        assert!(!ratio_reached(10_000, 10_000, 0));
+    }
+
+    #[test]
     fn add_list_pause_resume_and_remove_a_torrent() {
         let (session, dir) = offline_session("add");
         let bytes = single_file_torrent("payload.bin", b"hello lphant");
@@ -770,6 +819,12 @@ mod tests {
             "existing file was not verified/seeded: {:?}",
             session.get(id)
         );
+        // Without uploads the ratio guard must leave the seed running, and
+        // a ratio of zero disables enforcement entirely.
+        assert!(session.enforce_seed_ratio(0).is_empty());
+        assert!(session.enforce_seed_ratio(200).is_empty());
+        assert!(session.enforce_seed_ratio(1).is_empty());
+        assert_ne!(session.get(id).unwrap().state, "paused");
         session.remove(id, false).unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }

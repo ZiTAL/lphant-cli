@@ -1501,6 +1501,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.65 GB`, backups podados prev65/prev66.
 
+## BL. Release v0.5.58 (2026-12-30) — [x]
+
+- `BtSession::enforce_seed_ratio`: pausa torrents completados `live` al
+  alcanzar `BTSeedRatio` (porcentaje subida/descarga; `0` desactiva; sin
+  bytes descargados no pausa).
+- `Session::tick` aplica el ratio y registra el pause; tests: **529** (+1).
+- `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `efd5b72cc5403af66f11eb64ea6d046811371a4337976539ed3d731f4f7c5e49`);
+  release `v0.5.58` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin

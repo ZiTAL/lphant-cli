@@ -4224,6 +4224,20 @@ impl Session {
         total
     }
 
+    fn enforce_bt_seed_ratio(&mut self) {
+        let Some(bittorrent) = self.bittorrent.clone() else {
+            return;
+        };
+        let ratio = self
+            .config
+            .get_int("BTSeedRatio")
+            .unwrap_or(200)
+            .clamp(0, i32::MAX) as u32;
+        for id in bittorrent.enforce_seed_ratio(ratio) {
+            eprintln!("bt: paused torrent {id} after reaching {ratio}% seed ratio");
+        }
+    }
+
     fn update_bt_uploaded_totals(&mut self) {
         let Some(bittorrent) = self.bittorrent.clone() else {
             return;
@@ -4271,6 +4285,7 @@ impl Session {
         self.sample_rate_usage();
         self.sample_upload_speeds();
         self.apply_rate_limits();
+        self.enforce_bt_seed_ratio();
         self.update_bt_uploaded_totals();
         self.persist_bt_uploaded_totals_if_due(false);
         self.refresh_web();

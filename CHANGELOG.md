@@ -1,3 +1,22 @@
+## 0.5.58 — 2026-12-30
+
+Release que aplica el límite de ratio de siembra de BitTorrent (publicada en
+GitHub el 2026-12-30).
+
+### Added
+- `BtSession::enforce_seed_ratio(percent)` pausa torrents completados en
+  estado `live` cuando `uploaded / downloaded` alcanza `BTSeedRatio`
+  (porcentaje; `0` desactiva la comprobación); los torrents sin bytes
+  descargados/comprobados siguen sembrando.
+- `Session::tick` aplica `BTSeedRatio` en cada ciclo (config por defecto
+  `200` = 2.0) y registra `bt: paused torrent N after reaching R% seed ratio`.
+
+### Changed
+- Tests: **529** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.58` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `efd5b72cc5403af66f11eb64ea6d046811371a4337976539ed3d731f4f7c5e49`).
+
 ## 0.5.57 — 2026-12-30
 
 Release de observabilidad web: endpoint Prometheus `/metrics`, estado de

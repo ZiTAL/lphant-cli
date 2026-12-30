@@ -1,8 +1,8 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2026-12-30): release `v0.5.57` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **528 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
-> incluye `/metrics` Prometheus, comprobación de espacio libre (`Disk free`), reputación de peers por corrupción, `GlobalSourceScheduler` (rate-limit UDP de fuentes y TTL 30/15 min), publicación de compartidos en eDonkey/Kad, **IP filter/blocklist** con recarga en caliente, **port forwarding NAT-PMP/UPnP IGD** según `UPNPEnabled`, **MCP de 22 herramientas**, reintentos de LowID al arrancar, **Download all** en **Search**, **Status** pulido y tabla de
+> Estado actual (2026-12-30): release `v0.5.58` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **529 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
+> incluye ratio de siembra `BTSeedRatio`, `/metrics` Prometheus, comprobación de espacio libre (`Disk free`), reputación de peers por corrupción, `GlobalSourceScheduler` (rate-limit UDP de fuentes y TTL 30/15 min), publicación de compartidos en eDonkey/Kad, **IP filter/blocklist** con recarga en caliente, **port forwarding NAT-PMP/UPnP IGD** según `UPNPEnabled`, **MCP de 22 herramientas**, reintentos de LowID al arrancar, **Download all** en **Search**, **Status** pulido y tabla de
 > **Servers** simplificada, espera en cola de peers eDonkey,
 > default de subida 1 MB/s y poda de backups,
 > servidor **MCP real** ampliado a 16 herramientas, respaldo de fuentes
@@ -64,7 +64,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.57>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.58>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
