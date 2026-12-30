@@ -236,6 +236,20 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.52 (2026-12-30)
+- Release `v0.5.52` publicada en GitHub (commit `50551ce`, tag anotado
+  `v0.5.52`, paquete `lphant-engine-20261230.tar.gz`, SHA-256
+  `c860d291d3c09e64d228dd38153615909cff2fe7b2c445e69d98956724ae9f61`, CI
+  verde run `52811203928`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `581378ad1b95e5a3dc70ec6f3935fa517e35fa42d4213fe43b3190318aea12f1`,
+  backup `/home/pi/lphant-engine.bak-0.5.51-prev61`).
+- Port forwarding NAT-PMP/UPnP IGD operativo en `opi5`:
+  `NAT-PMP · gateway 192.168.2.1 · local 192.168.2.25 · external
+  91.116.161.248` con TCP 4662/UDP 4672/TCP+UDP 51413 mapeados (el router
+  asignó puertos externos consecutivos 4663/4673/51414). **502 tests**.
+- `lphant.service` activo, web 302 `/login` en `:4711`, `HighID: True`, cola
+  vacía, `config.xml` intacto, backups podados prev60/prev61.
+
 ### Cierre v0.5.51 (2026-12-28)
 - Release `v0.5.51` publicada en GitHub (commit `5c1d4e6`, tag anotado
   `v0.5.51`, paquete `lphant-engine-20261228.tar.gz`, SHA-256

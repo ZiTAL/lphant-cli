@@ -1398,7 +1398,14 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   verdes.
 - Paquete `lphant-engine-20261230.tar.gz` (SHA-256
   `c860d291d3c09e64d228dd38153615909cff2fe7b2c445e69d98956724ae9f61`);
-  release `v0.5.52` publicada en GitHub.
+  release `v0.5.52` publicada en GitHub (commit `50551ce`, tag anotado), CI
+  verde `52811203928`.
+- `opi5` (ARM64) actualizado a `0.5.52` (SHA-256
+  `581378ad1b95e5a3dc70ec6f3935fa517e35fa42d4213fe43b3190318aea12f1`,
+  backup `prev61`): servicio activo, web 302, `HighID: True`, cola vacía,
+  `config.xml` intacto, port mapping NAT-PMP activo (gateway 192.168.2.1,
+  local 192.168.2.25, external 91.116.161.248; puertos externos
+  4663/4673/51414), backups podados prev60/prev61.
 
 ## Criterio de terminación del bucle
 

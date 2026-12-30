@@ -599,6 +599,28 @@ verde).
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
 
+## Handoff post-v0.5.52 — estado para el siguiente agente (2026-12-30)
+
+- **Repositorio**: `main` con la release `v0.5.52` (commit `50551ce`, CI verde
+  `52811203928`) más el cierre documental; tag anotado `v0.5.52` publicado.
+- **Tests**: **502** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` verdes (clippy con `RUSTC` real por el
+  shim local; CI Linux convencional verde).
+- **Release**: `v0.5.52` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256
+  `c860d291d3c09e64d228dd38153615909cff2fe7b2c445e69d98956724ae9f61`);
+  nuevo crate `portmap` con NAT-PMP/UPnP IGD y estado en `status`/web.
+- **`opi5`**: binario ARM64 `0.5.52` desplegado (SHA-256
+  `581378ad1b95e5a3dc70ec6f3935fa517e35fa42d4213fe43b3190318aea12f1`,
+  backup `/home/pi/lphant-engine.bak-0.5.51-prev61`), `lphant.service` activo,
+  web 302 `/login` en `:4711`, `HighID: True`, cola vacía, `config.xml` intacto
+  (`3d44cf34...c234d7b3e`), NAT-PMP activo con gateway 192.168.2.1/local
+  192.168.2.25/external 91.116.161.248 y puertos externos 4663/4673/51414,
+  backups podados prev60/prev61.
+- **MCP**: 22 herramientas activas; recargable con `opencode reload`.
+- **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
+  siempre**; futuras releases/deploys no requieren pedir aprobación.
+
 ## Handoff post-v0.5.51 — estado para el siguiente agente (2026-12-28)
 
 - **Repositorio**: `main` con la release `v0.5.51` (commit `5c1d4e6`, CI verde
