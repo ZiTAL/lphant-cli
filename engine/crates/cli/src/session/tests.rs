@@ -4118,7 +4118,7 @@ fn web_snapshot_maps_server_priority_and_connection_defaults() {
 #[test]
 fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
     let mut session = Session::load(None, None);
-    assert_eq!(session.config.properties.len(), 49);
+    assert_eq!(session.config.properties.len(), 50);
     assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
     assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
     // `AutoReconnectKad` defaults to True, so loading starts Kad on
@@ -4160,8 +4160,8 @@ fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
 
     session.start_web(0, None).unwrap();
     let snapshot = session.web_snapshot();
-    assert_eq!(snapshot.config.len(), 49);
-    assert_eq!(snapshot.config_types.len(), 49);
+    assert_eq!(snapshot.config.len(), 50);
+    assert_eq!(snapshot.config_types.len(), 50);
     assert!(snapshot
         .config_types
         .iter()
@@ -4202,7 +4202,7 @@ fn config_file_is_created_with_defaults_when_missing() {
     assert_eq!(session.config_error, None);
     assert!(path.exists());
     let created = Config::parse_file(&path).unwrap();
-    assert_eq!(created.properties.len(), 49);
+    assert_eq!(created.properties.len(), 50);
     assert_eq!(created.get_ushort("TCPPort"), Some(4662));
     assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
 
@@ -4339,7 +4339,7 @@ fn corrupt_config_file_is_reported_and_preserved() {
         .config_error
         .as_deref()
         .is_some_and(|message| message.contains("load")));
-    assert_eq!(session.config.properties.len(), 49);
+    assert_eq!(session.config.properties.len(), 50);
     assert_eq!(std::fs::read(&path).unwrap(), broken);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -5566,6 +5566,88 @@ fn bt_copy_to_incoming_copies_finished_torrent_only_when_enabled() {
     session.poll_bt_copy_to_incoming();
     assert_eq!(std::fs::read(shared.join("copied.bin")).unwrap(), data);
     assert_eq!(session.bt_copied.len(), 1);
+
+    drop(session);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn bt_seed_idle_timeout_pauses_inactive_finished_torrents() {
+    let dir = unique_path("bt-seed-idle");
+    let downloads = dir.join("downloads");
+    std::fs::create_dir_all(&downloads).unwrap();
+    let data = b"idle seed timeout payload";
+    std::fs::write(downloads.join("idle.bin"), data).unwrap();
+    let torrent = watched_test_torrent("idle.bin", data);
+
+    let mut config = Config::lphant_defaults();
+    config.set("AutoReconnectKad", "bool", Value::Bool(false));
+    config.set("BTSeedIdleTimeout", "int", Value::Int(1));
+    let mut session = Session::new(config, Vec::new());
+    session.bittorrent = Some(Arc::new(
+        BtSession::new(BtConfig {
+            download_dir: downloads.clone(),
+            disable_trackers: true,
+            ..BtConfig::default()
+        })
+        .unwrap(),
+    ));
+    let id = session
+        .bittorrent
+        .as_ref()
+        .unwrap()
+        .add_torrent_file(torrent)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if session
+            .bittorrent
+            .as_ref()
+            .unwrap()
+            .get(id)
+            .is_some_and(|torrent| torrent.finished && torrent.state == "live")
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let torrent = session.bittorrent.as_ref().unwrap().get(id).unwrap();
+    assert!(torrent.finished && torrent.state == "live", "{torrent:?}");
+
+    // Timeout 0 disables enforcement.
+    session
+        .config
+        .set("BTSeedIdleTimeout", "int", Value::Int(0));
+    session.bt_seed_idle.insert(
+        torrent.info_hash.clone(),
+        (
+            Instant::now() - Duration::from_secs(120),
+            torrent.uploaded_bytes,
+        ),
+    );
+    session.enforce_bt_seed_idle();
+    assert_eq!(
+        session.bittorrent.as_ref().unwrap().get(id).unwrap().state,
+        "live"
+    );
+
+    // A one-minute timeout with no upload activity pauses the seed.
+    session
+        .config
+        .set("BTSeedIdleTimeout", "int", Value::Int(1));
+    session.bt_seed_idle.insert(
+        torrent.info_hash.clone(),
+        (
+            Instant::now() - Duration::from_secs(61),
+            torrent.uploaded_bytes,
+        ),
+    );
+    session.enforce_bt_seed_idle();
+    assert_eq!(
+        session.bittorrent.as_ref().unwrap().get(id).unwrap().state,
+        "paused"
+    );
+    assert!(session.bt_seed_idle.is_empty());
 
     drop(session);
     std::fs::remove_dir_all(dir).ok();

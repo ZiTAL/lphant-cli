@@ -1,3 +1,22 @@
+## 0.5.68 — 2026-12-30
+
+Release que añade límite de siembra inactiva en BitTorrent (publicada en
+GitHub el 2026-12-30).
+
+### Added
+- Nueva propiedad `BTSeedIdleTimeout` (minutos, `0` desactiva; esquema pasa a
+  50 claves), agrupada en BitTorrent en la web con unidad `min`.
+- `Session::enforce_bt_seed_idle` en `tick`: pausa torrents completados en
+  estado `live` tras N minutos sin subida (sin cambios en `uploaded_bytes`
+  ni velocidad de subida), reinicia el contador con actividad y lo limpia al
+  desactivar o dejar de sembrar.
+
+### Changed
+- Tests: **546** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Release: `v0.5.68` publicada en GitHub con paquete
+  `lphant-engine-20261230.tar.gz` (SHA-256 `7247128fc053dff475baf8d376d568e504733c38fa3e9c9e037f8064e06a5629`).
+
 ## 0.5.67 — 2026-12-30
 
 Release que implementa `BTCopyToIncoming` para copiar torrents completados a

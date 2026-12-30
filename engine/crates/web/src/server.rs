@@ -5516,6 +5516,7 @@ fn config_group(key: &str) -> ConfigGroup {
         | "BTAutostartTorrents"
         | "BTCopyToIncoming"
         | "BTSeedRatio"
+        | "BTSeedIdleTimeout"
         | "BTWatchDir" => ConfigGroup::BitTorrent,
         "UPNPEnabled" | "IPFilterEnabled" | "MaxDownloadRate" | "MaxUploadRate"
         | "AltSpeedEnabled" | "AltDownloadRate" | "AltUploadRate" | "AltScheduleStart"
@@ -5658,6 +5659,7 @@ fn config_numeric_bounds(
             | "BTMaxConnectionsTotal"
             | "BTMaxConnectionsPerFile"
             | "BTSeedRatio"
+            | "BTSeedIdleTimeout"
             | "KadIP"
             | "ID"
     );
@@ -5678,6 +5680,7 @@ fn config_unit(key: &str) -> Option<&'static str> {
         "QueueLength" => Some("files"),
         "MaxServerFails" => Some("fails"),
         "BTSeedRatio" => Some("%"),
+        "BTSeedIdleTimeout" => Some("min"),
         _ => None,
     }
 }

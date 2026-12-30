@@ -144,6 +144,8 @@ pub struct Session {
     bt_copied: HashSet<String>,
     /// Failed copy attempts keyed by info hash, with retry deadline.
     bt_copy_failed: HashMap<String, Instant>,
+    /// Seeding idle tracker per info hash: last activity time and uploaded bytes.
+    bt_seed_idle: HashMap<String, (Instant, u64)>,
     /// Cumulative uploaded bytes per BitTorrent info hash, surviving restart.
     bt_uploaded_totals: HashMap<String, BtUploadedTotal>,
     bt_uploaded_dirty: bool,
@@ -893,6 +895,7 @@ impl Session {
             bt_download_dir: None,
             bt_copied: HashSet::new(),
             bt_copy_failed: HashMap::new(),
+            bt_seed_idle: HashMap::new(),
             bt_uploaded_totals: HashMap::new(),
             bt_uploaded_dirty: false,
             bt_uploaded_last_save: Instant::now(),
@@ -4643,6 +4646,49 @@ impl Session {
         self.bt_watch_seen.retain(|path, _| path.exists());
     }
 
+    fn enforce_bt_seed_idle(&mut self) {
+        let minutes = self.config.get_int("BTSeedIdleTimeout").unwrap_or(0);
+        if minutes <= 0 {
+            self.bt_seed_idle.clear();
+            return;
+        }
+        let timeout = Duration::from_secs(minutes as u64 * 60);
+        let Some(bittorrent) = self.bittorrent.clone() else {
+            self.bt_seed_idle.clear();
+            return;
+        };
+        let now = Instant::now();
+        let mut active = HashSet::new();
+        for torrent in bittorrent.list() {
+            if !torrent.finished || torrent.state != "live" {
+                continue;
+            }
+            active.insert(torrent.info_hash.clone());
+            let last_activity = match self.bt_seed_idle.get(&torrent.info_hash) {
+                Some((since, uploaded))
+                    if *uploaded == torrent.uploaded_bytes && torrent.upload_bytes_per_sec == 0 =>
+                {
+                    *since
+                }
+                _ => {
+                    self.bt_seed_idle
+                        .insert(torrent.info_hash.clone(), (now, torrent.uploaded_bytes));
+                    now
+                }
+            };
+            if now.duration_since(last_activity) >= timeout && bittorrent.pause(torrent.id).is_ok()
+            {
+                eprintln!(
+                    "bt: paused torrent {} after {} min seed idle timeout",
+                    torrent.id, minutes
+                );
+                self.bt_seed_idle.remove(&torrent.info_hash);
+            }
+        }
+        self.bt_seed_idle
+            .retain(|info_hash, _| active.contains(info_hash));
+    }
+
     fn poll_bt_copy_to_incoming(&mut self) {
         if !self.config.get_bool("BTCopyToIncoming").unwrap_or(false) {
             return;
@@ -4760,6 +4806,7 @@ impl Session {
         self.refresh_rate_totals();
         self.apply_rate_limits();
         self.enforce_bt_seed_ratio();
+        self.enforce_bt_seed_idle();
         self.poll_bt_watch_dir();
         self.poll_bt_copy_to_incoming();
         self.update_bt_uploaded_totals();

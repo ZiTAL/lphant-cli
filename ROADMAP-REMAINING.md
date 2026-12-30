@@ -1674,6 +1674,16 @@ Trabajo local sobre `main` (incluido después en `v0.5.22`):
   `config.xml` intacto, `Shared offered: 3`, `Kad shared: 3 source(s), 19
   keyword(s)`, `Disk free: 404.33 GB`, backups podados prev75/prev76.
 
+## BV. Release v0.5.68 (2026-12-30) — [x]
+
+- `BTSeedIdleTimeout` (minutos, 0 desactiva; 50 claves config) +
+  `enforce_bt_seed_idle` en `tick` con seguimiento por info-hash y pausa al
+  superar inactividad.
+- Tests: **546** (+1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20261230.tar.gz` (SHA-256 `7247128fc053dff475baf8d376d568e504733c38fa3e9c9e037f8064e06a5629`);
+  release `v0.5.68` publicada en GitHub.
+
 ## Criterio de terminación del bucle
 
 El bucle procesa una tarea `- [ ]` por iteración. Si la primera tarea sin
