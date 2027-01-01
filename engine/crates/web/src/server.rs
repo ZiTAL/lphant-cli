@@ -732,6 +732,10 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
         return handle_events(&mut stream, state);
     }
 
+    if let Some(result) = handle_api_v1_control(&mut stream, &request, state) {
+        return result;
+    }
+
     if request.path == "/servers/export" && request.method == "GET" {
         return handle_servers_export(&mut stream, state);
     }
@@ -917,6 +921,317 @@ pub fn handle_connection(mut stream: TcpStream, state: &Arc<RwLock<WebState>>) -
     } else {
         respond(&mut stream, 404, "text/plain; charset=utf-8", "not found")
     }
+}
+
+/// Handles `/api/v1` control endpoints. They reuse the same allow-list,
+/// daemon socket forwarding and foreground command queue as `POST /control`,
+/// but return JSON (`{ok, command, result}`) and REST-style status codes.
+fn handle_api_v1_control(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> Option<io::Result<()>> {
+    let segments: Vec<&str> = request.path.trim_start_matches('/').split('/').collect();
+    if segments.len() < 3 || segments[0] != "api" || segments[1] != "v1" {
+        return None;
+    }
+    let method_ok = request.method == "POST";
+    match segments[2] {
+        "downloads" => {
+            if segments.len() != 5 {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "unknown download control endpoint",
+                ));
+            }
+            if !method_ok {
+                return Some(api_json_response(
+                    stream,
+                    405,
+                    false,
+                    None,
+                    "method not allowed",
+                ));
+            }
+            let index = match segments[3].parse::<usize>() {
+                Ok(index) => index,
+                Err(_) => {
+                    return Some(api_json_response(
+                        stream,
+                        400,
+                        false,
+                        None,
+                        "invalid download index",
+                    ))
+                }
+            };
+            let action = segments[4].to_ascii_lowercase();
+            if !matches!(action.as_str(), "stop" | "resume" | "cancel") {
+                return Some(api_json_response(
+                    stream,
+                    400,
+                    false,
+                    None,
+                    "invalid download action",
+                ));
+            }
+            let exists = {
+                let state = state
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.downloads.get(index).is_some()
+            };
+            if !exists {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "download not found",
+                ));
+            }
+            let command = format!("{action} {index}");
+            Some(dispatch_api_v1_control(stream, state, command))
+        }
+        "bittorrent" => {
+            if segments.len() != 5 {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "unknown torrent control endpoint",
+                ));
+            }
+            if !method_ok {
+                return Some(api_json_response(
+                    stream,
+                    405,
+                    false,
+                    None,
+                    "method not allowed",
+                ));
+            }
+            let id = match segments[3].parse::<usize>() {
+                Ok(id) => id,
+                Err(_) => {
+                    return Some(api_json_response(
+                        stream,
+                        400,
+                        false,
+                        None,
+                        "invalid torrent id",
+                    ))
+                }
+            };
+            let action = segments[4].to_ascii_lowercase();
+            if !matches!(action.as_str(), "pause" | "resume" | "remove") {
+                return Some(api_json_response(
+                    stream,
+                    400,
+                    false,
+                    None,
+                    "invalid torrent action",
+                ));
+            }
+            let delete_files = match parse_delete_files_body(&request.body) {
+                Ok(delete_files) => delete_files,
+                Err(error) => return Some(api_json_response(stream, 400, false, None, error)),
+            };
+            let exists = {
+                let state = state
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.bittorrent.iter().any(|torrent| torrent.id == id)
+            };
+            if !exists {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "torrent not found",
+                ));
+            }
+            let command = if action == "remove" && delete_files {
+                format!("bt remove {id} /delete")
+            } else {
+                format!("bt {action} {id}")
+            };
+            Some(dispatch_api_v1_control(stream, state, command))
+        }
+        "connect" => {
+            if segments.len() != 4 {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "unknown connect endpoint",
+                ));
+            }
+            if !method_ok {
+                return Some(api_json_response(
+                    stream,
+                    405,
+                    false,
+                    None,
+                    "method not allowed",
+                ));
+            }
+            let index = match segments[3].parse::<usize>() {
+                Ok(index) => index,
+                Err(_) => {
+                    return Some(api_json_response(
+                        stream,
+                        400,
+                        false,
+                        None,
+                        "invalid server index",
+                    ))
+                }
+            };
+            let exists = {
+                let state = state
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.servers.get(index).is_some()
+            };
+            if !exists {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "server not found",
+                ));
+            }
+            Some(dispatch_api_v1_control(
+                stream,
+                state,
+                format!("connect {index}"),
+            ))
+        }
+        "disconnect" => {
+            if segments.len() != 3 {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "unknown disconnect endpoint",
+                ));
+            }
+            if !method_ok {
+                return Some(api_json_response(
+                    stream,
+                    405,
+                    false,
+                    None,
+                    "method not allowed",
+                ));
+            }
+            Some(dispatch_api_v1_control(
+                stream,
+                state,
+                "disconnect".to_string(),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn parse_delete_files_body(body: &[u8]) -> Result<bool, &'static str> {
+    if body.iter().all(|byte| byte.is_ascii_whitespace()) {
+        return Ok(false);
+    }
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| "invalid JSON body")?;
+    let Some(object) = value.as_object() else {
+        return Err("JSON body must be an object");
+    };
+    match object.get("delete_files") {
+        None => Ok(false),
+        Some(serde_json::Value::Bool(value)) => Ok(*value),
+        Some(_) => Err("delete_files must be a boolean"),
+    }
+}
+
+fn api_json_response(
+    stream: &mut TcpStream,
+    code: u16,
+    ok: bool,
+    command: Option<&str>,
+    result: &str,
+) -> io::Result<()> {
+    let command = match command {
+        Some(command) => format!("\"{}\"", escape_json(command)),
+        None => "null".to_string(),
+    };
+    let body = format!(
+        "{{\"ok\":{ok},\"command\":{command},\"result\":\"{}\"}}",
+        escape_json(result)
+    );
+    respond(stream, code, "application/json; charset=utf-8", &body)
+}
+
+fn dispatch_api_v1_control(
+    stream: &mut TcpStream,
+    state: &Arc<RwLock<WebState>>,
+    command: String,
+) -> io::Result<()> {
+    let Some(validated) = validate_control_command(&command) else {
+        return api_json_response(
+            stream,
+            400,
+            false,
+            None,
+            "command rejected by control allow-list",
+        );
+    };
+    match dispatch_web_command(state, &validated) {
+        Ok(Some(reply)) => {
+            if control_reply_is_error(&reply) {
+                api_json_response(stream, 409, false, Some(&validated), reply.trim_end())
+            } else {
+                api_json_response(stream, 200, true, Some(&validated), reply.trim_end())
+            }
+        }
+        Ok(None) => api_json_response(
+            stream,
+            202,
+            true,
+            Some(&validated),
+            "queued for foreground processing",
+        ),
+        Err(error) => api_json_response(
+            stream,
+            409,
+            false,
+            Some(&validated),
+            &format!("control socket error: {error}"),
+        ),
+    }
+}
+
+fn control_reply_is_error(reply: &str) -> bool {
+    let trimmed = reply.trim_start();
+    [
+        "error:",
+        "stop:",
+        "resume:",
+        "cancel:",
+        "connect:",
+        "disconnect:",
+        "bt add:",
+        "bt pause:",
+        "bt resume:",
+        "bt remove:",
+    ]
+    .iter()
+    .any(|prefix| trimmed.starts_with(prefix))
 }
 
 /// Parses a single HTTP `Range` header against `size`.
@@ -2607,9 +2922,11 @@ fn url_decode(value: &str) -> String {
 fn respond(stream: &mut TcpStream, code: u16, content_type: &str, body: &str) -> io::Result<()> {
     let reason = match code {
         200 => "OK",
+        202 => "Accepted",
         400 => "Bad Request",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
         502 => "Bad Gateway",
         503 => "Service Unavailable",
         _ => "OK",

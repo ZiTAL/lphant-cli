@@ -3,8 +3,8 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2026-12-30): port completado en la versión `0.5.70` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.70` añade listener BitTorrent dual-stack IPv6/IPv4; `0.5.69` añade `BTCompletedScript` y `BTAutostartTorrents` en `bt add`; `0.5.68` añade `BTSeedIdleTimeout`; `0.5.67` implementa `BTCopyToIncoming`; `0.5.66` añade PCP RFC 6887 al port forwarding; `0.5.65` persiste notas en `file_notes.state`; `0.5.64` añade notas Kad (búsqueda/publicación de comentarios y ratings) y `kad notes`; `0.5.63` añade comentarios/ratings eDonkey y nombres alternativos; `0.5.62` añade descarga `Range` de compartidos por `/api/v1/shared/{hash}/content`; `0.5.61` añade `/api/v1/status` y SSE `/api/v1/events`; `0.5.60` añade límites alternativos con horario semanal; `0.5.59` añade `BTWatchDir` para autoimportar `.torrent`; `0.5.58` aplica el ratio de siembra `BTSeedRatio`; `0.5.57` añade `/metrics` Prometheus, disco/reputación en API+UI y snapshot web completo; `0.5.56` añade comprobación de espacio libre con reserva de 16 MiB antes de descargas; `0.5.55` añade la reputación de peers por corrupción (umbral 32% y ban temporal) y filtra fuentes/uploads baneados; `0.5.54` añade
+(2027-01-01): port completado en la versión `0.5.71` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.71` añade la API REST `/api/v1` de control autenticada (descargas, torrents, conexión de servidor) reutilizando `/control`; `0.5.70` añade listener BitTorrent dual-stack IPv6/IPv4; `0.5.69` añade `BTCompletedScript` y `BTAutostartTorrents` en `bt add`; `0.5.68` añade `BTSeedIdleTimeout`; `0.5.67` implementa `BTCopyToIncoming`; `0.5.66` añade PCP RFC 6887 al port forwarding; `0.5.65` persiste notas en `file_notes.state`; `0.5.64` añade notas Kad (búsqueda/publicación de comentarios y ratings) y `kad notes`; `0.5.63` añade comentarios/ratings eDonkey y nombres alternativos; `0.5.62` añade descarga `Range` de compartidos por `/api/v1/shared/{hash}/content`; `0.5.61` añade `/api/v1/status` y SSE `/api/v1/events`; `0.5.60` añade límites alternativos con horario semanal; `0.5.59` añade `BTWatchDir` para autoimportar `.torrent`; `0.5.58` aplica el ratio de siembra `BTSeedRatio`; `0.5.57` añade `/metrics` Prometheus, disco/reputación en API+UI y snapshot web completo; `0.5.56` añade comprobación de espacio libre con reserva de 16 MiB antes de descargas; `0.5.55` añade la reputación de peers por corrupción (umbral 32% y ban temporal) y filtra fuentes/uploads baneados; `0.5.54` añade
 el `GlobalSourceScheduler` (presupuestos/gaps por servidor para UDP global de
 fuentes y TTL 30 min Kad / 15 min UDP); `0.5.53` añade
 la publicación de compartidos en eDonkey (`OP_OFFERFILES`) y Kad (fuentes y
@@ -95,7 +95,7 @@ logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
 | eDonkey (login, búsqueda, descargas/subidas, fuentes, LowID/callback) | ✅ con tests y validación real |
 | Kad (routing, bootstrap, búsqueda de fuentes/keyword, firewall, refresh) | ✅ con tests y validación real |
 | BitTorrent (`.torrent`, magnet, tracker/peer, fachada `librqbit`, seeding) | ✅ con tests y validación real |
-| Web (shell Home/Search/Files/Servers/Config/Status, alias amuleweb, login por sesión, Config tipada/auto-save, búsqueda unificada, `/control`, `/api/status`, logo) | ✅ con tests |
+| Web (shell Home/Search/Files/Servers/Config/Status, alias amuleweb, login por sesión, Config tipada/auto-save, búsqueda unificada, `/control`, `/api/v1` control, `/api/status`, logo) | ✅ con tests |
 | CLI (comandos de sesión, daemon, tablas ASCII, señales, prioridades, `connect`/`disconnect`/`servers refresh`/`sharedpriority`) | ✅ con tests |
 | Velocidades y métricas reales en `status`, `files`, web y `/api/status` | ✅ con tests |
 | Empaquetado, CI (fmt/clippy/tests/release) y documentación | ✅ |
@@ -127,7 +127,7 @@ logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
 | `crates/bittorrent` | bencode, `.torrent`, tracker, peer wire y SHA-1 | ✅ con tests |
 | `crates/bittorrent` | fachada bloqueante sobre `librqbit` (torrents, peers, DHT stats y sonda manual de trackers HTTP/UDP) | ✅ con tests |
 | `crates/web` | HTTP, login, páginas Kad/BitTorrent y JSON | ✅ con tests |
-| `crates/web` | Controles de daemon (`POST /control`) | ✅ con tests |
+| `crates/web` | Controles de daemon (`POST /control` y API REST `/api/v1`) | ✅ con tests |
 | `crates/cli` | CLI + daemon + servicios Kad/BT/web | ✅ con tests |
 
 ```bash
@@ -200,7 +200,12 @@ legacy de `--download-dir` y compartiendo los ficheros de `SharedFolders`. El
 servicio abre además `TCPPort` para subidas y comparte automáticamente las
 descargas completadas (`shared`/`uploads` muestran su estado). En modo
 `--daemon`, la web incluye botones de stop/resume/cancel y BitTorrent que
-reenvían por `/control`.
+reenvían por `/control`. La API REST autenticada `/api/v1` expone las mismas
+acciones (`POST /api/v1/downloads/{index}/{stop|resume|cancel}`,
+`POST /api/v1/bittorrent/{id}/{pause|resume|remove}` con body opcional
+`{"delete_files":bool}`, `POST /api/v1/connect/{index}` y
+`POST /api/v1/disconnect`) reutilizando la allow-list y devolviendo
+`{"ok","command","result"}` con códigos 200/202/400/404/405/409.
 
 La web actual sirve una shell con navegación **Home**, **Search**, **Files**,
 **Servers**, **Config**, **Status** y **Logout**, manteniendo los alias `.asp`

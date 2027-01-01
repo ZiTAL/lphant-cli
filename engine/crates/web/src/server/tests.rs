@@ -5386,3 +5386,322 @@ fn shared_content_endpoint_serves_full_and_range_requests() {
     worker.join().unwrap();
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn api_v1_control_auth_validation_and_errors() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    {
+        let state = server.state();
+        let mut state = state.write().unwrap();
+        state.password = Some(lphant_core::md5::md5_hex(b"secret"));
+        state.sessions.push("test-token".into());
+        state.downloads.push(DownloadRow {
+            name: "file.bin".into(),
+            size: 100,
+            progress: 10,
+            speed: 0,
+            network: Network::Ed2k,
+            stopped: false,
+            peers_downloading: 0,
+            peers_connected: 0,
+            error: None,
+            known_sources: 0,
+            retry_pending: false,
+        });
+        state.bittorrent.push(BtRow {
+            id: 3,
+            name: "payload.bin".into(),
+            state: "live".into(),
+            progress_bytes: 6,
+            total_bytes: 12,
+            uploaded_bytes: 0,
+            info_hash: String::new(),
+            download_bytes_per_sec: 0,
+            upload_bytes_per_sec: 0,
+            finished: false,
+            live_peers: 0,
+            seeders: 0,
+            connecting_peers: 0,
+            queued_peers: 0,
+            peers: Vec::new(),
+        });
+        state.servers.push(ServerRow {
+            name: "Server".into(),
+            address: "127.0.0.1:4661".into(),
+            users: 0,
+            files: 0,
+            priority: 1,
+            connected: false,
+            ping: None,
+            description: String::new(),
+        });
+    }
+    let worker = std::thread::spawn(move || {
+        for _ in 0..11 {
+            let _ = server.serve_once();
+        }
+    });
+    let cookie = Some("lphant_session=test-token");
+
+    let response = http_request(address, "POST", "/api/v1/downloads/0/stop", None, "");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /login"), "{response}");
+
+    let response = http_request(address, "GET", "/api/v1/downloads/0/stop", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 405"), "{response}");
+    assert!(response.contains("\"ok\":false"), "{response}");
+
+    let response = http_request(address, "POST", "/api/v1/downloads/0/explode", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(response.contains("\"ok\":false"), "{response}");
+    assert!(response.contains("\"command\":null"), "{response}");
+
+    let response = http_request(address, "POST", "/api/v1/downloads/abc/stop", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+
+    let response = http_request(address, "POST", "/api/v1/downloads/9/stop", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+
+    let response = http_request(address, "POST", "/api/v1/bittorrent/9/pause", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/bittorrent/3/remove",
+        cookie,
+        "{bad",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(response.contains("invalid JSON body"), "{response}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/bittorrent/3/remove",
+        cookie,
+        "{\"delete_files\":\"yes\"}",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(
+        response.contains("delete_files must be a boolean"),
+        "{response}"
+    );
+
+    let response = http_request(address, "POST", "/api/v1/connect/2", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+
+    let response = http_request(address, "POST", "/api/v1/disconnect/x", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+
+    let response = http_request(address, "GET", "/api/v1/bittorrent/3/pause", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 405"), "{response}");
+
+    worker.join().unwrap();
+}
+
+#[test]
+fn api_v1_control_foreground_queues_valid_actions() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let shared = server.state();
+    {
+        let mut state = shared.write().unwrap();
+        state.downloads.push(DownloadRow {
+            name: "file.bin".into(),
+            size: 100,
+            progress: 10,
+            speed: 0,
+            network: Network::Ed2k,
+            stopped: false,
+            peers_downloading: 0,
+            peers_connected: 0,
+            error: None,
+            known_sources: 0,
+            retry_pending: false,
+        });
+        state.bittorrent.push(BtRow {
+            id: 0,
+            name: "payload.bin".into(),
+            state: "live".into(),
+            progress_bytes: 6,
+            total_bytes: 12,
+            uploaded_bytes: 0,
+            info_hash: String::new(),
+            download_bytes_per_sec: 0,
+            upload_bytes_per_sec: 0,
+            finished: false,
+            live_peers: 0,
+            seeders: 0,
+            connecting_peers: 0,
+            queued_peers: 0,
+            peers: Vec::new(),
+        });
+        state.servers.push(ServerRow {
+            name: "Server".into(),
+            address: "127.0.0.1:4661".into(),
+            users: 0,
+            files: 0,
+            priority: 1,
+            connected: false,
+            ping: None,
+            description: String::new(),
+        });
+    }
+    let worker = std::thread::spawn(move || {
+        for _ in 0..9 {
+            let _ = server.serve_once();
+        }
+    });
+
+    let cases = [
+        ("/api/v1/downloads/0/stop", "", "stop 0"),
+        ("/api/v1/downloads/0/resume", "", "resume 0"),
+        ("/api/v1/downloads/0/cancel", "", "cancel 0"),
+        ("/api/v1/bittorrent/0/pause", "", "bt pause 0"),
+        ("/api/v1/bittorrent/0/resume", "", "bt resume 0"),
+        ("/api/v1/bittorrent/0/remove", "", "bt remove 0"),
+        (
+            "/api/v1/bittorrent/0/remove",
+            "{\"delete_files\":true}",
+            "bt remove 0 /delete",
+        ),
+        ("/api/v1/connect/0", "", "connect 0"),
+        ("/api/v1/disconnect", "", "disconnect"),
+    ];
+    for (path, body, expected) in cases {
+        let response = http_request(address, "POST", path, None, body);
+        assert!(response.starts_with("HTTP/1.1 202"), "{path}: {response}");
+        assert!(response.contains("\"ok\":true"), "{path}: {response}");
+        assert!(
+            response.contains(&format!("\"command\":\"{expected}\"")),
+            "{path}: {response}"
+        );
+        assert!(
+            response.contains("\"result\":\"queued"),
+            "{path}: {response}"
+        );
+    }
+
+    worker.join().unwrap();
+    assert_eq!(
+        shared.write().unwrap().take_commands(),
+        vec![
+            "stop 0",
+            "resume 0",
+            "cancel 0",
+            "bt pause 0",
+            "bt resume 0",
+            "bt remove 0",
+            "bt remove 0 /delete",
+            "connect 0",
+            "disconnect",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn api_v1_control_forwards_to_daemon_socket_and_reports_conflicts() {
+    use std::os::unix::net::UnixListener;
+    let socket_path = std::env::temp_dir().join(format!(
+        "lphant-web-api-v1-control-{}.sock",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&socket_path);
+    let listener = UnixListener::bind(&socket_path).unwrap();
+    let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&received);
+    let mock = std::thread::spawn(move || {
+        let replies = [
+            "stopped 1 file(s)\n",
+            "bt: paused 3\n",
+            "bt pause: conflict\n",
+        ];
+        for reply in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            recorded.lock().unwrap().push(line.trim().to_string());
+            stream.write_all(reply.as_bytes()).unwrap();
+            stream.flush().unwrap();
+        }
+    });
+
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    {
+        let state = server.state();
+        let mut state = state.write().unwrap();
+        state.control_socket = Some(socket_path.clone());
+        state.downloads.push(DownloadRow {
+            name: "file.bin".into(),
+            size: 100,
+            progress: 10,
+            speed: 0,
+            network: Network::Ed2k,
+            stopped: false,
+            peers_downloading: 0,
+            peers_connected: 0,
+            error: None,
+            known_sources: 0,
+            retry_pending: false,
+        });
+        state.bittorrent.push(BtRow {
+            id: 3,
+            name: "payload.bin".into(),
+            state: "live".into(),
+            progress_bytes: 6,
+            total_bytes: 12,
+            uploaded_bytes: 0,
+            info_hash: String::new(),
+            download_bytes_per_sec: 0,
+            upload_bytes_per_sec: 0,
+            finished: false,
+            live_peers: 0,
+            seeders: 0,
+            connecting_peers: 0,
+            queued_peers: 0,
+            peers: Vec::new(),
+        });
+    }
+    let worker = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let _ = server.serve_once();
+        }
+    });
+
+    let response = http_request(address, "POST", "/api/v1/downloads/0/stop", None, "");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.contains("\"ok\":true"), "{response}");
+    assert!(response.contains("\"command\":\"stop 0\""), "{response}");
+    assert!(
+        response.contains("\"result\":\"stopped 1 file(s)\""),
+        "{response}"
+    );
+
+    let response = http_request(address, "POST", "/api/v1/bittorrent/3/pause", None, "");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(
+        response.contains("\"result\":\"bt: paused 3\""),
+        "{response}"
+    );
+
+    let response = http_request(address, "POST", "/api/v1/bittorrent/3/pause", None, "");
+    assert!(response.starts_with("HTTP/1.1 409 Conflict"), "{response}");
+    assert!(response.contains("\"ok\":false"), "{response}");
+    assert!(
+        response.contains("\"result\":\"bt pause: conflict\""),
+        "{response}"
+    );
+
+    worker.join().unwrap();
+    mock.join().unwrap();
+    assert_eq!(
+        received.lock().unwrap().as_slice(),
+        ["stop 0", "bt pause 3", "bt pause 3"]
+    );
+    let _ = std::fs::remove_file(&socket_path);
+}

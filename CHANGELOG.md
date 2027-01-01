@@ -1,3 +1,29 @@
+## 0.5.71 — 2027-01-01
+
+Release que añade la API REST `/api/v1` autenticada de control de descargas,
+torrents y conexión de servidor (publicada en GitHub el 2027-01-01).
+
+### Added
+- API REST `/api/v1` autenticada con la misma sesión de la web:
+  `POST /api/v1/downloads/{index}/{stop|resume|cancel}`,
+  `POST /api/v1/bittorrent/{id}/{pause|resume|remove}` (body JSON opcional
+  `{"delete_files":bool}`), `POST /api/v1/connect/{index}` y
+  `POST /api/v1/disconnect`.
+- Respuestas JSON consistentes `{"ok":bool,"command":string|null,"result":string}`
+  con códigos `200` (ejecutado en daemon), `202` (encolado en foreground),
+  `400` (petición/JSON/acción inválida), `404` (índice/torrent/servidor
+  inexistente), `405` (método no POST) y `409` (rechazo del daemon o error del
+  socket de control).
+- Los endpoints reutilizan la allow-list de `/control` y su reenvío al socket
+  del daemon o cola de comandos foreground, sin abrir comandos nuevos.
+
+### Changed
+- Tests: **551** (+3 HTTP: auth/validación/errores, acciones válidas en
+  foreground y reenvío/conflictos en daemon); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes.
+- Release: `v0.5.71` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256 `6bf33518d140461dbc4aa34b22f38171be7a22540e560034ecc5625bd2151c7f`).
+
 ## 0.5.70 — 2026-12-30
 
 Release con listener BitTorrent dual-stack IPv4/IPv6 (publicada en GitHub el

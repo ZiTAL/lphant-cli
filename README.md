@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **548 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **551 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -37,6 +37,11 @@ forwarding** NAT-PMP/UPnP IGD (`crates/portmap`) para los puertos de
 eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
+
+En `0.5.71` (release publicada en GitHub el 2027-01-01) se añade la API REST
+autenticada `/api/v1` de control para descargas, torrents y conexión de
+servidor, reutilizando la allow-list y el reenvío daemon/foreground de
+`/control`.
 
 En `0.5.70` (release publicada en GitHub el 2026-12-30) el listener
 BitTorrent usa dual-stack IPv4/IPv6 con fallback a IPv4.
@@ -238,6 +243,22 @@ Herramientas: `lphant_status`, `lphant_files`, `lphant_shared`,
 `lphant_bittorrent_list`, `lphant_bittorrent_action`, `lphant_sources`,
 `lphant_fileinfo`, `lphant_uploads`, `lphant_config`, `lphant_kad`,
 `lphant_stop`, `lphant_resume` y `lphant_cancel`.
+
+API REST autenticada (misma sesión/cookie que la web):
+
+```bash
+# Control (200 ejecutado en daemon, 202 encolado en foreground)
+curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/downloads/0/stop
+curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/bittorrent/0/remove \
+  -H 'Content-Type: application/json' -d '{"delete_files":true}'
+curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/connect/0
+curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/disconnect
+```
+
+Todas las respuestas tienen la forma
+`{"ok":bool,"command":string|null,"result":string}`; los errores usan `400`
+(entrada inválida), `404` (índice/torrent/servidor inexistente), `405`
+(método incorrecto) y `409` (rechazo del daemon o error del socket).
 
 Comandos disponibles: `help`, `status`, `config`, `servers` (y
 `servers refresh` / `servers load <file.met>`), `connect`, `disconnect`, `search`, `download`, `files`,

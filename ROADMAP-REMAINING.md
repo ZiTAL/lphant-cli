@@ -1733,3 +1733,18 @@ release/tag/publicación o decisión de producto, el agente imprime
 `SUPERVISION_NEEDED: <id>: <motivo>` y el bucle se detiene escribiendo
 `roadmap-loop-report.md`. Si no quedan tareas sin marcar imprime
 `ROADMAP_DONE`. No intenta G1–G5 ni release/tag automáticamente.
+
+## BY. API REST v1 de control (2027-01-01) — [x]
+
+- API REST autenticada `/api/v1` para controlar descargas y torrents sin abrir
+  comandos nuevos: `POST /api/v1/downloads/{index}/{stop|resume|cancel}`,
+  `POST /api/v1/bittorrent/{id}/{pause|resume|remove}` (body JSON opcional
+  `{"delete_files":bool}`), `POST /api/v1/connect/{index}` y
+  `POST /api/v1/disconnect`.
+- Reutiliza la allow-list de `/control` y el reenvío al socket daemon o cola
+  foreground, devolviendo JSON `{ok, command, result}` con códigos
+  200/202/400/404/405/409; auth por la sesión/cookie web existente.
+- Tests: **551** (+3 HTTP: auth/validación/errores, acciones foreground y
+  daemon/conflictos); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `6bf33518d140461dbc4aa34b22f38171be7a22540e560034ecc5625bd2151c7f`);
+  release `v0.5.71` publicada en GitHub, CI y despliegue en `opi5` verificados.
