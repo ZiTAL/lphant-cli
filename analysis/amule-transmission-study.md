@@ -1,9 +1,9 @@
 # Estudio aMule y Transmission — ideas para lphant-cli
 
 Fecha: 2026-12-30 (actualizado en la verificación final: 2027-01-01)
-Estado: **propuestas 1–4, extras seleccionados y optimizaciones OPT-*
-completados**; no queda trabajo obligatorio del roadmap y la cola activa de
-`NEXT.md` está vacía.
+Estado: **propuestas 1–4, extras seleccionados y ambas rondas de
+optimizaciones OPT-* completadas**; no queda trabajo obligatorio del roadmap y
+la cola activa de `NEXT.md` está vacía (`v0.5.95`).
 - Port forwarding NAT-PMP/UPnP IGD (`crates/portmap`) en `v0.5.52` y PCP
   RFC 6887 en `v0.5.66`.
 - IP filter/blocklist (`crates/ipfilter`) y publicación de compartidos en
@@ -161,3 +161,53 @@ activa de `NEXT.md` ni código de producción sin cobertura en el workspace.
   16 hilos (8 `lphant-bt`; 4 tras asentarse), CPU 0.44 s/5 s, `read_bytes`
   5,386,240 B a 1 s y 8,220,672 B a 10 s, seeding activo (`Uploaded:1376256`,
   `Upload Speed:226851 B/s`), backups prev96/prev97.
+
+## Cierre de la segunda cola OPT-* — `OPT-FINAL-VERIFY-2` (2027-01-01)
+
+- **OPT-HASHSET-CACHE / OPT-OPEN-FILES-PREAD** (`v0.5.89`–`v0.5.90`): caché
+  de MD4 de partes por fichero compartido (sidecar `LPHFSH2`/`LPHFSH1`,
+  invalidación por path/tamaño/mtime) y caché LRU de descriptores abiertos con
+  `pread`/`read_at`, invalidación al descompartir/cambiar el fichero y buffer
+  de lectura reutilizado por conexión.
+- **OPT-UPLOAD-STATS-DEBOUNCE** (`v0.5.91`): contadores de subida en memoria
+  (`UploadStats`) con volcado debounced de `uploaded.stats` cada ~1 s y flush
+  al parar el servicio.
+- **OPT-MD4-FAST** (`v0.5.92`): compresor MD4 sin copia por bloque, palabras
+  little-endian directas y rondas desenrolladas con vectores RFC 1320.
+- **OPT-WEB-SSE-POLL** (`v0.5.93`): Home y Files usan
+  `EventSource('/api/v1/events')` con actualización incremental, sin
+  `setInterval(refreshStatus, 1000)` ni recarga automática de Files.
+- **OPT-WATCH-INOTIFY** (`v0.5.94`): `WatchBackoff` adaptativo 2 s → 30 s y
+  reset inmediato para `SharedFolders`/`BTWatchDir`, sin dependencias nuevas.
+- **Medición final en `opi5`** (ARM64, `v0.5.94`, mismo código que `v0.5.95`,
+  2027-01-01, seeding BitTorrent activo ~1,0 MB/s): CPU 1,12 s/5 s (0,50 s/5 s
+  en reposo en la ronda anterior), VmRSS 23.648 kB (VmHWM 32.844 kB), 17 hilos
+  (8 `lphant-bt`, 2 `lphant-engine`, 1 `futures-timer`, 1 `lphant-control-`,
+  1 `lphant-ed2k`, 1 `lphant-ed2k-upl`, 1 `lphant-kad`, 1 `lphant-web`, 1
+  `lphant-web-refr`), `MemoryCurrent` 239.214.592 B (anon 14.987.264 B; page
+  cache de lectura de seeding 219.480.064 B), `read_bytes` 7.249.920 B/5 s y
+  `Startup diag: shared cache exact=8 grace=1 miss=1 deferred=0; hashed 82 in
+  109.4 us; bt restore 34.5 ms (1 torrent(s), state initializing=1, settled
+  245.8 ms)` (el único miss/hash de 82 B fue `uploaded.stats` tras la prueba
+  de subida).
+- **`status`/MCP**: `HighID: True`, `Downloaded:206358904832` (BT),
+  `Uploaded:191434752` (EDK 184.320 + BT 191.250.432), `Upload Speed:1039895
+  B/s`, `Port mapping: NAT-PMP`, `Shared offered: 5`, `Kad shared: 5
+  source(s), 29 keyword(s)`, `Disk free: 397.33 GB`, `Write limit:
+  unlimited`; MCP `initialize`/`tools/list` (22 herramientas) y
+  `lphant_status` OK.
+- **Hashset eDonkey**: `HashSetRequest` contra el listener TCP `4662` para el
+  ZIP de 143.010.883 B (`4548b7b3…d5bd06a`) devuelve 15 partes (258 B de
+  payload) con MD4 raíz correcto; el EPUB de 4.673.817 B (`9326537c…2d116356`)
+  devuelve una parte (count 0), ambos desde caché sin miss adicional.
+- **Subida eDonkey**: `SetRequestFileID`/`StartUploadRequest`/`RequestParts`
+  del bloque `0..184320` del EPUB devuelve `SendingPart` idéntico byte a byte,
+  suma `Uploaded` EDK +184.320 y persiste `uploaded.stats` con debounce (~1 s)
+  como `9326537c…2d116356 184320`.
+- **Web/API**: `/metrics` 200 autenticado (38 líneas `lphant_*`),
+  `/api/v1/status` 200 JSON (`version` `0.5.94`), SSE `/api/v1/events` 200 con
+  evento `status` incremental `id: 1`; sin sesión `/metrics`, `/api/v1/status`
+  y `/` redirigen 302 `/login` en IPv4 e IPv6; `config.xml` intacto
+  (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`) y
+  backups podados a 2 por tipo. **623 tests** en verde; cola activa vacía.

@@ -1,3 +1,48 @@
+## 0.5.95 — 2027-01-01
+
+Release de verificación final de la cola de optimización `OPT-*` tras
+`OPT-HASHSET-CACHE`, `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`,
+`OPT-MD4-FAST`, `OPT-WEB-SSE-POLL` y `OPT-WATCH-INOTIFY`, con cierre
+documental de la cola activa de `NEXT.md` (sin tareas `- [ ]`).
+
+### Changed
+- Medición final en `opi5` (ARM64, `v0.5.94`, mismo código que `v0.5.95`) con
+  seeding BitTorrent activo (~1,0 MB/s): CPU 1,12 s/5 s (0,50 s/5 s en reposo
+  de la ronda anterior), VmRSS 23.648 kB (VmHWM 32.844 kB), 17 hilos (8
+  `lphant-bt`, 2 `lphant-engine`, 1 `futures-timer`, 1
+  `lphant-control-`, 1 `lphant-ed2k`, 1 `lphant-ed2k-upl`, 1 `lphant-kad`, 1
+  `lphant-web`, 1 `lphant-web-refr`), `MemoryCurrent` 239.214.592 B (anon
+  14.987.264 B; 219.480.064 B de page cache por la lectura de seeding),
+  `read_bytes` 7.249.920 B/5 s durante la subida activa y `Startup diag:
+  shared cache exact=8 grace=1 miss=1 deferred=0; hashed 82 in 109.4 us; bt
+  restore 34.5 ms (1 torrent(s), state initializing=1, settled 245.8 ms)`.
+- `status`/MCP: `HighID: True`, `Downloaded:206358904832` (BT),
+  `Uploaded:191434752` (EDK 184.320 + BT 191.250.432), `Upload Speed:1039895
+  B/s` (BT), `Port mapping: NAT-PMP` activo, `Shared offered: 5`,
+  `Kad shared: 5 source(s), 29 keyword(s)`, `Disk free: 397.33 GB`,
+  `Write limit: unlimited`; `lphant_status` por MCP OK con 22 herramientas.
+- Hashset eDonkey verificado contra el listener TCP `4662`: `HashSetRequest`
+  para el ZIP de 143.010.883 B (`4548b7b3…d5bd06a`) devuelve 15 partes
+  (258 B de payload) con MD4 raíz correcto; el EPUB de 4.673.817 B
+  (`9326537c…2d116356`) devuelve una parte (count 0), ambos servidos desde la
+  caché sin miss adicional (el único miss/hash de 82 B fue `uploaded.stats`
+  tras la prueba de subida).
+- Subida eDonkey verificada con `SetRequestFileID`/`StartUploadRequest`/
+  `RequestParts` del bloque `0..184320` del EPUB: `SendingPart` idéntico byte a
+  byte al fichero compartido, `Uploaded` EDK +184.320 y `uploaded.stats`
+  volcado con debounce (~1 s) como `9326537c…2d116356 184320`.
+- Web/API: `/metrics` autenticado 200 (38 líneas `lphant_*`),
+  `/api/v1/status` 200 JSON (`version` `0.5.94`, `downloads`/`bittorrent`/
+  `shared`/`servers`/`startup_diag`), SSE `/api/v1/events` 200 con evento
+  `status` incremental `id: 1`; sin sesión `/metrics`, `/api/v1/status` y `/`
+  redirigen 302 a `/login` en IPv4 e IPv6.
+- `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  backups de binario y config podados a 2 por tipo.
+- Tests: **623** (sin cambios de código de producción; bump de versión y
+  documentación/analysis); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+
 ## 0.5.94 — 2027-01-01
 
 Release que añade backoff adaptativo de sondeo para `SharedFolders` y

@@ -3,14 +3,19 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2027-01-01): port completado en la versión `0.5.94` (release publicada en
+(2027-01-01): port completado en la versión `0.5.95` (release publicada en
 GitHub), con validación real G4/G5, suite completa en verde y auditoría final
 del roadmap cerrada (623 tests, `/metrics` y API
-`/api/v1` verificados, `rust/` no trackeado). `0.5.94` añade backoff
+`/api/v1` verificados, `rust/` no trackeado). `0.5.95` cierra la cola
+`OPT-*` con la verificación final en `opi5` (CPU 1,12 s/5 s con seeding
+activo, VmRSS ~23,6 MB, 17 hilos/8 `lphant-bt`, `MemoryCurrent` 239 MB con
+anon ~15 MB, `status`/`/metrics`/API v1/SSE/MCP, hashset eDonkey de 15 partes
+con MD4 raíz verificado, subida eDonkey de 184.320 B con `uploaded.stats`
+debounced, web IPv4/IPv6 y `config.xml` intacto); la cola activa queda vacía.
+`0.5.94` añade backoff
 adaptativo de sondeo para `SharedFolders` y `BTWatchDir` (2 s → 30 s sin
 cambios, vuelta a 2 s al detectar altas/borrados/renombrados/cambios), sin
-inotify ni dependencias nuevas; la cola activa conserva 1 tarea `OPT-*`
-pendiente. `0.5.93` cambia el polling web
+inotify ni dependencias nuevas. `0.5.93` cambia el polling web
 de Home y Files por SSE `/api/v1/events` con `EventSource` y actualización
 incremental del DOM (sin `setInterval` + `/api/status` completo ni recarga
 automática de Files cada 5 s), con desglose `edk_uploaded`/`bt_uploaded` en

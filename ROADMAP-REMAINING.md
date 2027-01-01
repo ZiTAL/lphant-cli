@@ -6,11 +6,11 @@ build OK.
 
 Estado actual (2027-01-01): T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
 posterior (web, red, API, métricas, doble pila, A4AF, auditoría final y
-primera ronda de optimización) están completadas. La nueva cola de
-optimización `OPT-*` de `NEXT.md` tiene `OPT-HASHSET-CACHE`,
+optimización) están completadas. La cola de optimización `OPT-*` de
+`NEXT.md` queda **cerrada y vacía**: `OPT-HASHSET-CACHE`,
 `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST`,
-`OPT-WEB-SSE-POLL` y `OPT-WATCH-INOTIFY` completadas y 1 tarea activa
-pendiente (`OPT-FINAL-VERIFY-2`). Última release: **`v0.5.94`**
+`OPT-WEB-SSE-POLL`, `OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2` completadas.
+Última release: **`v0.5.95`**
 publicada en GitHub y desplegada en `opi5` (ARM64), con **623 tests** en
 `main`,
 `./tests/all.sh`, `fmt` y `clippy -D warnings` verdes;
@@ -2356,3 +2356,45 @@ release/tag/publicación o decisión de producto, el agente imprime
   `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
   `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.31
   GB`, `Write limit: unlimited`); backups podados a 2 por tipo.
+
+## CW. OPT-FINAL-VERIFY-2 (2027-01-01) — [x]
+
+- Medición final en `opi5` (ARM64, `v0.5.94`, mismo código que `v0.5.95`)
+  con seeding BitTorrent activo (~1,0 MB/s): CPU 1,12 s/5 s (0,50 s/5 s en
+  reposo de la ronda anterior), VmRSS 23.648 kB (VmHWM 32.844 kB), 17 hilos
+  (8 `lphant-bt`, 2 `lphant-engine`, 1 `futures-timer`, 1 `lphant-control-`,
+  1 `lphant-ed2k`, 1 `lphant-ed2k-upl`, 1 `lphant-kad`, 1 `lphant-web`, 1
+  `lphant-web-refr`), `MemoryCurrent` 239.214.592 B (anon 14.987.264 B; page
+  cache de lectura de seeding 219.480.064 B), `read_bytes` 7.249.920 B/5 s y
+  `Startup diag: shared cache exact=8 grace=1 miss=1 deferred=0; hashed 82 in
+  109.4 us; bt restore 34.5 ms (1 torrent(s), state initializing=1, settled
+  245.8 ms)`. El único miss/hash de 82 B correspondió a `uploaded.stats` tras
+  la prueba de subida.
+- `status` y MCP: `HighID: True`, `Downloaded:206358904832` (BT),
+  `Uploaded:191434752` (EDK 184.320 + BT 191.250.432), `Upload Speed:1039895
+  B/s` (BT), `Port mapping: NAT-PMP` activo, `Shared offered: 5`, `Kad shared:
+  5 source(s), 29 keyword(s)`, `Disk free: 397.33 GB`, `Write limit:
+  unlimited`; MCP `initialize`/`tools/list` (22 herramientas) y
+  `lphant_status` OK.
+- Hashset eDonkey verificado contra el listener TCP `4662`: `HashSetRequest`
+  para el ZIP de 143.010.883 B (`4548b7b3…d5bd06a`) devuelve 15 partes
+  (258 B de payload) con MD4 raíz correcto; el EPUB de 4.673.817 B
+  (`9326537c…2d116356`) devuelve una parte (count 0), ambos servidos desde la
+  caché sin miss adicional.
+- Subida eDonkey verificada con `SetRequestFileID`/`StartUploadRequest`/
+  `RequestParts` del bloque `0..184320` del EPUB: `SendingPart` idéntico byte a
+  byte al fichero compartido, `Uploaded` EDK +184.320 y `uploaded.stats`
+  volcado con debounce (~1 s) como `9326537c…2d116356 184320`.
+- Web/API: `/metrics` 200 autenticado (38 líneas `lphant_*`),
+  `/api/v1/status` 200 JSON (`version` `0.5.94`, `downloads`/`bittorrent`/
+  `shared`/`servers`/`startup_diag`), SSE `/api/v1/events` 200 con evento
+  `status` incremental `id: 1`; sin sesión `/metrics`, `/api/v1/status` y `/`
+  redirigen 302 `/login` en IPv4 e IPv6; `config.xml` intacto
+  (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`) y
+  backups podados a 2 por tipo.
+- Cierre documental: `analysis/amule-transmission-study.md`, `README.md`,
+  `engine/README.md`, `ROADMAP.md`, `ROADMAP-REMAINING.md`, `CHANGELOG.md`
+  y `NEXT.md` actualizados; **623 tests** (sin cambios de producción),
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes; release
+  `v0.5.95` publicada y desplegada en `opi5`.

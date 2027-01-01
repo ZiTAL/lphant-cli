@@ -13,7 +13,7 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] OPT-MD4-FAST — Optimizar `lphant-core::md4`: evitar copia por bloque de 64 bytes y desenrollar rondas/simplificar el compresor manteniendo vectores de prueba RFC y comparación de rendimiento; ideally 1.5–2× más rápido en hashing de ficheros grandes.
 - [x] OPT-WEB-SSE-POLL — Reducir el polling web: sustituir `setInterval(refreshStatus, 1000)` + `/api/status` completo por SSE `/api/v1/events` o endpoint ligero/ETag con actualización incremental de Home/Files; tests de actualización y compatibilidad con el JS actual.
 - [x] OPT-WATCH-INOTIFY — Añadir vigilancia inotify en Linux o backoff adaptativo para `SharedFolders` y `BTWatchDir` (2 s → 30 s sin cambios), manteniendo detección de altas/borrados/renombrados; tests de fallback y escaneo.
-- [ ] OPT-FINAL-VERIFY-2 — Medición final en `opi5` tras las optimizaciones (CPU, RSS, hilos, `/metrics`, `status`, hashset eDonkey, subida, web) y cierre documental de la cola.
+- [x] OPT-FINAL-VERIFY-2 — Medición final en `opi5` tras las optimizaciones (CPU, RSS, hilos, `/metrics`, `status`, hashset eDonkey, subida, web) y cierre documental de la cola.
 - [x] OPT-REHASH-DIAG — Instrumentar el arranque para localizar la lectura/rehash de ~210 GB del ISO GTA en `opi5`: registrar decisiones de caché de `SharedFolders` (hit exacto, gracia de `mtime`, miss/hash), bytes y tiempo hasheados, y el tiempo/estado inicial de restauración de torrents BitTorrent. Exponer contadores útiles en `status` o `/metrics` si es viable; tests de aceptación de caché/gracia y de los contadores.
 - [x] OPT-REHASH-FIX — Eliminar la relectura/rehash completo del ISO de 193 GiB en cada reinicio: aprovechar correctamente `.bitv`/`session.json` de librqbit y/o el hash cacheado de `SharedFolders` cuando `path+size` coincidan y el `mtime` lo haya tocado el reinicio. Aceptación en `opi5`: tras reiniciar el servicio, `read_bytes` delta < 2 GB, CPU de arranque baja y `Shared offered`/Kad/BitTorrent siguen correctos; tests deterministas del caso de caché y fastresume.
 - [x] OPT-FADVISE-CACHE — Liberar page cache tras hashes secuenciales grandes (usar `posix_fadvise(POSIX_FADV_SEQUENTIAL/DONTNEED)` en `lphant-core`/CLI tras leer ficheros enormes) sin afectar seeding; medir `MemoryCurrent` en `opi5` y añadir tests/portabilidad segura (`cfg(unix)`).
@@ -48,11 +48,19 @@ MD4 sin copia por bloque con rondas desenrolladas y tests de
 equivalencia/rendimiento, y Home/Files actualizados incrementalmente por SSE
 `/api/v1/events` sin polling de `/api/status` ni recarga periódica, y backoff
 adaptativo de sondeo 2 s → 30 s para `SharedFolders`/`BTWatchDir` con reset
-inmediato en altas/borrados/renombrados); queda **1 tarea `- [ ]`**
-(`OPT-FINAL-VERIFY-2`). **`v0.5.94`**
+inmediato en altas/borrados/renombrados); **`OPT-FINAL-VERIFY-2`** también
+está completada, por lo que **la cola activa queda vacía** (sin tareas
+`- [ ]`). **`v0.5.95`**
 está publicada en GitHub y desplegada en `opi5` (ARM64); la verificación
-final anterior (**`v0.5.88`**) dejó 12 hilos/4 `lphant-bt`, VmRSS ~20 MB,
-`MemoryCurrent` ~38,9 MB, `read_bytes` ~26,3 MB plano, CPU 0.50 s/5 s,
+final (**`v0.5.95`**, mismo código que `v0.5.94`) dejó con seeding activo
+(~1 MB/s) CPU 1,12 s/5 s, VmRSS ~23,6 MB, 17 hilos (8 `lphant-bt`),
+`MemoryCurrent` 239 MB (anon ~15 MB + 219 MB de page cache de seeding),
+`read_bytes` 7,25 MB/5 s, `Startup diag` exact=8/grace=1/miss=1/hashed 82 B,
+hashset eDonkey de 15 partes con MD4 raíz verificado, subida eDonkey de
+184.320 B con `uploaded.stats` debounced, `/metrics` (38 líneas
+`lphant_*`)/`status`/API v1/SSE/MCP, `config.xml` intacto y backups a 2; la
+verificación anterior (**`v0.5.88`**) dejó 12 hilos/4 `lphant-bt`, VmRSS
+~20 MB, `MemoryCurrent` ~38,9 MB, `read_bytes` ~26,3 MB plano, CPU 0.50 s/5 s,
 seeding activo y `/metrics`/API v1/MCP/backups, además de workers
 Tokio/librqbit acotados a 2–4 (`BTWorkerThreads`,
 `max_blocking_threads`, `runtime_worker_threads` de librqbit e hilos

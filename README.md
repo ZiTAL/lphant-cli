@@ -53,6 +53,18 @@ principio, duplicándose hasta 30 s sin cambios y volviendo a 2 s al detectar
 altas, borrados, renombrados o modificaciones), sin dependencias nuevas y
 manteniendo el refresco en caliente. Con **623 tests** en verde.
 
+En `0.5.95` (release publicada en GitHub el 2027-01-01) se cierra la cola de
+optimización `OPT-*` con la verificación final en `opi5` tras la caché de
+hashes eDonkey (`HashSetAnswer` de 15 partes con MD4 raíz verificado y sin
+relectura del fichero), la caché de descriptores abiertos con `pread`, el
+volcado debounced de `uploaded.stats` (subida eDonkey de 184.320 B verificada
+byte a byte), el compresor MD4 optimizado, SSE sin polling en Home/Files y el
+backoff de vigilancia 2 s → 30 s: CPU 1,12 s/5 s con seeding activo (~1 MB/s;
+0,50 s/5 s en reposo), VmRSS ~23,6 MB, 17 hilos (8 `lphant-bt`),
+`MemoryCurrent` 239 MB (anon ~15 MB y page cache de seeding), `/metrics`
+(38 líneas `lphant_*`), `status`/API v1/SSE/MCP y `config.xml` intacto; la
+cola activa de `NEXT.md` queda vacía. Con **623 tests** en verde.
+
 En `0.5.93` (release publicada en GitHub el 2027-01-01) la web deja de
 hacer polling periódico en Home y Files: usa el stream SSE
 `/api/v1/events` con `EventSource` para actualizar incrementalmente descargas,

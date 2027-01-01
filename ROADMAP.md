@@ -1,8 +1,9 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.94` publicada en GitHub y
+> Estado actual (2027-01-01): release `v0.5.95` publicada en GitHub y
 > desplegada en `opi5` (ARM64); **623 tests** en `main`;
-> **cola de optimización OPT-*** con `OPT-HASHSET-CACHE`,
+> **cola de optimización OPT-* cerrada** (sin tareas `- [ ]` en `NEXT.md`)
+> con `OPT-FINAL-VERIFY-2`, `OPT-HASHSET-CACHE`,
 > `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST`,
 > `OPT-WEB-SSE-POLL` y `OPT-WATCH-INOTIFY` completadas (caché de
 > MD4 de partes por fichero compartido, sidecar `LPHFSH2` compatible con
@@ -14,8 +15,12 @@
 > parar; compresor MD4 sin copia por bloque con rondas desenrolladas y tests
 > de equivalencia/rendimiento; Home/Files actualizados incrementalmente por
 > SSE `/api/v1/events` sin polling; backoff adaptativo de sondeo 2 s → 30 s
-> para `SharedFolders`/`BTWatchDir` con reset en altas/borrados/renombrados)
-> y 1 tarea `- [ ]` pendiente en `NEXT.md` (`OPT-FINAL-VERIFY-2`). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
+> para `SharedFolders`/`BTWatchDir` con reset en altas/borrados/renombrados;
+> verificación final en `opi5`: CPU 1,12 s/5 s con seeding activo (~1 MB/s),
+> VmRSS ~23,6 MB, 17 hilos/8 `lphant-bt`, `MemoryCurrent` 239 MB con anon
+> ~15 MB, `status`/`/metrics`/API v1/SSE/MCP, hashset eDonkey de 15 partes con
+> MD4 raíz verificado y subida eDonkey de 184.320 B con `uploaded.stats`
+> debounced, `config.xml` intacto y backups a 2). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
 > `OPT-TOKIO-WORKERS`, `OPT-CONTROL-RETRY`, `OPT-TICK-BT-SNAPSHOT`,
 > `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX` completadas: verificación final en
 > `opi5` (12 hilos/4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
@@ -91,7 +96,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.94>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.95>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -625,6 +630,43 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.95 — verificación final OPT-* y cierre de cola (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.95` publicada y el cierre
+  documental; **623 tests** en `main`; tag anotado `v0.5.95` publicado;
+  tarea `OPT-FINAL-VERIFY-2` completada y **cola activa de `NEXT.md` vacía**
+  (sin tareas `- [ ]`).
+- **Cambio**: verificación final en `opi5` de CPU, RSS, hilos,
+  `MemoryCurrent`, `read_bytes`, `/metrics`, `status`, hashset eDonkey,
+  subida eDonkey, web/API/SSE y MCP; actualización de
+  `analysis/amule-transmission-study.md` y cierre documental; sin cambios de
+  código de producción (solo bump de versión y docs).
+- **Medición** (`v0.5.94`, mismo código que `v0.5.95`, seeding activo
+  ~1 MB/s): CPU 1,12 s/5 s, VmRSS 23.648 kB (VmHWM 32.844 kB), 17 hilos
+  (8 `lphant-bt`), `MemoryCurrent` 239.214.592 B (anon 14.987.264 B; page
+  cache de seeding 219.480.064 B), `read_bytes` 7.249.920 B/5 s,
+  `Startup diag: shared cache exact=8 grace=1 miss=1 deferred=0; hashed 82 in
+  109.4 us; bt restore 34.5 ms (1 torrent(s), state initializing=1, settled
+  245.8 ms)`; `HighID: True`, `Downloaded:206358904832` (BT),
+  `Uploaded:191434752` (EDK 184.320 + BT 191.250.432), `Upload Speed:1039895
+  B/s`, `Port mapping: NAT-PMP`, `Shared offered: 5`, `Kad shared: 5
+  source(s), 29 keyword(s)`, `Disk free: 397.33 GB`, `Write limit:
+  unlimited`.
+- **Verificación funcional**: hashset eDonkey por listener `4662` (ZIP de
+  143.010.883 B → 15 partes/MD4 raíz OK; EPUB de 4.673.817 B → 1 parte, sin
+  miss adicional de caché); subida eDonkey `0..184320` del EPUB con
+  `SendingPart` byte a byte idéntico y `uploaded.stats` debounced (~1 s);
+  `/metrics` 200 autenticado (38 líneas `lphant_*`), `/api/v1/status` 200
+  JSON (`version` `0.5.94`), SSE `/api/v1/events` 200 con evento `status`
+  incremental, sin sesión 302 `/login` en IPv4/IPv6; MCP 22 herramientas y
+  `lphant_status` OK; `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`) y
+  backups podados a 2 por tipo.
+- **Tests**: **623** (sin cambios de código de producción);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- **Release**: `v0.5.95` publicada y despliegue en `opi5` verificados en el
+  cierre documental.
 
 ## Handoff post-v0.5.94 — backoff adaptativo de vigilancia (2027-01-01)
 
