@@ -26,6 +26,20 @@ GitHub el 2027-01-01).
   exactamente una instantánea y el snapshot web usa la vista inyectada;
   cobertura de `enforce_seed_ratio_from` sin `list()` adicional);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.85` publicada en GitHub (commit `ab694f4`, tag anotado,
+  CI verde `53149541642`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `2b95f1b36c2cf0b10ebb7b3ff2d759ae0b1cf77c71b967a66b9219667193a037`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `8611dd18630b5167e7db34675027a185fb0f2087788303fd5ca3d7a1ab18cbb5`,
+  backups prev93/prev94), `lphant.service` activo, web 302 `/login`
+  (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK. `MemoryCurrent` 985,407,488 B antes del
+  despliegue y 49,811,456 B a 1 s tras reiniciar (VmRSS 19,624 kB, 21 hilos),
+  `Startup diag: shared cache exact=3 grace=1 miss=0 deferred=0; hashed 0 in
+  0 ns; bt restore 49.2 ms (1 torrent(s), state initializing=1, settled
+  252.8 ms)`, `Shared offered: 4` y `Kad shared: 4 source(s), 21 keyword(s)`.
 
 ## 0.5.84 — 2027-01-01
 

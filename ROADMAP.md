@@ -620,7 +620,17 @@ verde).
 - **Tests**: **596** (+1 CLI de instantánea única y vista inyectada en web;
   cobertura de ratio desde snapshot sin `list()` extra); `fmt`/tests/
   `./tests/all.sh`/`clippy -D warnings` verdes.
-- **`opi5`**: verificación de despliegue en el cierre documental.
+- **`opi5`**: binario ARM64 `0.5.85` desplegado (SHA-256
+  `8611dd18630b5167e7db34675027a185fb0f2087788303fd5ca3d7a1ab18cbb5`,
+  backups prev93/prev94) con `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256 `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `lphant_status` por
+  MCP OK. `MemoryCurrent` medido: 985,407,488 B antes del despliegue y
+  49,811,456 B a 1 s tras reiniciar (VmRSS 19,624 kB, 21 hilos), con
+  `Startup diag: shared cache exact=3 grace=1 miss=0 deferred=0; hashed 0 in
+  0 ns; bt restore 49.2 ms (1 torrent(s), state initializing=1, settled
+  252.8 ms)`, `Shared offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)` y
+  `HighID: True`; backups podados prev93/prev94.
 
 ## Handoff post-v0.5.84 — liberar page cache tras hashes grandes (2027-01-01)
 
