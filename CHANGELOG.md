@@ -21,6 +21,21 @@ documental (publicada en GitHub el 2027-01-01).
 - Tests: **603** (sin cambios de código de producción; solo bump de versión y
   documentación/analysis); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
+- Release: `v0.5.88` publicada en GitHub (commit `93116dd`, tag anotado,
+  CI verde `53153341579`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `7fe18f80bb200bd4c7a43fd43ff6b5bc2bc3a6bd5fdbeb7b773efb943fe50a1e`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `c3908438ce8b4371cf773921a5c35805d752487a9809d7b4811174390f50f038`,
+  backups prev96/prev97), `lphant.service` activo, web 302 `/login`
+  (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 4`,
+  `Kad shared: 4 source(s), 21 keyword(s)`, seeding activo `Uploaded:1376256`/
+  `Upload Speed:226851`). Reinicio verificado: `MemoryCurrent` 13,991,936 B a
+  1 s y 21,291,008 B a 10 s, VmRSS 20,420 kB, 16 hilos (8 `lphant-bt`; 4 tras
+  asentarse), CPU 0.44 s/5 s, `read_bytes` 5,386,240 B a 1 s y 8,220,672 B a
+  10 s; backups podados prev96/prev97.
 
 ## 0.5.87 — 2027-01-01
 

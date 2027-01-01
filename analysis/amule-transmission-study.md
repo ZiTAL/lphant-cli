@@ -156,3 +156,8 @@ activa de `NEXT.md` ni código de producción sin cobertura en el workspace.
   `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
   `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`) y
   backups podados a 2 por tipo.
+- Repliegue final `v0.5.88` (mismo código que `v0.5.87`, 2027-01-01):
+  `MemoryCurrent` 13,991,936 B a 1 s y 21,291,008 B a 10 s, VmRSS 20,420 kB,
+  16 hilos (8 `lphant-bt`; 4 tras asentarse), CPU 0.44 s/5 s, `read_bytes`
+  5,386,240 B a 1 s y 8,220,672 B a 10 s, seeding activo (`Uploaded:1376256`,
+  `Upload Speed:226851 B/s`), backups prev96/prev97.
