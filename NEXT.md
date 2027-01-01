@@ -302,6 +302,26 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.91 (2027-01-01)
+- Release `v0.5.91` publicada en GitHub (commit `eb99680`, tag anotado,
+  CI verde `53203308061`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `7c5c5f8aeb67d5e2b6595edd6ca89776813c8995684b3097ce931d411056d4af`);
+  tarea OPT-UPLOAD-STATS-DEBOUNCE completada (contadores en memoria
+  `UploadStats`, volcado debounced de `uploaded.stats` cada 1 s y flush al
+  parar sin escribir por bloque; 616 tests). Quedan 4 tareas `- [ ]` activas
+  en la cola.
+- `opi5` (ARM64) actualizado a `0.5.91` (SHA-256
+  `08f61bba70355f9051ba6be093f8224574f6e4e529f48e753df3a65fd125d1ea`,
+  backups binario prev99/prev100 y config prev98/prev99): servicio activo, web
+  302 `/login` (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
+  `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:3031040`,
+  `Disk free: 397.43 GB`, `Write limit: unlimited`); backups podados a 2 por
+  tipo.
+
 ### Cierre v0.5.90 (2027-01-01)
 - Release `v0.5.90` publicada en GitHub (commit `9a27b66`, tag anotado,
   CI verde `53202126751`) con paquete `lphant-engine-20270101.tar.gz`

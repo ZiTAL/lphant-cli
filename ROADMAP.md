@@ -638,7 +638,19 @@ verde).
   servicio activo; `serves_shared_files` comprueba ausencia de escritura por
   bloque y persistencia al parar); `fmt`/tests/`./tests/all.sh`/`clippy
   -D warnings` verdes.
-- **Release**: `v0.5.91`: pendiente de cierre documental tras CI/despliegue.
+- **Release**: `v0.5.91` publicada en GitHub (commit `eb99680`, tag anotado,
+  CI verde `53203308061`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `7c5c5f8aeb67d5e2b6595edd6ca89776813c8995684b3097ce931d411056d4af`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `08f61bba70355f9051ba6be093f8224574f6e4e529f48e753df3a65fd125d1ea`,
+  backups binario prev99/prev100 y config prev98/prev99): servicio activo, web
+  302 `/login` (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
+  `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:3031040`,
+  `Disk free: 397.43 GB`, `Write limit: unlimited`).
 
 ## Handoff post-v0.5.90 — caché LRU de ficheros compartidos abiertos (2027-01-01)
 
