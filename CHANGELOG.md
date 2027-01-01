@@ -1,3 +1,31 @@
+## 0.5.77 — 2027-01-01
+
+Release que añade la preasignación opcional de `.part` y ficheros híbridos
+con `PreallocateFiles` (publicada en GitHub el 2027-01-01).
+
+### Added
+- Nueva propiedad booleana `PreallocateFiles` (default `False`; esquema de
+  configs nuevas pasa a 53 claves), grupo **Files** en la web.
+- `PartFileStore::open_with_preallocate` y `HybridFile::open_with_preallocate`
+  reservan el rango completo con `posix_fallocate` al crear un `.part` o
+  fichero híbrido nuevo cuando la opción está activa; si el sistema o
+  filesystem no lo soporta (o falta espacio) se cae de forma segura a un
+  `set_len` sparse. Las configs existentes sin la clave no se reescriben y
+  conservan el comportamiento sparse.
+- La preasignación se aplica a la persistencia de cola eDonkey
+  (`save_to_dir`/`save_pending_to_dir` con variante `_with_preallocate`),
+  descargas directas, `Ed2kConfig.preallocate_files` y el `.part` híbrido
+  (eDonkey/BitTorrent); nunca reasigna ni trunca ficheros reanudados, preserva
+  fastresume, cancelación/borrado y las comprobaciones de espacio en disco.
+
+### Changed
+- Tests: **569** (+6: preasignación/fallback y reanudación en core,
+  persistencia de cola eDonkey, ciclo creación/reanudación/borrado híbrido,
+  ciclo de vida `.part` con guard de disco y config legada sin reescribir);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.77` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256 `3e21ed9276bd327d9ac02366ddb7fa2983948fd95f7e6ec0cf356fc06e163eb2`).
+
 ## 0.5.76 — 2027-01-01
 
 Release que añade el límite de escritura compartido `MaxWriteRate` para

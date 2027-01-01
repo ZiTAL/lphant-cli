@@ -419,6 +419,18 @@ impl DownloadQueue {
     /// contents are preserved) and the `.met` is written to a temporary
     /// file that is then renamed over `{NNN}.part.met`.
     pub fn save_to_dir(&self, dir: &Path, date: u32) -> io::Result<()> {
+        self.save_to_dir_with_preallocate(dir, date, false)
+    }
+
+    /// Like [`Self::save_to_dir`], optionally preallocating new `.part`
+    /// files to their full size. Existing/resumed `.part` files keep their
+    /// contents and are only extended sparsely when shorter.
+    pub fn save_to_dir_with_preallocate(
+        &self,
+        dir: &Path,
+        date: u32,
+        preallocate: bool,
+    ) -> io::Result<()> {
         fs::create_dir_all(dir)?;
         let (mut taken, mut by_hash) = scan_download_dir(dir)?;
         let mut used: BTreeSet<String> = BTreeSet::new();
@@ -435,7 +447,7 @@ impl DownloadQueue {
 
             let part_path = dir.join(format!("{stem}.part"));
             {
-                let mut store = PartFileStore::open(&part_path)?;
+                let mut store = PartFileStore::open_with_preallocate(&part_path, preallocate)?;
                 if store.len() != download.size {
                     store.set_len(download.size)?;
                 }
@@ -458,6 +470,17 @@ impl DownloadQueue {
     /// Completed files have been renamed to their final name and their
     /// `.part.met` metadata removed, so they must not be recreated.
     pub fn save_pending_to_dir(&self, dir: &Path, date: u32) -> io::Result<()> {
+        self.save_pending_to_dir_with_preallocate(dir, date, false)
+    }
+
+    /// Like [`Self::save_pending_to_dir`], with optional preallocation of
+    /// newly created `.part` files.
+    pub fn save_pending_to_dir_with_preallocate(
+        &self,
+        dir: &Path,
+        date: u32,
+        preallocate: bool,
+    ) -> io::Result<()> {
         let pending = Self {
             downloads: self
                 .downloads
@@ -466,7 +489,7 @@ impl DownloadQueue {
                 .cloned()
                 .collect(),
         };
-        pending.save_to_dir(dir, date)
+        pending.save_to_dir_with_preallocate(dir, date, preallocate)
     }
 
     /// Loads the queue saved in `dir` (see [`Self::save_to_dir`]).
@@ -889,6 +912,41 @@ mod tests {
         assert!(!dir.join("004.part").exists());
         assert!(!dir.join("004.part.met").exists());
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn save_to_dir_preallocates_new_part_and_preserves_resumed_data() {
+        let dir = unique_temp_dir("prealloc");
+        let mut download = Download::new([0x71; 16], 64 * 1024, vec![[0x72; 16]]);
+        download.name = "prealloc.bin".into();
+        let mut queue = DownloadQueue::new();
+        queue.add(download);
+
+        queue
+            .save_to_dir_with_preallocate(&dir, 1_700_000_000, true)
+            .unwrap();
+        let part = dir.join("001.part");
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 64 * 1024);
+        {
+            let mut store = PartFileStore::open(&part).unwrap();
+            store.write_at(512, b"resume").unwrap();
+        }
+
+        // Re-saving a resumed queue keeps the same stem and existing bytes.
+        queue
+            .save_to_dir_with_preallocate(&dir, 1_700_000_100, true)
+            .unwrap();
+        assert!(!dir.join("002.part").exists());
+        let mut store = PartFileStore::open(&part).unwrap();
+        assert_eq!(store.len(), 64 * 1024);
+        assert_eq!(store.read_at(512, 6).unwrap(), b"resume");
+        drop(store);
+
+        // Removing the pair releases the preallocated part and its metadata.
+        std::fs::remove_file(&part).unwrap();
+        std::fs::remove_file(dir.join("001.part.met")).unwrap();
+        assert!(!part.exists());
         std::fs::remove_dir_all(&dir).ok();
     }
 

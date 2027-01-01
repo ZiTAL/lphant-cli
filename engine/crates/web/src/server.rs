@@ -6260,7 +6260,9 @@ fn config_group(key: &str) -> ConfigGroup {
         "UPNPEnabled" | "IPFilterEnabled" | "MaxDownloadRate" | "MaxUploadRate"
         | "MaxWriteRate" | "AltSpeedEnabled" | "AltDownloadRate" | "AltUploadRate"
         | "AltScheduleStart" | "AltScheduleEnd" | "AltScheduleDays" => ConfigGroup::Network,
-        "SharedFolders" | "TempFolders" | "AllowViewShared" => ConfigGroup::Files,
+        "SharedFolders" | "TempFolders" | "AllowViewShared" | "PreallocateFiles" => {
+            ConfigGroup::Files
+        }
         "WebInterfaceEnabled"
         | "WebInterfacePort"
         | "Language"

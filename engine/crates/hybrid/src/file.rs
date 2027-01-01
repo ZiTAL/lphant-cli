@@ -11,6 +11,7 @@ use lphant_bittorrent::TorrentInfo;
 use lphant_core::ed2k::PART_SIZE;
 use lphant_core::gaps::GapList;
 use lphant_core::md4::md4;
+use lphant_core::partfile::set_len_preallocated;
 use lphant_core::rate_limit::TokenBucket;
 use lphant_ed2k::Download;
 use lphant_ed2k::SharedDownload;
@@ -139,19 +140,44 @@ pub struct HybridFile {
 
 impl HybridFile {
     pub fn open(spec: HybridSpec, path: impl AsRef<Path>) -> io::Result<Arc<Self>> {
+        Self::open_with_preallocate(spec, path, false)
+    }
+
+    /// Like [`Self::open`], optionally preallocating a newly created shared
+    /// file to its full size. Existing files (resume/fastresume) are never
+    /// reallocated or rewritten; only a mismatched length is adjusted.
+    pub fn open_with_preallocate(
+        spec: HybridSpec,
+        path: impl AsRef<Path>,
+        preallocate: bool,
+    ) -> io::Result<Arc<Self>> {
         let path = path.as_ref().to_path_buf();
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)?;
             }
         }
-        let file = OpenOptions::new()
+        let (file, created) = match OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)?;
-        if file.metadata()?.len() != spec.size {
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => (file, true),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let file = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&path)?;
+                (file, false)
+            }
+            Err(error) => return Err(error),
+        };
+        if created {
+            set_len_preallocated(&file, spec.size, preallocate)?;
+        } else if file.metadata()?.len() != spec.size {
             file.set_len(spec.size)?;
         }
         let chunk_count = spec.chunk_count();
@@ -957,6 +983,38 @@ mod tests {
         assert!(reopened.is_complete());
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(state_path);
+    }
+
+    #[test]
+    fn preallocated_hybrid_file_creates_resumes_and_deletes_cleanly() {
+        let data = data_of_len(64 * 1024);
+        let path = temp_path("prealloc");
+        let torrent = torrent_for("file.bin", &data, 16 * 1024, None);
+        let spec =
+            HybridSpec::from_parts("file.bin".into(), data.len() as u64, md4(&data), &torrent)
+                .unwrap();
+        let file = HybridFile::open_with_preallocate(spec.clone(), &path, true).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 64 * 1024);
+        file.write_source(HybridSource::Edk, 0, &data[..32 * 1024])
+            .unwrap();
+        let state_path = file.state_path();
+        drop(file);
+
+        let reopened = HybridFile::open_with_preallocate(spec, &path, true).unwrap();
+        assert_eq!(reopened.stats().progress_bytes, 32 * 1024);
+        while let Some((piece, begin, len)) = reopened.next_bt_work() {
+            let offset = piece as usize * 16 * 1024 + begin as usize;
+            reopened
+                .write_bt_block(piece, begin, &data[offset..offset + len as usize])
+                .unwrap();
+        }
+        assert!(reopened.is_complete());
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        drop(reopened);
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&state_path).unwrap();
+        assert!(!path.exists());
     }
 
     #[test]

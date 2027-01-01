@@ -73,6 +73,8 @@ pub struct Ed2kConfig {
     pub upload_limiter: Option<Arc<TokenBucket>>,
     /// Shared disk-write limiter for downloaded payload bytes.
     pub write_limiter: Option<Arc<TokenBucket>>,
+    /// Preallocate new `.part` files to their full size instead of sparse.
+    pub preallocate_files: bool,
     /// Optional file used to persist per-file uploaded byte counters.
     pub upload_stats_path: Option<PathBuf>,
     /// Maximum sources kept per file (0 = unlimited).
@@ -97,6 +99,7 @@ impl Ed2kConfig {
             download_limiter: None,
             upload_limiter: None,
             write_limiter: None,
+            preallocate_files: false,
             upload_stats_path: None,
             max_sources_per_file: 20,
             ip_filter: None,
@@ -1571,6 +1574,7 @@ fn session_loop(
                         let download_limiter = config.download_limiter.clone();
                         let upload_limiter = config.upload_limiter.clone();
                         let write_limiter = config.write_limiter.clone();
+                        let preallocate_files = config.preallocate_files;
                         let max_sources_per_file = config.max_sources_per_file;
                         let ip_filter = config.ip_filter.clone();
                         let client_id = lock(status).client_id.unwrap_or(0);
@@ -1618,6 +1622,7 @@ fn session_loop(
                                     download_limiter,
                                     upload_limiter,
                                     write_limiter,
+                                    preallocate_files,
                                     max_sources_per_file,
                                     shared,
                                     ip_filter,
@@ -2590,13 +2595,14 @@ fn transfer_worker(
     download_limiter: Option<Arc<TokenBucket>>,
     upload_limiter: Option<Arc<TokenBucket>>,
     write_limiter: Option<Arc<TokenBucket>>,
+    preallocate_files: bool,
     max_sources_per_file: usize,
     shared: Option<Arc<dyn SharedDownload>>,
     ip_filter: Option<IpFilterHandle>,
 ) {
     let file_hash = download.file_hash;
     if shared.is_none() {
-        match PartFileStore::open(&part_path) {
+        match PartFileStore::open_with_preallocate(&part_path, preallocate_files) {
             Ok(mut store) => {
                 let _ = store.set_len(download.size);
             }

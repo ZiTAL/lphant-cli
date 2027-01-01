@@ -1764,7 +1764,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
 #[test]
 fn config_catalog_covers_all_default_keys() {
     let config = lphant_core::config::Config::lphant_defaults();
-    assert_eq!(config.properties.len(), 52);
+    assert_eq!(config.properties.len(), 53);
     assert!(config.get("StartNextStoppedFile").is_none());
     for property in &config.properties {
         assert!(
@@ -1826,6 +1826,8 @@ fn config_catalog_covers_all_default_keys() {
     assert_eq!(config_group("Language"), ConfigGroup::Others);
     assert_eq!(config_group("MessageFilter"), ConfigGroup::Others);
     assert_eq!(config_group("TempFolders"), ConfigGroup::Files);
+    assert_eq!(config_group("PreallocateFiles"), ConfigGroup::Files);
+    assert_eq!(config_label("PreallocateFiles"), "Preallocate Files");
     assert_eq!(config_group("ID"), ConfigGroup::Runtime);
     assert_eq!(config_group("UserName"), ConfigGroup::Ed2k);
     assert_eq!(config_group("RemotePassword"), ConfigGroup::Others);

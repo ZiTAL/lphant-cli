@@ -3,8 +3,13 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2027-01-01): port completado en la versión `0.5.76` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.76` añade
+(2027-01-01): port completado en la versión `0.5.77` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.77` añade
+`PreallocateFiles` (booleano, default `False`, grupo **Files**) para
+preasignar el tamaño completo de `.part` y ficheros híbridos nuevos con
+`posix_fallocate` y fallback sparse seguro, sin reasignar ficheros reanudados
+ni romper fastresume/cancelación/límites de disco (53 claves en configs
+nuevas); `0.5.76` añade
 el límite compartido de escritura `MaxWriteRate` (KB/s, `0` = ilimitado) para
 descargas eDonkey e híbridas eDonkey/BitTorrent, con `Write limit` en `status`
 y métricas `lphant_write_limit_bytes_per_second`/`lphant_write_bytes_total`
@@ -110,7 +115,7 @@ logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
 | `crates/core` | MD4 (RFC 1320), hashing ed2k (partes y crumbs) | ✅ con tests |
 | `crates/core` | `config.xml` (lectura/escritura, tipos 1.01/3.51) | ✅ con tests |
 | `crates/core` | `RateLimiter` compartido (token bucket + reparto justo eDonkey/BitTorrent) | ✅ con tests |
-| `crates/core` | `GapList` y `.part` store posicional | ✅ con tests |
+| `crates/core` | `GapList` y `.part` store posicional (preasignación opcional con fallback sparse) | ✅ con tests |
 | `crates/ipfilter` | IP filter/blocklist DAT IPv4/IPv6, P2P, CIDR, gzip y handle en caliente | ✅ con tests |
 | `crates/portmap` | NAT-PMP y UPnP IGD (SSDP, SOAP, leases, renovación y borrado) | ✅ con tests |
 | `crates/ed2k` | Constantes del protocolo eDonkey/eMule | ✅ con tests |
@@ -253,15 +258,16 @@ previos):
   El CLI
   usa siempre un `config.xml`: `--config PATH` o por defecto
   `$XDG_CONFIG_HOME/lphant/config.xml` (`~/.config/lphant/config.xml`); si no
-  existe se crea con las 52 claves por defecto (claves estándar vigentes +
+  existe se crea con las 53 claves por defecto (claves estándar vigentes +
   `BTListenPort`, puerto BitTorrent por defecto 51413, `HybridListenPort`,
   puerto del listener de seeding híbrido, 0 = efímero y configurable con
   `--hybrid-port` o `setconfig HybridListenPort <puerto>`; debe ser distinto
-  de `BTListenPort`, y `MaxWriteRate`, límite de escritura en KB/s, 0 =
-  ilimitado; las opciones obsoletas
+  de `BTListenPort`, `MaxWriteRate`, límite de escritura en KB/s, 0 =
+  ilimitado, y `PreallocateFiles`, preasignación de `.part`/híbridos nuevos
+  con `posix_fallocate` y fallback sparse, default `False`; las opciones obsoletas
   legadas se eliminan al migrar configs existentes, que reciben
   `HybridListenPort=0` si faltaba y mantienen intactas las que no incluyen
-  `MaxWriteRate`, comportándose como ilimitadas). Las
+  `MaxWriteRate` (ilimitadas) ni `PreallocateFiles` (sparse)). Las
   **eDonkey Username** (`UserName`) se edita en **Config → eDonkey / Kad**
   (auto-save; `POST /status/username` queda como alias legacy). En la tarjeta
   **Runtime** de `/status` las claves `ID`, `UserName`, `KadID` y `KadIP` se

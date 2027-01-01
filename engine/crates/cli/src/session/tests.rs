@@ -4123,7 +4123,7 @@ fn web_snapshot_maps_server_priority_and_connection_defaults() {
 #[test]
 fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
     let mut session = Session::load(None, None);
-    assert_eq!(session.config.properties.len(), 52);
+    assert_eq!(session.config.properties.len(), 53);
     assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
     assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
     // `AutoReconnectKad` defaults to True, so loading starts Kad on
@@ -4163,11 +4163,15 @@ fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
         "{config_text}"
     );
     assert!(config_text.contains("MaxWriteRate = 0"), "{config_text}");
+    assert!(
+        config_text.contains("PreallocateFiles = False"),
+        "{config_text}"
+    );
 
     session.start_web(0, None).unwrap();
     let snapshot = session.web_snapshot();
-    assert_eq!(snapshot.config.len(), 52);
-    assert_eq!(snapshot.config_types.len(), 52);
+    assert_eq!(snapshot.config.len(), 53);
+    assert_eq!(snapshot.config_types.len(), 53);
     assert!(snapshot
         .config_types
         .iter()
@@ -4208,7 +4212,7 @@ fn config_file_is_created_with_defaults_when_missing() {
     assert_eq!(session.config_error, None);
     assert!(path.exists());
     let created = Config::parse_file(&path).unwrap();
-    assert_eq!(created.properties.len(), 52);
+    assert_eq!(created.properties.len(), 53);
     assert_eq!(created.get_ushort("TCPPort"), Some(4662));
     assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
 
@@ -4345,7 +4349,7 @@ fn corrupt_config_file_is_reported_and_preserved() {
         .config_error
         .as_deref()
         .is_some_and(|message| message.contains("load")));
-    assert_eq!(session.config.properties.len(), 52);
+    assert_eq!(session.config.properties.len(), 53);
     assert_eq!(std::fs::read(&path).unwrap(), broken);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -5009,6 +5013,75 @@ fn write_limit_calculation_and_tick_apply_config_changes() {
     session.tick();
     assert_eq!(session.rate.total_write_bps, Some(48 * 1024));
     assert_eq!(session.rate.write_limiter.limit_bps(), Some(48 * 1024));
+}
+
+#[test]
+fn preallocate_files_controls_part_lifecycle_and_respects_disk_checks() {
+    let dir = unique_path("preallocate-parts");
+    let temp_dir = dir.join(".tmp");
+    let mut config = Config::new("0.02");
+    config.set("PreallocateFiles", "bool", Value::Bool(true));
+    let mut session = Session::new(config, Vec::new());
+    session.download_dir = Some(dir.clone());
+
+    let output = session.set_config_value("PreallocateFiles", "true");
+    assert_eq!(output, "PreallocateFiles = True\n");
+    assert_eq!(session.config.get_bool("PreallocateFiles"), Some(true));
+
+    let size = 64 * 1024u64;
+    let link = sample_link("prealloc.bin", 0x6A, size);
+    let output = session.add_link(&link);
+    assert!(output.contains("Added prealloc.bin"), "{output}");
+    let part = temp_dir.join("001.part");
+    assert_eq!(std::fs::metadata(&part).unwrap().len(), size);
+    {
+        let mut store = PartFileStore::open(&part).unwrap();
+        store.write_at(256, b"keep").unwrap();
+    }
+
+    // Resuming/re-saving the queue preserves the existing .part bytes.
+    session.persist_downloads().unwrap();
+    assert!(!temp_dir.join("002.part").exists());
+    let mut store = PartFileStore::open(&part).unwrap();
+    assert_eq!(store.read_at(256, 4).unwrap(), b"keep");
+    drop(store);
+
+    // Even with preallocation enabled the disk-space guard still applies.
+    let huge = Download::new([0x6B; 16], u64::MAX / 2, Vec::new());
+    let error = session
+        .check_disk_for(&huge, &temp_dir.join("huge.part"))
+        .unwrap_err();
+    assert!(error.contains("insufficient disk space"), "{error}");
+
+    // Cancelling removes the preallocated .part and its .part.met sidecar.
+    let output = session.cancel_download(0);
+    assert!(output.contains("cancelled prealloc.bin"), "{output}");
+    assert!(!part.exists());
+    assert!(!temp_dir.join("001.part.met").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn existing_config_without_preallocate_files_stays_sparse_and_untouched() {
+    let dir = unique_path("config-prealloc-legacy");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("MaxConnections", "int", Value::Int(111));
+    config.set("BTListenPort", "ushort", Value::UShort(51413));
+    config.set("HybridListenPort", "ushort", Value::UShort(0));
+    config.write_file(&path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    assert!(ensure_config_file(&path).is_ok());
+    let loaded = Config::parse_file(&path).unwrap();
+    assert_eq!(loaded.get("PreallocateFiles"), None);
+    let session = Session::load(Some(&path), None);
+    assert_eq!(session.config_error, None);
+    assert!(!session.preallocate_files());
+    // Existing configs without PreallocateFiles are not rewritten on load,
+    // so deployed config.xml files keep their bytes.
+    assert_eq!(before, std::fs::read(&path).unwrap());
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

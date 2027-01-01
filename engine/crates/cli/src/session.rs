@@ -1091,6 +1091,7 @@ impl Session {
             config.download_limiter = Some(edk_download_limiter);
             config.upload_limiter = Some(edk_upload_limiter);
             config.write_limiter = Some(write_limiter);
+            config.preallocate_files = self.preallocate_files();
             config.upload_stats_path = self
                 .download_dir
                 .as_ref()
@@ -1762,6 +1763,10 @@ impl Session {
             || self.first_config_path("TempFolders").is_some()
     }
 
+    fn preallocate_files(&self) -> bool {
+        self.config.get_bool("PreallocateFiles").unwrap_or(false)
+    }
+
     fn file_notes_path(&self) -> Option<PathBuf> {
         let config_path = self.config_path.as_ref()?;
         Some(
@@ -1839,7 +1844,7 @@ impl Session {
         let dir = self.temp_download_dir();
         fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
         self.downloads
-            .save_pending_to_dir(&dir, now_secs())
+            .save_pending_to_dir_with_preallocate(&dir, now_secs(), self.preallocate_files())
             .map_err(|error| error.to_string())
     }
 
@@ -1946,7 +1951,9 @@ impl Session {
                     .entry(hash)
                     .or_insert(Network::Torrent);
             }
-            let Ok(file) = HybridFile::open(spec.clone(), &part_path) else {
+            let preallocate = self.preallocate_files();
+            let Ok(file) = HybridFile::open_with_preallocate(spec.clone(), &part_path, preallocate)
+            else {
                 continue;
             };
             file.set_write_limiter(Arc::clone(&self.rate.write_limiter));
@@ -2499,16 +2506,24 @@ impl Session {
             .downloads
             .store_path_for(&work_dir, &download)
             .map_err(|error| error.to_string())?;
-        let created_path = !path.exists();
-        let mut store = match PartFileStore::open(&path) {
+        let existed_before = path.exists();
+        let preallocate = self.preallocate_files();
+        let mut store = match PartFileStore::open_with_preallocate(&path, preallocate) {
             Ok(store) => store,
             Err(error) => {
-                if created_path {
+                if !existed_before {
                     remove_part_files(&path);
                 }
                 return Err(error.to_string());
             }
         };
+        let created_path = store.created();
+        if created_path && preallocate {
+            if let Err(error) = store.set_len(download.size) {
+                remove_part_files(&path);
+                return Err(error.to_string());
+            }
+        }
 
         let fetch_result = (|| -> Result<(usize, SocketAddrV4), String> {
             let mut fetched = None;
@@ -3628,7 +3643,8 @@ impl Session {
                 return format!("attach: {error}\n");
             }
         };
-        let file = match HybridFile::open(spec.clone(), &part_path) {
+        let preallocate = self.preallocate_files();
+        let file = match HybridFile::open_with_preallocate(spec.clone(), &part_path, preallocate) {
             Ok(file) => {
                 file.set_write_limiter(Arc::clone(&self.rate.write_limiter));
                 file

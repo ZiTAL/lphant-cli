@@ -1862,3 +1862,23 @@ release/tag/publicación o decisión de producto, el agente imprime
   (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
   4 source(s), 21 keyword(s)`, `Disk free: 399.97 GB`, `Write limit:
   unlimited`, `lphant_status` por MCP OK, backups podados prev84/prev85.
+
+## CE. Preasignación opcional de `.part` e híbridos `PreallocateFiles` (2027-01-01) — [x]
+
+- Nueva propiedad booleana `PreallocateFiles` (default `False`; 53 claves en
+  configs nuevas), grupo **Files**. Las configs existentes sin la clave no se
+  reescriben y quedan en modo sparse.
+- `lphant_core::partfile::set_len_preallocated` intenta `posix_fallocate` para
+  el rango completo en ficheros nuevos y cae a `set_len` sparse si el sistema
+  o filesystem lo rechaza o falta espacio; `PartFileStore::open_with_preallocate`
+  y `HybridFile::open_with_preallocate` solo preasignan al crear y nunca
+  reasignan ni truncan ficheros reanudados.
+- Integración en la persistencia de cola eDonkey
+  (`save_to_dir`/`save_pending_to_dir` con variante `_with_preallocate`),
+  descargas directas, `Ed2kConfig.preallocate_files` (worker de transferencia)
+  y fichero híbrido compartido; se conservan fastresume, cancelación/borrado
+  de `.part`+`.part.met` y la comprobación de espacio libre previa.
+- Tests: **569** (+6: preasignación/fallback y reanudación en core,
+  persistencia de cola eDonkey, creación/reanudación/borrado híbrido, ciclo de
+  vida de `.part` con guard de disco y config legada); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.

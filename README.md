@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **563 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **569 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -37,6 +37,14 @@ forwarding** NAT-PMP/UPnP IGD (`crates/portmap`) para los puertos de
 eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
+
+En `0.5.77` (release publicada en GitHub el 2027-01-01) se añade
+`PreallocateFiles` (booleano, default `False`, grupo **Files**): al crear
+`.part` o ficheros híbridos nuevos preasigna el tamaño completo con
+`posix_fallocate` cuando está activo, con fallback seguro a sparse si el
+sistema o el espacio en disco no lo permiten. Las reanudaciones no reasignan
+ni truncan datos (fastresume/cancelación intactos), las configs existentes sin
+la clave no se reescriben y el esquema nuevo pasa a 53 claves.
 
 En `0.5.76` (release publicada en GitHub el 2027-01-01) se añade el límite de
 escritura compartido `MaxWriteRate` (`float` KB/s, `0` = ilimitado, grupo
