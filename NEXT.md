@@ -13,7 +13,7 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] OPT-TICK-BT-SNAPSHOT — Obtener una sola instantánea de `BtSession::list()` por `tick` y reutilizarla en seed ratio, seed idle, copy incoming, scripts, totales y snapshot web; evitar recorridos/locks repetidos y añadir test de que los subsistemas usan la misma vista.
 - [x] OPT-CONTROL-RETRY — Corregir `Resource temporarily unavailable (os error 11)` en el socket de control/MCP cuando el proceso está ocupado (reintentos breves/aceptación bloqueante o hilo dedicado), con tests de concurrencia y sin bloquear el bucle principal.
 - [x] OPT-TOKIO-WORKERS — Acotar workers del runtime de librqbit/Tokio a un valor razonable (2–4 o configurable) para 25 hilos actuales en `opi5`, manteniendo rendimiento de seeding; medir RSS/CPU/hilos y añadir tests/config si aplica.
-- [ ] OPT-FINAL-VERIFY — Medición final en `opi5` antes/después: CPU, RSS, `MemoryCurrent`, `read_bytes` tras reinicio, `/metrics`, `status`, API v1, MCP y backups; actualizar `analysis/amule-transmission-study.md`/docs y cerrar la cola de optimización.
+- [x] OPT-FINAL-VERIFY — Medición final en `opi5` antes/después: CPU, RSS, `MemoryCurrent`, `read_bytes` tras reinicio, `/metrics`, `status`, API v1, MCP y backups; actualizar `analysis/amule-transmission-study.md`/docs y cerrar la cola de optimización.
 - [x] API-V1-CONTROL — API REST `/api/v1` autenticada para control: `POST /api/v1/downloads/{index}/{stop|resume|cancel}`, `POST /api/v1/bittorrent/{id}/{pause|resume|remove}` (body opcional `{"delete_files":bool}`), `POST /api/v1/connect/{index}` y `POST /api/v1/disconnect`. Reutilizar la allow-list/reenvío de `/control` (socket daemon o cola foreground), devolver JSON `{ok, command, result}` con códigos 200/202/400/404/405/409, sin abrir comandos nuevos fuera de la allow-list. Tests HTTP de auth, acciones válidas/inválidas y daemon/foreground.
 - [x] API-V1-SHARED-SERVERS — API REST `/api/v1` autenticada para `POST /api/v1/shared/{hash}/priority` (`{"priority":0|1|2|3|5}`), `POST /api/v1/servers/refresh`, `POST /api/v1/servers/load` (JSON con `url` o multipart/body `server.met` reutilizando los handlers existentes) y `POST /api/v1/config/{key}` (`{"value":"..."}`) limitado a claves existentes no readonly y sin `RemotePassword`. Respuestas JSON consistentes y tests de validación/errores.
 - [x] WEB-DUALSTACK — `Session::start_web`/`WebServer::bind` deben intentar listener dual-stack IPv6/IPv4 (`[::]:port`) con fallback a `0.0.0.0:port`, exponiendo la dirección real; test local de conexión IPv4 y IPv6 cuando esté disponible y mantener todos los tests web existentes.
@@ -26,11 +26,14 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
 
 Estado actual (2027-01-01): **603 tests** en `main` (455 en `v0.5.21`, 414 en
-`v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.87`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con workers Tokio/librqbit acotados a 2–4 (`BTWorkerThreads`,
+`v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) y la cola
+de optimización OPT-* están completas (**cola activa vacía**); **`v0.5.88`**
+está publicada en GitHub y desplegada en `opi5` (ARM64) con la verificación
+final (12 hilos/4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
+`read_bytes` ~26,3 MB plano, CPU 0.50 s/5 s, seeding activo, `/metrics`/API
+v1/MCP/backups), además de workers Tokio/librqbit acotados a 2–4 (`BTWorkerThreads`,
 `max_blocking_threads`, `runtime_worker_threads` de librqbit e hilos
-`lphant-bt`), además del socket de control/MCP resiliente cuando el proceso está
+`lphant-bt`), del socket de control/MCP resiliente cuando el proceso está
 ocupado (`lphant_core::control` con reintentos por slices y timeout limpio,
 hilo aceptador dedicado y hilo lector/escritor por conexión que encola
 órdenes al bucle principal), y de una única instantánea de

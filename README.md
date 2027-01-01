@@ -38,6 +38,14 @@ eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
 
+En `0.5.88` (release publicada en GitHub el 2027-01-01) se cierra la cola de
+optimización `OPT-*` con la verificación final en `opi5` (12 hilos tras
+asentarse, 4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
+`read_bytes` ~26,3 MB plano tras reiniciar, CPU 0.50 s/5 s, seeding activo,
+`/metrics`/API v1/MCP y backups a 2) y se actualiza
+`analysis/amule-transmission-study.md`; sin tareas `- [ ]` en `NEXT.md`. Con
+**603 tests** en verde.
+
 En `0.5.87` (release publicada en GitHub el 2027-01-01) se acotan los hilos
 del runtime Tokio/librqbit: nueva clave `BTWorkerThreads` (`2..=4`, default
 `4`, 54 claves) leída por `Session::start_services`, runtime con

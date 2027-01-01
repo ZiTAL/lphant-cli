@@ -1,8 +1,9 @@
 # Estudio aMule y Transmission — ideas para lphant-cli
 
-Fecha: 2026-12-30 (actualizado en la auditoría final: 2027-01-01)
-Estado: **propuestas 1–4 y extras seleccionados implementados**; no queda
-trabajo obligatorio del roadmap y la cola activa de `NEXT.md` está vacía.
+Fecha: 2026-12-30 (actualizado en la verificación final: 2027-01-01)
+Estado: **propuestas 1–4, extras seleccionados y optimizaciones OPT-*
+completados**; no queda trabajo obligatorio del roadmap y la cola activa de
+`NEXT.md` está vacía.
 - Port forwarding NAT-PMP/UPnP IGD (`crates/portmap`) en `v0.5.52` y PCP
   RFC 6887 en `v0.5.66`.
 - IP filter/blocklist (`crates/ipfilter`) y publicación de compartidos en
@@ -117,9 +118,41 @@ código (reimplementación independiente, compatible con GPL-3.0-or-later).
    desplegado (`v0.5.59`, `v0.5.60`).
 
 Auditoría final (2027-01-01): todos los puntos anteriores tienen tests
-unitarios/mock; `./tests/all.sh` y `clippy -D warnings` en verde con **585
-tests**; `/metrics`, `/api/v1/status` y `/api/v1/config` verificados de forma
-autenticada sobre instancia local y `lphant_status` por MCP verificado contra
-`opi5` (`v0.5.81`, backups podados a 2, `config.xml` intacto). No quedan
-tareas `- [ ]` en la cola activa de `NEXT.md` ni código de producción sin
-cobertura en el workspace.
+unitarios/mock; `./tests/all.sh` y `clippy -D warnings` en verde con **603
+tests**; `/metrics` (200, 38 líneas `lphant_*`), `/api/v1/status` (200 JSON) y
+`/api/v1/config/MaxConnections` (200) verificados de forma autenticada sobre
+instancia local, `lphant_status` por MCP verificado contra `opi5`, backups
+podados a 2 y `config.xml` intacto. No quedan tareas `- [ ]` en la cola
+activa de `NEXT.md` ni código de producción sin cobertura en el workspace.
+
+## Verificación final de la cola OPT-* (2027-01-01)
+
+- **OPT-REHASH-DIAG / OPT-REHASH-FIX / OPT-FADVISE-CACHE** (`v0.5.82`–`v0.5.84`):
+  instrumentación `Startup diag`/`/metrics`/`startup_diag`, caché de
+  `SharedFolders` tolerante a `mtime` con fastresume `.bitv` validado y
+  `posix_fadvise(SEQUENTIAL/DONTNEED)` tras hashes grandes. En `opi5` el
+  arranque registra `shared cache exact=3 grace=1 miss=0 deferred=0; hashed 0
+  in 0 ns` y `read_bytes` estable en ~26.3 MB tras reiniciar (antes decenas de
+  GB al rehashear el ISO de 193 GiB).
+- **OPT-TICK-BT-SNAPSHOT** (`v0.5.85`): una sola instantánea
+  `BtSession::list()` por `tick` compartida por ratio/idle/copy/scripts/
+  totales/límites/snapshot web.
+- **OPT-CONTROL-RETRY** (`v0.5.86`): `lphant_core::control` con reintentos
+  breves y timeout limpio, hilo aceptador dedicado e hilos lector/escritor por
+  conexión; un cliente inactivo ya no bloquea `tick` ni al resto de
+  clientes/MCP y desaparece `Resource temporarily unavailable (os error 11)`.
+- **OPT-TOKIO-WORKERS** (`v0.5.87`): `BTWorkerThreads` (2–4, default 4),
+  `max_blocking_threads`, `SessionOptions::runtime_worker_threads` e hilos
+  `lphant-bt`.
+- **Medición final en `opi5`** (ARM64, `v0.5.87`, 2027-01-01): antes de
+  reiniciar `MemoryCurrent` 91,500,544 B, VmRSS 20,968 kB y 17 hilos; tras
+  reiniciar `MemoryCurrent` 35,741,696 B a 1 s / 38,895,616 B a 10 s, VmRSS
+  20,064 kB y **12 hilos** (4 `lphant-bt`; frente a 21 hilos/13-14
+  `tokio-rt-worker` en `v0.5.85` y 23 hilos en `v0.5.86`), CPU 0.50 s/5 s,
+  `read_bytes` 26,329,088 B a 1 s y plano a 5/10 s, seeding activo
+  (`Uploaded:458752`, `Upload Speed:97178 B/s`), `HighID: True`,
+  `Shared offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)`, web 302
+  `/login` IPv4/IPv6 (302 sin sesión en `/metrics` y `/api/v1/status`),
+  `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`) y
+  backups podados a 2 por tipo.

@@ -1,3 +1,27 @@
+## 0.5.88 — 2027-01-01
+
+Release de verificación final de la cola de optimización OPT-* y cierre
+documental (publicada en GitHub el 2027-01-01).
+
+### Changed
+- Verificación final en `opi5` (solo lectura + reinicio de medición) de CPU,
+  RSS, `MemoryCurrent`, `read_bytes` tras reinicio, `/metrics`, `status`,
+  API v1, MCP y backups, con actualización de
+  `analysis/amule-transmission-study.md` y cierre de la cola activa de
+  `NEXT.md` (sin tareas `- [ ]`).
+- Medición final sobre `v0.5.87` en `opi5`: 12 hilos tras asentarse (4
+  `lphant-bt`; antes 21-23), VmRSS 20,064 kB, `MemoryCurrent` 38,895,616 B a
+  10 s, CPU 0.50 s/5 s, `read_bytes` 26,329,088 B plano tras el arranque,
+  seeding activo (`Uploaded:458752`, `Upload Speed:97178 B/s`), `HighID:
+  True`, `Shared offered: 4` y `Kad shared: 4 source(s), 21 keyword(s)`.
+- Verificación autenticada local de `/metrics` (200, 38 métricas `lphant_*`),
+  `/api/v1/status` (200 JSON) y `/api/v1/config/MaxConnections` (200); sin
+  sesión `/metrics` y `/api/v1/status` redirigen 302 a `/login`; `config.xml`
+  intacto y backups podados a 2 (`prev95`/`prev96`).
+- Tests: **603** (sin cambios de código de producción; solo bump de versión y
+  documentación/analysis); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+
 ## 0.5.87 — 2027-01-01
 
 Release que acota los hilos del runtime Tokio/librqbit a un rango razonable

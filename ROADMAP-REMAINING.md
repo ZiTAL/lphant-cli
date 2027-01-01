@@ -4,10 +4,11 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual (2027-01-01): **cola de optimización activa en `NEXT.md`**
-(OPT-*); T20–T44, G1–G5, T41a–T41g, T42 y toda la cola posterior (web, red,
-API, métricas, doble pila, A4AF y auditoría final) están completadas. Última
-release: **`v0.5.87`** publicada en GitHub y desplegada en `opi5` (ARM64),
+Estado actual (2027-01-01): **cola de optimización OPT-* cerrada y cola
+activa de `NEXT.md` vacía**; T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
+posterior (web, red, API, métricas, doble pila, A4AF, auditoría final y
+optimización) están completadas. Última release: **`v0.5.88`** publicada en
+GitHub y desplegada en `opi5` (ARM64),
 con **603 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
 verdes; `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por
 tipo) verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/`
@@ -2134,3 +2135,24 @@ release/tag/publicación o decisión de producto, el agente imprime
   a ~8 s), `MemoryCurrent` 544,890,880 B antes -> 41,750,528 B a 2 s
   (47,980,544 B a ~8 s), CPU 1.23 s/5 s, `read_bytes` delta 1,884,160 B/5 s;
   backups podados prev95/prev96.
+
+## CP. Verificación final OPT-* (2027-01-01) — [x]
+
+- Medición final en `opi5` sobre `v0.5.87`: antes de reiniciar
+  `MemoryCurrent` 91,500,544 B, VmRSS 20,968 kB, 17 hilos; tras reiniciar
+  `MemoryCurrent` 35,741,696 B a 1 s / 38,895,616 B a 10 s, VmRSS 20,064 kB,
+  12 hilos (4 `lphant-bt`), CPU 0.50 s/5 s, `read_bytes` 26,329,088 B a 1 s
+  y plano a 5/10 s; seeding activo (`Uploaded:458752`, `Upload Speed:97178
+  B/s`), `HighID: True`, `Shared offered: 4`, `Kad shared: 4 source(s), 21
+  keyword(s)`.
+- Verificación web/API: `/metrics` autenticado 200 (38 líneas `lphant_*`),
+  `/api/v1/status` 200 JSON, `/api/v1/config/MaxConnections` 200; sin sesión
+  `/metrics` y `/api/v1/status` redirigen 302 a `/login`; `lphant_status` por
+  MCP OK; `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`);
+  backups podados a 2 por tipo. `analysis/amule-transmission-study.md` y docs
+  actualizados; cola activa de `NEXT.md` vacía.
+- Tests: **603** (sin cambios de código de producción);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release `v0.5.88` publicada y despliegue en `opi5` verificados en el cierre
+  documental.

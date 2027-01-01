@@ -1,10 +1,13 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.87` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **603 tests** en `main`; cola de optimización
-> activa en `NEXT.md` (OPT-*) con `OPT-TOKIO-WORKERS`,
-> `OPT-CONTROL-RETRY`, `OPT-TICK-BT-SNAPSHOT`, `OPT-FADVISE-CACHE` y
-> `OPT-REHASH-FIX` completadas: workers Tokio/librqbit acotados a 2–4 con
+> Estado actual (2027-01-01): release `v0.5.88` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **603 tests** en `main`; **cola de
+> optimización OPT-* cerrada** (sin tareas `- [ ]` en `NEXT.md`) con
+> `OPT-FINAL-VERIFY`, `OPT-TOKIO-WORKERS`, `OPT-CONTROL-RETRY`,
+> `OPT-TICK-BT-SNAPSHOT`, `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX`
+> completadas: verificación final en `opi5` (12 hilos/4 `lphant-bt`, VmRSS
+> ~20 MB, `MemoryCurrent` ~38,9 MB, `read_bytes` ~26,3 MB, CPU 0.50 s/5 s,
+> seeding activo, `/metrics`/API v1/MCP/backups), workers Tokio/librqbit acotados a 2–4 con
 > `BTWorkerThreads`, socket de control/MCP con hilo aceptador dedicado, hilos de
 > conexión y reintentos breves (`lphant_core::control`, sin `os error 11`), una sola instantánea de
 > `BtSession::list()` por `tick` reutilizada por los subsistemas y snapshot
@@ -75,7 +78,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.87>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.88>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -609,6 +612,19 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.88 — verificación final OPT-* (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.88` y cierre documental;
+  **603 tests** en `main`; tag anotado `v0.5.88` publicado; **cola activa de
+  `NEXT.md` vacía** (optimización OPT-* cerrada).
+- **Cambio**: verificación final en `opi5` de CPU, RSS, `MemoryCurrent`,
+  `read_bytes` tras reinicio, `/metrics`, `status`, API v1, MCP y backups;
+  actualización de `analysis/amule-transmission-study.md`; sin cambios de
+  código de producción.
+- **Tests**: **603** (sin cambios de código; `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes).
+- **`opi5`**: verificación de despliegue en el cierre documental.
 
 ## Handoff post-v0.5.87 — workers Tokio/librqbit acotados (2027-01-01)
 
