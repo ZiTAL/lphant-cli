@@ -5,6 +5,8 @@
 //! (SHA-256 `20fb2ff1…d10a8b`).
 
 pub mod config;
+#[cfg(unix)]
+pub mod control;
 pub mod ed2k;
 pub mod gaps;
 pub mod md4;

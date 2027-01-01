@@ -1,9 +1,11 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.85` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **596 tests** en `main`; cola de optimización
-> activa en `NEXT.md` (OPT-*) con `OPT-TICK-BT-SNAPSHOT`,
-> `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX` completadas: una sola instantánea de
+> Estado actual (2027-01-01): release `v0.5.86` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **602 tests** en `main`; cola de optimización
+> activa en `NEXT.md` (OPT-*) con `OPT-CONTROL-RETRY`,
+> `OPT-TICK-BT-SNAPSHOT`, `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX`
+> completadas: socket de control/MCP con hilo aceptador dedicado, hilos de
+> conexión y reintentos breves (`lphant_core::control`, sin `os error 11`), una sola instantánea de
 > `BtSession::list()` por `tick` reutilizada por los subsistemas y snapshot
 > web, avisos `posix_fadvise` (`SEQUENTIAL`/`DONTNEED`) tras hashes grandes de
 > 16 MiB+, gracia de `mtime` de `SharedFolders` extendida a restores lentos y
@@ -72,7 +74,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.85>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.86>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -606,6 +608,23 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.86 — socket de control/MCP resiliente (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.86` y cierre documental;
+  **602 tests** en `main`; tag anotado `v0.5.86` publicado.
+- **Cambio**: nuevo `lphant_core::control` (`connect_with_retry`, `request`,
+  riesgos reintentables, slices de 100 ms y reintento cada 25 ms) que agota
+  con `TimedOut` limpio en vez de `Resource temporarily unavailable (os error
+  11)`; `daemon::serve` usa hilo aceptador dedicado y un hilo lector/escritor
+  por conexión que encola órdenes al bucle principal, sin bloquear el `tick`
+  con clientes lentos; `ensure_not_running` no borra el socket de un daemon
+  ocupado; CLI/MCP/web comparten el cliente.
+- **Tests**: **602** (+6: 3 core de errores reintentables/slices/timeout
+  limpio; 2 CLI de 16 clientes concurrentes y cliente inactivo sin bloquear
+  el bucle principal; 1 web de 8 reenvíos concurrentes con respuestas
+  lentas); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- **`opi5`**: verificación de despliegue en el cierre documental.
 
 ## Handoff post-v0.5.85 — instantánea única BitTorrent por tick (2027-01-01)
 

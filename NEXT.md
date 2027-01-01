@@ -11,7 +11,7 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] OPT-REHASH-FIX — Eliminar la relectura/rehash completo del ISO de 193 GiB en cada reinicio: aprovechar correctamente `.bitv`/`session.json` de librqbit y/o el hash cacheado de `SharedFolders` cuando `path+size` coincidan y el `mtime` lo haya tocado el reinicio. Aceptación en `opi5`: tras reiniciar el servicio, `read_bytes` delta < 2 GB, CPU de arranque baja y `Shared offered`/Kad/BitTorrent siguen correctos; tests deterministas del caso de caché y fastresume.
 - [x] OPT-FADVISE-CACHE — Liberar page cache tras hashes secuenciales grandes (usar `posix_fadvise(POSIX_FADV_SEQUENTIAL/DONTNEED)` en `lphant-core`/CLI tras leer ficheros enormes) sin afectar seeding; medir `MemoryCurrent` en `opi5` y añadir tests/portabilidad segura (`cfg(unix)`).
 - [x] OPT-TICK-BT-SNAPSHOT — Obtener una sola instantánea de `BtSession::list()` por `tick` y reutilizarla en seed ratio, seed idle, copy incoming, scripts, totales y snapshot web; evitar recorridos/locks repetidos y añadir test de que los subsistemas usan la misma vista.
-- [ ] OPT-CONTROL-RETRY — Corregir `Resource temporarily unavailable (os error 11)` en el socket de control/MCP cuando el proceso está ocupado (reintentos breves/aceptación bloqueante o hilo dedicado), con tests de concurrencia y sin bloquear el bucle principal.
+- [x] OPT-CONTROL-RETRY — Corregir `Resource temporarily unavailable (os error 11)` en el socket de control/MCP cuando el proceso está ocupado (reintentos breves/aceptación bloqueante o hilo dedicado), con tests de concurrencia y sin bloquear el bucle principal.
 - [ ] OPT-TOKIO-WORKERS — Acotar workers del runtime de librqbit/Tokio a un valor razonable (2–4 o configurable) para 25 hilos actuales en `opi5`, manteniendo rendimiento de seeding; medir RSS/CPU/hilos y añadir tests/config si aplica.
 - [ ] OPT-FINAL-VERIFY — Medición final en `opi5` antes/después: CPU, RSS, `MemoryCurrent`, `read_bytes` tras reinicio, `/metrics`, `status`, API v1, MCP y backups; actualizar `analysis/amule-transmission-study.md`/docs y cerrar la cola de optimización.
 - [x] API-V1-CONTROL — API REST `/api/v1` autenticada para control: `POST /api/v1/downloads/{index}/{stop|resume|cancel}`, `POST /api/v1/bittorrent/{id}/{pause|resume|remove}` (body opcional `{"delete_files":bool}`), `POST /api/v1/connect/{index}` y `POST /api/v1/disconnect`. Reutilizar la allow-list/reenvío de `/control` (socket daemon o cola foreground), devolver JSON `{ok, command, result}` con códigos 200/202/400/404/405/409, sin abrir comandos nuevos fuera de la allow-list. Tests HTTP de auth, acciones válidas/inválidas y daemon/foreground.
@@ -25,10 +25,14 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] A4AF-SWAP — Implementar A4AF mínimo en `ed2k`: cuando un peer encolado para un fichero no tenga bloque/parte útil o el fichero haya quedado sin fuentes activas, reutilizar su conexión/fuente para otro fichero pendiente con fuentes comunes, con límite por peer y sin romper la cola justa de subida. Tests con peers mock y documentación del alcance.
 - [x] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
 
-Estado actual (2027-01-01): **596 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2027-01-01): **602 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.85`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con una única instantánea de `BtSession::list()` por `tick`
+completas; **`v0.5.86`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con el socket de control/MCP resiliente cuando el proceso está
+ocupado (`lphant_core::control` con reintentos por slices y timeout limpio,
+hilo aceptador dedicado y hilo lector/escritor por conexión que encola
+órdenes al bucle principal), además de una única instantánea de
+`BtSession::list()` por `tick`
 reutilizada en ratio/seed idle, copy incoming, scripts, totales, límites y
 snapshot web, además de la liberación de page cache tras hashes secuenciales
 grandes (`lphant_core::page_cache` con `posix_fadvise` `SEQUENTIAL`/`DONTNEED`

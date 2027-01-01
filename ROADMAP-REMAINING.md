@@ -7,8 +7,8 @@ build OK.
 Estado actual (2027-01-01): **cola de optimización activa en `NEXT.md`**
 (OPT-*); T20–T44, G1–G5, T41a–T41g, T42 y toda la cola posterior (web, red,
 API, métricas, doble pila, A4AF y auditoría final) están completadas. Última
-release: **`v0.5.85`** publicada en GitHub y desplegada en `opi5` (ARM64),
-con **596 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
+release: **`v0.5.86`** publicada en GitHub y desplegada en `opi5` (ARM64),
+con **602 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
 verdes; `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por
 tipo) verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/`
 no trackeado.
@@ -2072,3 +2072,23 @@ release/tag/publicación o decisión de producto, el agente imprime
   0 ns; bt restore 49.2 ms (1 torrent(s), state initializing=1, settled
   252.8 ms)`, `Shared offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)` y
   `HighID: True`; backups podados prev93/prev94.
+
+## CN. Socket de control/MCP resiliente (2027-01-01) — [x]
+
+- Nuevo módulo `lphant_core::control` con `connect_with_retry`, `request`,
+  `is_retryable`, `RETRY_INTERVAL` (25 ms) e `IO_POLL_INTERVAL` (100 ms):
+  lectura/escritura en slices breves con reintento de
+  `WouldBlock`/`Interrupted`/`TimedOut` hasta el deadline y error `TimedOut`
+  limpio en vez de `Resource temporarily unavailable (os error 11)`.
+- `daemon::serve` usa un hilo aceptador dedicado que drena conexiones sin
+  bloquear y un hilo lector/escritor por conexión que entrega la orden al
+  bucle principal por canal `mpsc`; un cliente lento o inactivo no bloquea
+  `tick` ni a otros clientes. `ensure_not_running` trata un daemon ocupado
+  como `AddrInUse` sin borrar socket/pid. `request_with_timeout` y el reenvío
+  web delegan en el cliente compartido.
+- Tests: **602** (+6: 3 core de clasificación/slices/timeout limpio, 2 CLI de
+  16 clientes concurrentes y cliente inactivo, 1 web de 8 reenvíos
+  concurrentes con respuestas lentas); `fmt`/tests/`./tests/all.sh`/`clippy
+  -D warnings` verdes.
+- Release `v0.5.86` publicada y despliegue en `opi5` verificados en el cierre
+  documental.

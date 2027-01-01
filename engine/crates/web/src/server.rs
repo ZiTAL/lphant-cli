@@ -2893,16 +2893,7 @@ fn forward_control_command_with_timeout(
 ) -> io::Result<String> {
     #[cfg(unix)]
     {
-        use std::os::unix::net::UnixStream;
-        let mut stream = UnixStream::connect(socket)?;
-        stream.set_read_timeout(Some(timeout))?;
-        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-        stream.write_all(command.as_bytes())?;
-        stream.write_all(b"\n")?;
-        stream.flush()?;
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply)?;
-        Ok(reply)
+        lphant_core::control::request(socket, command, timeout)
     }
     #[cfg(not(unix))]
     {

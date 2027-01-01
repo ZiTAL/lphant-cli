@@ -456,6 +456,46 @@ fn control_socket_timeout_allows_slow_replies() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(unix)]
+#[test]
+fn concurrent_control_forwards_complete_with_retrying_io() {
+    use std::os::unix::net::UnixListener;
+    let dir = std::env::temp_dir().join(format!(
+        "lphant-web-control-concurrent-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket_path = dir.join("control.sock");
+    let listener = UnixListener::bind(&socket_path).unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..8 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            let _ =
+                std::io::BufRead::read_line(&mut std::io::BufReader::new(&mut stream), &mut line);
+            std::thread::sleep(Duration::from_millis(60));
+            let _ = stream.write_all(b"ok\n");
+            let _ = stream.flush();
+        }
+    });
+    let mut clients = Vec::new();
+    for _ in 0..8 {
+        let socket_path = socket_path.clone();
+        clients.push(std::thread::spawn(move || {
+            forward_control_command_with_timeout(&socket_path, "status", Duration::from_secs(2))
+        }));
+    }
+    for client in clients {
+        assert_eq!(client.join().unwrap().unwrap(), "ok\n");
+    }
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn download_error_and_source_diagnostics_are_visible() {
     let state = WebState {

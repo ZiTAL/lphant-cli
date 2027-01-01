@@ -1,3 +1,34 @@
+## 0.5.86 — 2027-01-01
+
+Release que hace resiliente el socket de control/MCP cuando el proceso está
+ocupado (publicada en GitHub el 2027-01-01).
+
+### Added
+- Nuevo módulo `lphant_core::control` con cliente de socket Unix compartido
+  por CLI, MCP y web: `connect_with_retry`, `request`, `is_retryable`,
+  `RETRY_INTERVAL` (25 ms) e `IO_POLL_INTERVAL` (100 ms). Las lecturas y
+  escrituras reintentan `WouldBlock`/`Interrupted`/`TimedOut` en slices
+  breves hasta el deadline del llamante y agotan con un error `TimedOut`
+  limpio (`control socket timed out after N ms`) en lugar de exponer
+  `Resource temporarily unavailable (os error 11)`.
+- `daemon::serve` usa un hilo aceptador dedicado que drena el backlog sin
+  bloquearse y un hilo lector/escritor por conexión que entrega las órdenes a
+  la cola del bucle principal (`mpsc`), de modo que un cliente lento o sin
+  datos no bloquea el `tick` ni a otros clientes de control/MCP.
+- `ensure_not_running` usa el reintento de conexión y trata un daemon ocupado
+  como `AddrInUse` sin borrar el socket/pid file.
+
+### Changed
+- `daemon::request_with_timeout` y
+  `web::forward_control_command_with_timeout` delegan en
+  `lphant_core::control::request`; `shutdown`/`Exit` esperan el flush de
+  `bye` antes de cerrar el daemon.
+- Tests: **602** (+6: 3 core de clasificación de errores reintentables,
+  reintentos por slices y timeout limpio; 2 CLI de 16 clientes concurrentes y
+  cliente inactivo que no bloquea el bucle principal; 1 web de 8 reenvíos
+  concurrentes con respuestas lentas); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes.
+
 ## 0.5.85 — 2027-01-01
 
 Release que reduce los recorridos y bloqueos repetidos de BitTorrent durante

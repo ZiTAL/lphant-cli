@@ -12,10 +12,14 @@
 //! file in the daemon directory.
 
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::command::{parse, Command};
@@ -62,11 +66,19 @@ pub fn read_pid(paths: &DaemonPaths) -> io::Result<u32> {
 /// clears stale pid/socket files left by a dead daemon.
 fn ensure_not_running(paths: &DaemonPaths) -> io::Result<()> {
     if paths.socket.exists() {
-        match UnixStream::connect(&paths.socket) {
+        match lphant_core::control::connect_with_retry(&paths.socket, Duration::from_secs(2)) {
             Ok(_) => {
                 return Err(io::Error::new(
                     io::ErrorKind::AddrInUse,
                     "daemon already running",
+                ));
+            }
+            Err(error) if lphant_core::control::is_retryable(&error) => {
+                // Never remove a socket just because a busy daemon could not
+                // accept our probe connection in time.
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    format!("daemon appears busy: {error}"),
                 ));
             }
             Err(_) => {
@@ -116,66 +128,128 @@ pub fn serve(mut session: Session, paths: &DaemonPaths) -> io::Result<()> {
     result.and(persist_result)
 }
 
-fn run_loop(listener: &UnixListener, session: &mut Session) -> io::Result<()> {
+/// Request handed from a connection reader thread to the daemon main loop.
+struct ControlRequest {
+    line: String,
+    reply: Sender<String>,
+    written: mpsc::Receiver<()>,
+}
+
+/// Dedicated acceptor thread: drains pending connections immediately even
+/// while the main loop is busy executing a command, and hands each connection
+/// to a short-lived reader thread so a slow/idle client never blocks the main
+/// loop or the accept queue.
+fn spawn_acceptor(
+    listener: &UnixListener,
+    requests: Sender<ControlRequest>,
+    stop: Arc<AtomicBool>,
+) -> io::Result<thread::JoinHandle<()>> {
+    let listener = listener.try_clone()?;
     listener.set_nonblocking(true)?;
+    thread::Builder::new()
+        .name("lphant-control-accept".to_string())
+        .spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let requests = requests.clone();
+                        let _ = thread::Builder::new()
+                            .name("lphant-control-conn".to_string())
+                            .spawn(move || handle_connection(stream, requests));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+        })
+}
+
+/// Reads one command line and writes the main loop's reply on its own thread.
+fn handle_connection(mut stream: UnixStream, requests: Sender<ControlRequest>) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let mut reader = BufReader::new(match stream.try_clone() {
+        Ok(cloned) => cloned,
+        Err(_) => return,
+    });
+    let mut line = String::new();
+    match reader.read_line(&mut line) {
+        Ok(0) | Err(_) => return,
+        Ok(_) => {}
+    }
+    let trimmed = line.trim().to_string();
+    let (reply_tx, reply_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    if requests
+        .send(ControlRequest {
+            line: trimmed,
+            reply: reply_tx,
+            written: done_rx,
+        })
+        .is_err()
+    {
+        return;
+    }
+    if let Ok(reply) = reply_rx.recv_timeout(Duration::from_secs(30)) {
+        let _ = stream.write_all(reply.as_bytes());
+        let _ = stream.flush();
+    }
+    let _ = done_tx.send(());
+}
+
+fn run_loop(listener: &UnixListener, session: &mut Session) -> io::Result<()> {
+    let (request_tx, request_rx) = mpsc::channel::<ControlRequest>();
+    let stop = Arc::new(AtomicBool::new(false));
+    let acceptor = spawn_acceptor(listener, request_tx, Arc::clone(&stop))?;
+    let result = run_events(&request_rx, session);
+    stop.store(true, Ordering::SeqCst);
+    let _ = acceptor.join();
+    result
+}
+
+fn run_events(requests: &mpsc::Receiver<ControlRequest>, session: &mut Session) -> io::Result<()> {
     let mut last_tick = Instant::now();
     loop {
         if crate::signal::stop_requested() {
             break;
         }
-        match listener.accept() {
-            Ok((stream, _)) => {
-                stream.set_nonblocking(false)?;
-                if handle_one(stream, session)? {
-                    break;
+        let mut should_exit = false;
+        match requests.recv_timeout(Duration::from_millis(20)) {
+            Ok(request) => {
+                let trimmed = request.line.trim();
+                let (reply, exit) = if trimmed == "shutdown" {
+                    ("bye\n".to_string(), true)
+                } else {
+                    match parse(trimmed) {
+                        Ok(Command::Exit) => ("bye\n".to_string(), true),
+                        Ok(command) => (session.handle(command), false),
+                        Err(error) => (format!("error: {error}\n"), false),
+                    }
+                };
+                let _ = request.reply.send(reply);
+                if exit {
+                    // Wait for the connection thread to flush `bye` before
+                    // shutting down so `--stop` always observes the reply.
+                    let _ = request.written.recv_timeout(Duration::from_secs(2));
+                    should_exit = true;
                 }
             }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                if last_tick.elapsed() >= Duration::from_millis(200) {
-                    session.tick();
-                    last_tick = Instant::now();
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if last_tick.elapsed() >= Duration::from_millis(200) {
+            session.tick();
+            last_tick = Instant::now();
+        }
+        if should_exit {
+            break;
         }
     }
     Ok(())
-}
-
-/// Handles a single connection: reads one command line, writes the reply,
-/// and reports whether the daemon should stop.
-fn handle_one(stream: UnixStream, session: &mut Session) -> io::Result<bool> {
-    let mut reader = BufReader::new(match stream.try_clone() {
-        Ok(cloned) => cloned,
-        Err(_) => return Ok(false),
-    });
-    let mut line = String::new();
-    if reader.read_line(&mut line)? == 0 {
-        return Ok(false);
-    }
-
-    let mut stream = stream;
-    let trimmed = line.trim();
-    if trimmed == "shutdown" {
-        let _ = stream.write_all(b"bye\n");
-        let _ = stream.flush();
-        return Ok(true);
-    }
-
-    let reply = match parse(trimmed) {
-        Ok(Command::Exit) => {
-            let _ = stream.write_all(b"bye\n");
-            let _ = stream.flush();
-            return Ok(true);
-        }
-        Ok(command) => session.handle(command),
-        Err(error) => format!("error: {error}\n"),
-    };
-    let _ = stream.write_all(reply.as_bytes());
-    let _ = stream.flush();
-    Ok(false)
 }
 
 /// Sends one command line to the daemon at `socket` and reads its reply.
@@ -186,17 +260,7 @@ pub fn request(socket: &Path, line: &str) -> io::Result<String> {
 /// Like [`request`] but with a caller-chosen reply timeout (MCP searches and
 /// source lookups can legitimately exceed the normal 5 s control timeout).
 pub fn request_with_timeout(socket: &Path, line: &str, timeout: Duration) -> io::Result<String> {
-    let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.write_all(line.as_bytes())?;
-    if !line.ends_with('\n') {
-        stream.write_all(b"\n")?;
-    }
-    stream.flush()?;
-
-    let mut reply = String::new();
-    stream.read_to_string(&mut reply)?;
-    Ok(reply)
+    lphant_core::control::request(socket, line, timeout)
 }
 
 /// Asks the daemon at `socket` to shut down.
@@ -497,6 +561,57 @@ mod tests {
         server.join().unwrap().unwrap();
         assert!(!paths.socket.exists());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serve_handles_concurrent_clients() {
+        let dir = unique_temp_dir("concurrent");
+        let paths = DaemonPaths::in_dir(&dir);
+        let socket = paths.socket.clone();
+        let pid_file = paths.pid_file.clone();
+        let server_paths = paths.clone();
+        let server = std::thread::spawn(move || serve(session_with_upload(), &server_paths));
+        wait_for("daemon socket", || socket.exists() && pid_file.exists());
+
+        let mut clients = Vec::new();
+        for _ in 0..16 {
+            let socket = socket.clone();
+            clients.push(std::thread::spawn(move || {
+                request_with_timeout(&socket, "status", Duration::from_secs(5))
+            }));
+        }
+        for client in clients {
+            let reply = client.join().unwrap().expect("concurrent client reply");
+            assert!(reply.contains("Connected to: Not Connected"), "{reply}");
+        }
+
+        stop_daemon(&paths.socket).unwrap();
+        server.join().unwrap().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serve_does_not_block_on_idle_client() {
+        let dir = unique_temp_dir("idle");
+        let paths = DaemonPaths::in_dir(&dir);
+        let socket = paths.socket.clone();
+        let server_paths = paths.clone();
+        let server = std::thread::spawn(move || serve(session_with_upload(), &server_paths));
+        wait_for("daemon socket", || socket.exists());
+
+        // A client that connects but never sends a command must not stall
+        // the daemon main loop or other control/MCP clients.
+        let idle = UnixStream::connect(&socket).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+
+        let reply = request_with_timeout(&socket, "status", Duration::from_millis(1500))
+            .expect("status should not be blocked by idle client");
+        assert!(reply.contains("Connected to: Not Connected"), "{reply}");
+        drop(idle);
+
+        stop_daemon(&paths.socket).unwrap();
+        server.join().unwrap().unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 }
