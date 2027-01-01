@@ -2024,5 +2024,19 @@ release/tag/publicación o decisión de producto, el agente imprime
 - Tests: **595** (+4: umbral, avisos sobre fichero real, mapeo de errores POSIX
   y hash de fichero grande por la ruta con avisos); `fmt`/tests/
   `./tests/all.sh`/`clippy -D warnings` verdes.
-- Release `v0.5.84` publicada y despliegue en `opi5` verificados en el cierre
-  documental.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `5555f97b636683ee88c633202c6088bef4158aa79e7a28ef4ff87cfbd335abce`);
+  release `v0.5.84` publicada en GitHub (commit `69edf59`, tag anotado), CI
+  verde `53147881383`.
+- `opi5` (ARM64) actualizado a `0.5.84` (SHA-256
+  `323cb27f3c0f8096814bd16f48a511595530b1026ce23af0e6e09739a18ad481`,
+  backups prev92/prev93): servicio activo, web 302 `/login` (IPv4/IPv6),
+  `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK, `MemoryCurrent` 804,921,344 B antes del
+  despliegue y 91,758,592 B a 30 s tras reiniciar (pico 95,207,424 B;
+  112,021,504 B tras podar backups), `read_bytes` 76,541,952 B, `Startup diag:
+  shared cache exact=3 grace=1 miss=0 deferred=0; hashed 0 in 0 ns; bt restore
+  64.9 ms (1 torrent(s), state initializing=1, settled 269.1 ms)`, `Shared
+  offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)` y `HighID: True`;
+  backups podados prev92/prev93.
