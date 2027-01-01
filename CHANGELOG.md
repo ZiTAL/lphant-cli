@@ -1,3 +1,33 @@
+## 0.5.76 — 2027-01-01
+
+Release que añade el límite de escritura compartido `MaxWriteRate` para
+descargas (publicada en GitHub el 2027-01-01).
+
+### Added
+- Nueva propiedad `MaxWriteRate` (`float`, KB/s, `0` = ilimitado, default
+  `0`; esquema de configs nuevas pasa a 52 claves), grupo **Network** y
+  unidad `KB/s` en la web. Las configs existentes sin la clave no se
+  reescriben y se comportan como ilimitadas.
+- Limitador `TokenBucket` compartido de escritura aplicado a escrituras de
+  payload eDonkey (`WriteLimitedStore` sobre `PartFileStore`) e híbridas
+  eDonkey/BitTorrent (`HybridFile`, ambas redes), recalculado en `tick` y
+  `setconfig` (cambios en caliente).
+- `status` muestra `Write limit: <N> KB/s` o `Write limit: unlimited`;
+  `/metrics` expone `lphant_write_limit_bytes_per_second` y
+  `lphant_write_bytes_total`, y `/api/status` incluye
+  `write_limit_bytes_per_second` y `write_bytes`.
+- Alcance: las escrituras internas de torrents nativos gestionadas por
+  librqbit no interceptan el limitador; el presupuesto cubre descargas
+  eDonkey y el `.part` compartido híbrido (eDonkey y BitTorrent).
+
+### Changed
+- Tests: **563** (+5: cálculo de `MaxWriteRate`, token bucket compartido,
+  integración eDonkey/híbrido y defaults/migración/config web);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.76` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256
+  `fc2ab4ef9ad7cd42ceeb8ca0acba1137581005c7bd89d3bc264092aeedc95e56`).
+
 ## 0.5.75 — 2027-01-01
 
 Release que añade listener UDP dual-stack IPv6/IPv4 a Kad con fallback IPv4 y

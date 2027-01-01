@@ -1764,7 +1764,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
 #[test]
 fn config_catalog_covers_all_default_keys() {
     let config = lphant_core::config::Config::lphant_defaults();
-    assert_eq!(config.properties.len(), 51);
+    assert_eq!(config.properties.len(), 52);
     assert!(config.get("StartNextStoppedFile").is_none());
     for property in &config.properties {
         assert!(
@@ -1807,6 +1807,9 @@ fn config_catalog_covers_all_default_keys() {
     assert_eq!(config_group("IPFilterEnabled"), ConfigGroup::Network);
     assert_eq!(config_group("MaxDownloadRate"), ConfigGroup::Network);
     assert_eq!(config_group("MaxUploadRate"), ConfigGroup::Network);
+    assert_eq!(config_group("MaxWriteRate"), ConfigGroup::Network);
+    assert_eq!(config_unit("MaxWriteRate"), Some("KB/s"));
+    assert_eq!(config_label("MaxWriteRate"), "Max Write Rate");
     assert_eq!(config_group("ServerMetUri"), ConfigGroup::Others);
     assert_eq!(config_group("DownloadServerMet"), ConfigGroup::Others);
     assert_eq!(config_group("BTSeedRatio"), ConfigGroup::BitTorrent);
@@ -5190,6 +5193,8 @@ fn metrics_endpoint_renders_prometheus_gauges_behind_login() {
             retry_pending: false,
         });
         state.disk_free_bytes = Some(9_000);
+        state.write_limit_bps = Some(128 * 1024);
+        state.write_bytes = 4_096;
         state.reputation = Some(ReputationRow {
             corrupt_bytes: 300,
             banned_peers: 1,
@@ -5217,6 +5222,8 @@ fn metrics_endpoint_renders_prometheus_gauges_behind_login() {
     assert!(response.contains("lphant_download_speed_bytes_per_second 42"));
     assert!(response.contains("lphant_downloads{state=\"active\"} 1"));
     assert!(response.contains("lphant_disk_free_bytes 9000"));
+    assert!(response.contains("lphant_write_limit_bytes_per_second 131072"));
+    assert!(response.contains("lphant_write_bytes_total 4096"));
     assert!(response.contains("lphant_reputation_corrupt_bytes 300"));
     assert!(response.contains("lphant_reputation_banned_peers 1"));
     assert!(response.contains("lphant_port_forward_active 1"));

@@ -448,6 +448,10 @@ pub struct WebState {
     pub ip_filter: Option<String>,
     /// Cached free bytes on the download filesystem.
     pub disk_free_bytes: Option<u64>,
+    /// Configured shared disk-write limit in bytes/s (`None` = unlimited).
+    pub write_limit_bps: Option<u64>,
+    /// Cumulative bytes written through the shared download write limiter.
+    pub write_bytes: u64,
     /// Peer corruption reputation summary (`None` when no activity).
     pub reputation: Option<ReputationRow>,
     /// A foreground probe command is queued for the REPL loop.
@@ -500,6 +504,8 @@ impl Default for WebState {
             port_forward: None,
             ip_filter: None,
             disk_free_bytes: None,
+            write_limit_bps: None,
+            write_bytes: 0,
             reputation: None,
             bt_probe_pending: false,
             ed2k_search_query: String::new(),
@@ -6252,8 +6258,8 @@ fn config_group(key: &str) -> ConfigGroup {
         | "BTCompletedScript"
         | "BTWatchDir" => ConfigGroup::BitTorrent,
         "UPNPEnabled" | "IPFilterEnabled" | "MaxDownloadRate" | "MaxUploadRate"
-        | "AltSpeedEnabled" | "AltDownloadRate" | "AltUploadRate" | "AltScheduleStart"
-        | "AltScheduleEnd" | "AltScheduleDays" => ConfigGroup::Network,
+        | "MaxWriteRate" | "AltSpeedEnabled" | "AltDownloadRate" | "AltUploadRate"
+        | "AltScheduleStart" | "AltScheduleEnd" | "AltScheduleDays" => ConfigGroup::Network,
         "SharedFolders" | "TempFolders" | "AllowViewShared" => ConfigGroup::Files,
         "WebInterfaceEnabled"
         | "WebInterfacePort"
@@ -6388,6 +6394,7 @@ fn config_numeric_bounds(
             | "MaxSourcesPerFile"
             | "MaxDownloadRate"
             | "MaxUploadRate"
+            | "MaxWriteRate"
             | "AltDownloadRate"
             | "AltUploadRate"
             | "QueueLength"
@@ -6409,7 +6416,8 @@ fn config_numeric_bounds(
 
 fn config_unit(key: &str) -> Option<&'static str> {
     match key {
-        "MaxDownloadRate" | "MaxUploadRate" | "AltDownloadRate" | "AltUploadRate" => Some("KB/s"),
+        "MaxDownloadRate" | "MaxUploadRate" | "MaxWriteRate" | "AltDownloadRate"
+        | "AltUploadRate" => Some("KB/s"),
         "MaxConnections" | "BTMaxConnectionsTotal" => Some("connections"),
         "BTMaxConnectionsPerFile" => Some("connections/file"),
         "MaxSourcesPerFile" => Some("sources"),
@@ -6843,6 +6851,21 @@ fn render_metrics(state: &WebState) -> String {
             state.disk_free_bytes.unwrap_or(0)
         )],
     );
+    metric(
+        "lphant_write_limit_bytes_per_second",
+        "gauge",
+        "Configured shared disk-write limit in bytes per second (0 = unlimited).",
+        &[format!(
+            "lphant_write_limit_bytes_per_second {}",
+            state.write_limit_bps.unwrap_or(0)
+        )],
+    );
+    metric(
+        "lphant_write_bytes_total",
+        "counter",
+        "Cumulative bytes written through the shared download write limiter.",
+        &[format!("lphant_write_bytes_total {}", state.write_bytes)],
+    );
     let (corrupt, banned, tracked) = state
         .reputation
         .as_ref()
@@ -7142,6 +7165,10 @@ fn render_json(state: &WebState) -> String {
         .disk_free_bytes
         .map(|bytes| bytes.to_string())
         .unwrap_or_else(|| "null".to_string());
+    let write_limit = state
+        .write_limit_bps
+        .map(|bps| bps.to_string())
+        .unwrap_or_else(|| "null".to_string());
     let reputation = state
         .reputation
         .as_ref()
@@ -7153,7 +7180,7 @@ fn render_json(state: &WebState) -> String {
         })
         .unwrap_or_else(|| "null".to_string());
     format!(
-        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"hybrid_listeners\":[{}],\"auto_matches\":[{}],\"ed2k_connection\":{},\"shared\":[{}],\"disk_free_bytes\":{},\"reputation\":{}}}",
+        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"hybrid_listeners\":[{}],\"auto_matches\":[{}],\"ed2k_connection\":{},\"shared\":[{}],\"disk_free_bytes\":{},\"write_limit_bytes_per_second\":{},\"write_bytes\":{},\"reputation\":{}}}",
         escape_json(&state.version),
         downloads.join(","),
         servers.join(","),
@@ -7171,6 +7198,8 @@ fn render_json(state: &WebState) -> String {
         ed2k_connection,
         shared_files.join(","),
         disk_free,
+        write_limit,
+        state.write_bytes,
         reputation
     )
 }

@@ -11,6 +11,7 @@ use lphant_bittorrent::TorrentInfo;
 use lphant_core::ed2k::PART_SIZE;
 use lphant_core::gaps::GapList;
 use lphant_core::md4::md4;
+use lphant_core::rate_limit::TokenBucket;
 use lphant_ed2k::Download;
 use lphant_ed2k::SharedDownload;
 
@@ -133,6 +134,7 @@ pub struct HybridFile {
     spec: HybridSpec,
     path: PathBuf,
     state: Mutex<HybridState>,
+    write_limiter: Mutex<Option<Arc<TokenBucket>>>,
 }
 
 impl HybridFile {
@@ -174,6 +176,7 @@ impl HybridFile {
             spec,
             path,
             state: Mutex::new(state),
+            write_limiter: Mutex::new(None),
         });
         hybrid.load_state();
         {
@@ -190,6 +193,15 @@ impl HybridFile {
         state_path.push(".hybrid.state");
         let body = fs::read_to_string(PathBuf::from(state_path)).ok()?;
         parse_state(&body).map(|parsed| parsed.spec)
+    }
+
+    /// Attaches the session-wide disk-write budget shared with eDonkey
+    /// downloads. Both eDonkey and BitTorrent hybrid writes consume it.
+    pub fn set_write_limiter(&self, limiter: Arc<TokenBucket>) {
+        *self
+            .write_limiter
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(limiter);
     }
 
     pub fn spec(&self) -> &HybridSpec {
@@ -263,6 +275,37 @@ impl HybridFile {
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "write outside hybrid file")
             })?;
+        let limiter = self
+            .write_limiter
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(limiter) = limiter {
+            let pending = {
+                let state = self.lock_state();
+                if let Some(error) = &state.error {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, error.clone()));
+                }
+                state
+                    .missing
+                    .ranges()
+                    .iter()
+                    .filter_map(|&(gap_start, gap_end)| {
+                        let start = gap_start.max(offset);
+                        let finish = gap_end.min(end);
+                        if start < finish {
+                            Some(finish - start)
+                        } else {
+                            None
+                        }
+                    })
+                    .sum::<u64>()
+            };
+            if pending == 0 {
+                return Ok(());
+            }
+            limiter.acquire(pending);
+        }
         let mut state = self.lock_state();
         if let Some(error) = &state.error {
             return Err(io::Error::new(io::ErrorKind::InvalidData, error.clone()));
@@ -950,6 +993,36 @@ mod tests {
         let mut download = Download::new(md4(&data), data.len() as u64, vec![md4(&data)]);
         <HybridFile as SharedDownload>::sync_download(&file, &mut download);
         assert_eq!(download.gaps.ranges(), &[(32 * 1024, 64 * 1024)]);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(file.state_path());
+    }
+
+    #[test]
+    fn both_networks_consume_shared_write_budget() {
+        let data = data_of_len(64 * 1024);
+        let path = temp_path("write-budget");
+        let torrent = torrent_for("file.bin", &data, 16 * 1024, None);
+        let spec =
+            HybridSpec::from_parts("file.bin".into(), data.len() as u64, md4(&data), &torrent)
+                .unwrap();
+        let file = HybridFile::open(spec, &path).unwrap();
+        let limiter = Arc::new(TokenBucket::new(Some(10 * 1024 * 1024)));
+        file.set_write_limiter(Arc::clone(&limiter));
+        file.write_source(HybridSource::Edk, 0, &data[..32 * 1024])
+            .unwrap();
+        assert_eq!(limiter.consumed_bytes(), 32 * 1024);
+        // Duplicate bytes already present from the other network do not
+        // consume write budget.
+        file.write_source(HybridSource::Bt, 0, &data[..16 * 1024])
+            .unwrap();
+        assert_eq!(limiter.consumed_bytes(), 32 * 1024);
+        while let Some((piece, begin, len)) = file.next_bt_work() {
+            let offset = piece as usize * 16 * 1024 + begin as usize;
+            file.write_bt_block(piece, begin, &data[offset..offset + len as usize])
+                .unwrap();
+        }
+        assert!(file.is_complete());
+        assert_eq!(limiter.consumed_bytes(), 64 * 1024);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(file.state_path());
     }

@@ -437,9 +437,11 @@ fn local_clock_now() -> Option<LocalClock> {
 struct RateControl {
     total_download_bps: Option<u64>,
     total_upload_bps: Option<u64>,
+    total_write_bps: Option<u64>,
     alt_active: bool,
     edk_download_limiter: Arc<TokenBucket>,
     edk_upload_limiter: Arc<TokenBucket>,
+    write_limiter: Arc<TokenBucket>,
     bt_download_bps: Option<u64>,
     bt_upload_bps: Option<u64>,
     last_sample_at: Instant,
@@ -461,6 +463,10 @@ impl RateControl {
         }
         let bytes = (kb_per_sec * 1024.0).round();
         Some(bytes.clamp(1.0, u64::MAX as f64) as u64)
+    }
+
+    fn write_limit_bps(config: &Config) -> Option<u64> {
+        Self::parse_bps(config, "MaxWriteRate")
     }
 
     fn limits_at(config: &Config, clock: Option<LocalClock>) -> (Option<u64>, Option<u64>, bool) {
@@ -490,14 +496,17 @@ impl RateControl {
     fn new(config: &Config) -> Self {
         let (total_download_bps, total_upload_bps, alt_active) =
             Self::limits_at(config, local_clock_now());
+        let total_write_bps = Self::write_limit_bps(config);
         let (edk_down, bt_down) = allocate_rate_limits(total_download_bps, false, false, 0, 0);
         let (edk_up, bt_up) = allocate_rate_limits(total_upload_bps, false, false, 0, 0);
         Self {
             total_download_bps,
             total_upload_bps,
+            total_write_bps,
             alt_active,
             edk_download_limiter: Arc::new(TokenBucket::new(edk_down)),
             edk_upload_limiter: Arc::new(TokenBucket::new(edk_up)),
+            write_limiter: Arc::new(TokenBucket::new(total_write_bps)),
             bt_download_bps: bt_down,
             bt_upload_bps: bt_up,
             last_sample_at: Instant::now(),
@@ -514,11 +523,14 @@ impl RateControl {
 
     fn refresh_totals(&mut self, config: &Config, clock: Option<LocalClock>) -> bool {
         let (download, upload, alt_active) = Self::limits_at(config, clock);
+        let write = Self::write_limit_bps(config);
         let changed = download != self.total_download_bps
             || upload != self.total_upload_bps
+            || write != self.total_write_bps
             || alt_active != self.alt_active;
         self.total_download_bps = download;
         self.total_upload_bps = upload;
+        self.total_write_bps = write;
         self.alt_active = alt_active;
         changed
     }
@@ -1022,6 +1034,7 @@ impl Session {
         );
         let edk_download_limiter = Arc::clone(&self.rate.edk_download_limiter);
         let edk_upload_limiter = Arc::clone(&self.rate.edk_upload_limiter);
+        let write_limiter = Arc::clone(&self.rate.write_limiter);
         let bt_download_bps = self.rate.bt_download_bps;
         let bt_upload_bps = self.rate.bt_upload_bps;
         let kad_port = services.kad_port.or_else(|| {
@@ -1077,6 +1090,7 @@ impl Session {
                 .unwrap_or(20);
             config.download_limiter = Some(edk_download_limiter);
             config.upload_limiter = Some(edk_upload_limiter);
+            config.write_limiter = Some(write_limiter);
             config.upload_stats_path = self
                 .download_dir
                 .as_ref()
@@ -1583,6 +1597,8 @@ impl Session {
             error: status.last_error,
         });
         state.disk_free_bytes = self.disk_free_bytes;
+        state.write_limit_bps = self.rate.total_write_bps;
+        state.write_bytes = self.rate.write_limiter.consumed_bytes();
         state.reputation = self
             .ed2k
             .as_ref()
@@ -1933,6 +1949,7 @@ impl Session {
             let Ok(file) = HybridFile::open(spec.clone(), &part_path) else {
                 continue;
             };
+            file.set_write_limiter(Arc::clone(&self.rate.write_limiter));
             self.hybrids.insert(
                 hash,
                 HybridDownload {
@@ -2889,6 +2906,7 @@ impl Session {
             key,
             "MaxDownloadRate"
                 | "MaxUploadRate"
+                | "MaxWriteRate"
                 | "AltSpeedEnabled"
                 | "AltDownloadRate"
                 | "AltUploadRate"
@@ -3611,7 +3629,10 @@ impl Session {
             }
         };
         let file = match HybridFile::open(spec.clone(), &part_path) {
-            Ok(file) => file,
+            Ok(file) => {
+                file.set_write_limiter(Arc::clone(&self.rate.write_limiter));
+                file
+            }
             Err(error) => {
                 remove_part_files(&part_path);
                 if let Some(index) = self.downloads.find_by_hash(&hash) {
@@ -5339,6 +5360,9 @@ impl Session {
         let bt_upload = bt_upload.map(|value| value.max(1));
         self.rate.edk_download_limiter.set_limit(edk_download);
         self.rate.edk_upload_limiter.set_limit(edk_upload);
+        if self.rate.write_limiter.limit_bps() != self.rate.total_write_bps {
+            self.rate.write_limiter.set_limit(self.rate.total_write_bps);
+        }
         if (bt_download, bt_upload) != (self.rate.bt_download_bps, self.rate.bt_upload_bps) {
             if let Some(bittorrent) = self.bittorrent.clone() {
                 bittorrent.set_rate_limits(bt_download, bt_upload);
@@ -5691,6 +5715,12 @@ impl Session {
             .disk_free_bytes
             .map(|free| format!("Disk free: {}\n", size_to_string(free)))
             .unwrap_or_default();
+        let write_limit = self
+            .rate
+            .total_write_bps
+            .map(|bps| format!("{} KB/s", format_oracle_decimal(bps as f32 / 1024.0)))
+            .unwrap_or_else(|| "unlimited".to_string());
+        let write = format!("Write limit: {write_limit}\n");
         let alt_speed = if self.config.get_bool("AltSpeedEnabled").unwrap_or(false) {
             format!(
                 "Alt speeds: {} ({}–{}, {})\n",
@@ -5765,7 +5795,7 @@ impl Session {
              HighID: {high_id}\n\
              {transfer_lines}\
              Connections:{active} (EDK: {active})(BT: 0)\n\
-             {port_forward}{shared_offered}{kad_published}{reputation}{disk}{alt_speed}{ip_filter}",
+             {port_forward}{shared_offered}{kad_published}{reputation}{disk}{write}{alt_speed}{ip_filter}",
             self.downloads.len(),
         )
     }
@@ -7447,6 +7477,8 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.port_forward = snapshot.port_forward;
     target.ip_filter = snapshot.ip_filter;
     target.disk_free_bytes = snapshot.disk_free_bytes;
+    target.write_limit_bps = snapshot.write_limit_bps;
+    target.write_bytes = snapshot.write_bytes;
     target.reputation = snapshot.reputation;
 }
 

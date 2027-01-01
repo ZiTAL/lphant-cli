@@ -222,6 +222,24 @@ mod tests {
     }
 
     #[test]
+    fn token_bucket_reports_and_updates_limit_for_shared_writes() {
+        let bucket = TokenBucket::new(Some(4_096));
+        assert_eq!(bucket.limit_bps(), Some(4_096));
+        bucket.acquire(1_024);
+        assert_eq!(bucket.consumed_bytes(), 1_024);
+        bucket.set_limit(Some(8_192));
+        assert_eq!(bucket.limit_bps(), Some(8_192));
+        bucket.set_limit(None);
+        assert_eq!(bucket.limit_bps(), None);
+        bucket.acquire(512);
+        assert_eq!(bucket.consumed_bytes(), 1_536);
+        // Zero keeps the shared limiter blocked until reconfigured or disabled.
+        bucket.set_limit(Some(0));
+        assert_eq!(bucket.limit_bps(), Some(0));
+        bucket.set_limit(None);
+    }
+
+    #[test]
     fn allocates_shared_budget_fairly() {
         assert_eq!(allocate_rate_limits(None, true, true, 0, 0), (None, None));
         assert_eq!(

@@ -1835,3 +1835,20 @@ release/tag/publicación o decisión de producto, el agente imprime
   (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
   4 source(s), 21 keyword(s)`, `Disk free: 399.97 GB`, `lphant_status` por MCP
   OK, backups podados prev83/prev84.
+
+## CD. Límite de escritura compartido `MaxWriteRate` (2027-01-01) — [x]
+
+- Nueva propiedad `MaxWriteRate` (`float`, KB/s, `0` = ilimitado, default
+  `0`; 52 claves en configs nuevas, grupo **Network** y unidad `KB/s` en la
+  web). Las configs existentes sin la clave no se reescriben y quedan
+  ilimitadas.
+- `TokenBucket` compartido de escritura aplicado a escrituras de payload
+  eDonkey (`WriteLimitedStore` sobre `PartFileStore`) e híbridas
+  eDonkey/BitTorrent (`HybridFile` en ambas redes), recalculado en `tick` y
+  `setconfig`; alcance documentado (torrents nativos de librqbit no
+  interceptados).
+- `status` muestra `Write limit`, `/metrics` expone
+  `lphant_write_limit_bytes_per_second`/`lphant_write_bytes_total` y
+  `/api/status` añade `write_limit_bytes_per_second`/`write_bytes`.
+- Tests: **563** (+5); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.

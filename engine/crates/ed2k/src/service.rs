@@ -71,6 +71,8 @@ pub struct Ed2kConfig {
     pub download_limiter: Option<Arc<TokenBucket>>,
     /// Shared upload bandwidth limiter for peer transfers.
     pub upload_limiter: Option<Arc<TokenBucket>>,
+    /// Shared disk-write limiter for downloaded payload bytes.
+    pub write_limiter: Option<Arc<TokenBucket>>,
     /// Optional file used to persist per-file uploaded byte counters.
     pub upload_stats_path: Option<PathBuf>,
     /// Maximum sources kept per file (0 = unlimited).
@@ -94,6 +96,7 @@ impl Ed2kConfig {
             retry_delay: Duration::from_secs(1),
             download_limiter: None,
             upload_limiter: None,
+            write_limiter: None,
             upload_stats_path: None,
             max_sources_per_file: 20,
             ip_filter: None,
@@ -1567,6 +1570,7 @@ fn session_loop(
                         let retry_delay = config.retry_delay;
                         let download_limiter = config.download_limiter.clone();
                         let upload_limiter = config.upload_limiter.clone();
+                        let write_limiter = config.write_limiter.clone();
                         let max_sources_per_file = config.max_sources_per_file;
                         let ip_filter = config.ip_filter.clone();
                         let client_id = lock(status).client_id.unwrap_or(0);
@@ -1613,6 +1617,7 @@ fn session_loop(
                                     retry_delay,
                                     download_limiter,
                                     upload_limiter,
+                                    write_limiter,
                                     max_sources_per_file,
                                     shared,
                                     ip_filter,
@@ -2009,9 +2014,39 @@ struct PeerWorkerContext {
     connect_timeout: Duration,
     download_limiter: Option<Arc<TokenBucket>>,
     upload_limiter: Option<Arc<TokenBucket>>,
+    write_limiter: Option<Arc<TokenBucket>>,
     shared: Option<Arc<dyn SharedDownload>>,
     ip_filter: Option<IpFilterHandle>,
     last_error: Arc<Mutex<String>>,
+}
+
+/// Wraps a [`BlockStore`] so every payload write consumes the shared disk
+/// write budget before touching the file. Hybrid downloads apply the same
+/// shared limiter inside [`SharedDownload`] instead.
+struct WriteLimitedStore {
+    inner: Box<dyn BlockStore>,
+    limiter: Option<Arc<TokenBucket>>,
+}
+
+impl BlockStore for WriteLimitedStore {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+        if let Some(limiter) = &self.limiter {
+            limiter.acquire(data.len() as u64);
+        }
+        self.inner.write_at(offset, data)
+    }
+
+    fn read_at(&mut self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        self.inner.read_at(offset, len)
+    }
+
+    fn set_len(&mut self, len: u64) -> io::Result<()> {
+        self.inner.set_len(len)
+    }
+
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
 }
 
 fn merge_chunk_received(shared: &mut Download, local: &Download, chunk_start: u64, chunk_end: u64) {
@@ -2161,7 +2196,10 @@ fn run_peer_worker(ctx: PeerWorkerContext) {
             Ok(mut store) => {
                 let expected = lock(&ctx.progress).download.size;
                 let _ = store.set_len(expected);
-                Box::new(store)
+                Box::new(WriteLimitedStore {
+                    inner: Box::new(store),
+                    limiter: ctx.write_limiter.clone(),
+                })
             }
             Err(error) => {
                 *lock(&ctx.last_error) = format!("{}: {error}", ctx.part_path.display());
@@ -2551,6 +2589,7 @@ fn transfer_worker(
     retry_delay: Duration,
     download_limiter: Option<Arc<TokenBucket>>,
     upload_limiter: Option<Arc<TokenBucket>>,
+    write_limiter: Option<Arc<TokenBucket>>,
     max_sources_per_file: usize,
     shared: Option<Arc<dyn SharedDownload>>,
     ip_filter: Option<IpFilterHandle>,
@@ -2638,6 +2677,7 @@ fn transfer_worker(
                 connect_timeout,
                 download_limiter: download_limiter.clone(),
                 upload_limiter: upload_limiter.clone(),
+                write_limiter: write_limiter.clone(),
                 shared: shared.clone(),
                 ip_filter: ip_filter.clone(),
                 last_error: Arc::clone(&last_error),
@@ -5746,5 +5786,27 @@ mod reputation_integration_tests {
         assert_eq!(description, Some((4, "muy bueno".to_string())));
         drop(client);
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn write_limited_store_charges_shared_write_bucket() {
+        let path = std::env::temp_dir().join(format!(
+            "lphant-write-limit-{}-{}.part",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let limiter = Arc::new(TokenBucket::new(Some(64 * 1024)));
+        let mut store = WriteLimitedStore {
+            inner: Box::new(PartFileStore::open(&path).unwrap()),
+            limiter: Some(Arc::clone(&limiter)),
+        };
+        store.write_at(0, &[7u8; 1000]).unwrap();
+        assert_eq!(limiter.consumed_bytes(), 1000);
+        assert_eq!(store.read_at(0, 1000).unwrap(), vec![7u8; 1000]);
+        drop(store);
+        let _ = std::fs::remove_file(&path);
     }
 }

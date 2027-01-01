@@ -3,8 +3,13 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2027-01-01): port completado en la versión `0.5.75` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.75` añade listener UDP dual-stack IPv6/IPv4 en Kad con fallback a IPv4 y normalización de direcciones IPv4-mapped para fuentes y contactos; `0.5.74` añade listener web dual-stack IPv6/IPv4 con `SO_REUSEADDR`, fallback a IPv4 y dirección real expuesta (corrige el reinicio con sockets en `TIME_WAIT` de `0.5.73`); `0.5.72` amplía la API REST `/api/v1` autenticada con prioridad de compartidos, recarga/carga de servidores y configuración limitada; `0.5.71` añade la API REST `/api/v1` de control autenticada (descargas, torrents, conexión de servidor) reutilizando `/control`; `0.5.70` añade listener BitTorrent dual-stack IPv6/IPv4; `0.5.69` añade `BTCompletedScript` y `BTAutostartTorrents` en `bt add`; `0.5.68` añade `BTSeedIdleTimeout`; `0.5.67` implementa `BTCopyToIncoming`; `0.5.66` añade PCP RFC 6887 al port forwarding; `0.5.65` persiste notas en `file_notes.state`; `0.5.64` añade notas Kad (búsqueda/publicación de comentarios y ratings) y `kad notes`; `0.5.63` añade comentarios/ratings eDonkey y nombres alternativos; `0.5.62` añade descarga `Range` de compartidos por `/api/v1/shared/{hash}/content`; `0.5.61` añade `/api/v1/status` y SSE `/api/v1/events`; `0.5.60` añade límites alternativos con horario semanal; `0.5.59` añade `BTWatchDir` para autoimportar `.torrent`; `0.5.58` aplica el ratio de siembra `BTSeedRatio`; `0.5.57` añade `/metrics` Prometheus, disco/reputación en API+UI y snapshot web completo; `0.5.56` añade comprobación de espacio libre con reserva de 16 MiB antes de descargas; `0.5.55` añade la reputación de peers por corrupción (umbral 32% y ban temporal) y filtra fuentes/uploads baneados; `0.5.54` añade
+(2027-01-01): port completado en la versión `0.5.76` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.76` añade
+el límite compartido de escritura `MaxWriteRate` (KB/s, `0` = ilimitado) para
+descargas eDonkey e híbridas eDonkey/BitTorrent, con `Write limit` en `status`
+y métricas `lphant_write_limit_bytes_per_second`/`lphant_write_bytes_total`
+(los torrents nativos de librqbit mantienen sus escrituras internas); `0.5.75`
+añade listener UDP dual-stack IPv6/IPv4 en Kad con fallback a IPv4 y normalización de direcciones IPv4-mapped para fuentes y contactos; `0.5.74` añade listener web dual-stack IPv6/IPv4 con `SO_REUSEADDR`, fallback a IPv4 y dirección real expuesta (corrige el reinicio con sockets en `TIME_WAIT` de `0.5.73`); `0.5.72` amplía la API REST `/api/v1` autenticada con prioridad de compartidos, recarga/carga de servidores y configuración limitada; `0.5.71` añade la API REST `/api/v1` de control autenticada (descargas, torrents, conexión de servidor) reutilizando `/control`; `0.5.70` añade listener BitTorrent dual-stack IPv6/IPv4; `0.5.69` añade `BTCompletedScript` y `BTAutostartTorrents` en `bt add`; `0.5.68` añade `BTSeedIdleTimeout`; `0.5.67` implementa `BTCopyToIncoming`; `0.5.66` añade PCP RFC 6887 al port forwarding; `0.5.65` persiste notas en `file_notes.state`; `0.5.64` añade notas Kad (búsqueda/publicación de comentarios y ratings) y `kad notes`; `0.5.63` añade comentarios/ratings eDonkey y nombres alternativos; `0.5.62` añade descarga `Range` de compartidos por `/api/v1/shared/{hash}/content`; `0.5.61` añade `/api/v1/status` y SSE `/api/v1/events`; `0.5.60` añade límites alternativos con horario semanal; `0.5.59` añade `BTWatchDir` para autoimportar `.torrent`; `0.5.58` aplica el ratio de siembra `BTSeedRatio`; `0.5.57` añade `/metrics` Prometheus, disco/reputación en API+UI y snapshot web completo; `0.5.56` añade comprobación de espacio libre con reserva de 16 MiB antes de descargas; `0.5.55` añade la reputación de peers por corrupción (umbral 32% y ban temporal) y filtra fuentes/uploads baneados; `0.5.54` añade
 el `GlobalSourceScheduler` (presupuestos/gaps por servidor para UDP global de
 fuentes y TTL 30 min Kad / 15 min UDP); `0.5.53` añade
 la publicación de compartidos en eDonkey (`OP_OFFERFILES`) y Kad (fuentes y
@@ -223,8 +228,9 @@ La web actual sirve una shell con navegación **Home**, **Search**, **Files**,
 heredados (`/KadPage.asp`, `/BittorrentPage.asp`, etc.) y exponiendo estado en
 `/api/status` (con `network`, `config`, búsqueda eDonkey/Kad, `shared`,
 `bt_dht`/`bt_trackers_enabled`/`bt_trackers`, `hybrid_listeners` con
-`name`/`address`/`error` y `auto_matches` por torrent con
-`torrent_id`/`query`/`status`/`error`/`candidates`, además de los campos
+`name`/`address`/`error`, `auto_matches` por torrent con
+`torrent_id`/`query`/`status`/`error`/`candidates` y
+`write_limit_bytes_per_second`/`write_bytes`, además de los campos
 previos):
 
 - `/server` (alias `/servers`): estado de conexión eDonkey, ID/HighID/LowID,
@@ -247,20 +253,25 @@ previos):
   El CLI
   usa siempre un `config.xml`: `--config PATH` o por defecto
   `$XDG_CONFIG_HOME/lphant/config.xml` (`~/.config/lphant/config.xml`); si no
-  existe se crea con las 42 claves por defecto (claves estándar vigentes +
-  `BTListenPort`, puerto BitTorrent por defecto 51413, y `HybridListenPort`,
+  existe se crea con las 52 claves por defecto (claves estándar vigentes +
+  `BTListenPort`, puerto BitTorrent por defecto 51413, `HybridListenPort`,
   puerto del listener de seeding híbrido, 0 = efímero y configurable con
   `--hybrid-port` o `setconfig HybridListenPort <puerto>`; debe ser distinto
-  de `BTListenPort`; las opciones obsoletas
+  de `BTListenPort`, y `MaxWriteRate`, límite de escritura en KB/s, 0 =
+  ilimitado; las opciones obsoletas
   legadas se eliminan al migrar configs existentes, que reciben
-  `HybridListenPort=0` si faltaba). Las
+  `HybridListenPort=0` si faltaba y mantienen intactas las que no incluyen
+  `MaxWriteRate`, comportándose como ilimitadas). Las
   **eDonkey Username** (`UserName`) se edita en **Config → eDonkey / Kad**
   (auto-save; `POST /status/username` queda como alias legacy). En la tarjeta
   **Runtime** de `/status` las claves `ID`, `UserName`, `KadID` y `KadIP` se
   muestran como `eDonkey ID`, `eDonkey Username` (solo lectura), `Kad ID` y
-  `Kad IP`. `MaxDownloadRate`/`MaxUploadRate` (KB/s, `0` =
-  ilimitado) están en **Network** y limitan el total combinado eDonkey/Kad +
-  BitTorrent con reparto justo automático y cambios en caliente.
+  `Kad IP`. `MaxDownloadRate`/`MaxUploadRate`/`MaxWriteRate` (KB/s, `0` =
+  ilimitado) están en **Network**: los dos primeros limitan el total
+  combinado eDonkey/Kad + BitTorrent con reparto justo automático y el tercero
+  comparte el presupuesto de escritura entre descargas eDonkey e híbridas
+  eDonkey/BitTorrent (las escrituras internas de torrents nativos de librqbit
+  no se interceptan), todos con cambios en caliente.
 - Home: vista simple con la barra **Add** siempre visible (enlace unificado
   eDonkey/magnet/URL `.torrent` y subida de `.torrent`, sin desplegables),
   **Downloads** y **Uploads**; cada fila tiene **Detalles**

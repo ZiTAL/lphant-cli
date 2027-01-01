@@ -83,8 +83,8 @@ impl Config {
     }
 
     /// Standard Lphant 3.51 configuration properties with obsolete legacy
-    /// options removed, plus the engine's `BTListenPort` and `HybridListenPort`
-    /// extensions (51 keys)
+    /// options removed, plus the engine's `BTListenPort`, `HybridListenPort`
+    /// and `MaxWriteRate` extensions (52 keys)
     /// with default values. Used when no `config.xml` is supplied/readable so
     /// the CLI and web configuration page start with a complete, editable
     /// schema.
@@ -93,10 +93,11 @@ impl Config {
     /// and the folder arrays use portable `/tmp/Lphant/...` defaults.
     pub fn lphant_defaults() -> Self {
         use Value::{Bool, Float, Int, Short, String as Text, StringArray, UInt, UShort};
-        let entries: [(&str, &str, Value); 51] = [
+        let entries: [(&str, &str, Value); 52] = [
             ("MaxSourcesPerFile", "int", Int(20)),
             ("ClientObfuscationEnabled", "bool", Bool(true)),
             ("MaxDownloadRate", "float", Float(55.0)),
+            ("MaxWriteRate", "float", Float(0.0)),
             ("UserName", "string", Text("http://www.lphant.com".into())),
             ("UseEmuleProtocol", "bool", Bool(true)),
             ("ServerMetUri", "string", Text(String::new())),
@@ -504,11 +505,11 @@ mod tests {
     #[test]
     fn lphant_defaults_has_all_standard_properties() {
         let config = Config::lphant_defaults();
-        assert_eq!(config.properties.len(), 51);
+        assert_eq!(config.properties.len(), 52);
         let mut keys: Vec<&str> = config.properties.iter().map(|p| p.key.as_str()).collect();
         keys.sort_unstable();
         keys.dedup();
-        assert_eq!(keys.len(), 51, "default keys must be unique");
+        assert_eq!(keys.len(), 52, "default keys must be unique");
 
         assert_eq!(config.get_bool("ClientObfuscationEnabled"), Some(true));
         assert_eq!(config.get_bool("WebInterfaceEnabled"), Some(false));
@@ -535,6 +536,7 @@ mod tests {
         assert_eq!(config.get_bool("AutoExtendSearch"), Some(true));
         assert!(config.get("StartNextStoppedFile").is_none());
         assert_eq!(config.get_float("MaxDownloadRate"), Some(55.0));
+        assert_eq!(config.get_float("MaxWriteRate"), Some(0.0));
         assert_eq!(config.get_float("MaxUploadRate"), Some(1024.0));
         assert_eq!(config.get_string("Language"), Some("en-US"));
         assert_eq!(config.get_string("CompressionMethod"), Some("Zip"));
@@ -545,7 +547,7 @@ mod tests {
         );
 
         let parsed = Config::parse(&config.to_xml()).unwrap();
-        assert_eq!(parsed.properties.len(), 51);
+        assert_eq!(parsed.properties.len(), 52);
         assert_eq!(parsed.get_int("MaxConnections"), Some(100));
     }
 

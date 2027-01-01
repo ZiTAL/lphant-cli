@@ -4123,7 +4123,7 @@ fn web_snapshot_maps_server_priority_and_connection_defaults() {
 #[test]
 fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
     let mut session = Session::load(None, None);
-    assert_eq!(session.config.properties.len(), 51);
+    assert_eq!(session.config.properties.len(), 52);
     assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
     assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
     // `AutoReconnectKad` defaults to True, so loading starts Kad on
@@ -4162,11 +4162,12 @@ fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
         config_text.contains("MaxDownloadRate = 55"),
         "{config_text}"
     );
+    assert!(config_text.contains("MaxWriteRate = 0"), "{config_text}");
 
     session.start_web(0, None).unwrap();
     let snapshot = session.web_snapshot();
-    assert_eq!(snapshot.config.len(), 51);
-    assert_eq!(snapshot.config_types.len(), 51);
+    assert_eq!(snapshot.config.len(), 52);
+    assert_eq!(snapshot.config_types.len(), 52);
     assert!(snapshot
         .config_types
         .iter()
@@ -4207,7 +4208,7 @@ fn config_file_is_created_with_defaults_when_missing() {
     assert_eq!(session.config_error, None);
     assert!(path.exists());
     let created = Config::parse_file(&path).unwrap();
-    assert_eq!(created.properties.len(), 51);
+    assert_eq!(created.properties.len(), 52);
     assert_eq!(created.get_ushort("TCPPort"), Some(4662));
     assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
 
@@ -4344,7 +4345,7 @@ fn corrupt_config_file_is_reported_and_preserved() {
         .config_error
         .as_deref()
         .is_some_and(|message| message.contains("load")));
-    assert_eq!(session.config.properties.len(), 51);
+    assert_eq!(session.config.properties.len(), 52);
     assert_eq!(std::fs::read(&path).unwrap(), broken);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -4938,9 +4939,13 @@ fn restored_download_resumes_and_failed_transfer_is_retried() {
 #[test]
 fn shared_rate_limits_apply_from_config_and_update_live() {
     let mut session = Session::new(Config::lphant_defaults(), Vec::new());
-    // Defaults: 55 KB/s down, 1024 KB/s (1 MB/s) up; idle engines split 50/50.
+    // Defaults: 55 KB/s down, 1024 KB/s (1 MB/s) up, writes unlimited; idle
+    // engines split the network budget 50/50.
     assert_eq!(session.rate.total_download_bps, Some(55 * 1024));
     assert_eq!(session.rate.total_upload_bps, Some(1024 * 1024));
+    assert_eq!(session.rate.total_write_bps, None);
+    assert_eq!(session.rate.write_limiter.limit_bps(), None);
+    assert!(session.render_status().contains("Write limit: unlimited"));
     assert_eq!(
         session.rate.edk_download_limiter.limit_bps(),
         Some(55 * 512)
@@ -4958,13 +4963,76 @@ fn shared_rate_limits_apply_from_config_and_update_live() {
         Some(100 * 512)
     );
 
-    // 0 means unlimited in both directions.
+    let output = session.set_config_value("MaxWriteRate", "64");
+    assert!(output.starts_with("MaxWriteRate = "), "{output}");
+    assert_eq!(session.rate.total_write_bps, Some(64 * 1024));
+    assert_eq!(session.rate.write_limiter.limit_bps(), Some(64 * 1024));
+    assert!(session.render_status().contains("Write limit: 64 KB/s"));
+    session.set_config_value("MaxWriteRate", "0.5");
+    assert_eq!(session.rate.write_limiter.limit_bps(), Some(512));
+
+    // 0 means unlimited in every direction.
     session.set_config_value("MaxDownloadRate", "0");
     session.set_config_value("MaxUploadRate", "0");
+    session.set_config_value("MaxWriteRate", "0");
     assert_eq!(session.rate.total_download_bps, None);
     assert_eq!(session.rate.total_upload_bps, None);
+    assert_eq!(session.rate.total_write_bps, None);
     assert_eq!(session.rate.edk_download_limiter.limit_bps(), None);
     assert_eq!(session.rate.edk_upload_limiter.limit_bps(), None);
+    assert_eq!(session.rate.write_limiter.limit_bps(), None);
+}
+
+#[test]
+fn write_limit_calculation_and_tick_apply_config_changes() {
+    let mut config = Config::new("0.02");
+    for (raw, expected) in [
+        (0.0, None),
+        (-1.0, None),
+        (f32::NAN, None),
+        (f32::INFINITY, None),
+        (0.5, Some(512)),
+        (1.0, Some(1024)),
+        (100.0, Some(100 * 1024)),
+    ] {
+        config.set("MaxWriteRate", "float", Value::Float(raw));
+        assert_eq!(RateControl::write_limit_bps(&config), expected, "{raw}");
+    }
+
+    let mut config = Config::new("0.02");
+    config.set("MaxWriteRate", "float", Value::Float(32.0));
+    let mut session = Session::new(config, Vec::new());
+    assert_eq!(session.rate.write_limiter.limit_bps(), Some(32 * 1024));
+    session
+        .config
+        .set("MaxWriteRate", "float", Value::Float(48.0));
+    session.tick();
+    assert_eq!(session.rate.total_write_bps, Some(48 * 1024));
+    assert_eq!(session.rate.write_limiter.limit_bps(), Some(48 * 1024));
+}
+
+#[test]
+fn existing_config_without_write_rate_keeps_unlimited_default() {
+    let dir = unique_path("config-write-legacy");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("MaxConnections", "int", Value::Int(111));
+    config.set("BTListenPort", "ushort", Value::UShort(51413));
+    config.set("HybridListenPort", "ushort", Value::UShort(0));
+    config.write_file(&path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    assert!(ensure_config_file(&path).is_ok());
+    let loaded = Config::parse_file(&path).unwrap();
+    assert_eq!(loaded.get("MaxWriteRate"), None);
+    let session = Session::load(Some(&path), None);
+    assert_eq!(session.config_error, None);
+    assert_eq!(session.rate.write_limiter.limit_bps(), None);
+    assert!(session.render_status().contains("Write limit: unlimited"));
+    // Existing configs without MaxWriteRate are not rewritten on load, so
+    // deployed config.xml files keep their bytes.
+    assert_eq!(before, std::fs::read(&path).unwrap());
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
