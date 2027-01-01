@@ -1,5 +1,5 @@
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -548,12 +548,53 @@ pub struct WebServer {
     state: Arc<RwLock<WebState>>,
 }
 
+fn bind_listener(addr: SocketAddr) -> io::Result<TcpListener> {
+    if let SocketAddr::V6(v6) = addr {
+        if v6.ip().is_unspecified() {
+            let socket = socket2::Socket::new(
+                socket2::Domain::IPV6,
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            )?;
+            socket.set_only_v6(false)?;
+            socket.bind(&addr.into())?;
+            socket.listen(128)?;
+            return Ok(socket.into());
+        }
+    }
+    TcpListener::bind(addr)
+}
+
 impl WebServer {
     pub fn bind(addr: impl ToSocketAddrs) -> io::Result<Self> {
+        let addr = addr
+            .to_socket_addrs()?
+            .next()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no socket address"))?;
+        let listener = bind_listener(addr)?;
         Ok(Self {
-            listener: TcpListener::bind(addr)?,
+            listener,
             state: Arc::new(RwLock::new(WebState::default())),
         })
+    }
+
+    /// Binds the web front-end, preferring a dual-stack IPv6/IPv4 wildcard
+    /// listener (`[::]:port`) and falling back to IPv4 (`0.0.0.0:port`) when
+    /// IPv6 is unavailable or cannot be made dual-stack.
+    pub fn bind_dual_stack(port: u16) -> io::Result<Self> {
+        let v6 = SocketAddr::from((Ipv6Addr::UNSPECIFIED, port));
+        match Self::bind(v6) {
+            Ok(server) => Ok(server),
+            Err(v6_error) => {
+                let v4 = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+                Self::bind(v4).map_err(|v4_error| {
+                    io::Error::new(
+                        v4_error.kind(),
+                        format!("[::]:{port}: {v6_error}; 0.0.0.0:{port}: {v4_error}"),
+                    )
+                })
+            }
+        }
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {

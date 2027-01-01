@@ -1779,3 +1779,15 @@ release/tag/publicación o decisión de producto, el agente imprime
   (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
   4 source(s), 21 keyword(s)`, `Disk free: 401.49 GB`, `lphant_status` por MCP
   OK, backups podados prev80/prev81.
+
+## CA. Listener web dual-stack IPv6/IPv4 (2027-01-01) — [x]
+
+- `WebServer::bind_dual_stack(port)` enlaza `[::]:port` con `IPV6_V6ONLY=0`
+  mediante `socket2` para aceptar IPv4 e IPv6, con fallback a `0.0.0.0:port`
+  si IPv6 no está disponible; `Session::start_web` lo usa y expone la
+  dirección real en `Session::web_addr`.
+- Tests: **555** (+1 web de conexión IPv4 e IPv6 sobre el listener dual-stack
+  cuando está disponible); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
+  verdes.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `ee98792670d85fedc227d8e6cceec2aed3aff69411569a75dc0c3a451d154719`);
+  release `v0.5.73` publicada en GitHub.

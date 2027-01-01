@@ -1,3 +1,22 @@
+## 0.5.73 — 2027-01-01
+
+Release que añade listener dual-stack IPv6/IPv4 al front-end web con fallback
+IPv4 (publicada en GitHub el 2027-01-01).
+
+### Added
+- `WebServer::bind_dual_stack(port)` intenta enlazar `[::]:port` con
+  `IPV6_V6ONLY` desactivado para aceptar IPv4 e IPv6; si IPv6 no está
+  disponible o no puede ser dual-stack, cae a `0.0.0.0:port`.
+- `Session::start_web` usa el bind dual-stack y expone la dirección real
+  enlazada en `web_addr`/`web: http://...`.
+
+### Changed
+- Tests: **555** (+1 web: conexión IPv4 e IPv6 cuando está disponible sobre el
+  listener dual-stack, manteniendo los tests web existentes);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.73` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256 `ee98792670d85fedc227d8e6cceec2aed3aff69411569a75dc0c3a451d154719`).
+
 ## 0.5.72 — 2027-01-01
 
 Release que amplía la API REST `/api/v1` autenticada con prioridad de

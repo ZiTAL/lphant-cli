@@ -6091,3 +6091,31 @@ fn api_v1_shared_servers_config_forwards_to_daemon_socket() {
     );
     let _ = std::fs::remove_file(&socket_path);
 }
+
+#[test]
+fn dual_stack_binds_and_serves_ipv4_and_ipv6_when_available() {
+    let server = WebServer::bind_dual_stack(0).unwrap();
+    let address = server.local_addr().unwrap();
+    let port = address.port();
+    assert_ne!(port, 0);
+    let worker = std::thread::spawn(move || {
+        server.serve_once().unwrap();
+        server.serve_once().unwrap();
+    });
+
+    let v4 = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let response = http_request(v4, "GET", "/api/status", None, "");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+
+    if address.is_ipv6() {
+        let v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+        let response = http_request(v6, "GET", "/api/status", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    } else {
+        // The host fell back to IPv4-only; serve a second IPv4 request so the
+        // worker thread's two accept calls complete.
+        let response = http_request(v4, "GET", "/api/status", None, "");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    }
+    worker.join().unwrap();
+}

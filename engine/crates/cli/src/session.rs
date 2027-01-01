@@ -1353,7 +1353,7 @@ impl Session {
     /// `password` is the MD5 hex stored in `RemotePassword` (the web crate
     /// hashes the submitted password before comparing).
     pub fn start_web(&mut self, port: u16, password: Option<String>) -> io::Result<()> {
-        let server = WebServer::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))?;
+        let server = WebServer::bind_dual_stack(port)?;
         let addr = server.local_addr()?;
         let state = server.state();
         {
