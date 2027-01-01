@@ -1189,6 +1189,43 @@ fn handle_api_v1_control(
                 "disconnect".to_string(),
             ))
         }
+        "callback" => {
+            if segments.len() != 4 {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "unknown callback endpoint",
+                ));
+            }
+            if !method_ok {
+                return Some(api_json_response(
+                    stream,
+                    405,
+                    false,
+                    None,
+                    "method not allowed",
+                ));
+            }
+            let client_id = match parse_client_id_token(segments[3]) {
+                Some(client_id) => client_id,
+                None => {
+                    return Some(api_json_response(
+                        stream,
+                        400,
+                        false,
+                        None,
+                        "invalid client id",
+                    ))
+                }
+            };
+            Some(dispatch_api_v1_control(
+                stream,
+                state,
+                format!("callback {client_id}"),
+            ))
+        }
         "shared" => {
             if segments.len() != 5 || !segments[4].eq_ignore_ascii_case("priority") {
                 return Some(api_json_response(
@@ -1459,6 +1496,7 @@ fn control_reply_is_error(reply: &str) -> bool {
         "cancel:",
         "connect:",
         "disconnect:",
+        "callback:",
         "bt add:",
         "bt pause:",
         "bt resume:",
@@ -2714,6 +2752,31 @@ fn build_control_command(request: &Request) -> Option<String> {
     validate_control_command(&command)
 }
 
+/// Parses a LowID client id as decimal or hexadecimal (`0x`/bare hex).
+fn parse_client_id_token(value: &str) -> Option<u32> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let (digits, radix) = if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
+        (hex, 16)
+    } else if value
+        .bytes()
+        .any(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_digit())
+    {
+        (value, 16)
+    } else {
+        (value, 10)
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    u32::from_str_radix(digits, radix).ok()
+}
+
 /// Allow-list for commands forwarded over the daemon control socket: the
 /// download controls (`stop`/`resume`/`cancel`) and the BitTorrent ones
 /// (`bt add/pause/resume/remove`). Anything else — including embedded
@@ -2742,6 +2805,9 @@ fn validate_control_command(raw: &str) -> Option<String> {
             Some(format!("connect {}", tokens[1]))
         }
         "disconnect" if tokens.len() == 1 => Some("disconnect".to_string()),
+        "callback" if tokens.len() == 2 => {
+            parse_client_id_token(tokens[1]).map(|client_id| format!("callback {client_id}"))
+        }
         "servers" if tokens.len() == 2 && tokens[1] == "refresh" => {
             Some("servers refresh".to_string())
         }

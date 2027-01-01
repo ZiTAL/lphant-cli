@@ -3,8 +3,14 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2027-01-01): port completado en la versión `0.5.77` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.77` añade
+(2027-01-01): port completado en la versión `0.5.78` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.78` expone
+el callback LowID existente en CLI (`callback <client-id-u32|hex>`) y API
+REST (`POST /api/v1/callback/{client-id}`), con
+`Connection::request_callback_response`/`Session::request_callback`,
+validación del `CallBackRequested` (6 bytes, IP/puerto no nulos), dirección `<ip>:<puerto>` y
+registro de error sin servidor; el NAT-T completo (agujeros UDP/buddy) queda
+fuera y no se valida contra red real. `0.5.77` añade
 `PreallocateFiles` (booleano, default `False`, grupo **Files**) para
 preasignar el tamaño completo de `.part` y ficheros híbridos nuevos con
 `posix_fallocate` y fallback sparse seguro, sin reasignar ficheros reanudados
@@ -106,7 +112,7 @@ logo/favicon, pulido Cimientos UI/UX y comandos `connect`, `disconnect`,
 | Kad (routing, bootstrap, búsqueda de fuentes/keyword, firewall, refresh) | ✅ con tests y validación real |
 | BitTorrent (`.torrent`, magnet, tracker/peer, fachada `librqbit`, seeding) | ✅ con tests y validación real |
 | Web (shell Home/Search/Files/Servers/Config/Status, alias amuleweb, login por sesión, Config tipada/auto-save, búsqueda unificada, `/control`, `/api/v1` control, `/api/status`, logo) | ✅ con tests |
-| CLI (comandos de sesión, daemon, tablas ASCII, señales, prioridades, `connect`/`disconnect`/`servers refresh`/`sharedpriority`) | ✅ con tests |
+| CLI (comandos de sesión, daemon, tablas ASCII, señales, prioridades, `connect`/`disconnect`/`servers refresh`/`sharedpriority`/`callback`) | ✅ con tests |
 | Velocidades y métricas reales en `status`, `files`, web y `/api/status` | ✅ con tests |
 | Empaquetado, CI (fmt/clippy/tests/release) y documentación | ✅ |
 
@@ -149,7 +155,7 @@ cargo run -p lphant-cli-engine --bin lphant-engine
 que se le pidan y responde a `help`, `status`, `config`, `servers` (y
 `servers refresh`), `connect`, `disconnect`, `search`, `download`, `files`,
 `uploads`, `status` real, `setconfig`, `setpass`, `priority`,
-`sharedpriority`, `stop`/`resume`/`cancel`, `sources`, `fileinfo`, `shared`,
+`sharedpriority`, `callback`, `stop`/`resume`/`cancel`, `sources`, `fileinfo`, `shared`,
 `threads`, `memory`, `addlink`, `kad` y `bt`:
 
 ```bash
@@ -192,13 +198,19 @@ servers load /path/server.met
 connect 1
 disconnect
 sharedpriority 4152056EB61A3333D54AEB51BC442B8D 2
+callback 0x00abcdef                # pide CallBackRequested al servidor conectado
 ```
 
 `kad search` busca fuentes por hash de fichero y `kad searchkey` busca
 ficheros publicados bajo un hash de keyword (`KADEMLIA2_SEARCH_KEY_REQ`).
 El servicio eDonkey distingue HighID/LowID (con reintentos tras un HighID) y
-expone `request_callback` para el callback del servidor (`CallBackRequest`
-0x1C / `CallBackRequested` 0x35).
+expone `request_callback`/`Connection::request_callback_response` como API
+auxiliar del callback (`CallBackRequest` 0x1C / `CallBackRequested` 0x35); el
+CLI lo usa con `callback <client-id-u32|hex>` (decimal, `0x...` o hex) y la
+API v1 con `POST /api/v1/callback/{client-id}`. La respuesta debe medir 6
+bytes y llevar IP/puerto no nulos, se muestra como `<ip>:<puerto>` y se
+registra error si no hay servidor. NAT-T completo (agujeros UDP/buddy) queda
+fuera de este alcance sin red real.
 Con `--ed2k-server`, `addlink` arranca la descarga en segundo plano: el CLI
 sigue respondiendo y `files`/`status` reflejan el progreso. `stop` cancela el
 worker, `resume` lo relanza y `cancel` lo elimina y limpia su par temporal. Los
@@ -226,7 +238,8 @@ amplía con `POST /api/v1/shared/{hash}/priority` (`{"priority":0|1|2|3|5}`),
 `POST /api/v1/servers/refresh`, `POST /api/v1/servers/load` (JSON con `url` o
 multipart/body `server.met`) y `POST /api/v1/config/{key}`
 (`{"value":"..."}`), limitado a claves existentes no readonly y sin
-`RemotePassword`.
+`RemotePassword`. También expone `POST /api/v1/callback/{client-id}` para
+solicitar el callback LowID al servidor conectado.
 
 La web actual sirve una shell con navegación **Home**, **Search**, **Files**,
 **Servers**, **Config**, **Status** y **Logout**, manteniendo los alias `.asp`

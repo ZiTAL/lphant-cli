@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **569 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **574 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -37,6 +37,15 @@ forwarding** NAT-PMP/UPnP IGD (`crates/portmap`) para los puertos de
 eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
+
+En `0.5.78` (release publicada en GitHub el 2027-01-01) se expone el
+callback LowID existente con el comando CLI
+`callback <client-id-u32|hex>` y `POST /api/v1/callback/{client-id}`:
+solicita `CallBackRequest` (0x1C) al servidor conectado (servicio eDonkey o
+conexión directa), valida `CallBackRequested` (0x35 con IP/puerto no nulos),
+muestra la dirección de callback y registra el error si no hay servidor o la
+respuesta es inválida. El NAT-T completo (agujeros UDP/buddy) queda fuera de
+esta tarea y no se valida contra red real.
 
 En `0.5.77` (release publicada en GitHub el 2027-01-01) se añade
 `PreallocateFiles` (booleano, default `False`, grupo **Files**): al crear

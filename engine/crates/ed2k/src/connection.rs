@@ -16,7 +16,8 @@ use crate::obfuscation::{start_client_obfuscation, Rc4, MAGIC_VALUE_SYNC};
 use crate::packet::Packet;
 use crate::protocol::{ProtocolType, ServerCommand};
 use crate::server::{
-    CallbackRequest, GetServerListRequest, GetSourcesRequest, LoginRequest, SearchRequest,
+    CallbackRequest, CallbackResponse, GetServerListRequest, GetSourcesRequest, LoginRequest,
+    SearchRequest,
 };
 
 /// Default TCP connect timeout used by [`Connection::connect`].
@@ -303,6 +304,43 @@ impl Connection {
     /// `CallBackRequested` (0x35) carrying the routable address.
     pub fn request_callback(&mut self, client_id: u32) -> io::Result<()> {
         self.send(&CallbackRequest::new(client_id).to_packet())
+    }
+
+    /// Sends `CallBackRequest` and waits up to `timeout` for a valid
+    /// `CallBackRequested` response carrying the routable address.
+    pub fn request_callback_response(
+        &mut self,
+        client_id: u32,
+        timeout: Duration,
+    ) -> io::Result<CallbackResponse> {
+        self.request_callback(client_id)?;
+        let previous_timeout = self.stream.read_timeout().ok().flatten();
+        let deadline = Instant::now() + timeout;
+        let result = loop {
+            let now = Instant::now();
+            if now >= deadline {
+                break Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "callback timed out",
+                ));
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            let _ = self.set_read_timeout(Some(remaining.min(Duration::from_millis(200))));
+            match self.recv() {
+                Ok(packet) if packet.command == ServerCommand::CallBackRequested as u8 => {
+                    break CallbackResponse::parse(&packet.payload);
+                }
+                Ok(_) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                    ) => {}
+                Err(error) => break Err(error),
+            }
+        };
+        let _ = self.set_read_timeout(previous_timeout);
+        result
     }
 
     /// Asks the server for its server list (`GetServerList`, 0x14); the

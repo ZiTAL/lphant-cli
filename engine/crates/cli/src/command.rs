@@ -128,6 +128,11 @@ pub enum Command {
         index: Option<usize>,
     },
     Disconnect,
+    /// `callback <client-id>`: ask the connected server for a LowID callback
+    /// address (`CallBackRequest` 0x1C / `CallBackRequested` 0x35).
+    Callback {
+        client_id: u32,
+    },
     Files(FilesFilter),
     Sources {
         index: usize,
@@ -239,6 +244,7 @@ pub enum ParseError {
     InvalidKadAction(String),
     InvalidBtAction(String),
     InvalidIpFilterAction(String),
+    InvalidClientId(String),
     InvalidRating(String),
 }
 
@@ -253,6 +259,7 @@ impl fmt::Display for ParseError {
             Self::InvalidKadAction(value) => write!(f, "invalid kad action: {value}"),
             Self::InvalidBtAction(value) => write!(f, "invalid bt action: {value}"),
             Self::InvalidIpFilterAction(value) => write!(f, "invalid ipfilter action: {value}"),
+            Self::InvalidClientId(value) => write!(f, "invalid client id: {value}"),
             Self::InvalidRating(value) => write!(f, "invalid rating: {value}"),
         }
     }
@@ -303,6 +310,9 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             index: parse_optional_usize(rest)?,
         },
         "disconnect" => Command::Disconnect,
+        "callback" => Command::Callback {
+            client_id: parse_client_id(rest)?,
+        },
         "files" => Command::Files(parse_files_filter(rest)),
         "sources" => {
             let (index, tail) = split_head(rest.trim());
@@ -557,6 +567,32 @@ fn parse_usize(text: &str) -> Result<usize, ParseError> {
         .map_err(|_| ParseError::InvalidIndex(value.to_string()))
 }
 
+/// Parses a LowID client id given as decimal (`1234`) or hexadecimal
+/// (`0x00abcdef` / `ABCDEF`).
+fn parse_client_id(text: &str) -> Result<u32, ParseError> {
+    let value = text.trim();
+    if value.is_empty() {
+        return Err(ParseError::MissingArgument("callback <client-id-u32|hex>"));
+    }
+    let (digits, radix) = if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
+        (hex, 16)
+    } else if value
+        .bytes()
+        .any(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_digit())
+    {
+        (value, 16)
+    } else {
+        (value, 10)
+    };
+    if digits.is_empty() {
+        return Err(ParseError::InvalidClientId(value.to_string()));
+    }
+    u32::from_str_radix(digits, radix).map_err(|_| ParseError::InvalidClientId(value.to_string()))
+}
+
 fn parse_optional_usize(text: &str) -> Result<Option<usize>, ParseError> {
     let value = text.trim();
     if value.is_empty() {
@@ -786,6 +822,7 @@ lphant help
 cancel <n> : cancel a specific file, 'n' is the index
 config : display the current config
 connect [<n>] : connect to a server,'n' is the index
+callback <client-id-u32|hex> : request a LowID callback address from the connected server
 download <n> : download a file after a search, 'n' is the index
 displaysearch [<n>] [size|availability] [asc|desc]: display the search, 'n' results are displayed
 ed2k://|file|<name>|<size>|<hash>|/ : download an eLink
@@ -835,6 +872,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn callback_command_parses_decimal_and_hex() {
+        assert_eq!(
+            parse("callback 12345678"),
+            Ok(Command::Callback {
+                client_id: 12_345_678
+            })
+        );
+        assert_eq!(
+            parse("callback 0x00abcdef"),
+            Ok(Command::Callback {
+                client_id: 0x00AB_CDEF
+            })
+        );
+        assert_eq!(
+            parse("callback ABCDEF"),
+            Ok(Command::Callback {
+                client_id: 0x00AB_CDEF
+            })
+        );
+        assert_eq!(
+            parse("callback 4294967295"),
+            Ok(Command::Callback {
+                client_id: u32::MAX
+            })
+        );
+        assert!(matches!(
+            parse("callback 4294967296"),
+            Err(ParseError::InvalidClientId(_))
+        ));
+        assert!(matches!(
+            parse("callback nope"),
+            Err(ParseError::InvalidClientId(_))
+        ));
+        assert_eq!(
+            parse("callback"),
+            Err(ParseError::MissingArgument("callback <client-id-u32|hex>"))
+        );
+    }
+
+    #[test]
     fn server_commands_parse() {
         assert_eq!(parse("disconnect"), Ok(Command::Disconnect));
         assert_eq!(parse("servers refresh"), Ok(Command::RefreshServers));
@@ -877,6 +954,7 @@ mod tests {
         let help = help_text();
         for command in [
             "memory",
+            "callback <client-id-u32|hex>",
             "threads",
             "searchkey <key-hex>|notes <key-hex>|download <n>",
             "bt [list|add",

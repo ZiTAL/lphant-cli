@@ -2451,6 +2451,14 @@ fn control_command_allowlist() {
         Some("disconnect".to_string())
     );
     assert_eq!(
+        validate_control_command("callback 42"),
+        Some("callback 42".to_string())
+    );
+    assert_eq!(
+        validate_control_command("callback 0x00ABCDEF"),
+        Some("callback 11259375".to_string())
+    );
+    assert_eq!(
         validate_control_command("servers refresh"),
         Some("servers refresh".to_string())
     );
@@ -2482,6 +2490,10 @@ fn control_command_allowlist() {
         "connect",
         "connect x",
         "disconnect now",
+        "callback",
+        "callback nope",
+        "callback 4294967296",
+        "callback 1 2",
         "servers",
         "servers list",
         "priority servers 4 0",
@@ -5509,6 +5521,58 @@ fn api_v1_control_auth_validation_and_errors() {
     assert!(response.starts_with("HTTP/1.1 405"), "{response}");
 
     worker.join().unwrap();
+}
+
+#[test]
+fn api_v1_callback_validates_and_queues_command() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let shared = server.state();
+    {
+        let mut state = shared.write().unwrap();
+        state.password = Some(lphant_core::md5::md5_hex(b"secret"));
+        state.sessions.push("test-token".into());
+    }
+    let worker = std::thread::spawn(move || {
+        for _ in 0..6 {
+            let _ = server.serve_once();
+        }
+    });
+    let cookie = Some("lphant_session=test-token");
+
+    let response = http_request(address, "POST", "/api/v1/callback/42", None, "");
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /login"), "{response}");
+
+    let response = http_request(address, "GET", "/api/v1/callback/42", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 405"), "{response}");
+
+    let response = http_request(address, "POST", "/api/v1/callback/nope", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(response.contains("invalid client id"), "{response}");
+
+    let response = http_request(address, "POST", "/api/v1/callback/1/2", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+
+    let response = http_request(address, "POST", "/api/v1/callback/42", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 202"), "{response}");
+    assert!(
+        response.contains("\"command\":\"callback 42\""),
+        "{response}"
+    );
+
+    let response = http_request(address, "POST", "/api/v1/callback/0x00ABCDEF", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 202"), "{response}");
+    assert!(
+        response.contains("\"command\":\"callback 11259375\""),
+        "{response}"
+    );
+
+    worker.join().unwrap();
+    assert_eq!(
+        shared.write().unwrap().take_commands(),
+        vec!["callback 42", "callback 11259375"]
+    );
 }
 
 #[test]

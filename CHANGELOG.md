@@ -1,3 +1,31 @@
+## 0.5.78 — 2027-01-01
+
+Release que expone el callback LowID existente en CLI y API REST (publicada en GitHub el 2027-01-01).
+
+### Added
+- Comando CLI `callback <client-id-u32|hex>` (decimal, `0x...` o hex sin
+  prefijo) que solicita `CallBackRequest` (0x1C) al servidor conectado
+  (servicio eDonkey en segundo plano o conexión directa foreground), valida
+  `CallBackRequested` (0x35, 6 bytes, IP/puerto no nulos), muestra
+  `<ip>:<puerto>` y registra el error (`callback: ...`/`callback_error`)
+  cuando no hay servidor o la respuesta es inválida; timeout de 5 s.
+- `Connection::request_callback_response` y `Session::request_callback` como
+  API/servicio auxiliar reutilizable; `POST /api/v1/callback/{client-id}`
+  autenticada reutiliza la allow-list/reenvío de `/control` con respuesta
+  JSON consistente.
+- `CallbackResponse::parse` rechaza respuestas con IP o puerto cero además de
+  payloads de longitud distinta a 6 bytes.
+- Alcance: NAT-T completo (agujeros UDP/buddy) queda fuera de esta tarea y no
+  se valida contra red real.
+
+### Changed
+- Tests: **574** (+5: parser de `callback` decimal/hex/errores, callback
+  directo con servidor mock, respuesta malformada/sin servidor, callback vía
+  servicio eDonkey y API v1 web); `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` verdes.
+- Release: `v0.5.78` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256 `03c994288bd461a56ffa263bd321d35d7aebf9d984c24a8a2e43517beff94d41`).
+
 ## 0.5.77 — 2027-01-01
 
 Release que añade la preasignación opcional de `.part` y ficheros híbridos

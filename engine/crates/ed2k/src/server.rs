@@ -363,10 +363,17 @@ impl CallbackResponse {
                 ),
             ));
         }
-        Ok(Self {
+        let response = Self {
             ip: u32::from_le_bytes(payload[..4].try_into().unwrap()),
             port: u16::from_le_bytes(payload[4..6].try_into().unwrap()),
-        })
+        };
+        if response.ip == 0 || response.port == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "CallbackResponse carries an invalid address",
+            ));
+        }
+        Ok(response)
     }
 
     pub fn to_packet(&self) -> Packet {
@@ -1325,6 +1332,9 @@ mod tests {
         assert_eq!(response.socket_addr().to_string(), "127.0.0.9:5000");
         assert!(CallbackResponse::parse(&[0; 5]).is_err());
         assert!(CallbackResponse::parse(&[0; 7]).is_err());
+        assert!(CallbackResponse::parse(&[0; 6]).is_err());
+        let zero_port = [127, 0, 0, 9, 0, 0];
+        assert!(CallbackResponse::parse(&zero_port).is_err());
     }
 
     #[test]

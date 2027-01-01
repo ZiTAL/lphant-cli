@@ -1892,3 +1892,23 @@ release/tag/publicación o decisión de producto, el agente imprime
   (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
   4 source(s), 21 keyword(s)`, `Disk free: 399.93 GB`, `Write limit:
   unlimited`, `lphant_status` por MCP OK, backups podados prev85/prev86.
+
+
+## CF. Callback LowID en CLI y API REST (2027-01-01) — [x]
+
+- Comando CLI `callback <client-id-u32|hex>` (decimal, `0x...` o hex sin
+  prefijo) que solicita `CallBackRequest` (0x1C) al servidor conectado por el
+  servicio eDonkey en segundo plano o por la conexión directa foreground, con
+  timeout de 5 s, valida `CallBackRequested` (0x35, 6 bytes, IP/puerto no
+  nulos), muestra `<ip>:<puerto>` y registra el error (`callback: ...` y
+  `Session::callback_error`) si no hay servidor o la respuesta es inválida.
+- API/servicio auxiliar: `Connection::request_callback_response` y
+  `Session::request_callback`; `POST /api/v1/callback/{client-id}` autenticada
+  reutiliza la allow-list/reenvío de `/control` y responde
+  `{ok, command, result}`; `CallbackResponse::parse` rechaza IP/puerto cero.
+- Tests: **574** (+5: parser decimal/hex/errores, callback directo con
+  servidor mock, respuesta malformada/sin servidor, callback vía servicio
+  eDonkey y API v1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Alcance: NAT-T completo (agujeros UDP/buddy) queda fuera sin red real.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `03c994288bd461a56ffa263bd321d35d7aebf9d984c24a8a2e43517beff94d41`); release
+  `v0.5.78` publicada en GitHub.

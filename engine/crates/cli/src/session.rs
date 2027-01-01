@@ -28,9 +28,9 @@ use lphant_ed2k::servermet::{
 };
 use lphant_ed2k::service::{Ed2kConfig, Ed2kService, SharedFile, TransferEvent};
 use lphant_ed2k::{
-    global_search_udp, global_sources_udp, merge_search_results, parse_server_list, CreditLedger,
-    Download, GlobalSourceScheduler, IdChange, LoginRequest, SearchResultItem, ServerCommand,
-    ServerConnection, ServerIdent, ServerListEntry, UploadQueue,
+    global_search_udp, global_sources_udp, merge_search_results, parse_server_list,
+    CallbackResponse, CreditLedger, Download, GlobalSourceScheduler, IdChange, LoginRequest,
+    SearchResultItem, ServerCommand, ServerConnection, ServerIdent, ServerListEntry, UploadQueue,
 };
 use lphant_hybrid::{
     format_ed2k_link, match_confidence, BtHybridWorker, HybridBtConfig, HybridFile, HybridSpec,
@@ -110,6 +110,8 @@ pub struct Session {
     pub download_dir: Option<PathBuf>,
     connection: Option<ServerConnection>,
     connected_server: Option<String>,
+    /// Last LowID callback error (cleared after a successful callback).
+    pub callback_error: Option<String>,
     search_results: Vec<SearchResultItem>,
     ed2k_search_error: Option<String>,
     kad_search_results: Vec<KadKeyword>,
@@ -891,6 +893,7 @@ impl Session {
             download_dir: None,
             connection: None,
             connected_server: None,
+            callback_error: None,
             search_results: Vec::new(),
             ed2k_search_error: None,
             kad_search_results: Vec::new(),
@@ -2136,6 +2139,27 @@ impl Session {
         Ok(added)
     }
 
+    /// Requests a LowID callback address from the connected server via the
+    /// background eDonkey service or the direct foreground connection.
+    pub fn request_callback(&mut self, client_id: u32) -> Result<CallbackResponse, String> {
+        let result = if let Some(service) = &self.ed2k {
+            service
+                .request_callback(client_id, Duration::from_secs(5))
+                .map_err(|error| error.to_string())
+        } else if let Some(connection) = self.connection.as_mut() {
+            connection
+                .request_callback_response(client_id, Duration::from_secs(5))
+                .map_err(|error| error.to_string())
+        } else {
+            Err("not connected".to_string())
+        };
+        match &result {
+            Ok(_) => self.callback_error = None,
+            Err(error) => self.callback_error = Some(error.clone()),
+        }
+        result
+    }
+
     pub fn handle(&mut self, command: Command) -> String {
         self.drain_transfer_events();
         let output = match command {
@@ -2156,6 +2180,13 @@ impl Session {
                 Err(error) => format!("connect: {error}\n"),
             },
             Command::Disconnect => self.disconnect_ed2k(),
+            Command::Callback { client_id } => match self.request_callback(client_id) {
+                Ok(response) => format!(
+                    "callback: {} (client 0x{client_id:08x})\n",
+                    response.socket_addr()
+                ),
+                Err(error) => format!("callback: {error}\n"),
+            },
             Command::Search { query } => {
                 self.search_results.clear();
                 self.ed2k_search_error = None;

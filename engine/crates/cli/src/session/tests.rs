@@ -2977,6 +2977,135 @@ fn server_list_merges_deduplicates_and_persists() {
 }
 
 #[test]
+fn callback_against_mock_direct_server_reports_address() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let login = Packet::read(&mut stream).unwrap();
+        assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+        let mut id = 0x7F00_0001u32.to_le_bytes().to_vec();
+        id.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, id)
+            .write(&mut stream)
+            .unwrap();
+
+        let request = Packet::read(&mut stream).unwrap();
+        assert_eq!(request.command, ServerCommand::CallBackRequest as u8);
+        assert_eq!(request.payload, 0x00AB_CDEFu32.to_le_bytes());
+        let response = CallbackResponse {
+            ip: u32::from_le_bytes([127, 0, 0, 9]),
+            port: 5000,
+        };
+        response.to_packet().write(&mut stream).unwrap();
+        thread::sleep(Duration::from_millis(100));
+    });
+    let entry = ServerMetEntry {
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: address.port(),
+        tags: Vec::new(),
+    };
+    let mut session = Session::new(Config::new("0.02"), vec![entry]);
+    session.connect_to(0).unwrap();
+
+    let output = session.handle(Command::Callback {
+        client_id: 0x00AB_CDEF,
+    });
+    assert!(output.contains("127.0.0.9:5000"), "{output}");
+    assert!(output.contains("0x00abcdef"), "{output}");
+    assert_eq!(session.callback_error, None);
+    server.join().unwrap();
+}
+
+#[test]
+fn callback_rejects_malformed_response_and_missing_server() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let login = Packet::read(&mut stream).unwrap();
+        assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+        let mut id = 0x7F00_0001u32.to_le_bytes().to_vec();
+        id.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, id)
+            .write(&mut stream)
+            .unwrap();
+        let request = Packet::read(&mut stream).unwrap();
+        assert_eq!(request.command, ServerCommand::CallBackRequest as u8);
+        Packet::new(
+            ServerCommand::CallBackRequested as u8,
+            vec![127, 0, 0, 9, 0],
+        )
+        .write(&mut stream)
+        .unwrap();
+        thread::sleep(Duration::from_millis(100));
+    });
+    let entry = ServerMetEntry {
+        ip: u32::from_le_bytes([127, 0, 0, 1]),
+        port: address.port(),
+        tags: Vec::new(),
+    };
+    let mut session = Session::new(Config::new("0.02"), vec![entry]);
+    session.connect_to(0).unwrap();
+    let output = session.handle(Command::Callback { client_id: 42 });
+    assert!(output.starts_with("callback:"), "{output}");
+    assert!(output.contains("6 bytes"), "{output}");
+    assert!(session.callback_error.is_some());
+    server.join().unwrap();
+
+    let mut offline = Session::new(Config::new("0.02"), Vec::new());
+    let output = offline.handle(Command::Callback { client_id: 42 });
+    assert_eq!(output, "callback: not connected\n");
+    assert_eq!(offline.callback_error.as_deref(), Some("not connected"));
+}
+
+#[test]
+fn callback_via_background_ed2k_service() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let login = Packet::read(&mut stream).unwrap();
+        assert_eq!(login.command, ServerCommand::LoginRequest as u8);
+        let mut id = 0x7F00_0001u32.to_le_bytes().to_vec();
+        id.extend_from_slice(&0u32.to_le_bytes());
+        Packet::new(ServerCommand::IDChange as u8, id)
+            .write(&mut stream)
+            .unwrap();
+        let request = Packet::read(&mut stream).unwrap();
+        assert_eq!(request.command, ServerCommand::CallBackRequest as u8);
+        assert_eq!(request.payload, 0x0000_002Au32.to_le_bytes());
+        CallbackResponse {
+            ip: u32::from_le_bytes([127, 0, 0, 10]),
+            port: 4662,
+        }
+        .to_packet()
+        .write(&mut stream)
+        .unwrap();
+        thread::sleep(Duration::from_millis(150));
+    });
+    let mut session = Session::new(Config::new("0.02"), Vec::new());
+    session.config.set("TCPPort", "ushort", Value::UShort(0));
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some(address),
+        ..ServiceConfig::default()
+    });
+    let service = session.ed2k.as_ref().expect("ed2k service");
+    for _ in 0..250 {
+        if service.status().client_id.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(service.status().connected);
+    let output = session.handle(Command::Callback { client_id: 42 });
+    assert!(output.contains("127.0.0.10:4662"), "{output}");
+    assert_eq!(session.callback_error, None);
+    drop(session);
+    server.join().unwrap();
+}
+
+#[test]
 fn load_servers_replaces_list_and_persists() {
     let dir = unique_path("load-servers");
     std::fs::create_dir_all(&dir).unwrap();
