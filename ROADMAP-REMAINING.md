@@ -1997,5 +1997,15 @@ release/tag/publicación o decisión de producto, el agente imprime
   `mtime` con bitfield intacto, gracia de `SharedFolders` con restore lento y
   matriz de ventanas de gracia); `fmt`/tests/`./tests/all.sh`/
   `clippy -D warnings` verdes.
-- Release `v0.5.83` publicada y despliegue en `opi5` verificados en el cierre
-  documental.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `208489fd7f4e8ef6b7f2eac5d7e75b16e5b3617d5136237026b7d6b531563b82`);
+  release `v0.5.83` publicada en GitHub (commit `fced791`, tag anotado), CI
+  verde `53146356526`.
+- `opi5` (ARM64) actualizado a `0.5.83` (SHA-256
+  `5753a267fef0a041e7dd1db714999a0b2fe0a3eea893fc3751107c281fd73721`,
+  backups prev91/prev92): servicio activo, web 302 `/login` (IPv4/IPv6),
+  `config.xml` intacto (`IPFilterEnabled=False`), `lphant_status` por MCP OK,
+  `read_bytes` 48,357,376 B a 1 s y 55,451,648 B a 5 s tras reiniciar
+  (< 2 GB), CPU 1 s a 5 s, `fastresume bitv valid=1 invalid=0`, `shared cache
+  exact=3 grace=1 miss=0 deferred=0; hashed 0 in 0 ns`, `Shared offered: 4` y
+  `Kad shared: 4 source(s), 21 keyword(s)`; backups podados prev91/prev92.

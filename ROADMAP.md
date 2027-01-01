@@ -605,8 +605,9 @@ verde).
 
 ## Handoff post-v0.5.83 — arreglo de rehash al reiniciar (2027-01-01)
 
-- **Repositorio**: `main` con la release `v0.5.83` y cierre documental;
-  **591 tests** en `main`; tag anotado `v0.5.83` publicado.
+- **Repositorio**: `main` con la release `v0.5.83` (commit `fced791`, CI
+  verde `53146356526`) y cierre documental; **591 tests** en `main`; tag
+  anotado `v0.5.83` publicado.
 - **Cambio**: `SharedFolders` acepta el hash cacheado para el mismo
   `path+size` cuando el `mtime` fue tocado por una restauración de BitTorrent
   (activa o en los 120 s tras asentarse, cubriendo full checks lentos), y el
@@ -616,8 +617,16 @@ verde).
 - **Tests**: **591** (+4: validez `.bitv`, fastresume tras toque de `mtime`,
   gracia de `SharedFolders` con restore lento y matriz de ventanas de gracia);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- **`opi5`**: verificación de despliegue y `read_bytes` en el cierre
-  documental.
+- **`opi5`**: binario ARM64 `0.5.83` desplegado (SHA-256
+  `5753a267fef0a041e7dd1db714999a0b2fe0a3eea893fc3751107c281fd73721`,
+  backups prev91/prev92) con `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256 `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `lphant_status` por
+  MCP OK, `read_bytes` 48,357,376 B a 1 s y 55,451,648 B a 5 s tras el
+  reinicio (< 2 GB), CPU 1 s a 5 s, `bt restore: 69 ms ... fastresume bitv
+  valid=1 invalid=0` (settled 293.9 ms), `shared cache exact=3 grace=1
+  miss=0 deferred=0; hashed 0 in 0 ns`, `Shared offered: 4` y `Kad shared:
+  4 source(s), 21 keyword(s)`; backups podados prev91/prev92.
 
 ## Handoff post-v0.5.82 — instrumentación de arranque (2027-01-01)
 
