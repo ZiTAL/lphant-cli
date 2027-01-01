@@ -1746,5 +1746,12 @@ release/tag/publicación o decisión de producto, el agente imprime
   200/202/400/404/405/409; auth por la sesión/cookie web existente.
 - Tests: **551** (+3 HTTP: auth/validación/errores, acciones foreground y
   daemon/conflictos); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `6bf33518d140461dbc4aa34b22f38171be7a22540e560034ecc5625bd2151c7f`);
-  release `v0.5.71` publicada en GitHub, CI y despliegue en `opi5` verificados.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `6bf33518d140461dbc4aa34b22f38171be7a22540e560034ecc5625bd2151c7f`);
+  release `v0.5.71` publicada en GitHub (commit `c70f0e8`, tag anotado), CI
+  verde `53124864372`.
+- `opi5` (ARM64) actualizado a `0.5.71` (SHA-256
+  `431307eeada8fd1f4bfad683abf977512a423a884082454aa57ea8408b39c99c`,
+  backup `prev80`): servicio activo, web 302 `/login`, `config.xml` intacto,
+  `HighID: True`, `Shared offered: 4`, `Kad shared: 4 source(s), 21
+  keyword(s)`, `lphant_status` por MCP OK, backups podados prev79/prev80.
