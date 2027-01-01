@@ -1452,7 +1452,6 @@ impl Session {
         self.web_addr = Some(addr);
 
         let kad = self.kad.clone();
-        let bittorrent = self.bittorrent.clone();
         let refresh_state = Arc::clone(&state);
         std::thread::Builder::new()
             .name("lphant-web-refresh".to_string())
@@ -1471,9 +1470,6 @@ impl Session {
                         error: None,
                     });
                 }
-                if let Some(bittorrent) = &bittorrent {
-                    guard.bittorrent = bt_rows(bittorrent);
-                }
             })?;
 
         std::thread::Builder::new()
@@ -1486,6 +1482,18 @@ impl Session {
 
     /// Current state rendered by the web front-end.
     pub fn web_snapshot(&self) -> WebState {
+        let bt_torrents = self.bt_snapshot();
+        self.web_snapshot_with_bt(&bt_torrents)
+    }
+
+    fn bt_snapshot(&self) -> Vec<BtTorrent> {
+        self.bittorrent
+            .as_ref()
+            .map(|session| session.list())
+            .unwrap_or_default()
+    }
+
+    fn web_snapshot_with_bt(&self, bt_torrents: &[BtTorrent]) -> WebState {
         let mut state = WebState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             downloads: self
@@ -1568,7 +1576,7 @@ impl Session {
             connection.last_error = Some(error.clone());
         }
         state.ed2k_connection = connection;
-        state.shared_files = self.shared_snapshot_rows();
+        state.shared_files = self.shared_snapshot_rows_from(bt_torrents);
         let (waiting, active) = match &self.ed2k {
             Some(service) => service.uploads(),
             None => (
@@ -1695,7 +1703,7 @@ impl Session {
         state.bittorrent = self
             .bittorrent
             .as_ref()
-            .map(|session| bt_rows(session))
+            .map(|session| bt_rows(session, bt_torrents))
             .unwrap_or_default();
         state.bt_trackers_enabled = self
             .bittorrent
@@ -1714,7 +1722,7 @@ impl Session {
                 })
                 .unwrap_or_default()
         });
-        state.bt_trackers = self.bt_tracker_rows();
+        state.bt_trackers = self.bt_tracker_rows(bt_torrents);
         state.hybrid_listeners = self
             .hybrids
             .iter()
@@ -1787,11 +1795,11 @@ impl Session {
         }
     }
 
-    fn refresh_web(&self) {
+    fn refresh_web_with_bt(&self, bt_torrents: &[BtTorrent]) {
         let Some(shared) = &self.web_state else {
             return;
         };
-        let snapshot = self.web_snapshot();
+        let snapshot = self.web_snapshot_with_bt(bt_torrents);
         let mut guard = shared
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2339,10 +2347,11 @@ impl Session {
             }
             other => format!("not implemented yet: {other:?}\n"),
         };
-        self.poll_auto_matches();
-        self.update_bt_uploaded_totals();
+        let bt_torrents = self.bt_snapshot();
+        self.poll_auto_matches_from(&bt_torrents);
+        self.update_bt_uploaded_totals_from(&bt_torrents);
         self.persist_bt_uploaded_totals_if_due(false);
-        self.refresh_web();
+        self.refresh_web_with_bt(&bt_torrents);
         output
     }
 
@@ -3850,7 +3859,7 @@ impl Session {
         }
     }
 
-    fn poll_pending_hybrid_attachments(&mut self) {
+    fn poll_pending_hybrid_attachments_from(&mut self, bt_torrents: &[BtTorrent]) {
         if self.pending_hybrid_attachments.is_empty() {
             return;
         }
@@ -3861,7 +3870,7 @@ impl Session {
         let pending = std::mem::take(&mut self.pending_hybrid_attachments);
         let mut remaining = Vec::new();
         for (torrent_id, link) in pending {
-            if bittorrent.get(torrent_id).is_none() {
+            if !bt_torrents.iter().any(|torrent| torrent.id == torrent_id) {
                 continue;
             }
             if bittorrent.torrent_bytes(torrent_id).is_some() {
@@ -4051,14 +4060,13 @@ impl Session {
         rows
     }
 
-    fn refresh_local_auto_matches(&mut self) {
+    fn refresh_local_auto_matches(&mut self, torrents: &[BtTorrent]) {
         if self.search_results.is_empty() && self.kad_search_results.is_empty() {
             return;
         }
         let Some(bittorrent) = self.bittorrent.clone() else {
             return;
         };
-        let torrents = bittorrent.list();
         for torrent in torrents {
             if self.bt_hybrids.contains_key(&torrent.id) {
                 continue;
@@ -4149,7 +4157,7 @@ impl Session {
         }
     }
 
-    fn poll_auto_matches(&mut self) {
+    fn poll_auto_matches_from(&mut self, torrents: &[BtTorrent]) {
         while let Ok(result) = self.auto_match_rx.try_recv() {
             self.apply_auto_match_result(result);
         }
@@ -4160,11 +4168,10 @@ impl Session {
             self.auto_matches.clear();
             return;
         };
-        let torrents = bittorrent.list();
         let active_ids: HashSet<usize> = torrents.iter().map(|torrent| torrent.id).collect();
         self.auto_matches
             .retain(|id, _| active_ids.contains(id) && !self.bt_hybrids.contains_key(id));
-        for torrent in &torrents {
+        for torrent in torrents {
             if self.bt_hybrids.contains_key(&torrent.id) {
                 continue;
             }
@@ -4221,7 +4228,7 @@ impl Session {
                 entry.next_attempt = Some(Instant::now());
             }
         }
-        self.refresh_local_auto_matches();
+        self.refresh_local_auto_matches(torrents);
         let now = Instant::now();
         let active = self
             .auto_matches
@@ -4640,7 +4647,13 @@ impl Session {
         output
     }
 
+    #[cfg(test)]
     fn shared_snapshot_rows(&self) -> Vec<SharedRow> {
+        let bt_torrents = self.bt_snapshot();
+        self.shared_snapshot_rows_from(&bt_torrents)
+    }
+
+    fn shared_snapshot_rows_from(&self, bt_torrents: &[BtTorrent]) -> Vec<SharedRow> {
         if let Some(service) = &self.ed2k {
             let (waiting, active) = service.uploads();
             return service
@@ -4648,7 +4661,8 @@ impl Session {
                 .into_iter()
                 .map(|file| {
                     let edk_uploaded = service.uploaded_for_file(&file.file_hash);
-                    let bt_uploaded = self.bt_uploaded_for_shared(&file.name, file.size);
+                    let bt_uploaded =
+                        self.bt_uploaded_for_shared(&file.name, file.size, bt_torrents);
                     SharedRow {
                         name: file.name,
                         size: file.size,
@@ -4677,7 +4691,8 @@ impl Session {
             .filter(|download| download.is_complete())
             .map(|download| {
                 let file_hash = download.file_hash;
-                let bt_uploaded = self.bt_uploaded_for_shared(&download.name, download.size);
+                let bt_uploaded =
+                    self.bt_uploaded_for_shared(&download.name, download.size, bt_torrents);
                 let path = self
                     .completed_paths
                     .get(&file_hash)
@@ -4713,12 +4728,12 @@ impl Session {
             .collect()
     }
 
-    fn bt_uploaded_for_shared(&self, name: &str, size: u64) -> u64 {
+    fn bt_uploaded_for_shared(&self, name: &str, size: u64, bt_torrents: &[BtTorrent]) -> u64 {
         let Some(bittorrent) = &self.bittorrent else {
             return 0;
         };
         let mut total = 0u64;
-        for torrent in bittorrent.list() {
+        for torrent in bt_torrents {
             let cumulative = self
                 .bt_uploaded_totals
                 .get(&torrent.info_hash)
@@ -4803,7 +4818,13 @@ impl Session {
         self.bt_watch_seen.retain(|path, _| path.exists());
     }
 
+    #[cfg(test)]
     fn enforce_bt_seed_idle(&mut self) {
+        let bt_torrents = self.bt_snapshot();
+        self.enforce_bt_seed_idle_from(&bt_torrents);
+    }
+
+    fn enforce_bt_seed_idle_from(&mut self, torrents: &[BtTorrent]) {
         let minutes = self.config.get_int("BTSeedIdleTimeout").unwrap_or(0);
         if minutes <= 0 {
             self.bt_seed_idle.clear();
@@ -4816,7 +4837,7 @@ impl Session {
         };
         let now = Instant::now();
         let mut active = HashSet::new();
-        for torrent in bittorrent.list() {
+        for torrent in torrents {
             if !torrent.finished || torrent.state != "live" {
                 continue;
             }
@@ -4846,23 +4867,29 @@ impl Session {
             .retain(|info_hash, _| active.contains(info_hash));
     }
 
+    #[cfg(test)]
     fn poll_bt_completed_scripts(&mut self) {
+        let bt_torrents = self.bt_snapshot();
+        self.poll_bt_completed_scripts_from(&bt_torrents);
+    }
+
+    fn poll_bt_completed_scripts_from(&mut self, torrents: &[BtTorrent]) {
         let script = self
             .config
             .get_string("BTCompletedScript")
             .unwrap_or_default()
             .trim()
             .to_string();
-        let Some(session) = self.bittorrent.clone() else {
+        if self.bittorrent.is_none() {
             return;
-        };
+        }
         let download_dir = self
             .bt_download_dir
             .clone()
             .or_else(|| self.download_dir.clone())
             .unwrap_or_else(|| PathBuf::from("."));
         let mut active = HashSet::new();
-        for torrent in session.list() {
+        for torrent in torrents {
             if !torrent.finished {
                 continue;
             }
@@ -4902,13 +4929,19 @@ impl Session {
             .retain(|info_hash| active.contains(info_hash));
     }
 
+    #[cfg(test)]
     fn poll_bt_copy_to_incoming(&mut self) {
+        let bt_torrents = self.bt_snapshot();
+        self.poll_bt_copy_to_incoming_from(&bt_torrents);
+    }
+
+    fn poll_bt_copy_to_incoming_from(&mut self, torrents: &[BtTorrent]) {
         if !self.config.get_bool("BTCopyToIncoming").unwrap_or(false) {
             return;
         }
-        let Some(session) = self.bittorrent.clone() else {
+        if self.bittorrent.is_none() {
             return;
-        };
+        }
         let Some(incoming) = self.first_config_path("SharedFolders") else {
             return;
         };
@@ -4920,7 +4953,7 @@ impl Session {
             return;
         };
         let now = Instant::now();
-        for torrent in session.list() {
+        for torrent in torrents {
             if !torrent.finished || self.bt_copied.contains(&torrent.info_hash) {
                 continue;
             }
@@ -4956,7 +4989,7 @@ impl Session {
         }
     }
 
-    fn enforce_bt_seed_ratio(&mut self) {
+    fn enforce_bt_seed_ratio_from(&mut self, torrents: &[BtTorrent]) {
         let Some(bittorrent) = self.bittorrent.clone() else {
             return;
         };
@@ -4965,16 +4998,16 @@ impl Session {
             .get_int("BTSeedRatio")
             .unwrap_or(200)
             .clamp(0, i32::MAX) as u32;
-        for id in bittorrent.enforce_seed_ratio(ratio) {
+        for id in bittorrent.enforce_seed_ratio_from(torrents, ratio) {
             eprintln!("bt: paused torrent {id} after reaching {ratio}% seed ratio");
         }
     }
 
-    fn update_bt_uploaded_totals(&mut self) {
-        let Some(bittorrent) = self.bittorrent.clone() else {
+    fn update_bt_uploaded_totals_from(&mut self, torrents: &[BtTorrent]) {
+        if self.bittorrent.is_none() {
             return;
-        };
-        for torrent in bittorrent.list() {
+        }
+        for torrent in torrents {
             let entry = self
                 .bt_uploaded_totals
                 .entry(torrent.info_hash.clone())
@@ -5004,10 +5037,13 @@ impl Session {
     /// web snapshot so pages/API stay live without a CLI command. Called by
     /// the foreground loop and the daemon accept loop while idle.
     pub fn tick(&mut self) {
-        self.observe_bt_restore();
-        self.poll_pending_hybrid_attachments();
+        // One BitTorrent view per tick, shared by every subsystem and the web
+        // snapshot so a busy tick does not lock/walk librqbit repeatedly.
+        let bt_torrents = self.bt_snapshot();
+        self.observe_bt_restore(&bt_torrents);
+        self.poll_pending_hybrid_attachments_from(&bt_torrents);
         self.poll_hybrids();
-        self.poll_auto_matches();
+        self.poll_auto_matches_from(&bt_torrents);
         self.drain_transfer_events();
         self.poll_kad_source_queries();
         self.poll_global_source_queries();
@@ -5018,26 +5054,25 @@ impl Session {
         self.sample_rate_usage();
         self.sample_upload_speeds();
         self.refresh_rate_totals();
-        self.apply_rate_limits();
-        self.enforce_bt_seed_ratio();
-        self.enforce_bt_seed_idle();
+        self.apply_rate_limits_from(&bt_torrents);
+        self.enforce_bt_seed_ratio_from(&bt_torrents);
+        self.enforce_bt_seed_idle_from(&bt_torrents);
         self.poll_bt_watch_dir();
-        self.poll_bt_copy_to_incoming();
-        self.poll_bt_completed_scripts();
-        self.update_bt_uploaded_totals();
+        self.poll_bt_copy_to_incoming_from(&bt_torrents);
+        self.poll_bt_completed_scripts_from(&bt_torrents);
+        self.update_bt_uploaded_totals_from(&bt_torrents);
         self.persist_bt_uploaded_totals_if_due(false);
-        self.refresh_web();
+        self.refresh_web_with_bt(&bt_torrents);
     }
 
-    fn observe_bt_restore(&mut self) {
+    fn observe_bt_restore(&mut self, torrents: &[BtTorrent]) {
         let Some(started) = self.bt_restore_started_at else {
             return;
         };
-        let Some(bittorrent) = self.bittorrent.clone() else {
+        if self.bittorrent.is_none() {
             self.bt_restore_started_at = None;
             return;
-        };
-        let torrents = bittorrent.list();
+        }
         if torrents
             .iter()
             .any(|torrent| torrent.state == "initializing")
@@ -5052,7 +5087,7 @@ impl Session {
         eprintln!(
             "bt restore: settled in {} ms [{}]",
             elapsed / 1_000_000,
-            bt_state_summary(&torrents)
+            bt_state_summary(torrents)
         );
     }
 
@@ -5545,6 +5580,11 @@ impl Session {
     }
 
     fn apply_rate_limits(&mut self) {
+        let bt_torrents = self.bt_snapshot();
+        self.apply_rate_limits_from(&bt_torrents);
+    }
+
+    fn apply_rate_limits_from(&mut self, bt_torrents: &[BtTorrent]) {
         let (edk_download_active, edk_upload_active) = self
             .ed2k
             .as_ref()
@@ -5555,11 +5595,11 @@ impl Session {
                 )
             })
             .unwrap_or((false, false));
-        let (bt_download_active, bt_upload_active) = self
-            .bittorrent
-            .as_ref()
-            .map(|session| session.transfer_activity())
-            .unwrap_or((false, false));
+        let (bt_download_active, bt_upload_active) = if self.bittorrent.is_some() {
+            BtSession::transfer_activity_from(bt_torrents)
+        } else {
+            (false, false)
+        };
         let (edk_download, bt_download) = allocate_rate_limits(
             self.rate.total_download_bps,
             edk_download_active,
@@ -6331,12 +6371,12 @@ impl Session {
         }
     }
 
-    fn bt_tracker_rows(&self) -> Vec<BtTrackerRow> {
+    fn bt_tracker_rows(&self, bt_torrents: &[BtTorrent]) -> Vec<BtTrackerRow> {
         let Some(session) = &self.bittorrent else {
             return Vec::new();
         };
         let mut rows = Vec::new();
-        for torrent in session.list() {
+        for torrent in bt_torrents {
             let name = torrent
                 .name
                 .clone()
@@ -7870,10 +7910,9 @@ fn format_transfer_status(
     )
 }
 
-fn bt_rows(session: &BtSession) -> Vec<BtRow> {
-    session
-        .list()
-        .into_iter()
+fn bt_rows(session: &BtSession, torrents: &[BtTorrent]) -> Vec<BtRow> {
+    torrents
+        .iter()
         .map(|torrent| {
             let peers = session
                 .peers(torrent.id)
@@ -7887,7 +7926,7 @@ fn bt_rows(session: &BtSession) -> Vec<BtRow> {
                     fetched_bytes: peer.fetched_bytes,
                 })
                 .collect();
-            bt_row(torrent, peers)
+            bt_row(torrent.clone(), peers)
         })
         .collect()
 }

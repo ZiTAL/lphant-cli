@@ -1,3 +1,32 @@
+## 0.5.85 — 2027-01-01
+
+Release que reduce los recorridos y bloqueos repetidos de BitTorrent durante
+cada `tick` usando una única instantánea de `BtSession::list()` (publicada en
+GitHub el 2027-01-01).
+
+### Added
+- `BtSession::list_calls()` expone el número de instantáneas `list()` tomadas
+  (diagnóstico/test) y `BtTorrent::downloaded_and_checked_bytes` conserva el
+  denominador del ratio de siembra.
+- `BtSession::enforce_seed_ratio_from(&[BtTorrent], ratio)` y
+  `BtSession::transfer_activity_from(&[BtTorrent])` permiten aplicar políticas
+  y calcular actividad sobre una vista ya capturada sin bloquear de nuevo
+  librqbit.
+
+### Changed
+- `Session::tick` captura una sola instantánea de `BtSession::list()` y la
+  reutiliza en ratio de siembra, timeout de siembra inactiva, copia a
+  incoming, script de finalización, totales de subida, límites de velocidad,
+  emparejamiento automático y snapshot web (`bt_rows`, trackers y shared
+  uploads), además de las comprobaciones de restauración/attachments/faneo.
+- El refresco de fondo de la web ya no consulta BitTorrent cada segundo; el
+  snapshot BT se actualiza desde el `tick` con la misma vista. `BtSession::pause`
+  comprueba el estado por handle sin volver a recorrer `list()`.
+- Tests: **596** (+1 CLI: un `tick` con todos los subsistemas activos toma
+  exactamente una instantánea y el snapshot web usa la vista inyectada;
+  cobertura de `enforce_seed_ratio_from` sin `list()` adicional);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+
 ## 0.5.84 — 2027-01-01
 
 Release que libera la page cache tras hashes secuenciales de ficheros grandes

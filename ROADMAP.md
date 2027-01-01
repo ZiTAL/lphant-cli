@@ -1,13 +1,15 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.84` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **595 tests** en `main`; cola de optimización
-> activa en `NEXT.md` (OPT-*) con `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX`
-> completadas: avisos `posix_fadvise` (`SEQUENTIAL`/`DONTNEED`) tras hashes
-> grandes de 16 MiB+, gracia de `mtime` de `SharedFolders` extendida a
-> restores lentos y validación de `.bitv` de librqbit, además de la
-> instrumentación de arranque (`Startup diag`, `/metrics`, `startup_diag` en
-> `/api/status`) (455 en `v0.5.21`, 414 en `v0.5.18`;
+> Estado actual (2027-01-01): release `v0.5.85` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **596 tests** en `main`; cola de optimización
+> activa en `NEXT.md` (OPT-*) con `OPT-TICK-BT-SNAPSHOT`,
+> `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX` completadas: una sola instantánea de
+> `BtSession::list()` por `tick` reutilizada por los subsistemas y snapshot
+> web, avisos `posix_fadvise` (`SEQUENTIAL`/`DONTNEED`) tras hashes grandes de
+> 16 MiB+, gracia de `mtime` de `SharedFolders` extendida a restores lentos y
+> validación de `.bitv` de librqbit, además de la instrumentación de arranque
+> (`Startup diag`, `/metrics`, `startup_diag` en `/api/status`) (455 en
+> `v0.5.21`, 414 en `v0.5.18`;
 > incluye auditoría final y cierre del roadmap, A4AF mínimo en eDonkey (conexión encolada reutilizada para otro fichero pendiente con fuente común, 2 swaps por peer), listener TCP de subida eDonkey dual-stack IPv6/IPv4 con normalización IPv4-mapped para IP filter/reputación, callback LowID en CLI/API (`callback`/`POST /api/v1/callback/{client-id}`, NAT-T completo fuera de alcance), `PreallocateFiles` (preasignación de `.part`/híbridos con fallback sparse), límite de escritura compartido `MaxWriteRate` (`status`/`/metrics`), API REST `/api/v1` autenticada de control, prioridad de compartidos, servidores y configuración, listeners dual-stack IPv6/IPv4 web, BitTorrent y Kad, `BTCompletedScript`, `BTSeedIdleTimeout`, `BTCopyToIncoming`, PCP (RFC 6887), persistencia de notas (`file_notes.state`), notas Kad y comentarios/ratings eDonkey, descarga `Range` de compartidos, `/api/v1/events` SSE, límites alternativos programables, `BTWatchDir`, ratio de siembra `BTSeedRatio`, `/metrics` Prometheus, comprobación de espacio libre (`Disk free`), reputación de peers por corrupción, `GlobalSourceScheduler` (rate-limit UDP de fuentes y TTL 30/15 min), publicación de compartidos en eDonkey/Kad, **IP filter/blocklist** con recarga en caliente, **port forwarding NAT-PMP/UPnP IGD** según `UPNPEnabled`, **MCP de 22 herramientas**, reintentos de LowID al arrancar, **Download all** en **Search**, **Status** pulido y tabla de
 > **Servers** simplificada, espera en cola de peers eDonkey,
 > default de subida 1 MB/s y poda de backups,
@@ -70,7 +72,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.84>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.85>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -604,6 +606,21 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.85 — instantánea única BitTorrent por tick (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.85` y cierre documental;
+  **596 tests** en `main`; tag anotado `v0.5.85` publicado.
+- **Cambio**: `Session::tick` toma una sola instantánea de `BtSession::list()`
+  y la comparte con ratio de siembra, seed idle, copy incoming, script de
+  finalización, totales de subida, límites de velocidad, emparejamiento
+  automático, restauración/attachments y snapshot web; `BtSession` añade
+  `list_calls`, `enforce_seed_ratio_from`, `transfer_activity_from` y
+  `downloaded_and_checked_bytes`; el refresco de fondo web ya no lista BT.
+- **Tests**: **596** (+1 CLI de instantánea única y vista inyectada en web;
+  cobertura de ratio desde snapshot sin `list()` extra); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- **`opi5`**: verificación de despliegue en el cierre documental.
 
 ## Handoff post-v0.5.84 — liberar page cache tras hashes grandes (2027-01-01)
 

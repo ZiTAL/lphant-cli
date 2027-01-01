@@ -133,6 +133,7 @@ fn sample_bt_torrent() -> BtTorrent {
         progress_bytes: 231169,
         total_bytes: 231169,
         uploaded_bytes: 4096,
+        downloaded_and_checked_bytes: 231169,
         download_bytes_per_sec: 0,
         upload_bytes_per_sec: 128,
         finished: true,
@@ -6334,5 +6335,110 @@ fn bt_completed_script_runs_once_per_finished_torrent() {
     assert_ne!(paused.state, "live");
 
     drop(session);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn bt_tick_uses_a_single_snapshot_for_all_subsystems_and_web() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = unique_path("bt-tick-snapshot");
+    let downloads = dir.join("downloads");
+    let shared = dir.join("shared");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    let data = b"single snapshot tick payload";
+    let source = downloads.join("snap.bin");
+    std::fs::write(&source, data).unwrap();
+    let torrent = watched_test_torrent("snap.bin", data);
+    let script = dir.join("done.sh");
+    let marker = dir.join("done.marker");
+    std::fs::write(&script, format!("#!/bin/sh\n: > '{}'\n", marker.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut config = Config::lphant_defaults();
+    config.set("AutoReconnectKad", "bool", Value::Bool(false));
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    config.set("BTCopyToIncoming", "bool", Value::Bool(true));
+    config.set("BTSeedIdleTimeout", "int", Value::Int(1));
+    config.set("BTSeedRatio", "int", Value::Int(200));
+    config.set(
+        "BTCompletedScript",
+        "string",
+        Value::String(script.display().to_string()),
+    );
+    let mut session = Session::new(config, Vec::new());
+    session.bt_download_dir = Some(downloads.clone());
+    // A completed eDonkey download exercises shared-row BT upload lookup too.
+    let mut completed = Download::new([0x59; 16], data.len() as u64, vec![[0x59; 16]]);
+    completed.name = "snap.bin".into();
+    completed.receive(0, data.len() as u64);
+    session.downloads.add(completed);
+    let bt = Arc::new(
+        BtSession::new(BtConfig {
+            download_dir: downloads.clone(),
+            disable_trackers: true,
+            ..BtConfig::default()
+        })
+        .unwrap(),
+    );
+    session.bittorrent = Some(Arc::clone(&bt));
+    let id = bt.add_torrent_file(torrent).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if bt
+            .get(id)
+            .is_some_and(|torrent| torrent.finished && torrent.state == "live")
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(bt
+        .get(id)
+        .is_some_and(|torrent| torrent.finished && torrent.state == "live"));
+    session.start_web(0, None).unwrap();
+
+    // Snapshot view is injected once and reused even by web/tracker rows.
+    let mut synthetic = sample_bt_torrent();
+    synthetic.id = 77;
+    synthetic.name = Some("synthetic.bin".into());
+    let before_synthetic = bt.list_calls();
+    let synthetic_state = session.web_snapshot_with_bt(std::slice::from_ref(&synthetic));
+    assert_eq!(synthetic_state.bittorrent.len(), 1);
+    assert_eq!(synthetic_state.bittorrent[0].id, 77);
+    assert_eq!(synthetic_state.bittorrent[0].name, "synthetic.bin");
+    assert_eq!(bt.list_calls(), before_synthetic);
+
+    let before_tick = bt.list_calls();
+    session.tick();
+    assert_eq!(
+        bt.list_calls(),
+        before_tick + 1,
+        "tick must take exactly one BitTorrent list snapshot"
+    );
+    {
+        let state = session.web_state.as_ref().unwrap().read().unwrap();
+        assert_eq!(state.bittorrent.len(), 1);
+        assert_eq!(state.bittorrent[0].id, id);
+        assert_eq!(state.bittorrent[0].name, "snap.bin");
+    }
+    assert!(session
+        .bt_uploaded_totals
+        .contains_key(&bt.get(id).unwrap().info_hash));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && !marker.exists() {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        marker.exists(),
+        "completion script should run from tick snapshot"
+    );
+
+    drop(session);
+    drop(bt);
     std::fs::remove_dir_all(dir).ok();
 }

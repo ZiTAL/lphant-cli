@@ -11,6 +11,7 @@ use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -165,6 +166,8 @@ pub struct BtTorrent {
     pub progress_bytes: u64,
     pub total_bytes: u64,
     pub uploaded_bytes: u64,
+    /// Bytes downloaded and hash-checked, used as the seed-ratio denominator.
+    pub downloaded_and_checked_bytes: u64,
     pub download_bytes_per_sec: u64,
     pub upload_bytes_per_sec: u64,
     pub finished: bool,
@@ -269,6 +272,7 @@ pub struct BtSession {
     listen_port: Option<u16>,
     global_trackers: Vec<String>,
     fastresume_report: BtFastresumeReport,
+    list_calls: AtomicU64,
 }
 
 impl BtSession {
@@ -374,6 +378,7 @@ impl BtSession {
             listen_port,
             global_trackers,
             fastresume_report,
+            list_calls: AtomicU64::new(0),
         })
     }
 
@@ -449,9 +454,8 @@ impl BtSession {
     }
 
     /// Approximate active demand per direction (live torrents downloading or
-    /// seeding/uploading).
-    pub fn transfer_activity(&self) -> (bool, bool) {
-        let torrents = self.list();
+    /// seeding/uploading) from an explicit snapshot.
+    pub fn transfer_activity_from(torrents: &[BtTorrent]) -> (bool, bool) {
         let downloading = torrents.iter().any(|torrent| {
             torrent.state == "live"
                 && (torrent.progress_bytes < torrent.total_bytes
@@ -464,6 +468,11 @@ impl BtSession {
                     || torrent.uploaded_bytes > 0)
         });
         (downloading, uploading)
+    }
+
+    /// Approximate active demand per direction, taking one `list()` snapshot.
+    pub fn transfer_activity(&self) -> (bool, bool) {
+        Self::transfer_activity_from(&self.list())
     }
 
     /// Adds a torrent in paused state, useful for `list_only` and for the
@@ -493,6 +502,7 @@ impl BtSession {
 
     /// All managed torrents, ordered by id.
     pub fn list(&self) -> Vec<BtTorrent> {
+        self.list_calls.fetch_add(1, Ordering::Relaxed);
         let mut torrents = self.session.with_torrents(|iter| {
             iter.map(|(id, handle)| {
                 let stats = handle.stats();
@@ -510,6 +520,10 @@ impl BtSession {
                     TorrentStatsState::Error => ("error".to_string(), 0, 0),
                 };
                 let peer_stats = stats.live.as_ref().map(|live| &live.snapshot.peer_stats);
+                let downloaded_and_checked_bytes = stats
+                    .live
+                    .as_ref()
+                    .map_or(0, |live| live.snapshot.downloaded_and_checked_bytes);
                 BtTorrent {
                     id,
                     info_hash: handle.info_hash().as_string(),
@@ -518,6 +532,7 @@ impl BtSession {
                     progress_bytes: stats.progress_bytes,
                     total_bytes: stats.total_bytes,
                     uploaded_bytes: stats.uploaded_bytes,
+                    downloaded_and_checked_bytes,
                     download_bytes_per_sec: download,
                     upload_bytes_per_sec: upload,
                     finished: stats.finished,
@@ -537,6 +552,12 @@ impl BtSession {
     /// Stats for one torrent.
     pub fn get(&self, id: usize) -> Option<BtTorrent> {
         self.list().into_iter().find(|torrent| torrent.id == id)
+    }
+
+    /// Number of `list()` snapshots taken by this session (diagnostics/tests).
+    #[doc(hidden)]
+    pub fn list_calls(&self) -> u64 {
+        self.list_calls.load(Ordering::Relaxed)
     }
 
     /// Resolved `.torrent` metadata bytes for one managed torrent, used when
@@ -754,33 +775,42 @@ impl BtSession {
     }
 
     fn state_of(&self, id: usize) -> Result<String, BtError> {
-        self.get(id)
-            .map(|torrent| torrent.state)
-            .ok_or_else(|| BtError(format!("no such torrent: {id}")))
+        let handle = self.handle(id)?;
+        let stats = handle.stats();
+        Ok(match &stats.state {
+            TorrentStatsState::Live => "live",
+            TorrentStatsState::Paused => "paused",
+            TorrentStatsState::Initializing { .. } => "initializing",
+            TorrentStatsState::Error => "error",
+        }
+        .to_string())
     }
 
-    /// Pauses live finished torrents whose upload/download ratio has reached
-    /// `ratio_percent` (e.g. `200` = 2.0). A value of `0` disables the check;
-    /// torrents that have not downloaded/checked any bytes are left seeding.
-    /// Returns the ids that were paused by this call.
-    pub fn enforce_seed_ratio(&self, ratio_percent: u32) -> Vec<usize> {
+    /// Pauses live finished torrents from `torrents` whose upload/download
+    /// ratio has reached `ratio_percent` (e.g. `200` = 2.0). A value of `0`
+    /// disables the check; torrents that have not downloaded/checked any
+    /// bytes are left seeding. Returns the ids that were paused by this call.
+    pub fn enforce_seed_ratio_from(
+        &self,
+        torrents: &[BtTorrent],
+        ratio_percent: u32,
+    ) -> Vec<usize> {
         if ratio_percent == 0 {
             return Vec::new();
         }
-        let candidates: Vec<usize> = self.session.with_torrents(|iter| {
-            iter.filter_map(|(id, handle)| {
-                let stats = handle.stats();
-                if !stats.finished || !matches!(stats.state, TorrentStatsState::Live) {
-                    return None;
-                }
-                let downloaded = stats
-                    .live
-                    .as_ref()
-                    .map_or(0, |live| live.snapshot.downloaded_and_checked_bytes);
-                ratio_reached(stats.uploaded_bytes, downloaded, ratio_percent).then_some(id)
+        let candidates: Vec<usize> = torrents
+            .iter()
+            .filter(|torrent| {
+                torrent.finished
+                    && torrent.state == "live"
+                    && ratio_reached(
+                        torrent.uploaded_bytes,
+                        torrent.downloaded_and_checked_bytes,
+                        ratio_percent,
+                    )
             })
-            .collect()
-        });
+            .map(|torrent| torrent.id)
+            .collect();
         let mut paused = Vec::new();
         for id in candidates {
             if self.pause(id).is_ok() {
@@ -788,6 +818,17 @@ impl BtSession {
             }
         }
         paused
+    }
+
+    /// Pauses live finished torrents whose upload/download ratio has reached
+    /// `ratio_percent`. Takes one `list()` snapshot before delegating to
+    /// [`Self::enforce_seed_ratio_from`].
+    pub fn enforce_seed_ratio(&self, ratio_percent: u32) -> Vec<usize> {
+        if ratio_percent == 0 {
+            return Vec::new();
+        }
+        let torrents = self.list();
+        self.enforce_seed_ratio_from(&torrents, ratio_percent)
     }
 
     /// Removes a torrent, optionally deleting its files.
@@ -949,6 +990,18 @@ mod tests {
         assert!(session.enforce_seed_ratio(200).is_empty());
         assert!(session.enforce_seed_ratio(1).is_empty());
         assert_ne!(session.get(id).unwrap().state, "paused");
+
+        // Ratio enforcement can reuse an explicit snapshot without another
+        // list() walk or lock of the live session.
+        let mut snapshot = session.list();
+        snapshot[0].finished = true;
+        snapshot[0].state = "live".into();
+        snapshot[0].downloaded_and_checked_bytes = 100;
+        snapshot[0].uploaded_bytes = 200;
+        let before = session.list_calls();
+        assert_eq!(session.enforce_seed_ratio_from(&snapshot, 200), vec![id]);
+        assert_eq!(session.list_calls(), before);
+        assert_eq!(session.get(id).unwrap().state, "paused");
         session.remove(id, false).unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }

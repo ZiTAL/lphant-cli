@@ -7,8 +7,8 @@ build OK.
 Estado actual (2027-01-01): **cola de optimización activa en `NEXT.md`**
 (OPT-*); T20–T44, G1–G5, T41a–T41g, T42 y toda la cola posterior (web, red,
 API, métricas, doble pila, A4AF y auditoría final) están completadas. Última
-release: **`v0.5.84`** publicada en GitHub y desplegada en `opi5` (ARM64),
-con **595 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
+release: **`v0.5.85`** publicada en GitHub y desplegada en `opi5` (ARM64),
+con **596 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
 verdes; `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por
 tipo) verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/`
 no trackeado.
@@ -2040,3 +2040,22 @@ release/tag/publicación o decisión de producto, el agente imprime
   64.9 ms (1 torrent(s), state initializing=1, settled 269.1 ms)`, `Shared
   offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)` y `HighID: True`;
   backups podados prev92/prev93.
+
+## CM. Instantánea única de BitTorrent por tick (2027-01-01) — [x]
+
+- `Session::tick` obtiene una sola instantánea de `BtSession::list()` y la
+  reutiliza en ratio de siembra, seed idle, copia a incoming, scripts de
+  finalización, totales de subida, límites de velocidad, emparejamiento
+  automático, restauración/attachments y snapshot web (`bt_rows`, trackers y
+  shared uploads). El refresco de fondo de la web deja de listar BitTorrent;
+  el snapshot BT se actualiza desde `tick`.
+- `BtTorrent::downloaded_and_checked_bytes`, `BtSession::list_calls`,
+  `enforce_seed_ratio_from(&[BtTorrent], ratio)` y
+  `transfer_activity_from(&[BtTorrent])`; `pause` comprueba estado por handle
+  sin `list()` adicional.
+- Tests: **596** (+1 CLI con todos los subsistemas activos verificando una
+  única instantánea y snapshot web sobre vista inyectada; ratio desde
+  snapshot sin `list()` extra); `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` verdes.
+- Release `v0.5.85` publicada y despliegue en `opi5` verificados en el cierre
+  documental.
