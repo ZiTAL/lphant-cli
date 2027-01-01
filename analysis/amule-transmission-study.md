@@ -211,3 +211,19 @@ activa de `NEXT.md` ni código de producción sin cobertura en el workspace.
   (`IPFilterEnabled=False`, SHA-256
   `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`) y
   backups podados a 2 por tipo. **623 tests** en verde; cola activa vacía.
+- **Despliegue `v0.5.95`** (2027-01-01): release publicada en GitHub (commit
+  `bfeb935`, CI verde `53207933901`, paquete SHA-256
+  `e0be54eb7764d09815f32fa0af8c855eae8726600d22c2722c564f55e594ce93`) y
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `1b8da37372371b0e5310fc190dfb0a6eae2bc5a6e130eb9bf91fc86d672cf7e5`,
+  backups binario prev103/prev104 y config prev101/prev102, podados a 2):
+  servicio activo, web 302 `/login` IPv4/IPv6, `/metrics` autenticado 200 (38
+  líneas `lphant_*`), `/api/v1/status` 200 (`version` `0.5.95`, `shared: 5`,
+  `bittorrent: 1`), `lphant_status` por MCP OK (`HighID: True`,
+  `Uploaded:16023552`, `Shared offered: 5`, `Startup diag: shared cache
+  exact=4 grace=1 miss=0 deferred=0; hashed 0 in 0 ns; bt restore 35.0 ms`),
+  `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`); tras
+  reiniciar CPU 1,38 s/5 s, VmRSS 22.264 kB, 17 hilos (8 `lphant-bt`),
+  `MemoryCurrent` 70.926.336 B (anon 11.153.408 B) y `read_bytes` 57.995.264
+  B.

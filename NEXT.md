@@ -315,6 +315,30 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.95 (2027-01-01)
+- Release `v0.5.95` publicada en GitHub (commit `bfeb935`, tag anotado, CI
+  verde `53207933901`) con paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `e0be54eb7764d09815f32fa0af8c855eae8726600d22c2722c564f55e594ce93`);
+  tarea OPT-FINAL-VERIFY-2 completada (medición final en `opi5` de CPU, RSS,
+  hilos, `/metrics`, `status`, hashset eDonkey, subida y web; 623 tests) y
+  **cola activa de `NEXT.md` vacía** (sin tareas `- [ ]`, optimización OPT-*
+  cerrada).
+- `opi5` (ARM64) actualizado a `0.5.95` (SHA-256
+  `1b8da37372371b0e5310fc190dfb0a6eae2bc5a6e130eb9bf91fc86d672cf7e5`,
+  backups binario prev103/prev104 y config prev101/prev102, podados a 2):
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `/metrics` 200
+  autenticado (38 líneas `lphant_*`), `/api/v1/status` 200 (`version`
+  `0.5.95`, `shared: 5`, `bittorrent: 1`), `config.xml` intacto
+  (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`) y
+  `lphant_status` por MCP OK (`HighID: True`, `Uploaded:16023552`,
+  `Upload Speed:1038853`, `Shared offered: 5`, `Kad shared: 5 source(s), 29
+  keyword(s)`, `Startup diag: shared cache exact=4 grace=1 miss=0 deferred=0;
+  hashed 0 in 0 ns; bt restore 35.0 ms (1 torrent(s), state initializing=1,
+  settled 247.2 ms)`); tras reiniciar CPU 1,38 s/5 s, VmRSS 22.264 kB, 17
+  hilos (8 `lphant-bt`), `MemoryCurrent` 70.926.336 B (anon 11.153.408 B;
+  page cache 58.269.696 B) y `read_bytes` 57.995.264 B.
+
 ### Cierre v0.5.94 (2027-01-01)
 - Release `v0.5.94` publicada en GitHub (commit `d6d1891`, tag anotado,
   CI verde `53206490790`) con paquete `lphant-engine-20270101.tar.gz`
