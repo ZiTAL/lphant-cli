@@ -1852,3 +1852,13 @@ release/tag/publicación o decisión de producto, el agente imprime
   `/api/status` añade `write_limit_bytes_per_second`/`write_bytes`.
 - Tests: **563** (+5); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings`
   verdes.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `fc2ab4ef9ad7cd42ceeb8ca0acba1137581005c7bd89d3bc264092aeedc95e56`);
+  release `v0.5.76` publicada en GitHub (commit `d3e0ad6`, tag anotado), CI
+  verde `53130023686`.
+- `opi5` (ARM64) actualizado a `0.5.76` (SHA-256
+  `35d7ae3866e2de5c0e2a4f7b62ec204ab2b92b2562729c637066de646c37877c`,
+  backup `prev85`): servicio activo, web 302 `/login`, `config.xml` intacto
+  (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
+  4 source(s), 21 keyword(s)`, `Disk free: 399.97 GB`, `Write limit:
+  unlimited`, `lphant_status` por MCP OK, backups podados prev84/prev85.

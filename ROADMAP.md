@@ -601,17 +601,24 @@ verde).
 
 ## Handoff post-v0.5.76 — estado para el siguiente agente (2027-01-01)
 
-- **Repositorio**: `main` con la release `v0.5.76` (tag anotado `v0.5.76`) y
-  cierre documental; **563 tests** en `main`.
+- **Repositorio**: `main` con la release `v0.5.76` (commit `d3e0ad6`, CI
+  verde `53130023686`) y cierre documental; **563 tests** en `main`; tag
+  anotado `v0.5.76` publicado.
 - **Release**: `v0.5.76` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz`; límite de escritura compartido
-  `MaxWriteRate` (KB/s, `0` = ilimitado) para descargas eDonkey e híbridas
-  eDonkey/BitTorrent, visible en `status`/`/metrics`/`/api/status`.
-- **`opi5`**: binario ARM64 `0.5.76` desplegado con `config.xml` intacto
-  (`IPFilterEnabled=False`, SHA-256
+  `lphant-engine-20270101.tar.gz` (SHA-256
+  `fc2ab4ef9ad7cd42ceeb8ca0acba1137581005c7bd89d3bc264092aeedc95e56`);
+  límite de escritura compartido `MaxWriteRate` (KB/s, `0` = ilimitado)
+  para descargas eDonkey e híbridas eDonkey/BitTorrent, visible en
+  `status`/`/metrics`/`/api/status`; alcance documentado (torrents nativos de
+  librqbit no interceptados).
+- **`opi5`**: binario ARM64 `0.5.76` desplegado (SHA-256
+  `35d7ae3866e2de5c0e2a4f7b62ec204ab2b92b2562729c637066de646c37877c`,
+  backup `prev85`) con `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
   `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
-  `lphant.service` activo, web 302 `/login`, `HighID: True` y `lphant_status`
-  por MCP OK; backups podados a 2.
+  `lphant.service` activo, web 302 `/login`, `HighID: True`, `Shared offered:
+  4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free: 399.97 GB`,
+  `Write limit: unlimited` y `lphant_status` por MCP OK; backups podados
+  prev84/prev85.
 
 ## Handoff post-v0.5.75 — estado para el siguiente agente (2027-01-01)
 

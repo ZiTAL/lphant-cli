@@ -24,9 +24,14 @@ descargas (publicada en GitHub el 2027-01-01).
 - Tests: **563** (+5: cálculo de `MaxWriteRate`, token bucket compartido,
   integración eDonkey/híbrido y defaults/migración/config web);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Release: `v0.5.76` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz` (SHA-256
-  `fc2ab4ef9ad7cd42ceeb8ca0acba1137581005c7bd89d3bc264092aeedc95e56`).
+- Release: `v0.5.76` publicada en GitHub (commit `d3e0ad6`, tag anotado,
+  CI verde `53130023686`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `fc2ab4ef9ad7cd42ceeb8ca0acba1137581005c7bd89d3bc264092aeedc95e56`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `35d7ae3866e2de5c0e2a4f7b62ec204ab2b92b2562729c637066de646c37877c`,
+  backups prev84/prev85), `lphant.service` activo, web 302 `/login`,
+  `config.xml` intacto y `lphant_status` por MCP OK.
 
 ## 0.5.75 — 2027-01-01
 

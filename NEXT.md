@@ -253,6 +253,21 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.76 (2027-01-01)
+- Release `v0.5.76` publicada en GitHub (commit `d3e0ad6`, tag anotado,
+  paquete `lphant-engine-20270101.tar.gz`, SHA-256
+  `fc2ab4ef9ad7cd42ceeb8ca0acba1137581005c7bd89d3bc264092aeedc95e56`, CI
+  verde `53130023686`) y desplegada en `opi5` (ARM64, SHA-256
+  `35d7ae3866e2de5c0e2a4f7b62ec204ab2b92b2562729c637066de646c37877c`,
+  backup `prev85`): límite de escritura compartido `MaxWriteRate` (KB/s,
+  `0` = ilimitado) para descargas eDonkey e híbridas eDonkey/BitTorrent, con
+  `Write limit: unlimited` en `status` y métricas
+  `lphant_write_limit_bytes_per_second`/`lphant_write_bytes_total`; 563
+  tests; servicio activo, web 302 `/login`, `config.xml` intacto
+  (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
+  4 source(s), 21 keyword(s)`, `Disk free: 399.97 GB`, `lphant_status` por
+  MCP OK, backups podados prev84/prev85.
+
 ### Cierre v0.5.75 (2027-01-01)
 - Release `v0.5.75` publicada en GitHub (commit `e5d50b9`, tag anotado,
   paquete `lphant-engine-20270101.tar.gz`, SHA-256
