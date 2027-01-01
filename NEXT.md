@@ -306,6 +306,28 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.93 (2027-01-01)
+- Release `v0.5.93` publicada en GitHub (commit `cd48692`, tag anotado,
+  CI verde `53205481090`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `312cfb96dae78777b1d03daeba6036bfe78a8f3215a0453815e8c6842ab68f10`);
+  tarea OPT-WEB-SSE-POLL completada (Home y Files consumen SSE
+  `/api/v1/events` con `EventSource` y actualizan el DOM de forma incremental,
+  sin `setInterval(refreshStatus, 1000)` + `/api/status` completo ni recarga
+  automática de Files cada 5 s; `shared` incluye `edk_uploaded`/`bt_uploaded`;
+  620 tests). Quedan 2 tareas `- [ ]` activas en la cola.
+- `opi5` (ARM64) actualizado a `0.5.93` (SHA-256
+  `15117f7afc4da40d9d28bc64413ccfa6d89f1bc03641b0be0c2669e2eb0b572c`,
+  backups binario prev101/prev102 y config prev100/prev101): servicio activo,
+  web 302 `/login` (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`, `Kad
+  shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.35 GB`,
+  `Write limit: unlimited`, `Startup diag: shared cache exact=4 grace=1 miss=0
+  deferred=0; hashed 0 in 0 ns; bt restore 42.2 ms (1 torrent(s), state
+  initializing=1, settled 254.8 ms)`); backups podados a 2 por tipo.
+
 ### Cierre v0.5.92 (2027-01-01)
 - Release `v0.5.92` publicada en GitHub (commit `6988c3d`, tag anotado,
   CI verde `53204339449`) con paquete `lphant-engine-20270101.tar.gz`

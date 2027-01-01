@@ -24,7 +24,19 @@ stream SSE `/api/v1/events` con actualización incremental del DOM.
   scripts Home/Files sin polling); `fmt`/tests/`./tests/all.sh`/`clippy -D
   warnings` verdes.
 
-- Release `v0.5.93`: pendiente de cierre documental tras CI/despliegue.
+- Release: `v0.5.93` publicada en GitHub (commit `cd48692`, tag anotado,
+  CI verde `53205481090`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `312cfb96dae78777b1d03daeba6036bfe78a8f3215a0453815e8c6842ab68f10`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `15117f7afc4da40d9d28bc64413ccfa6d89f1bc03641b0be0c2669e2eb0b572c`,
+  backups binario prev101/prev102 y config prev100/prev101, podados a 2),
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `config.xml`
+  intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
+  `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.35
+  GB`, `Write limit: unlimited`).
 
 ## 0.5.92 — 2027-01-01
 
