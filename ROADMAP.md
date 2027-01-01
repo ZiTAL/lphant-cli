@@ -1,8 +1,10 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.81` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **585 tests** en `main`; cola activa vacía y
-> auditoría final del roadmap completada (455 en `v0.5.21`, 414 en `v0.5.18`;
+> Estado actual (2027-01-01): release `v0.5.82` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **587 tests** en `main`; cola de optimización
+> activa en `NEXT.md` (OPT-*) e instrumentación de arranque (`Startup diag`,
+> `/metrics`, `startup_diag` en `/api/status`) para rehashes de `SharedFolders`
+> y restauración BitTorrent (455 en `v0.5.21`, 414 en `v0.5.18`;
 > incluye auditoría final y cierre del roadmap, A4AF mínimo en eDonkey (conexión encolada reutilizada para otro fichero pendiente con fuente común, 2 swaps por peer), listener TCP de subida eDonkey dual-stack IPv6/IPv4 con normalización IPv4-mapped para IP filter/reputación, callback LowID en CLI/API (`callback`/`POST /api/v1/callback/{client-id}`, NAT-T completo fuera de alcance), `PreallocateFiles` (preasignación de `.part`/híbridos con fallback sparse), límite de escritura compartido `MaxWriteRate` (`status`/`/metrics`), API REST `/api/v1` autenticada de control, prioridad de compartidos, servidores y configuración, listeners dual-stack IPv6/IPv4 web, BitTorrent y Kad, `BTCompletedScript`, `BTSeedIdleTimeout`, `BTCopyToIncoming`, PCP (RFC 6887), persistencia de notas (`file_notes.state`), notas Kad y comentarios/ratings eDonkey, descarga `Range` de compartidos, `/api/v1/events` SSE, límites alternativos programables, `BTWatchDir`, ratio de siembra `BTSeedRatio`, `/metrics` Prometheus, comprobación de espacio libre (`Disk free`), reputación de peers por corrupción, `GlobalSourceScheduler` (rate-limit UDP de fuentes y TTL 30/15 min), publicación de compartidos en eDonkey/Kad, **IP filter/blocklist** con recarga en caliente, **port forwarding NAT-PMP/UPnP IGD** según `UPNPEnabled`, **MCP de 22 herramientas**, reintentos de LowID al arrancar, **Download all** en **Search**, **Status** pulido y tabla de
 > **Servers** simplificada, espera en cola de peers eDonkey,
 > default de subida 1 MB/s y poda de backups,
@@ -65,7 +67,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.81>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.82>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -599,6 +601,21 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.82 — instrumentación de arranque (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.82` y cierre documental;
+  **587 tests** en `main`; tag anotado `v0.5.82` publicado.
+- **Instrumentación**: `Session::startup_diag` registra decisiones de caché de
+  `SharedFolders` (hit exacto, gracia de `mtime` de arranque, miss/hash y
+  deferred), bytes y tiempo hasheados, y tiempo/estado inicial de restauración
+  de torrents BitTorrent (incluido el tiempo hasta dejar `initializing`);
+  visible en `status` (`Startup diag:`), `/metrics` y `/api/status`
+  (`startup_diag`), con logs `shared cache:`/`shared hash:`/`bt restore:`.
+- **Tests**: **587** (+2: caché/gracia y bytes/tiempo hasheados; restauración
+  BitTorrent con tiempo y estado inicial); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes.
+- **`opi5`**: verificación de despliegue en el cierre documental.
 
 ## Handoff post-v0.5.81 — cierre final del roadmap (2027-01-01)
 

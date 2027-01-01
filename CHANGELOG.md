@@ -1,3 +1,32 @@
+## 0.5.82 — 2027-01-01
+
+Release de instrumentación de arranque para diagnosticar rehashes grandes de
+`SharedFolders` y la restauración de torrents BitTorrent (publicada en GitHub
+el 2027-01-01).
+
+### Added
+- `Session` mantiene diagnósticos de arranque con decisiones de caché de
+  `SharedFolders` (`exact`, `grace` por `mtime` de arranque, `miss`/hash y
+  `deferred`), bytes y tiempo acumulados de hashing, y tiempo/estado inicial
+  de restauración de torrents BitTorrent (incluido el tiempo hasta dejar de
+  estar `initializing`).
+- `status` muestra la línea `Startup diag:` con esos contadores; `/metrics`
+  expone `lphant_shared_hash_cache_hits_total{kind="exact|grace"}`,
+  `lphant_shared_hash_misses_total`, `lphant_shared_hash_deferred_total`,
+  `lphant_shared_hash_bytes_total`,
+  `lphant_shared_hash_duration_seconds_total`,
+  `lphant_bittorrent_restore_duration_seconds`,
+  `lphant_bittorrent_restore_settled_seconds`,
+  `lphant_bittorrent_restored_torrents` y
+  `lphant_bittorrent_restore_state_info`; `/api/status` añade `startup_diag`.
+- Logs `shared cache:`, `shared hash:` y `bt restore:` para localizar qué
+  fichero se hashea y cuánto tarda el arranque en `opi5`.
+
+### Changed
+- Tests: **587** (+2: decisiones de caché/gracia y bytes/tiempo hasheados;
+  restauración BitTorrent con tiempo y estado inicial); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+
 ## 0.5.81 — 2027-01-01
 
 Release de auditoría final del roadmap y cierre documental (publicada en

@@ -4,7 +4,7 @@
 //! `server.met`, server login and search (blocking TCP).
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -41,8 +41,8 @@ use lphant_kad::{KadKeyword, KadService, KadSource, KadValue, NodeId};
 use lphant_portmap::{PortForwardService, PortForwardStatus, PortProtocol, PortRequest};
 use lphant_web::{
     AutoMatchRow, BtDhtRow, BtPeerRow, BtRow, BtTrackerRow, DownloadRow, Ed2kConnectionRow, KadRow,
-    MatchRow, Network, PortForwardRow, SearchRow, ServerRow, SharedRow, UploadRow, WebServer,
-    WebState,
+    MatchRow, Network, PortForwardRow, SearchRow, ServerRow, SharedRow, StartupDiagRow, UploadRow,
+    WebServer, WebState,
 };
 
 use crate::command::{
@@ -204,6 +204,12 @@ pub struct Session {
     global_source_scheduler: GlobalSourceScheduler,
     /// Final paths of completed downloads (after `.part` -> real name).
     completed_paths: HashMap<[u8; 16], PathBuf>,
+    /// Startup/shared-hash diagnostics exposed in `status` and `/metrics`
+    /// to locate large rehashes and BitTorrent restore work.
+    startup_diag: StartupDiagnostics,
+    /// Start instant of a BitTorrent restore that still has initializing
+    /// torrents; cleared once they settle or no restore is pending.
+    bt_restore_started_at: Option<Instant>,
     /// Last observed paths/metadata of SharedFolders files used to trigger
     /// a live rescan when entries are added, moved or removed.
     shared_folders_stamp: Vec<(PathBuf, Option<(SystemTime, u64)>)>,
@@ -244,17 +250,33 @@ type SharedFolderFile = (PathBuf, String, u64, [u8; 16]);
 type SharedFolderHashEntry = (Option<SystemTime>, u64, [u8; 16]);
 type SharedFolderHashCache = HashMap<PathBuf, SharedFolderHashEntry>;
 
+#[derive(Debug, Clone, Default)]
+struct StartupDiagnostics {
+    shared_cache_exact: u64,
+    shared_cache_grace: u64,
+    shared_cache_miss: u64,
+    shared_cache_deferred: u64,
+    shared_hash_bytes: u64,
+    shared_hash_nanos: u64,
+    bt_restore_nanos: u64,
+    bt_restore_torrents: u64,
+    bt_restore_state: String,
+    bt_restore_settled_nanos: u64,
+}
+
 struct SharedFolderScanResult {
     files: Vec<SharedFolderFile>,
     hashes: SharedFolderHashCache,
     deferred: Vec<PathBuf>,
+    hashed_bytes: u64,
+    hash_nanos: u64,
 }
 
 struct SharedFolderHashJob {
     path: PathBuf,
     modified: Option<SystemTime>,
     len: u64,
-    receiver: Receiver<Option<[u8; 16]>>,
+    receiver: Receiver<Option<([u8; 16], u64, u64)>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -954,6 +976,8 @@ impl Session {
             global_source_cache: HashMap::new(),
             global_source_scheduler: GlobalSourceScheduler::default(),
             completed_paths: HashMap::new(),
+            startup_diag: StartupDiagnostics::default(),
+            bt_restore_started_at: None,
             shared_folders_stamp: Vec::new(),
             shared_folders_checked_at: Instant::now(),
             shared_folders_started_at: SystemTime::now(),
@@ -1031,6 +1055,8 @@ impl Session {
     /// instead of preventing the engine from running.
     pub fn start_services(&mut self, services: &ServiceConfig) {
         self.reload_ip_filter();
+        self.startup_diag = StartupDiagnostics::default();
+        self.bt_restore_started_at = None;
         self.hybrid_listen_port = resolve_hybrid_listen_port(
             services.hybrid_port,
             self.config.get_ushort("HybridListenPort"),
@@ -1165,19 +1191,48 @@ impl Session {
                 max_request_window: Some(500),
                 ..BtConfig::default()
             };
+            let bt_started = Instant::now();
             match BtSession::new(bt_config) {
                 Ok(session) => {
+                    let restore_nanos = duration_nanos(bt_started.elapsed());
                     let session = Arc::new(session);
                     self.bittorrent = Some(Arc::clone(&session));
                     self.migrate_legacy_bittorrent_state(&session);
-                    self.bt_completed_seen = session
-                        .list()
+                    let initial = session.list();
+                    let state_summary = bt_state_summary(&initial);
+                    self.startup_diag.bt_restore_nanos = restore_nanos;
+                    self.startup_diag.bt_restore_torrents = initial.len() as u64;
+                    self.startup_diag.bt_restore_state = state_summary.clone();
+                    if initial
+                        .iter()
+                        .any(|torrent| torrent.state == "initializing")
+                    {
+                        self.bt_restore_started_at = Some(bt_started);
+                    } else {
+                        self.startup_diag.bt_restore_settled_nanos = restore_nanos;
+                    }
+                    eprintln!(
+                        "bt restore: {} ms, {} torrent(s) [{}]",
+                        restore_nanos / 1_000_000,
+                        initial.len(),
+                        state_summary
+                    );
+                    self.bt_completed_seen = initial
                         .into_iter()
                         .filter(|torrent| torrent.finished)
                         .map(|torrent| torrent.info_hash)
                         .collect();
                 }
-                Err(error) => self.bt_error = Some(error.to_string()),
+                Err(error) => {
+                    let restore_nanos = duration_nanos(bt_started.elapsed());
+                    self.startup_diag.bt_restore_nanos = restore_nanos;
+                    self.startup_diag.bt_restore_state = "error".to_string();
+                    eprintln!(
+                        "bt restore: failed after {} ms: {error}",
+                        restore_nanos / 1_000_000
+                    );
+                    self.bt_error = Some(error.to_string());
+                }
             }
         }
 
@@ -1613,6 +1668,18 @@ impl Session {
                 banned_peers: stats.banned_peers,
                 tracked_peers: stats.tracked_peers,
             });
+        state.startup_diag = StartupDiagRow {
+            shared_cache_exact: self.startup_diag.shared_cache_exact,
+            shared_cache_grace: self.startup_diag.shared_cache_grace,
+            shared_cache_miss: self.startup_diag.shared_cache_miss,
+            shared_cache_deferred: self.startup_diag.shared_cache_deferred,
+            shared_hash_bytes: self.startup_diag.shared_hash_bytes,
+            shared_hash_nanos: self.startup_diag.shared_hash_nanos,
+            bt_restore_nanos: self.startup_diag.bt_restore_nanos,
+            bt_restore_torrents: self.startup_diag.bt_restore_torrents,
+            bt_restore_state: self.startup_diag.bt_restore_state.clone(),
+            bt_restore_settled_nanos: self.startup_diag.bt_restore_settled_nanos,
+        };
         state.bittorrent = self
             .bittorrent
             .as_ref()
@@ -4924,6 +4991,7 @@ impl Session {
     /// web snapshot so pages/API stay live without a CLI command. Called by
     /// the foreground loop and the daemon accept loop while idle.
     pub fn tick(&mut self) {
+        self.observe_bt_restore();
         self.poll_pending_hybrid_attachments();
         self.poll_hybrids();
         self.poll_auto_matches();
@@ -4948,12 +5016,52 @@ impl Session {
         self.refresh_web();
     }
 
+    fn observe_bt_restore(&mut self) {
+        let Some(started) = self.bt_restore_started_at else {
+            return;
+        };
+        let Some(bittorrent) = self.bittorrent.clone() else {
+            self.bt_restore_started_at = None;
+            return;
+        };
+        let torrents = bittorrent.list();
+        if torrents
+            .iter()
+            .any(|torrent| torrent.state == "initializing")
+        {
+            return;
+        }
+        let elapsed = duration_nanos(started.elapsed());
+        self.startup_diag.bt_restore_settled_nanos = elapsed;
+        self.bt_restore_started_at = None;
+        eprintln!(
+            "bt restore: settled in {} ms [{}]",
+            elapsed / 1_000_000,
+            bt_state_summary(&torrents)
+        );
+    }
+
     fn poll_shared_folder_scan(&mut self) {
         match self.shared_folders_scan.as_ref().map(Receiver::try_recv) {
             Some(Ok(result)) => {
                 self.shared_folders_scan = None;
                 self.shared_folders_hashes = result.hashes;
                 let _ = self.persist_shared_hash_cache();
+                self.startup_diag.shared_hash_bytes = self
+                    .startup_diag
+                    .shared_hash_bytes
+                    .saturating_add(result.hashed_bytes);
+                self.startup_diag.shared_hash_nanos = self
+                    .startup_diag
+                    .shared_hash_nanos
+                    .saturating_add(result.hash_nanos);
+                if result.hashed_bytes > 0 {
+                    eprintln!(
+                        "shared hash: {} bytes in {} ms",
+                        result.hashed_bytes,
+                        result.hash_nanos / 1_000_000
+                    );
+                }
                 self.shared_folders_deferred = !result.deferred.is_empty();
                 if let Some(service) = &self.ed2k {
                     sync_shared_folders(
@@ -4979,7 +5087,17 @@ impl Session {
         let mut completed = Vec::new();
         for job in std::mem::take(&mut self.shared_folder_hash_jobs) {
             match job.receiver.try_recv() {
-                Ok(Some(hash)) => {
+                Ok(Some((hash, bytes, nanos))) => {
+                    self.startup_diag.shared_hash_bytes =
+                        self.startup_diag.shared_hash_bytes.saturating_add(bytes);
+                    self.startup_diag.shared_hash_nanos =
+                        self.startup_diag.shared_hash_nanos.saturating_add(nanos);
+                    eprintln!(
+                        "shared hash: {} bytes in {} ms ({})",
+                        bytes,
+                        nanos / 1_000_000,
+                        job.path.display()
+                    );
                     let current = fs::metadata(&job.path).ok();
                     let modified = current
                         .as_ref()
@@ -5023,17 +5141,22 @@ impl Session {
             self.shared_folders_stamp.iter().cloned().collect();
         let mut target: HashMap<PathBuf, (SystemTime, u64)> = HashMap::new();
         let mut deferred = Vec::new();
+        let mut scan_exact = 0u64;
+        let mut scan_grace = 0u64;
+        let mut scan_miss = 0u64;
+        let mut scan_deferred = 0u64;
         for (path, metadata) in &stamp {
             let Some(metadata) = *metadata else {
                 continue;
             };
             let stable = previous.get(path) == Some(&Some(metadata));
-            let cached = match self.shared_folders_hashes.get(path).copied() {
-                Some((Some(cached_modified), cached_len, hash))
+            let mut cached = false;
+            match self.shared_folders_hashes.get(path).copied() {
+                Some((Some(cached_modified), cached_len, _hash))
                     if cached_len == metadata.1 && cached_modified == metadata.0 =>
                 {
-                    let _ = hash;
-                    true
+                    cached = true;
+                    scan_exact += 1;
                 }
                 Some((_, cached_len, hash))
                     if cached_len == metadata.1
@@ -5044,10 +5167,11 @@ impl Session {
                 {
                     self.shared_folders_hashes
                         .insert(path.clone(), (Some(metadata.0), metadata.1, hash));
-                    true
+                    cached = true;
+                    scan_grace += 1;
                 }
-                _ => false,
-            };
+                _ => {}
+            }
             if stable || cached || metadata.1 <= SHARED_HASH_IMMEDIATE_MAX_BYTES {
                 if metadata.1 > SHARED_HASH_IMMEDIATE_MAX_BYTES && !cached {
                     let hashable = fs::metadata(path)
@@ -5060,10 +5184,15 @@ impl Session {
                             .iter()
                             .any(|job| job.path == *path)
                     {
+                        scan_miss += 1;
                         let (sender, receiver) = mpsc::channel();
                         let hash_path = path.clone();
+                        let hash_len = metadata.1;
                         std::thread::spawn(move || {
-                            let _ = sender.send(lphant_core::ed2k::hash_file(&hash_path).ok());
+                            let started = Instant::now();
+                            let hash = lphant_core::ed2k::hash_file(&hash_path).ok();
+                            let nanos = duration_nanos(started.elapsed());
+                            let _ = sender.send(hash.map(|hash| (hash, hash_len, nanos)));
                         });
                         self.shared_folder_hash_jobs.push(SharedFolderHashJob {
                             path: path.clone(),
@@ -5072,8 +5201,12 @@ impl Session {
                             receiver,
                         });
                     }
+                    scan_deferred += 1;
                     deferred.push(path.clone());
                     continue;
+                }
+                if !cached && metadata.1 <= SHARED_HASH_IMMEDIATE_MAX_BYTES {
+                    scan_miss += 1;
                 }
                 target.insert(path.clone(), metadata);
             } else {
@@ -5081,8 +5214,30 @@ impl Session {
                 // download) are hashed only once their size/mtime is stable
                 // across two scans, in a separate job so other files in the
                 // folder can still be shared meanwhile.
+                scan_deferred += 1;
                 deferred.push(path.clone());
             }
+        }
+        self.startup_diag.shared_cache_exact = self
+            .startup_diag
+            .shared_cache_exact
+            .saturating_add(scan_exact);
+        self.startup_diag.shared_cache_grace = self
+            .startup_diag
+            .shared_cache_grace
+            .saturating_add(scan_grace);
+        self.startup_diag.shared_cache_miss = self
+            .startup_diag
+            .shared_cache_miss
+            .saturating_add(scan_miss);
+        self.startup_diag.shared_cache_deferred = self
+            .startup_diag
+            .shared_cache_deferred
+            .saturating_add(scan_deferred);
+        if scan_exact + scan_grace + scan_miss + scan_deferred > 0 {
+            eprintln!(
+                "shared cache: exact={scan_exact} grace={scan_grace} miss={scan_miss} deferred={scan_deferred}"
+            );
         }
         let folders = configured_shared_folders(&self.config);
         let cache = std::mem::take(&mut self.shared_folders_hashes);
@@ -5837,12 +5992,13 @@ impl Session {
         } else {
             String::new()
         };
+        let startup = format_startup_diag(&self.startup_diag);
         format!(
             "Connected to: {server} (Files: {} Users: 0)\n\
              HighID: {high_id}\n\
              {transfer_lines}\
              Connections:{active} (EDK: {active})(BT: 0)\n\
-             {port_forward}{shared_offered}{kad_published}{reputation}{disk}{write}{alt_speed}{ip_filter}",
+             {port_forward}{shared_offered}{kad_published}{reputation}{disk}{write}{alt_speed}{ip_filter}{startup}",
             self.downloads.len(),
         )
     }
@@ -6932,6 +7088,58 @@ fn is_incomplete_sparse_file(metadata: &fs::Metadata) -> bool {
     }
 }
 
+fn duration_nanos(duration: Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+}
+
+fn format_duration_nanos(nanos: u64) -> String {
+    if nanos >= 1_000_000_000 {
+        format!("{:.2} s", nanos as f64 / 1_000_000_000.0)
+    } else if nanos >= 1_000_000 {
+        format!("{:.1} ms", nanos as f64 / 1_000_000.0)
+    } else if nanos >= 1_000 {
+        format!("{:.1} us", nanos as f64 / 1_000.0)
+    } else {
+        format!("{nanos} ns")
+    }
+}
+
+fn bt_state_summary(torrents: &[BtTorrent]) -> String {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for torrent in torrents {
+        *counts.entry(torrent.state.as_str()).or_default() += 1;
+    }
+    if counts.is_empty() {
+        return "none".to_string();
+    }
+    counts
+        .iter()
+        .map(|(state, count)| format!("{state}={count}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn format_startup_diag(diag: &StartupDiagnostics) -> String {
+    let bt_state = if diag.bt_restore_state.is_empty() {
+        "none"
+    } else {
+        &diag.bt_restore_state
+    };
+    format!(
+        "Startup diag: shared cache exact={} grace={} miss={} deferred={}; hashed {} in {}; bt restore {} ({} torrent(s), state {}, settled {})\n",
+        diag.shared_cache_exact,
+        diag.shared_cache_grace,
+        diag.shared_cache_miss,
+        diag.shared_cache_deferred,
+        diag.shared_hash_bytes,
+        format_duration_nanos(diag.shared_hash_nanos),
+        format_duration_nanos(diag.bt_restore_nanos),
+        diag.bt_restore_torrents,
+        bt_state,
+        format_duration_nanos(diag.bt_restore_settled_nanos),
+    )
+}
+
 fn scan_shared_folders(
     folders: &[PathBuf],
     target: &HashMap<PathBuf, (SystemTime, u64)>,
@@ -6940,6 +7148,8 @@ fn scan_shared_folders(
 ) -> SharedFolderScanResult {
     let mut files_out = Vec::new();
     let mut hashes_out = HashMap::new();
+    let mut hashed_bytes = 0u64;
+    let mut hash_nanos = 0u64;
     let remember_cached = |path: &PathBuf,
                            modified: Option<SystemTime>,
                            len: u64,
@@ -7010,13 +7220,22 @@ fn scan_shared_folders(
                 {
                     *hash
                 }
-                _ => match lphant_core::ed2k::hash_file(&path) {
-                    Ok(hash) => hash,
-                    Err(_) => {
-                        deferred.push(path);
-                        continue;
+                _ => {
+                    let started = Instant::now();
+                    let result = lphant_core::ed2k::hash_file(&path);
+                    let elapsed = started.elapsed();
+                    match result {
+                        Ok(hash) => {
+                            hashed_bytes = hashed_bytes.saturating_add(len);
+                            hash_nanos = hash_nanos.saturating_add(duration_nanos(elapsed));
+                            hash
+                        }
+                        Err(_) => {
+                            deferred.push(path);
+                            continue;
+                        }
                     }
-                },
+                }
             };
             let Ok(after) = fs::metadata(&path) else {
                 deferred.push(path);
@@ -7034,6 +7253,8 @@ fn scan_shared_folders(
         files: files_out,
         hashes: hashes_out,
         deferred,
+        hashed_bytes,
+        hash_nanos,
     }
 }
 
@@ -7527,6 +7748,7 @@ fn copy_snapshot(target: &mut WebState, snapshot: WebState) {
     target.write_limit_bps = snapshot.write_limit_bps;
     target.write_bytes = snapshot.write_bytes;
     target.reputation = snapshot.reputation;
+    target.startup_diag = snapshot.startup_diag;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

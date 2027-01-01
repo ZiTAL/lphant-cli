@@ -405,6 +405,21 @@ pub struct ReputationRow {
     pub tracked_peers: usize,
 }
 
+/// Startup diagnostics for shared-file hashing and BitTorrent restore.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartupDiagRow {
+    pub shared_cache_exact: u64,
+    pub shared_cache_grace: u64,
+    pub shared_cache_miss: u64,
+    pub shared_cache_deferred: u64,
+    pub shared_hash_bytes: u64,
+    pub shared_hash_nanos: u64,
+    pub bt_restore_nanos: u64,
+    pub bt_restore_torrents: u64,
+    pub bt_restore_state: String,
+    pub bt_restore_settled_nanos: u64,
+}
+
 /// NAT-PMP/UPnP port-forwarding status shown on the Status page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PortForwardRow {
@@ -454,6 +469,8 @@ pub struct WebState {
     pub write_bytes: u64,
     /// Peer corruption reputation summary (`None` when no activity).
     pub reputation: Option<ReputationRow>,
+    /// Startup diagnostics for SharedFolders hashing and BitTorrent restore.
+    pub startup_diag: StartupDiagRow,
     /// A foreground probe command is queued for the REPL loop.
     pub bt_probe_pending: bool,
     pub ed2k_search_query: String,
@@ -507,6 +524,7 @@ impl Default for WebState {
             write_limit_bps: None,
             write_bytes: 0,
             reputation: None,
+            startup_diag: StartupDiagRow::default(),
             bt_probe_pending: false,
             ed2k_search_query: String::new(),
             ed2k_search_results: Vec::new(),
@@ -6934,6 +6952,101 @@ fn render_metrics(state: &WebState) -> String {
         "Cumulative bytes written through the shared download write limiter.",
         &[format!("lphant_write_bytes_total {}", state.write_bytes)],
     );
+    let startup = &state.startup_diag;
+    metric(
+        "lphant_shared_hash_cache_hits_total",
+        "counter",
+        "SharedFolders hash cache hits by decision.",
+        &[
+            format!(
+                "lphant_shared_hash_cache_hits_total{{kind=\"exact\"}} {}",
+                startup.shared_cache_exact
+            ),
+            format!(
+                "lphant_shared_hash_cache_hits_total{{kind=\"grace\"}} {}",
+                startup.shared_cache_grace
+            ),
+        ],
+    );
+    metric(
+        "lphant_shared_hash_misses_total",
+        "counter",
+        "SharedFolders files scheduled for hashing (cache misses).",
+        &[format!(
+            "lphant_shared_hash_misses_total {}",
+            startup.shared_cache_miss
+        )],
+    );
+    metric(
+        "lphant_shared_hash_deferred_total",
+        "counter",
+        "SharedFolders scan decisions that deferred hashing.",
+        &[format!(
+            "lphant_shared_hash_deferred_total {}",
+            startup.shared_cache_deferred
+        )],
+    );
+    metric(
+        "lphant_shared_hash_bytes_total",
+        "counter",
+        "Cumulative bytes hashed for SharedFolders since startup.",
+        &[format!(
+            "lphant_shared_hash_bytes_total {}",
+            startup.shared_hash_bytes
+        )],
+    );
+    metric(
+        "lphant_shared_hash_duration_seconds_total",
+        "counter",
+        "Cumulative time spent hashing SharedFolders files since startup.",
+        &[format!(
+            "lphant_shared_hash_duration_seconds_total {:.9}",
+            startup.shared_hash_nanos as f64 / 1_000_000_000.0
+        )],
+    );
+    metric(
+        "lphant_bittorrent_restore_duration_seconds",
+        "gauge",
+        "Time spent initializing the BitTorrent session at startup.",
+        &[format!(
+            "lphant_bittorrent_restore_duration_seconds {:.9}",
+            startup.bt_restore_nanos as f64 / 1_000_000_000.0
+        )],
+    );
+    metric(
+        "lphant_bittorrent_restore_settled_seconds",
+        "gauge",
+        "Time from startup until restored BitTorrent torrents left initializing.",
+        &[format!(
+            "lphant_bittorrent_restore_settled_seconds {:.9}",
+            startup.bt_restore_settled_nanos as f64 / 1_000_000_000.0
+        )],
+    );
+    metric(
+        "lphant_bittorrent_restored_torrents",
+        "gauge",
+        "Torrents present when the BitTorrent session finished starting.",
+        &[format!(
+            "lphant_bittorrent_restored_torrents {}",
+            startup.bt_restore_torrents
+        )],
+    );
+    let restore_state = if startup.bt_restore_state.is_empty() {
+        "none".to_string()
+    } else {
+        startup
+            .bt_restore_state
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+    };
+    metric(
+        "lphant_bittorrent_restore_state_info",
+        "gauge",
+        "Initial BitTorrent torrent state counts after startup.",
+        &[format!(
+            "lphant_bittorrent_restore_state_info{{state=\"{restore_state}\"}} 1"
+        )],
+    );
     let (corrupt, banned, tracked) = state
         .reputation
         .as_ref()
@@ -7247,8 +7360,22 @@ fn render_json(state: &WebState) -> String {
             )
         })
         .unwrap_or_else(|| "null".to_string());
+    let startup = &state.startup_diag;
+    let startup_diag = format!(
+        "{{\"shared_cache_exact\":{},\"shared_cache_grace\":{},\"shared_cache_miss\":{},\"shared_cache_deferred\":{},\"shared_hash_bytes\":{},\"shared_hash_nanos\":{},\"bt_restore_nanos\":{},\"bt_restore_torrents\":{},\"bt_restore_state\":\"{}\",\"bt_restore_settled_nanos\":{}}}",
+        startup.shared_cache_exact,
+        startup.shared_cache_grace,
+        startup.shared_cache_miss,
+        startup.shared_cache_deferred,
+        startup.shared_hash_bytes,
+        startup.shared_hash_nanos,
+        startup.bt_restore_nanos,
+        startup.bt_restore_torrents,
+        escape_json(&startup.bt_restore_state),
+        startup.bt_restore_settled_nanos
+    );
     format!(
-        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"hybrid_listeners\":[{}],\"auto_matches\":[{}],\"ed2k_connection\":{},\"shared\":[{}],\"disk_free_bytes\":{},\"write_limit_bytes_per_second\":{},\"write_bytes\":{},\"reputation\":{}}}",
+        "{{\"version\":\"{}\",\"downloads\":[{}],\"servers\":[{}],\"uploads\":[{}],\"config\":{{{}}},\"ed2k_search\":{},\"kad_search\":{},\"kad\":{},\"bittorrent\":[{}],\"bt_dht\":{},\"bt_trackers_enabled\":{},\"bt_trackers\":[{}],\"hybrid_listeners\":[{}],\"auto_matches\":[{}],\"ed2k_connection\":{},\"shared\":[{}],\"disk_free_bytes\":{},\"write_limit_bytes_per_second\":{},\"write_bytes\":{},\"reputation\":{},\"startup_diag\":{}}}",
         escape_json(&state.version),
         downloads.join(","),
         servers.join(","),
@@ -7268,7 +7395,8 @@ fn render_json(state: &WebState) -> String {
         disk_free,
         write_limit,
         state.write_bytes,
-        reputation
+        reputation,
+        startup_diag
     )
 }
 

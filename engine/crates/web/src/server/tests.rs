@@ -5218,6 +5218,18 @@ fn metrics_endpoint_renders_prometheus_gauges_behind_login() {
             backend: Some("natpmp".into()),
             ..Default::default()
         });
+        state.startup_diag = StartupDiagRow {
+            shared_cache_exact: 3,
+            shared_cache_grace: 2,
+            shared_cache_miss: 1,
+            shared_cache_deferred: 4,
+            shared_hash_bytes: 8_192,
+            shared_hash_nanos: 2_500_000_000,
+            bt_restore_nanos: 500_000_000,
+            bt_restore_torrents: 1,
+            bt_restore_state: "live=1".into(),
+            bt_restore_settled_nanos: 3_000_000_000,
+        };
     }
 
     let worker = std::thread::spawn(move || {
@@ -5241,6 +5253,16 @@ fn metrics_endpoint_renders_prometheus_gauges_behind_login() {
     assert!(response.contains("lphant_reputation_corrupt_bytes 300"));
     assert!(response.contains("lphant_reputation_banned_peers 1"));
     assert!(response.contains("lphant_port_forward_active 1"));
+    assert!(response.contains("lphant_shared_hash_cache_hits_total{kind=\"exact\"} 3"));
+    assert!(response.contains("lphant_shared_hash_cache_hits_total{kind=\"grace\"} 2"));
+    assert!(response.contains("lphant_shared_hash_misses_total 1"));
+    assert!(response.contains("lphant_shared_hash_deferred_total 4"));
+    assert!(response.contains("lphant_shared_hash_bytes_total 8192"));
+    assert!(response.contains("lphant_shared_hash_duration_seconds_total 2.500000000"));
+    assert!(response.contains("lphant_bittorrent_restore_duration_seconds 0.500000000"));
+    assert!(response.contains("lphant_bittorrent_restore_settled_seconds 3.000000000"));
+    assert!(response.contains("lphant_bittorrent_restored_torrents 1"));
+    assert!(response.contains("lphant_bittorrent_restore_state_info{state=\"live=1\"} 1"));
 }
 
 #[test]

@@ -1277,6 +1277,173 @@ fn shared_hash_cache_persists_across_sessions() {
 }
 
 #[test]
+fn startup_diag_tracks_shared_hash_cache_decisions_and_bytes() {
+    let dir = unique_path("shared-hash-diag");
+    let shared = dir.join("shared");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&shared).unwrap();
+    let first_path = shared.join("first.bin");
+    let first_data = b"first cached file".to_vec();
+    std::fs::write(&first_path, &first_data).unwrap();
+    let config_path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    let make_session = |config: Config, config_path: &Path| {
+        let mut session = Session::new(config, Vec::new());
+        session.config_path = Some(config_path.to_path_buf());
+        session.start_services(&ServiceConfig {
+            ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+            ..ServiceConfig::default()
+        });
+        session
+    };
+
+    let mut first = make_session(config.clone(), &config_path);
+    run_shared_folder_scan(&mut first);
+    assert_eq!(first.startup_diag.shared_cache_exact, 0);
+    assert_eq!(first.startup_diag.shared_cache_grace, 0);
+    assert_eq!(first.startup_diag.shared_cache_miss, 1);
+    assert_eq!(
+        first.startup_diag.shared_hash_bytes,
+        first_data.len() as u64
+    );
+    assert!(first.startup_diag.shared_hash_nanos > 0);
+    let status = first.render_status();
+    assert!(status.contains("Startup diag:"), "{status}");
+    assert!(status.contains("miss=1"), "{status}");
+
+    let second_path = shared.join("second.bin");
+    let second_data = b"second cached file".to_vec();
+    std::fs::write(&second_path, &second_data).unwrap();
+    run_shared_folder_scan(&mut first);
+    assert_eq!(first.startup_diag.shared_cache_exact, 1);
+    assert_eq!(first.startup_diag.shared_cache_miss, 2);
+    assert_eq!(
+        first.startup_diag.shared_hash_bytes,
+        (first_data.len() + second_data.len()) as u64
+    );
+    assert!(first.startup_diag.shared_hash_nanos > 0);
+    drop(first);
+
+    let mut second = make_session(config, &config_path);
+    // Simulate a BitTorrent restart bumping the mtime without changing size:
+    // the persisted hash is reused through the startup mtime grace.
+    std::thread::sleep(Duration::from_millis(10));
+    std::fs::write(&first_path, &first_data).unwrap();
+    run_shared_folder_scan(&mut second);
+    assert_eq!(second.startup_diag.shared_cache_grace, 1);
+    assert_eq!(second.startup_diag.shared_cache_exact, 1);
+    assert_eq!(second.startup_diag.shared_cache_miss, 0);
+    assert_eq!(second.startup_diag.shared_hash_bytes, 0);
+    assert_eq!(second.startup_diag.shared_hash_nanos, 0);
+    assert!(second.shared_folder_hash_jobs.is_empty());
+    assert_eq!(second.ed2k.as_ref().unwrap().shared_files().len(), 2);
+    let status = second.render_status();
+    assert!(status.contains("grace=1"), "{status}");
+    assert!(status.contains("hashed 0 in"), "{status}");
+    drop(second);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn startup_diag_records_bittorrent_restore_time_and_state() {
+    let dir = unique_path("bt-restore-diag");
+    let download_dir = dir.join("downloads");
+    std::fs::create_dir_all(&download_dir).unwrap();
+    let data = b"persisted torrent payload for startup diagnostics".to_vec();
+    let mut info = BTreeMap::new();
+    info.insert(
+        "length".to_string(),
+        lphant_bittorrent::Value::int(data.len() as i64),
+    );
+    info.insert(
+        "name".to_string(),
+        lphant_bittorrent::Value::text("diag.bin"),
+    );
+    info.insert(
+        "piece length".to_string(),
+        lphant_bittorrent::Value::int(16_384),
+    );
+    info.insert(
+        "pieces".to_string(),
+        lphant_bittorrent::Value::bytes(lphant_bittorrent::sha1(&data).to_vec()),
+    );
+    let mut root = BTreeMap::new();
+    root.insert("announce".to_string(), lphant_bittorrent::Value::text(""));
+    root.insert("info".to_string(), lphant_bittorrent::Value::dict(info));
+    let torrent = lphant_bittorrent::bencode::encode(&lphant_bittorrent::Value::dict(root));
+    let torrent_path = dir.join("diag.torrent");
+    std::fs::write(&torrent_path, &torrent).unwrap();
+    std::fs::write(download_dir.join("diag.bin"), &data).unwrap();
+    let config_path = dir.join("config.xml");
+    let make_session = || {
+        let mut session = Session::new(Config::new("0.02"), Vec::new());
+        session.config_path = Some(config_path.clone());
+        session.download_dir = Some(download_dir.clone());
+        session.start_services(&ServiceConfig {
+            bt_port: Some(0),
+            bt_dir: Some(download_dir.clone()),
+            ..ServiceConfig::default()
+        });
+        assert!(session.bittorrent.is_some(), "bt: {:?}", session.bt_error);
+        session
+    };
+
+    let mut first = make_session();
+    let added = first.handle(Command::BitTorrent(BtAction::Add(
+        torrent_path.to_string_lossy().into_owned(),
+    )));
+    assert!(added.contains("added torrent"), "{added}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if first
+            .bittorrent
+            .as_ref()
+            .unwrap()
+            .list()
+            .first()
+            .is_some_and(|torrent| torrent.finished)
+        {
+            break;
+        }
+        first.tick();
+        thread::sleep(Duration::from_millis(20));
+    }
+    drop(first);
+
+    let mut second = make_session();
+    assert!(second.startup_diag.bt_restore_nanos > 0);
+    assert_eq!(second.startup_diag.bt_restore_torrents, 1);
+    assert!(
+        !second.startup_diag.bt_restore_state.is_empty()
+            && second.startup_diag.bt_restore_state != "none",
+        "unexpected state: {}",
+        second.startup_diag.bt_restore_state
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while second.bt_restore_started_at.is_some() && Instant::now() < deadline {
+        second.tick();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(second.startup_diag.bt_restore_settled_nanos > 0);
+    let status = second.render_status();
+    assert!(status.contains("bt restore"), "{status}");
+    assert!(status.contains("1 torrent(s)"), "{status}");
+    drop(second);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn finalize_avoids_collisions_and_removes_temp_metadata() {
     let dir = unique_path("finalize-collision");
     let temp = dir.join(".tmp");
@@ -5495,6 +5662,18 @@ fn web_snapshot_copy_preserves_telemetry_rows() {
             backend: Some("natpmp".into()),
             ..Default::default()
         }),
+        startup_diag: lphant_web::StartupDiagRow {
+            shared_cache_exact: 1,
+            shared_cache_grace: 2,
+            shared_cache_miss: 3,
+            shared_cache_deferred: 4,
+            shared_hash_bytes: 5,
+            shared_hash_nanos: 6,
+            bt_restore_nanos: 7,
+            bt_restore_torrents: 8,
+            bt_restore_state: "live=1".into(),
+            bt_restore_settled_nanos: 9,
+        },
         ..Default::default()
     };
     snapshot.version = "9.9.9".into();
@@ -5507,6 +5686,9 @@ fn web_snapshot_copy_preserves_telemetry_rows() {
     );
     assert_eq!(target.ip_filter.as_deref(), Some("7 entries"));
     assert!(target.port_forward.is_some());
+    assert_eq!(target.startup_diag.shared_cache_grace, 2);
+    assert_eq!(target.startup_diag.shared_hash_bytes, 5);
+    assert_eq!(target.startup_diag.bt_restore_state, "live=1");
 }
 
 fn watched_test_torrent(name: &str, data: &[u8]) -> Vec<u8> {

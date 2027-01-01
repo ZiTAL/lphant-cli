@@ -4,11 +4,11 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual (2027-01-01): **cola activa vacía y roadmap cerrado**;
-T20–T44, G1–G5, T41a–T41g, T42 y toda la cola posterior (web, red, API,
-métricas, doble pila, A4AF y auditoría final) están completadas. Última
-release: **`v0.5.81`** publicada en GitHub y desplegada en `opi5` (ARM64),
-con **585 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
+Estado actual (2027-01-01): **cola de optimización activa en `NEXT.md`**
+(OPT-*); T20–T44, G1–G5, T41a–T41g, T42 y toda la cola posterior (web, red,
+API, métricas, doble pila, A4AF y auditoría final) están completadas. Última
+release: **`v0.5.82`** publicada en GitHub y desplegada en `opi5` (ARM64),
+con **587 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
 verdes; `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por
 tipo) verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/`
 no trackeado.
@@ -1945,3 +1945,29 @@ release/tag/publicación o decisión de producto, el agente imprime
   offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free: 399.82
   GB`, `Write limit: unlimited`, `lphant_status` por MCP OK, backups podados
   prev89/prev90.
+
+
+## CJ. Instrumentación de arranque para rehashes y restauración BT (2027-01-01) — [x]
+
+- `Session::startup_diag` registra decisiones de caché de `SharedFolders`
+  (`exact`, `grace` por `mtime` de arranque, `miss`/hash y `deferred`), bytes y
+  tiempo acumulados de hashing (`shared_hash_bytes`/`shared_hash_nanos`) y la
+  restauración inicial de torrents BitTorrent (`bt_restore_nanos`,
+  `bt_restore_torrents`, `bt_restore_state` y tiempo hasta dejar
+  `initializing`). Se emiten logs `shared cache:`, `shared hash:` y
+  `bt restore:` para diagnosticar el arranque en `opi5`.
+- `status` añade la línea `Startup diag:`; `/metrics` expone
+  `lphant_shared_hash_cache_hits_total{kind="exact|grace"}`,
+  `lphant_shared_hash_misses_total`, `lphant_shared_hash_deferred_total`,
+  `lphant_shared_hash_bytes_total`,
+  `lphant_shared_hash_duration_seconds_total`,
+  `lphant_bittorrent_restore_duration_seconds`,
+  `lphant_bittorrent_restore_settled_seconds`,
+  `lphant_bittorrent_restored_torrents` y
+  `lphant_bittorrent_restore_state_info`; `/api/status` incluye
+  `startup_diag`.
+- Tests: **587** (+2: caché/gracia y contadores de bytes/tiempo hasheados;
+  restauración BitTorrent con tiempo y estado inicial); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release `v0.5.82` publicada y despliegue en `opi5` verificados en el cierre
+  documental.
