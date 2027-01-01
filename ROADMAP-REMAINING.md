@@ -1802,4 +1802,12 @@ release/tag/publicación o decisión de producto, el agente imprime
 - Tests: **555** (+0: cubierto por el test dual-stack existente);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 - Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `349cfa2364f54059f96208d09d1ef54ff70143b50473772041acb4088cf083a9`);
-  release `v0.5.74` publicada en GitHub.
+  release `v0.5.74` publicada en GitHub (commit `5b00657`, tag anotado), CI
+  verde `53127978915`.
+- `opi5` (ARM64) actualizado a `0.5.74` (SHA-256
+  `c9f3a7e1107e895f4f09eb54622444b142f1aa972d7160db0678fb980370b16a`,
+  backup `prev83`): listener `[::]:4711` dual-stack verificado con web 302
+  `/login` por IPv4 e IPv6, servicio activo, `config.xml` intacto
+  (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
+  4 source(s), 21 keyword(s)`, `Disk free: 399.99 GB`, `lphant_status` por MCP
+  OK, backups podados prev82/prev83.
