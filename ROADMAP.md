@@ -601,18 +601,24 @@ verde).
 
 ## Handoff post-v0.5.77 — estado para el siguiente agente (2027-01-01)
 
-- **Repositorio**: `main` con la release `v0.5.77` (tag anotado `v0.5.77`) y
-  cierre documental; **569 tests** en `main`.
+- **Repositorio**: `main` con la release `v0.5.77` (commit `f39a933`, CI
+  verde `53131425476`) y cierre documental; **569 tests** en `main`; tag
+  anotado `v0.5.77` publicado.
 - **Release**: `v0.5.77` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz`; `PreallocateFiles` (default `False`, grupo
-  **Files**, 53 claves) para preasignar `.part`/híbridos nuevos con fallback
-  sparse seguro y sin afectar reanudación, fastresume, cancelación ni límites
-  de disco.
-- **`opi5`**: binario ARM64 `0.5.77` desplegado con `config.xml` intacto
-  (`IPFilterEnabled=False`, SHA-256
+  `lphant-engine-20270101.tar.gz` (SHA-256
+  `3e21ed9276bd327d9ac02366ddb7fa2983948fd95f7e6ec0cf356fc06e163eb2`);
+  `PreallocateFiles` (default `False`, grupo **Files**, 53 claves) para
+  preasignar `.part`/híbridos nuevos con `posix_fallocate` y fallback sparse
+  seguro, sin afectar reanudación, fastresume, cancelación ni límites de
+  disco.
+- **`opi5`**: binario ARM64 `0.5.77` desplegado (SHA-256
+  `fbc9010d21678979939c7911c2c1978a1df2c596d86b5965c515c39e69cd4318`,
+  backup `prev86`) con `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
   `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
-  `lphant.service` activo, web 302 `/login`, `HighID: True` y `lphant_status`
-  por MCP OK; backups podados a 2.
+  `lphant.service` activo, web 302 `/login`, `HighID: True`, `Shared offered:
+  4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free: 399.93 GB`,
+  `Write limit: unlimited` y `lphant_status` por MCP OK; backups podados
+  prev85/prev86.
 
 ## Handoff post-v0.5.76 — estado para el siguiente agente (2027-01-01)
 

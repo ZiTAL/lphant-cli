@@ -1882,3 +1882,13 @@ release/tag/publicación o decisión de producto, el agente imprime
   persistencia de cola eDonkey, creación/reanudación/borrado híbrido, ciclo de
   vida de `.part` con guard de disco y config legada); `fmt`/tests/
   `./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `3e21ed9276bd327d9ac02366ddb7fa2983948fd95f7e6ec0cf356fc06e163eb2`);
+  release `v0.5.77` publicada en GitHub (commit `f39a933`, tag anotado), CI
+  verde `53131425476`.
+- `opi5` (ARM64) actualizado a `0.5.77` (SHA-256
+  `fbc9010d21678979939c7911c2c1978a1df2c596d86b5965c515c39e69cd4318`,
+  backup `prev86`): servicio activo, web 302 `/login`, `config.xml` intacto
+  (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
+  4 source(s), 21 keyword(s)`, `Disk free: 399.93 GB`, `Write limit:
+  unlimited`, `lphant_status` por MCP OK, backups podados prev85/prev86.

@@ -23,8 +23,14 @@ con `PreallocateFiles` (publicada en GitHub el 2027-01-01).
   persistencia de cola eDonkey, ciclo creación/reanudación/borrado híbrido,
   ciclo de vida `.part` con guard de disco y config legada sin reescribir);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Release: `v0.5.77` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz` (SHA-256 `3e21ed9276bd327d9ac02366ddb7fa2983948fd95f7e6ec0cf356fc06e163eb2`).
+- Release: `v0.5.77` publicada en GitHub (commit `f39a933`, tag anotado,
+  CI verde `53131425476`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `3e21ed9276bd327d9ac02366ddb7fa2983948fd95f7e6ec0cf356fc06e163eb2`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `fbc9010d21678979939c7911c2c1978a1df2c596d86b5965c515c39e69cd4318`,
+  backups prev85/prev86), `lphant.service` activo, web 302 `/login`,
+  `config.xml` intacto y `lphant_status` por MCP OK.
 
 ## 0.5.76 — 2027-01-01
 
