@@ -271,6 +271,7 @@ const ENTRIES: &[Entry] = &[
     ("Server Met Uri", "URI de server.met", "server.met URIa", "URI server.met"),
     ("BitTorrent Listen Port", "Puerto de escucha BitTorrent", "BitTorrent entzute-portua", "Port d'écoute BitTorrent"),
     ("Hybrid Seeding Listen Port", "Puerto de escucha de seeding híbrido", "Seeding entzute-portu hibridoa", "Port d'écoute de partage hybride"),
+    ("BitTorrent Worker Threads", "Hilos de trabajo de BitTorrent", "BitTorrent lan-threadak", "Threads de travail BitTorrent"),
     ("BT Max Connections Total", "Máx. conexiones BT totales", "BT gehienezko konexioak guztira", "Connexions BT max. totales"),
     ("Auto Reconnect Kad", "Reconexión automática de Kad", "Kad berriro konektatu automatikoki", "Reconnexion auto Kad"),
     ("Web Interface Enabled", "Interfaz web activada", "Web interfazea gaituta", "Interface web activée"),

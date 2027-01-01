@@ -34,6 +34,22 @@ use tokio_stream::StreamExt;
 /// limits to one block to keep seeding/leeching functional.
 const MIN_RATE_BPS: u64 = DEFAULT_BLOCK_SIZE as u64;
 
+/// Lower bound for the librqbit/Tokio runtime worker threads.
+pub const MIN_WORKER_THREADS: usize = 2;
+/// Upper bound for the librqbit/Tokio runtime worker threads.
+pub const MAX_WORKER_THREADS: usize = 4;
+/// Default librqbit/Tokio runtime worker threads.
+pub const DEFAULT_WORKER_THREADS: usize = 4;
+
+/// Resolves the configured runtime worker count, clamped to the bounded
+/// `2..=4` range so a many-core host does not spawn dozens of Tokio/blocking
+/// threads for a mostly idle BitTorrent session.
+pub fn resolve_worker_threads(configured: Option<usize>) -> usize {
+    configured
+        .unwrap_or(DEFAULT_WORKER_THREADS)
+        .clamp(MIN_WORKER_THREADS, MAX_WORKER_THREADS)
+}
+
 fn nonzero_limit(bps: Option<u64>) -> Option<NonZeroU32> {
     bps.map(|value| NonZeroU32::new(value.clamp(MIN_RATE_BPS, u32::MAX as u64) as u32).unwrap())
 }
@@ -64,6 +80,9 @@ pub struct BtConfig {
     pub peer_limit: Option<usize>,
     /// Outstanding block request window per peer (librqbit default is 128).
     pub max_request_window: Option<usize>,
+    /// Runtime worker threads for the librqbit Tokio runtime (`None` uses the
+    /// bounded default; explicit values are clamped to `2..=4`).
+    pub worker_threads: Option<usize>,
 }
 
 impl Default for BtConfig {
@@ -80,6 +99,7 @@ impl Default for BtConfig {
             fastresume: false,
             peer_limit: None,
             max_request_window: None,
+            worker_threads: None,
         }
     }
 }
@@ -273,6 +293,7 @@ pub struct BtSession {
     global_trackers: Vec<String>,
     fastresume_report: BtFastresumeReport,
     list_calls: AtomicU64,
+    worker_threads: usize,
 }
 
 impl BtSession {
@@ -287,7 +308,11 @@ impl BtSession {
         } else {
             BtFastresumeReport::default()
         };
+        let worker_threads = resolve_worker_threads(config.worker_threads);
         let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(worker_threads)
+            .max_blocking_threads(worker_threads)
+            .thread_name("lphant-bt")
             .enable_all()
             .build()
             .map_err(|error| BtError(format!("tokio runtime: {error}")))?;
@@ -312,6 +337,7 @@ impl BtSession {
                     }
                 }),
                 peer_limit: config.peer_limit,
+                runtime_worker_threads: Some(worker_threads),
                 ratelimits: LimitsConfig {
                     download_bps: nonzero_limit(config.download_limit_bps),
                     upload_bps: nonzero_limit(config.upload_limit_bps),
@@ -379,6 +405,7 @@ impl BtSession {
             global_trackers,
             fastresume_report,
             list_calls: AtomicU64::new(0),
+            worker_threads,
         })
     }
 
@@ -390,6 +417,11 @@ impl BtSession {
     /// Actual bound incoming listener address, when enabled.
     pub fn listen_addr(&self) -> Option<SocketAddr> {
         self.session.listen_addr()
+    }
+
+    /// Resolved Tokio/librqbit worker thread count (`2..=4`).
+    pub fn worker_threads(&self) -> usize {
+        self.worker_threads
     }
 
     /// Adds a `.torrent` file from its bytes and returns its id.
@@ -1262,6 +1294,29 @@ mod tests {
         assert_eq!(restored.info_hash, hex_bytes(&expected_info.info_hash));
         assert_eq!(std::fs::read(&bitv_path).unwrap(), bitv_before);
         drop(second);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn worker_threads_are_clamped_and_applied() {
+        assert_eq!(resolve_worker_threads(None), 4);
+        assert_eq!(resolve_worker_threads(Some(0)), 2);
+        assert_eq!(resolve_worker_threads(Some(1)), 2);
+        assert_eq!(resolve_worker_threads(Some(2)), 2);
+        assert_eq!(resolve_worker_threads(Some(3)), 3);
+        assert_eq!(resolve_worker_threads(Some(4)), 4);
+        assert_eq!(resolve_worker_threads(Some(25)), 4);
+
+        let dir = unique_dir("workers");
+        let session = BtSession::new(BtConfig {
+            download_dir: dir.clone(),
+            disable_trackers: true,
+            worker_threads: Some(2),
+            ..BtConfig::default()
+        })
+        .unwrap();
+        assert_eq!(session.worker_threads(), 2);
+        drop(session);
         let _ = std::fs::remove_dir_all(dir);
     }
 

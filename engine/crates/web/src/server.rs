@@ -6331,7 +6331,8 @@ fn config_group(key: &str) -> ConfigGroup {
         | "BTSeedRatio"
         | "BTSeedIdleTimeout"
         | "BTCompletedScript"
-        | "BTWatchDir" => ConfigGroup::BitTorrent,
+        | "BTWatchDir"
+        | "BTWorkerThreads" => ConfigGroup::BitTorrent,
         "UPNPEnabled" | "IPFilterEnabled" | "MaxDownloadRate" | "MaxUploadRate"
         | "MaxWriteRate" | "AltSpeedEnabled" | "AltDownloadRate" | "AltUploadRate"
         | "AltScheduleStart" | "AltScheduleEnd" | "AltScheduleDays" => ConfigGroup::Network,
@@ -6383,6 +6384,9 @@ fn config_label(key: &str) -> String {
     }
     if key == "BTCompletedScript" {
         return "BitTorrent Completed Script".to_string();
+    }
+    if key == "BTWorkerThreads" {
+        return "BitTorrent Worker Threads".to_string();
     }
     let chars: Vec<char> = key.chars().collect();
     let mut out = String::with_capacity(key.len() + 4);
@@ -6464,6 +6468,9 @@ fn config_numeric_bounds(
     ) {
         return (Some("0"), Some("65535"), "1");
     }
+    if key == "BTWorkerThreads" {
+        return (Some("2"), Some("4"), "1");
+    }
     let step = if ty == "float" { "0.1" } else { "1" };
     let non_negative = matches!(
         key,
@@ -6480,6 +6487,7 @@ fn config_numeric_bounds(
             | "BTMaxConnectionsPerFile"
             | "BTSeedRatio"
             | "BTSeedIdleTimeout"
+            | "BTWorkerThreads"
             | "KadIP"
             | "ID"
     );
@@ -6502,6 +6510,7 @@ fn config_unit(key: &str) -> Option<&'static str> {
         "MaxServerFails" => Some("fails"),
         "BTSeedRatio" => Some("%"),
         "BTSeedIdleTimeout" => Some("min"),
+        "BTWorkerThreads" => Some("threads"),
         _ => None,
     }
 }

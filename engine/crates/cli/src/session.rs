@@ -1186,6 +1186,10 @@ impl Session {
                 (None, Some(total)) => Some(total),
                 (None, None) => None,
             };
+            let bt_worker_threads = self
+                .config
+                .get_int("BTWorkerThreads")
+                .and_then(|value| usize::try_from(value).ok());
             let bt_config = BtConfig {
                 download_dir: dir,
                 listen_port: bt_listen_port,
@@ -1196,6 +1200,7 @@ impl Session {
                 fastresume: true,
                 peer_limit,
                 max_request_window: Some(500),
+                worker_threads: bt_worker_threads,
                 ..BtConfig::default()
             };
             let bt_started = Instant::now();

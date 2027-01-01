@@ -4544,7 +4544,7 @@ fn web_snapshot_maps_server_priority_and_connection_defaults() {
 #[test]
 fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
     let mut session = Session::load(None, None);
-    assert_eq!(session.config.properties.len(), 53);
+    assert_eq!(session.config.properties.len(), 54);
     assert_eq!(session.config.get_ushort("TCPPort"), Some(4662));
     assert_eq!(session.config.get_ushort("BTListenPort"), Some(51413));
     // `AutoReconnectKad` defaults to True, so loading starts Kad on
@@ -4591,8 +4591,8 @@ fn load_without_config_uses_lphant_defaults_in_cli_and_web() {
 
     session.start_web(0, None).unwrap();
     let snapshot = session.web_snapshot();
-    assert_eq!(snapshot.config.len(), 53);
-    assert_eq!(snapshot.config_types.len(), 53);
+    assert_eq!(snapshot.config.len(), 54);
+    assert_eq!(snapshot.config_types.len(), 54);
     assert!(snapshot
         .config_types
         .iter()
@@ -4633,7 +4633,7 @@ fn config_file_is_created_with_defaults_when_missing() {
     assert_eq!(session.config_error, None);
     assert!(path.exists());
     let created = Config::parse_file(&path).unwrap();
-    assert_eq!(created.properties.len(), 53);
+    assert_eq!(created.properties.len(), 54);
     assert_eq!(created.get_ushort("TCPPort"), Some(4662));
     assert_eq!(created.get_ushort("BTListenPort"), Some(51413));
 
@@ -4770,7 +4770,7 @@ fn corrupt_config_file_is_reported_and_preserved() {
         .config_error
         .as_deref()
         .is_some_and(|message| message.contains("load")));
-    assert_eq!(session.config.properties.len(), 53);
+    assert_eq!(session.config.properties.len(), 54);
     assert_eq!(std::fs::read(&path).unwrap(), broken);
     let _ = std::fs::remove_dir_all(dir);
 }

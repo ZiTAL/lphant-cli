@@ -1,3 +1,29 @@
+## 0.5.87 — 2027-01-01
+
+Release que acota los hilos del runtime Tokio/librqbit a un rango razonable
+(publicada en GitHub el 2027-01-01).
+
+### Added
+- Nueva propiedad `BTWorkerThreads` (`int`, default `4`, rango `2..=4`,
+  grupo **BitTorrent** en la web, esquema de configs nuevas pasa a 54 claves);
+  las configs existentes sin la clave usan el valor por defecto sin
+  reescribirse.
+- `lphant_bittorrent::resolve_worker_threads(Option<usize>)`,
+  `MIN_WORKER_THREADS=2`, `MAX_WORKER_THREADS=4` y
+  `DEFAULT_WORKER_THREADS=4` normalizan el valor al rango `2..=4`;
+  `BtConfig::worker_threads` y `BtSession::worker_threads()` exponen la
+  configuración y el valor resuelto.
+
+### Changed
+- `BtSession::new` construye el runtime Tokio con `.worker_threads(n)`,
+  `.max_blocking_threads(n)` y nombre de hilo `lphant-bt`, y pasa
+  `SessionOptions::runtime_worker_threads = Some(n)` a librqbit para acotar
+  también sus tareas `block_in_place`; `Session::start_services` lee
+  `BTWorkerThreads` de `config.xml`.
+- Tests: **603** (+1: normalización del rango `2..=4` y runtime de
+  `BtSession` con 2 workers); `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` verdes.
+
 ## 0.5.86 — 2027-01-01
 
 Release que hace resiliente el socket de control/MCP cuando el proceso está

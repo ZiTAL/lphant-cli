@@ -84,7 +84,7 @@ impl Config {
 
     /// Standard Lphant 3.51 configuration properties with obsolete legacy
     /// options removed, plus the engine's `BTListenPort`, `HybridListenPort`,
-    /// `MaxWriteRate` and `PreallocateFiles` extensions (53 keys)
+    /// `MaxWriteRate`, `PreallocateFiles` and `BTWorkerThreads` extensions (54 keys)
     /// with default values. Used when no `config.xml` is supplied/readable so
     /// the CLI and web configuration page start with a complete, editable
     /// schema.
@@ -93,7 +93,7 @@ impl Config {
     /// and the folder arrays use portable `/tmp/Lphant/...` defaults.
     pub fn lphant_defaults() -> Self {
         use Value::{Bool, Float, Int, Short, String as Text, StringArray, UInt, UShort};
-        let entries: [(&str, &str, Value); 53] = [
+        let entries: [(&str, &str, Value); 54] = [
             ("MaxSourcesPerFile", "int", Int(20)),
             ("ClientObfuscationEnabled", "bool", Bool(true)),
             ("MaxDownloadRate", "float", Float(55.0)),
@@ -135,6 +135,7 @@ impl Config {
             ("MaxServerFails", "short", Short(2)),
             ("ReceiveMessageFromFriendOnly", "bool", Bool(false)),
             ("BTMaxConnectionsPerFile", "int", Int(20)),
+            ("BTWorkerThreads", "int", Int(4)),
             ("TCPPort", "ushort", UShort(4662)),
             ("ICHEnabled", "bool", Bool(true)),
             ("DownloadServerMet", "bool", Bool(false)),
@@ -506,11 +507,11 @@ mod tests {
     #[test]
     fn lphant_defaults_has_all_standard_properties() {
         let config = Config::lphant_defaults();
-        assert_eq!(config.properties.len(), 53);
+        assert_eq!(config.properties.len(), 54);
         let mut keys: Vec<&str> = config.properties.iter().map(|p| p.key.as_str()).collect();
         keys.sort_unstable();
         keys.dedup();
-        assert_eq!(keys.len(), 53, "default keys must be unique");
+        assert_eq!(keys.len(), 54, "default keys must be unique");
 
         assert_eq!(config.get_bool("ClientObfuscationEnabled"), Some(true));
         assert_eq!(config.get_bool("WebInterfaceEnabled"), Some(false));
@@ -523,6 +524,7 @@ mod tests {
         assert_eq!(config.get_int("MaxSourcesPerFile"), Some(20));
         assert_eq!(config.get_int("BTMaxConnectionsPerFile"), Some(20));
         assert_eq!(config.get_int("BTMaxConnectionsTotal"), Some(100));
+        assert_eq!(config.get_int("BTWorkerThreads"), Some(4));
         assert_eq!(config.get_int("BTSeedRatio"), Some(200));
         assert_eq!(config.get_int("BTSeedIdleTimeout"), Some(0));
         assert_eq!(config.get_string("BTCompletedScript"), Some(""));
@@ -549,7 +551,7 @@ mod tests {
         );
 
         let parsed = Config::parse(&config.to_xml()).unwrap();
-        assert_eq!(parsed.properties.len(), 53);
+        assert_eq!(parsed.properties.len(), 54);
         assert_eq!(parsed.get_int("MaxConnections"), Some(100));
     }
 

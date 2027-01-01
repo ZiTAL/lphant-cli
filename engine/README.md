@@ -3,10 +3,14 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2027-01-01): port completado en la versión `0.5.86` (release publicada en
+(2027-01-01): port completado en la versión `0.5.87` (release publicada en
 GitHub), con validación real G4/G5, suite completa en verde y auditoría final
-del roadmap cerrada (602 tests, `/metrics` y API
-`/api/v1` verificados, `rust/` no trackeado). `0.5.86` hace resiliente el
+del roadmap cerrada (603 tests, `/metrics` y API
+`/api/v1` verificados, `rust/` no trackeado). `0.5.87` acota el runtime
+Tokio/librqbit a `2..=4` workers mediante `BTWorkerThreads` (default `4`,
+esquema de 54 claves), `max_blocking_threads(n)` y
+`SessionOptions::runtime_worker_threads`, con hilos nombrados `lphant-bt`;
+`0.5.86` hace resiliente el
 socket de control/MCP cuando el proceso está ocupado: `lphant_core::control`
 reintenta I/O en slices breves hasta el deadline (error `TimedOut` limpio en
 vez de `os error 11`), el daemon usa un hilo aceptador dedicado y un hilo
@@ -49,7 +53,7 @@ fuera y no se valida contra red real. `0.5.77` añade
 `PreallocateFiles` (booleano, default `False`, grupo **Files**) para
 preasignar el tamaño completo de `.part` y ficheros híbridos nuevos con
 `posix_fallocate` y fallback sparse seguro, sin reasignar ficheros reanudados
-ni romper fastresume/cancelación/límites de disco (53 claves en configs
+ni romper fastresume/cancelación/límites de disco (54 claves en configs
 nuevas); `0.5.76` añade
 el límite compartido de escritura `MaxWriteRate` (KB/s, `0` = ilimitado) para
 descargas eDonkey e híbridas eDonkey/BitTorrent, con `Write limit` en `status`
@@ -306,7 +310,7 @@ previos):
   El CLI
   usa siempre un `config.xml`: `--config PATH` o por defecto
   `$XDG_CONFIG_HOME/lphant/config.xml` (`~/.config/lphant/config.xml`); si no
-  existe se crea con las 53 claves por defecto (claves estándar vigentes +
+  existe se crea con las 54 claves por defecto (claves estándar vigentes +
   `BTListenPort`, puerto BitTorrent por defecto 51413, `HybridListenPort`,
   puerto del listener de seeding híbrido, 0 = efímero y configurable con
   `--hybrid-port` o `setconfig HybridListenPort <puerto>`; debe ser distinto

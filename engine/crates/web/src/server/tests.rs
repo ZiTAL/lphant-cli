@@ -1804,7 +1804,7 @@ fn config_page_groups_keys_and_uses_typed_controls() {
 #[test]
 fn config_catalog_covers_all_default_keys() {
     let config = lphant_core::config::Config::lphant_defaults();
-    assert_eq!(config.properties.len(), 53);
+    assert_eq!(config.properties.len(), 54);
     assert!(config.get("StartNextStoppedFile").is_none());
     for property in &config.properties {
         assert!(
@@ -1861,6 +1861,13 @@ fn config_catalog_covers_all_default_keys() {
         "BitTorrent Completed Script"
     );
     assert_eq!(config_group("BTWatchDir"), ConfigGroup::BitTorrent);
+    assert_eq!(config_group("BTWorkerThreads"), ConfigGroup::BitTorrent);
+    assert_eq!(config_label("BTWorkerThreads"), "BitTorrent Worker Threads");
+    assert_eq!(config_unit("BTWorkerThreads"), Some("threads"));
+    assert_eq!(
+        config_numeric_bounds("BTWorkerThreads", "int"),
+        (Some("2"), Some("4"), "1")
+    );
     assert_eq!(config_group("AltSpeedEnabled"), ConfigGroup::Network);
     assert_eq!(config_unit("AltDownloadRate"), Some("KB/s"));
     assert_eq!(config_group("Language"), ConfigGroup::Others);

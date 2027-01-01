@@ -7,8 +7,8 @@ build OK.
 Estado actual (2027-01-01): **cola de optimización activa en `NEXT.md`**
 (OPT-*); T20–T44, G1–G5, T41a–T41g, T42 y toda la cola posterior (web, red,
 API, métricas, doble pila, A4AF y auditoría final) están completadas. Última
-release: **`v0.5.86`** publicada en GitHub y desplegada en `opi5` (ARM64),
-con **602 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
+release: **`v0.5.87`** publicada en GitHub y desplegada en `opi5` (ARM64),
+con **603 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
 verdes; `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por
 tipo) verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/`
 no trackeado.
@@ -2103,3 +2103,19 @@ release/tag/publicación o decisión de producto, el agente imprime
   `Kad shared: 4 source(s), 21 keyword(s)`), `MemoryCurrent` 995,680,256 B
   antes del despliegue y 35,749,888 B a 2 s tras reiniciar (VmRSS 22,428 kB,
   16 hilos, `read_bytes` 22,466,560 B); backups podados prev94/prev95.
+
+## CO. Workers Tokio/librqbit acotados (2027-01-01) — [x]
+
+- Nueva clave `BTWorkerThreads` (`int`, default `4`, rango `2..=4`, grupo
+  **BitTorrent**, esquema de 54 claves); configs existentes sin la clave usan
+  el default sin reescribirse.
+- `resolve_worker_threads` (`MIN=2`, `MAX=4`, `DEFAULT=4`) y campos
+  `BtConfig::worker_threads`/`BtSession::worker_threads()`; el runtime Tokio
+  usa `worker_threads(n)`, `max_blocking_threads(n)` y `thread_name("lphant-bt")`,
+  y `SessionOptions::runtime_worker_threads = Some(n)` acota las tareas
+  `block_in_place` de librqbit. `Session::start_services` lee la clave de
+  `config.xml`.
+- Tests: **603** (+1: normalización `2..=4` y runtime con 2 workers);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release `v0.5.87` publicada y despliegue en `opi5` verificados en el cierre
+  documental.
