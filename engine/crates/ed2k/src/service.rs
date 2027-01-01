@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
@@ -310,7 +310,7 @@ impl Ed2kService {
         if let Some(port) = config.listen_port {
             // A busy port disables uploads but must not stop Kad/BT/server
             // downloads from starting.
-            if let Ok(listener) = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {
+            if let Ok(listener) = bind_upload_listener(port) {
                 let _ = listener.set_nonblocking(true);
                 listen_addr = listener.local_addr().ok();
                 let listener_stop = Arc::clone(&stop);
@@ -834,6 +834,55 @@ fn join_until(handle: JoinHandle<()>, deadline: Instant) {
     }
 }
 
+/// Binds an incoming-upload listener, preferring a dual-stack IPv6/IPv4
+/// wildcard socket (`[::]:port`) and falling back to IPv4 (`0.0.0.0:port`)
+/// when IPv6 is unavailable or cannot be made dual-stack.
+fn bind_upload_listener(port: u16) -> io::Result<TcpListener> {
+    match bind_dual_stack_upload_listener(port) {
+        Ok(listener) => Ok(listener),
+        Err(v6_error) => {
+            let v4 = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+            TcpListener::bind(v4).map_err(|v4_error| {
+                io::Error::new(
+                    v4_error.kind(),
+                    format!("[::]:{port}: {v6_error}; 0.0.0.0:{port}: {v4_error}"),
+                )
+            })
+        }
+    }
+}
+
+fn bind_dual_stack_upload_listener(port: u16) -> io::Result<TcpListener> {
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV6,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )?;
+    socket.set_only_v6(false)?;
+    socket.set_reuse_address(true)?;
+    let addr = SocketAddr::from((Ipv6Addr::UNSPECIFIED, port));
+    socket.bind(&addr.into())?;
+    socket.listen(128)?;
+    Ok(socket.into())
+}
+
+/// Normalizes IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) to IPv4 so the
+/// IPv4 IP filter and reputation table also apply to IPv4 peers accepted by
+/// the dual-stack listener.
+fn normalize_peer_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        v4 => v4,
+    }
+}
+
+fn normalize_peer_addr(addr: SocketAddr) -> SocketAddr {
+    SocketAddr::new(normalize_peer_ip(addr.ip()), addr.port())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn upload_listener(
     listener: TcpListener,
@@ -954,6 +1003,7 @@ fn handle_upload_peer(
     reputation: &Mutex<PeerReputation>,
 ) {
     if let Ok(address) = stream.peer_addr() {
+        let address = normalize_peer_addr(address);
         if address_blocked(&config.ip_filter, address.ip()) {
             return;
         }
@@ -3127,8 +3177,17 @@ mod tests {
         (service, addr)
     }
 
+    fn local_connect(addr: SocketAddr) -> std::net::TcpStream {
+        let target = if addr.ip().is_unspecified() {
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), addr.port())
+        } else {
+            addr
+        };
+        std::net::TcpStream::connect(target).unwrap()
+    }
+
     fn accept_upload_client(addr: SocketAddr, user_hash: [u8; 16]) -> Connection {
-        let stream = std::net::TcpStream::connect(addr).unwrap();
+        let stream = local_connect(addr);
         let mut connection = Connection::from_stream(stream);
         connection
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -4209,7 +4268,7 @@ mod tests {
 
         let expected = data.clone();
         let peer = thread::spawn(move || {
-            let stream = std::net::TcpStream::connect(listen_addr).unwrap();
+            let stream = local_connect(listen_addr);
             let mut connection = Connection::from_stream(stream);
             connection
                 .set_read_timeout(Some(Duration::from_secs(5)))
@@ -4683,7 +4742,7 @@ mod tests {
         let missing = [0x99; 16];
 
         let peer = thread::spawn(move || {
-            let stream = std::net::TcpStream::connect(listen_addr).unwrap();
+            let stream = local_connect(listen_addr);
             let mut connection = Connection::from_stream(stream);
             connection
                 .set_read_timeout(Some(Duration::from_secs(5)))
@@ -5691,6 +5750,199 @@ mod tests {
             io::ErrorKind::NotConnected | io::ErrorKind::TimedOut
         ));
         drop(listener);
+    }
+
+    #[test]
+    fn normalizes_ipv4_mapped_peer_addresses() {
+        let mapped: SocketAddr = "[::ffff:192.0.2.10]:4662".parse().unwrap();
+        assert_eq!(
+            normalize_peer_addr(mapped),
+            SocketAddr::from(([192, 0, 2, 10], 4662))
+        );
+        let native_v6: SocketAddr = "[2001:db8::1]:4662".parse().unwrap();
+        assert_eq!(normalize_peer_addr(native_v6), native_v6);
+        assert_eq!(
+            normalize_peer_ip("::ffff:127.0.0.1".parse().unwrap()),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+    }
+
+    #[test]
+    fn dual_stack_upload_listener_accepts_local_ipv4_and_ipv6() {
+        let (service, addr) = start_upload_test_service();
+        assert_ne!(addr.port(), 0);
+
+        let mut ipv4 = Connection::from_stream(local_connect(addr));
+        ipv4.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        ipv4.send(
+            &ClientHello {
+                user_hash: [0x71; 16],
+                user_id: 0,
+                tcp_port: 5000,
+                user_name: "peer-v4".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: false,
+            }
+            .to_packet(),
+        )
+        .unwrap();
+        assert_eq!(
+            ipv4.recv().unwrap().command,
+            ClientCommand::HelloAnswer as u8
+        );
+        drop(ipv4);
+
+        if addr.is_ipv6() {
+            let stream = std::net::TcpStream::connect((Ipv6Addr::LOCALHOST, addr.port()))
+                .expect("IPv6 loopback connection");
+            let mut ipv6 = Connection::from_stream(stream);
+            ipv6.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            ipv6.send(
+                &ClientHello {
+                    user_hash: [0x72; 16],
+                    user_id: 0,
+                    tcp_port: 5001,
+                    user_name: "peer-v6".to_string(),
+                    udp_port: 0,
+                    server_ip: 0,
+                    server_port: 0,
+                    response: false,
+                }
+                .to_packet(),
+            )
+            .unwrap();
+            assert_eq!(
+                ipv6.recv().unwrap().command,
+                ClientCommand::HelloAnswer as u8
+            );
+        }
+        drop(service);
+    }
+
+    #[test]
+    fn upload_listener_applies_ip_filter_to_mapped_ipv4_peer() {
+        let filter = IpFilterHandle::new(lphant_ipfilter::IpFilter::from_text(
+            "127.0.0.0 - 127.0.0.255 , 100 , local\n",
+            lphant_ipfilter::DEFAULT_FILTER_LEVEL,
+        ));
+        let mut config = Ed2kConfig::new("127.0.0.1:1".parse().unwrap());
+        config.listen_port = Some(0);
+        config.reconnect_delay = Duration::from_millis(50);
+        config.ip_filter = Some(filter);
+        let service = Ed2kService::start(config).unwrap();
+        let addr = service.listen_addr().expect("upload listener");
+
+        let mut connection = Connection::from_stream(local_connect(addr));
+        connection
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let sent = connection.send(
+            &ClientHello {
+                user_hash: [0x73; 16],
+                user_id: 0,
+                tcp_port: 5002,
+                user_name: "filtered".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: false,
+            }
+            .to_packet(),
+        );
+        if sent.is_ok() {
+            assert!(
+                connection.recv().is_err(),
+                "filtered IPv4 peer must not receive HelloAnswer"
+            );
+        }
+        drop(connection);
+        drop(service);
+    }
+
+    #[test]
+    fn upload_peer_reputation_uses_normalized_ipv4_for_mapped_peer() {
+        let listener = bind_upload_listener(0).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let config = Ed2kConfig::new("127.0.0.1:1".parse().unwrap());
+        let shared = Arc::new(Mutex::new(HashMap::new()));
+        let sources = Arc::new(Mutex::new(HashMap::new()));
+        let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
+        let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
+        let credits = Arc::new(Mutex::new(CreditLedger::default()));
+        let file_uploaded = Arc::new(Mutex::new(HashMap::new()));
+        let mut reputation = PeerReputation::default();
+        let banned_ip = u32::from_le_bytes(Ipv4Addr::LOCALHOST.octets());
+        assert!(reputation.record_bad(banned_ip, 10_000, Instant::now()));
+        let reputation = Arc::new(Mutex::new(reputation));
+        let worker = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            handle_upload_peer(
+                stream,
+                &config,
+                &shared,
+                &sources,
+                &uploads,
+                &fair_uploads,
+                &credits,
+                &file_uploaded,
+                &reputation,
+            );
+        });
+        let mut connection = Connection::from_stream(local_connect(addr));
+        connection
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let sent = connection.send(
+            &ClientHello {
+                user_hash: [0x74; 16],
+                user_id: 0,
+                tcp_port: 5003,
+                user_name: "banned".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: false,
+            }
+            .to_packet(),
+        );
+        if sent.is_ok() {
+            assert!(
+                connection.recv().is_err(),
+                "banned IPv4 peer must not receive HelloAnswer"
+            );
+        }
+        drop(connection);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn upload_listener_falls_back_to_ipv4_when_dual_stack_is_unavailable() {
+        let Ok(blocker) = socket2::Socket::new(
+            socket2::Domain::IPV6,
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        ) else {
+            return;
+        };
+        if blocker.set_only_v6(true).is_err() {
+            return;
+        }
+        let v6 = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0));
+        if blocker.bind(&v6.into()).is_err() || blocker.listen(1).is_err() {
+            return;
+        }
+        let port = blocker
+            .local_addr()
+            .ok()
+            .and_then(|addr| addr.as_socket())
+            .expect("blocker address")
+            .port();
+        let listener = bind_upload_listener(port).expect("ipv4 fallback bind");
+        let local = listener.local_addr().unwrap();
+        assert!(local.is_ipv4(), "expected IPv4 fallback, got {local}");
+        assert_eq!(local.port(), port);
     }
 }
 

@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **574 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **579 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -37,6 +37,14 @@ forwarding** NAT-PMP/UPnP IGD (`crates/portmap`) para los puertos de
 eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
+
+En `0.5.79` (release publicada en GitHub el 2027-01-01) el listener TCP de
+subida eDonkey usa un socket dual-stack IPv6/IPv4 (`[::]:puerto`) con fallback
+a `0.0.0.0:puerto` y normaliza peers IPv4-mapped (`::ffff:a.b.c.d`) antes de
+aplicar `IpFilter` y la reputación, manteniendo compatibilidad con `Hello` y
+subidas IPv4. El protocolo eDonkey sigue transportando direcciones IPv4; los
+peers nativos IPv6 solo disponen de conexión TCP directa sujeta al IP filter
+IPv6, sin enrutado/callback IPv6 global.
 
 En `0.5.78` (release publicada en GitHub el 2027-01-01) se expone el
 callback LowID existente con el comando CLI

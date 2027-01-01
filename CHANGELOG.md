@@ -1,3 +1,30 @@
+## 0.5.79 — 2027-01-01
+
+Release que añade listener TCP de subida eDonkey dual-stack IPv6/IPv4 con
+normalización de peers IPv4-mapped (publicada en GitHub el 2027-01-01).
+
+### Added
+- El listener TCP de subida eDonkey intenta enlazar un socket dual-stack
+  `[::]:puerto` (`IPV6_V6ONLY=0` y `SO_REUSEADDR` mediante `socket2`) y cae a
+  `0.0.0.0:puerto` si IPv6 no está disponible o no puede ser dual-stack,
+  exponiendo la dirección real enlazada en `listen_addr()`/`status`.
+- Normalización de direcciones IPv4-mapped (`::ffff:a.b.c.d`) a IPv4 para
+  aplicar `IpFilter` y la reputación de peers a conexiones IPv4 aceptadas por
+  el socket dual-stack; se mantiene intacta la compatibilidad de `Hello` y
+  subidas IPv4.
+- Alcance: el protocolo eDonkey transporta direcciones/IDs IPv4 (Hello,
+  fuentes, callback y SourceExchange); los peers nativos IPv6 pueden conectar
+  por TCP y quedan sujetos al IP filter IPv6, pero no hay enrutado/callback
+  IPv6 global ni entrada de reputación IPv6.
+
+### Changed
+- Tests: **579** (+5: normalización IPv4-mapped, conexión local IPv4/IPv6 por
+  el listener dual-stack, IP filter y reputación sobre peer IPv4-mapped y
+  fallback IPv4 cuando el dual-stack no está disponible);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.79` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256 `d9b04a1f5878e884fe3f40d09da5b6f476a52864df057d618f0c928c84ed6ca5`).
+
 ## 0.5.78 — 2027-01-01
 
 Release que expone el callback LowID existente en CLI y API REST (publicada en GitHub el 2027-01-01).

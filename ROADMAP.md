@@ -1,8 +1,8 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.78` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **574 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
-> incluye callback LowID en CLI/API (`callback`/`POST /api/v1/callback/{client-id}`, NAT-T completo fuera de alcance), `PreallocateFiles` (preasignación de `.part`/híbridos con fallback sparse), límite de escritura compartido `MaxWriteRate` (`status`/`/metrics`), API REST `/api/v1` autenticada de control, prioridad de compartidos, servidores y configuración, listeners dual-stack IPv6/IPv4 web, BitTorrent y Kad, `BTCompletedScript`, `BTSeedIdleTimeout`, `BTCopyToIncoming`, PCP (RFC 6887), persistencia de notas (`file_notes.state`), notas Kad y comentarios/ratings eDonkey, descarga `Range` de compartidos, `/api/v1/events` SSE, límites alternativos programables, `BTWatchDir`, ratio de siembra `BTSeedRatio`, `/metrics` Prometheus, comprobación de espacio libre (`Disk free`), reputación de peers por corrupción, `GlobalSourceScheduler` (rate-limit UDP de fuentes y TTL 30/15 min), publicación de compartidos en eDonkey/Kad, **IP filter/blocklist** con recarga en caliente, **port forwarding NAT-PMP/UPnP IGD** según `UPNPEnabled`, **MCP de 22 herramientas**, reintentos de LowID al arrancar, **Download all** en **Search**, **Status** pulido y tabla de
+> Estado actual (2027-01-01): release `v0.5.79` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **579 tests** en `main` (455 en `v0.5.21`, 414 en `v0.5.18`;
+> incluye listener TCP de subida eDonkey dual-stack IPv6/IPv4 con normalización IPv4-mapped para IP filter/reputación, callback LowID en CLI/API (`callback`/`POST /api/v1/callback/{client-id}`, NAT-T completo fuera de alcance), `PreallocateFiles` (preasignación de `.part`/híbridos con fallback sparse), límite de escritura compartido `MaxWriteRate` (`status`/`/metrics`), API REST `/api/v1` autenticada de control, prioridad de compartidos, servidores y configuración, listeners dual-stack IPv6/IPv4 web, BitTorrent y Kad, `BTCompletedScript`, `BTSeedIdleTimeout`, `BTCopyToIncoming`, PCP (RFC 6887), persistencia de notas (`file_notes.state`), notas Kad y comentarios/ratings eDonkey, descarga `Range` de compartidos, `/api/v1/events` SSE, límites alternativos programables, `BTWatchDir`, ratio de siembra `BTSeedRatio`, `/metrics` Prometheus, comprobación de espacio libre (`Disk free`), reputación de peers por corrupción, `GlobalSourceScheduler` (rate-limit UDP de fuentes y TTL 30/15 min), publicación de compartidos en eDonkey/Kad, **IP filter/blocklist** con recarga en caliente, **port forwarding NAT-PMP/UPnP IGD** según `UPNPEnabled`, **MCP de 22 herramientas**, reintentos de LowID al arrancar, **Download all** en **Search**, **Status** pulido y tabla de
 > **Servers** simplificada, espera en cola de peers eDonkey,
 > default de subida 1 MB/s y poda de backups,
 > servidor **MCP real** ampliado a 16 herramientas, respaldo de fuentes
@@ -64,7 +64,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.78>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.79>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -598,6 +598,22 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.79 — estado para el siguiente agente (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.79` (tag anotado `v0.5.79`) y
+  cierre documental; **579 tests** en `main`.
+- **Release**: `v0.5.79` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz`; el listener TCP de subida eDonkey usa
+  dual-stack IPv6/IPv4 con fallback IPv4 y normaliza peers IPv4-mapped antes
+  de aplicar `IpFilter`/reputación, manteniendo `Hello`/uploads IPv4. Límite:
+  eDonkey no transporta direcciones IPv6 nativas (solo TCP directo sujeto al
+  IP filter IPv6).
+- **`opi5`**: binario ARM64 `0.5.79` desplegado con `config.xml` intacto
+  (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant.service` activo, web 302 `/login`, `lphant_status` por MCP OK;
+  backups podados a 2.
 
 ## Handoff post-v0.5.78 — estado para el siguiente agente (2027-01-01)
 

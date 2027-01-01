@@ -1920,3 +1920,22 @@ release/tag/publicación o decisión de producto, el agente imprime
   (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
   4 source(s), 21 keyword(s)`, `Disk free: 399.9 GB`, `Write limit:
   unlimited`, `lphant_status` por MCP OK, backups podados prev86/prev87.
+
+
+## CG. Listener TCP de subida eDonkey dual-stack IPv6/IPv4 (2027-01-01) — [x]
+
+- `Ed2kService` enlaza el listener TCP de subida con un socket dual-stack
+  `[::]:puerto` (`IPV6_V6ONLY=0`, `SO_REUSEADDR` vía `socket2`) y cae a
+  `0.0.0.0:puerto` si IPv6 no está disponible o no puede ser dual-stack; la
+  dirección real se expone en `Ed2kService::listen_addr()`/`status`.
+- Normaliza direcciones IPv4-mapped (`::ffff:a.b.c.d`) a IPv4 en
+  `handle_upload_peer` antes de aplicar `IpFilter` y reputación, manteniendo
+  compatibilidad de `Hello`/uploads IPv4.
+- Alcance: el protocolo eDonkey transporta direcciones/IDs IPv4; los peers
+  nativos IPv6 pueden conectar por TCP y quedan sujetos al IP filter IPv6, pero
+  no hay enrutado/callback IPv6 global ni entrada de reputación IPv6.
+- Tests: **579** (+5: normalización IPv4-mapped, conexión local IPv4/IPv6 por
+  listener dual-stack, IP filter y reputación sobre peer IPv4-mapped y fallback
+  IPv4); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `d9b04a1f5878e884fe3f40d09da5b6f476a52864df057d618f0c928c84ed6ca5`); release
+  `v0.5.79` publicada en GitHub.
