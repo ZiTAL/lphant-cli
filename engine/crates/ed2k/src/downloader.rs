@@ -93,6 +93,27 @@ pub fn prepare_peer_download(
     .map(|_| ())
 }
 
+/// Details reported while a peer is waiting in its upload queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueuedPeerInfo {
+    pub rank: u16,
+    /// Whether the peer reports at least one locally missing chunk, derived
+    /// from `FileStatus`. Unknown/empty chunk maps count as useful.
+    pub has_useful_chunks: bool,
+}
+
+/// Result of preparing a peer download. `Queued` is only returned when the
+/// caller's queue callback requested a deferral (A4AF swap); otherwise the
+/// function keeps waiting for the upload slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrepareOutcome {
+    Ready(u32),
+    Queued {
+        exchange_version: u32,
+        queued: QueuedPeerInfo,
+    },
+}
+
 /// Like [`prepare_peer_download`], also negotiating eMule SourceExchange
 /// and forwarding any `SourcesResult` received during the handshake.
 pub fn prepare_peer_download_with_sources(
@@ -102,6 +123,34 @@ pub fn prepare_peer_download_with_sources(
     should_stop: &dyn Fn() -> bool,
     on_sources: &mut dyn FnMut(Vec<Source>),
 ) -> io::Result<u32> {
+    let mut never_defer = |_: QueuedPeerInfo| false;
+    match prepare_peer_download_with_queue_callback(
+        connection,
+        download,
+        hello,
+        should_stop,
+        on_sources,
+        &mut never_defer,
+    )? {
+        PrepareOutcome::Ready(version) => Ok(version),
+        PrepareOutcome::Queued { .. } => Err(io::Error::other(
+            "unexpected queued outcome without callback deferral",
+        )),
+    }
+}
+
+/// Like [`prepare_peer_download_with_sources`], allowing the caller to
+/// defer while queued (A4AF). `on_queued` returns `true` to stop waiting for
+/// the current file and return `PrepareOutcome::Queued`; `false` keeps the
+/// historical queue-wait behavior.
+pub fn prepare_peer_download_with_queue_callback(
+    connection: &mut Connection,
+    download: &mut Download,
+    hello: ClientHello,
+    should_stop: &dyn Fn() -> bool,
+    on_sources: &mut dyn FnMut(Vec<Source>),
+    on_queued: &mut dyn FnMut(QueuedPeerInfo) -> bool,
+) -> io::Result<PrepareOutcome> {
     if should_stop() {
         return Err(cancelled());
     }
@@ -123,7 +172,7 @@ pub fn prepare_peer_download_with_sources(
         }
         .to_packet(),
     )?;
-    wait_for_file_status(connection, download, exchange_version, on_sources)?;
+    let status = wait_for_file_status(connection, download, exchange_version, on_sources)?;
 
     if download.chunk_count() == 1 && download.chunk_hashes.is_empty() {
         download.chunk_hashes = vec![download.file_hash];
@@ -143,11 +192,56 @@ pub fn prepare_peer_download_with_sources(
     wait_for_upload_slot(
         connection,
         download,
+        &status,
         exchange_version,
         on_sources,
         should_stop,
+        on_queued,
+    )
+}
+
+/// Reuses an already negotiated peer connection for another file (A4AF),
+/// sending `SetRequestFileId`/`StartUploadRequest` for `download` and waiting
+/// for its upload slot. The callback may defer again to another target.
+pub fn switch_peer_download_with_queue_callback(
+    connection: &mut Connection,
+    download: &mut Download,
+    exchange_version: u32,
+    should_stop: &dyn Fn() -> bool,
+    on_sources: &mut dyn FnMut(Vec<Source>),
+    on_queued: &mut dyn FnMut(QueuedPeerInfo) -> bool,
+) -> io::Result<PrepareOutcome> {
+    if should_stop() {
+        return Err(cancelled());
+    }
+    connection.send(
+        &SetRequestFileId {
+            file_hash: download.file_hash,
+        }
+        .to_packet(),
     )?;
-    Ok(exchange_version)
+    let status = wait_for_file_status(connection, download, exchange_version, on_sources)?;
+    if download.chunk_count() == 1 && download.chunk_hashes.is_empty() {
+        download.chunk_hashes = vec![download.file_hash];
+    }
+    if download.chunk_count() > 1 && download.chunk_hashes.len() != download.chunk_count() {
+        request_hashset(connection, download, exchange_version, on_sources)?;
+    }
+    connection.send(
+        &StartUploadRequest {
+            file_hash: download.file_hash,
+        }
+        .to_packet(),
+    )?;
+    wait_for_upload_slot(
+        connection,
+        download,
+        &status,
+        exchange_version,
+        on_sources,
+        should_stop,
+        on_queued,
+    )
 }
 
 /// Downloads one specific chunk from an already-prepared peer connection.
@@ -337,12 +431,18 @@ fn wait_for_file_status(
 fn wait_for_upload_slot(
     connection: &mut Connection,
     download: &mut Download,
+    status: &FileStatus,
     exchange_version: u32,
     on_sources: &mut dyn FnMut(Vec<Source>),
     should_stop: &dyn Fn() -> bool,
-) -> io::Result<()> {
+    on_queued: &mut dyn FnMut(QueuedPeerInfo) -> bool,
+) -> io::Result<PrepareOutcome> {
     let mut queue_rank: Option<u16> = None;
     let mut queued_at: Option<Instant> = None;
+    let has_useful_chunks = status.chunks.is_empty()
+        || status.chunks.iter().enumerate().any(|(index, present)| {
+            *present && index < download.chunk_count() && !download.chunk_complete(index)
+        });
     loop {
         if should_stop() {
             return Err(cancelled());
@@ -394,6 +494,16 @@ fn wait_for_upload_slot(
                 .get(..2)
                 .map(|bytes| u16::from_le_bytes(bytes.try_into().unwrap()))
                 .unwrap_or(0);
+            let info = QueuedPeerInfo {
+                rank,
+                has_useful_chunks,
+            };
+            if on_queued(info) {
+                return Ok(PrepareOutcome::Queued {
+                    exchange_version,
+                    queued: info,
+                });
+            }
             // Stay connected in the peer's queue instead of disconnecting and
             // losing our place; real eMule/aMule peers send AcceptUploadRequest
             // once a slot is granted.
@@ -406,7 +516,7 @@ fn wait_for_upload_slot(
         match ClientCommand::from_u8(packet.command) {
             Some(ClientCommand::AcceptUploadRequest) => {
                 AcceptUploadRequest::parse(&packet.payload)?;
-                return Ok(());
+                return Ok(PrepareOutcome::Ready(exchange_version));
             }
             Some(ClientCommand::FileRequestAnswerNoFile) => return Err(no_file_error()),
             Some(ClientCommand::CancelTransfer) => {
@@ -1531,5 +1641,134 @@ mod tests {
         assert!(apply_file_description(&packet, &mut download));
         assert_eq!(download.rating, 5);
         assert_eq!(download.comment, "excelente");
+    }
+    #[test]
+    fn queued_peer_can_switch_to_another_file() {
+        let hash_a = [0xA1; 16];
+        let hash_b = [0xB2; 16];
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::Hello as u8
+            );
+            ClientHello {
+                user_hash: [0x11; 16],
+                user_id: 0,
+                tcp_port: 4662,
+                user_name: "peer".to_string(),
+                udp_port: 0,
+                server_ip: 0,
+                server_port: 0,
+                response: true,
+            }
+            .to_packet()
+            .write(&mut stream)
+            .unwrap();
+            read_source_request(&mut stream, hash_a);
+            SourcesResult {
+                file_hash: hash_a,
+                sources: Vec::new(),
+            }
+            .to_packet(2)
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::SetRequestFileID as u8
+            );
+            FileStatus {
+                file_hash: Some(hash_a),
+                chunks: vec![true],
+            }
+            .to_packet(ClientCommand::FileState as u8)
+            .write(&mut stream)
+            .unwrap();
+            assert_eq!(
+                Packet::read(&mut stream).unwrap().command,
+                ClientCommand::StartUploadRequest as u8
+            );
+            Packet::with_protocol(
+                ClientCommandExt::QueueRanking as u8,
+                ProtocolType::EMule,
+                7u16.to_le_bytes().to_vec(),
+            )
+            .write(&mut stream)
+            .unwrap();
+
+            let set_b = Packet::read(&mut stream).unwrap();
+            assert_eq!(set_b.command, ClientCommand::SetRequestFileID as u8);
+            assert_eq!(set_b.payload, hash_b);
+            FileStatus {
+                file_hash: Some(hash_b),
+                chunks: vec![true],
+            }
+            .to_packet(ClientCommand::FileState as u8)
+            .write(&mut stream)
+            .unwrap();
+            let start_b = Packet::read(&mut stream).unwrap();
+            assert_eq!(start_b.command, ClientCommand::StartUploadRequest as u8);
+            assert_eq!(start_b.payload, hash_b);
+            AcceptUploadRequest.to_packet().write(&mut stream).unwrap();
+            thread::sleep(Duration::from_millis(50));
+        });
+
+        let mut connection = Connection::connect(address).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let hello = ClientHello {
+            user_hash: [0x22; 16],
+            user_id: 0,
+            tcp_port: 4662,
+            user_name: "client".to_string(),
+            udp_port: 0,
+            server_ip: 0,
+            server_port: 0,
+            response: false,
+        };
+        let mut download_a = Download::new(hash_a, 10, vec![hash_a]);
+        let mut received = Vec::new();
+        let mut on_sources = |sources: Vec<Source>| received.extend(sources);
+        let mut on_queued = |info: QueuedPeerInfo| {
+            assert_eq!(info.rank, 7);
+            true
+        };
+        let outcome = prepare_peer_download_with_queue_callback(
+            &mut connection,
+            &mut download_a,
+            hello,
+            &|| false,
+            &mut on_sources,
+            &mut on_queued,
+        )
+        .unwrap();
+        let exchange_version = match outcome {
+            PrepareOutcome::Queued {
+                exchange_version,
+                queued,
+            } => {
+                assert_eq!(queued.rank, 7);
+                assert!(queued.has_useful_chunks);
+                exchange_version
+            }
+            other => panic!("expected queued outcome, got {other:?}"),
+        };
+
+        let mut download_b = Download::new(hash_b, 20, vec![hash_b]);
+        let mut never_defer = |_: QueuedPeerInfo| false;
+        let switched = switch_peer_download_with_queue_callback(
+            &mut connection,
+            &mut download_b,
+            exchange_version,
+            &|| false,
+            &mut on_sources,
+            &mut never_defer,
+        )
+        .unwrap();
+        assert!(matches!(switched, PrepareOutcome::Ready(_)));
+        peer.join().unwrap();
     }
 }

@@ -1,3 +1,37 @@
+## 0.5.80 — 2027-01-01
+
+Release que añade A4AF mínimo (reutilización de un peer encolado para otro
+fichero pendiente) en eDonkey (publicada en GitHub el 2027-01-01).
+
+### Added
+- Nuevo módulo `lphant_ed2k::a4af` con planificador determinista A4AF:
+  cuando un peer encolado no tiene bloque/parte útil (sin chunk local sin
+  reclamar o `FileStatus` del peer sin piezas necesarias) o el fichero queda
+  sin fuentes activas conectadas, elige otro fichero pendiente con fuente
+  común y bloques útiles, con presupuesto compartido de **2 swaps por peer**
+  (`A4afPeerLimit`).
+- `prepare_peer_download_with_queue_callback` y
+  `switch_peer_download_with_queue_callback` en `lphant-ed2k::downloader`
+  permiten diferir la espera de `QueueRanking` y reutilizar la misma conexión
+  TCP enviando `SetRequestFileId`/`StartUploadRequest` del nuevo fichero,
+  validando `FileState`/hashset y esperando su slot de subida.
+- `Ed2kService` registra los objetivos de transferencia activos y comparte
+  fuentes/notificaciones entre ficheros; la descarga A4AF escribe en el
+  `.part` del fichero destino, emite progreso/completado una sola vez y
+  aplica cuarentena/reputación al peer según el resultado real.
+- Alcance: A4AF mínimo secuencial sobre conexiones ya encoladas; no hay
+  descarga simultánea de varios ficheros por conexión ni transferencia de
+  cola en servidor, el fichero original sigue su política normal de reintento
+  y la `UploadFairQueue` de subida no se modifica.
+
+### Changed
+- Tests: **585** (+6: planificador A4AF/triggers/fuente común/límite por peer,
+  conmutación de conexión encolada en `downloader` y prueba de servicio con
+  dos peers mock que completa el fichero destino reutilizando la conexión);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.80` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256 `66f11a158314f52458cc9c718ace4cba9495c56b2796d7c14a2ba6219af8fa1f`).
+
 ## 0.5.79 — 2027-01-01
 
 Release que añade listener TCP de subida eDonkey dual-stack IPv6/IPv4 con

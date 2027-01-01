@@ -1948,3 +1948,27 @@ release/tag/publicación o decisión de producto, el agente imprime
   (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
   4 source(s), 21 keyword(s)`, `Disk free: 399.86 GB`, `Write limit:
   unlimited`, `lphant_status` por MCP OK, backups podados prev87/prev88.
+
+
+## CH. A4AF mínimo entre ficheros eDonkey (2027-01-01) — [x]
+
+- Nuevo módulo `lphant_ed2k::a4af` con planificador determinista y límite
+  compartido `A4afPeerLimit` de 2 swaps por peer: dispara con
+  `NoUsefulBlocks` (sin chunk local sin reclamar o `FileStatus` del peer sin
+  pieza necesaria) o `NoActiveSources` (sin fuente conectada) y elige otro
+  fichero pendiente con fuente común y bloques útiles.
+- `downloader` expone `prepare_peer_download_with_queue_callback` y
+  `switch_peer_download_with_queue_callback` para conmutar una conexión
+  encolada (`QueueRanking`) a otro fichero con `SetRequestFileId`/
+  `StartUploadRequest` y validación de `FileState`/hashset.
+- `Ed2kService` mantiene un registro de objetivos activos, escribe el progreso
+  en el `.part` destino, emite `Completed` una sola vez y aplica
+  cuarentena/reputación; la `UploadFairQueue` de subida queda intacta.
+- Alcance: A4AF mínimo secuencial sobre una conexión ya encolada; sin
+  descarga simultánea de varios ficheros ni transferencia de cola en
+  servidor; el fichero original sigue su política normal de reintento.
+- Tests: **585** (+6: planificador/triggers/fuente común/límite, conmutación
+  de conexión con peer mock y servicio completo con dos peers mock);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `66f11a158314f52458cc9c718ace4cba9495c56b2796d7c14a2ba6219af8fa1f`); release
+  `v0.5.80` publicada en GitHub.

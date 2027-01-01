@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **579 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **585 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -37,6 +37,14 @@ forwarding** NAT-PMP/UPnP IGD (`crates/portmap`) para los puertos de
 eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
+
+En `0.5.80` (release publicada en GitHub el 2027-01-01) se añade **A4AF
+mínimo** en eDonkey: un peer encolado para un fichero sin bloque/parte útil o
+cuando el fichero queda sin fuentes activas puede reutilizar su conexión TCP
+para otro fichero pendiente con fuente común, con un límite compartido de 2
+swaps por peer y sin modificar la cola justa de subida. El alcance es
+secuencial (sin descarga simultánea de varios ficheros ni transferencia de
+cola en servidor) y el fichero original conserva su reintento normal.
 
 En `0.5.79` (release publicada en GitHub el 2027-01-01) el listener TCP de
 subida eDonkey usa un socket dual-stack IPv6/IPv4 (`[::]:puerto`) con fallback

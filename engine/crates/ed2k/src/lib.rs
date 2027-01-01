@@ -4,6 +4,7 @@
 //! source. Names and values are kept identical to simplify differential
 //! testing against the 3.51 kernel oracle.
 
+pub mod a4af;
 pub mod client;
 pub mod connection;
 mod dead_sources;
@@ -24,6 +25,7 @@ pub mod udp;
 pub mod upload;
 pub mod uploader;
 
+pub use a4af::*;
 pub use client::*;
 pub use connection::*;
 pub use download::*;

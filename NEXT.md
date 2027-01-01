@@ -15,13 +15,15 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] DISK-PREALLOC — Añadir configuración booleana `PreallocateFiles` (default `False`, grupo Files): al crear `.part`/ficheros híbridos nuevos preasignar el tamaño completo cuando esté activo, conservar sparse/incompleto seguro y no romper fastresume, cancelación ni límites de disco. Tests de creación, reanudación y borrado.
 - [x] NATT-CALLBACK-CLI — Exponer el callback LowID existente en CLI (`callback <client-id-u32>` o hex) y API/servicio auxiliar: solicita `CallBackRequest` al servidor conectado, valida `CallBackRequested`, muestra IP/puerto y registra error si no hay servidor. Tests con servidor mock y parser de comandos; documentar que NAT-T completo (agujeros UDP/buddy) queda fuera si no hay red real.
 - [x] IPV6-ED2K-DUALSTACK — Listener TCP de subida eDonkey dual-stack IPv6/IPv4 con fallback IPv4 y normalización de peers IPv4-mapped; aplicar `IpFilter`/reputación sobre la IPv4 normalizada, mantener compatibilidad de `Hello`/uploads IPv4 y añadir test de conexión local. Documentar límites del protocolo eDonkey IPv4 para peers nativos IPv6.
-- [ ] A4AF-SWAP — Implementar A4AF mínimo en `ed2k`: cuando un peer encolado para un fichero no tenga bloque/parte útil o el fichero haya quedado sin fuentes activas, reutilizar su conexión/fuente para otro fichero pendiente con fuentes comunes, con límite por peer y sin romper la cola justa de subida. Tests con peers mock y documentación del alcance.
+- [x] A4AF-SWAP — Implementar A4AF mínimo en `ed2k`: cuando un peer encolado para un fichero no tenga bloque/parte útil o el fichero haya quedado sin fuentes activas, reutilizar su conexión/fuente para otro fichero pendiente con fuentes comunes, con límite por peer y sin romper la cola justa de subida. Tests con peers mock y documentación del alcance.
 - [ ] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
 
-Estado actual (2027-01-01): **579 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2027-01-01): **585 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.79`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con listener TCP de subida eDonkey dual-stack IPv6/IPv4 (`[::]:4662`
+completas; **`v0.5.80`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con A4AF mínimo en eDonkey (reutilización de conexión encolada para
+otro fichero pendiente con fuente común, 2 swaps por peer y alcance
+secuencial), listener TCP de subida eDonkey dual-stack IPv6/IPv4 (`[::]:4662`
 con fallback IPv4) y normalización IPv4-mapped para IP filter/reputación
 (límite documentado: eDonkey no transporta IPv6 nativo), callback LowID en CLI/API (`callback <client-id-u32|hex>` y `POST /api/v1/callback/{client-id}`, NAT-T completo fuera de alcance), preasignación opcional `PreallocateFiles` (`posix_fallocate` con fallback sparse), límite de escritura compartido `MaxWriteRate` (`status`/`/metrics`), la API REST `/api/v1` autenticada de control, prioridades de compartidos, servidores y configuración, listeners dual-stack IPv6/IPv4 web, BitTorrent y Kad, `BTCompletedScript`, `BTSeedIdleTimeout`, `BTCopyToIncoming`, PCP, persistencia de notas (`file_notes.state`), notas Kad y comentarios/ratings eDonkey, descarga `Range` de compartidos, `/api/v1/events` SSE, límites alternativos programables, `BTWatchDir`, ratio de siembra `BTSeedRatio`, `/metrics` Prometheus, comprobación de espacio libre, reputación de peers por corrupción y `GlobalSourceScheduler` (presupuesto/gaps por servidor y TTL
 30 min Kad/15 min UDP); `v0.5.53` dejó la publicación de compartidos en
