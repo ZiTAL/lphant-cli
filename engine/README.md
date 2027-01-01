@@ -3,13 +3,18 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2027-01-01): port completado en la versión `0.5.88` (release publicada en
+(2027-01-01): port completado en la versión `0.5.89` (release publicada en
 GitHub), con validación real G4/G5, suite completa en verde y auditoría final
-del roadmap cerrada (603 tests, `/metrics` y API
-`/api/v1` verificados, `rust/` no trackeado). `0.5.88` cierra la cola de
-optimización con la verificación final en `opi5` (12 hilos/4 `lphant-bt`,
-VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB, `read_bytes` ~26,3 MB plano, CPU
-0.50 s/5 s, seeding activo, métricas/API v1/MCP/backups verificados); `0.5.87` acota el runtime
+del roadmap cerrada (606 tests, `/metrics` y API
+`/api/v1` verificados, `rust/` no trackeado). `0.5.89` cachea los MD4 de
+partes eDonkey por fichero compartido (`hash_file_parts`, sidecar
+`LPHFSH2`/legacy `LPHFSH1` y caché por path/tamaño/mtime) para responder
+`OP_HASHSETREQUEST` sin releer el fichero ni asignar `PART_SIZE` por parte;
+la cola activa conserva 6 tareas `OPT-*` pendientes. `0.5.88` cerró la ronda
+anterior de optimización con la verificación final en `opi5` (12 hilos/4
+`lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB, `read_bytes` ~26,3 MB
+plano, CPU 0.50 s/5 s, seeding activo, métricas/API v1/MCP/backups
+verificados); `0.5.87` acota el runtime
 Tokio/librqbit a `2..=4` workers mediante `BTWorkerThreads` (default `4`,
 esquema de 54 claves), `max_blocking_threads(n)` y
 `SessionOptions::runtime_worker_threads`, con hilos nombrados `lphant-bt`;

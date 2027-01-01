@@ -250,8 +250,23 @@ struct SpeedSample {
 
 type KadSourceQuery = ([u8; 16], Receiver<([u8; 16], Vec<Source>)>);
 type GlobalSourceQuery = ([u8; 16], Receiver<([u8; 16], Vec<Source>)>);
-type SharedFolderFile = (PathBuf, String, u64, [u8; 16]);
-type SharedFolderHashEntry = (Option<SystemTime>, u64, [u8; 16]);
+#[derive(Debug, Clone)]
+struct SharedFolderFile {
+    path: PathBuf,
+    name: String,
+    size: u64,
+    hash: [u8; 16],
+    part_hashes: Vec<[u8; 16]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SharedFolderHashEntry {
+    modified: Option<SystemTime>,
+    len: u64,
+    hash: [u8; 16],
+    part_hashes: Vec<[u8; 16]>,
+}
+
 type SharedFolderHashCache = HashMap<PathBuf, SharedFolderHashEntry>;
 
 #[derive(Debug, Clone, Default)]
@@ -276,11 +291,18 @@ struct SharedFolderScanResult {
     hash_nanos: u64,
 }
 
+struct SharedFolderHashOutcome {
+    file_hash: [u8; 16],
+    part_hashes: Vec<[u8; 16]>,
+    bytes: u64,
+    nanos: u64,
+}
+
 struct SharedFolderHashJob {
     path: PathBuf,
     modified: Option<SystemTime>,
     len: u64,
-    receiver: Receiver<Option<([u8; 16], u64, u64)>>,
+    receiver: Receiver<Option<SharedFolderHashOutcome>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5142,15 +5164,19 @@ impl Session {
         let mut completed = Vec::new();
         for job in std::mem::take(&mut self.shared_folder_hash_jobs) {
             match job.receiver.try_recv() {
-                Ok(Some((hash, bytes, nanos))) => {
-                    self.startup_diag.shared_hash_bytes =
-                        self.startup_diag.shared_hash_bytes.saturating_add(bytes);
-                    self.startup_diag.shared_hash_nanos =
-                        self.startup_diag.shared_hash_nanos.saturating_add(nanos);
+                Ok(Some(outcome)) => {
+                    self.startup_diag.shared_hash_bytes = self
+                        .startup_diag
+                        .shared_hash_bytes
+                        .saturating_add(outcome.bytes);
+                    self.startup_diag.shared_hash_nanos = self
+                        .startup_diag
+                        .shared_hash_nanos
+                        .saturating_add(outcome.nanos);
                     eprintln!(
                         "shared hash: {} bytes in {} ms ({})",
-                        bytes,
-                        nanos / 1_000_000,
+                        outcome.bytes,
+                        outcome.nanos / 1_000_000,
                         job.path.display()
                     );
                     let current = fs::metadata(&job.path).ok();
@@ -5159,7 +5185,13 @@ impl Session {
                         .and_then(|metadata| metadata.modified().ok());
                     let len = current.as_ref().map_or(0, |metadata| metadata.len());
                     if modified == job.modified && len == job.len {
-                        completed.push((job.path, job.modified, job.len, hash));
+                        completed.push((
+                            job.path,
+                            job.modified,
+                            job.len,
+                            outcome.file_hash,
+                            outcome.part_hashes,
+                        ));
                     }
                 }
                 Ok(None) | Err(TryRecvError::Disconnected) => {}
@@ -5168,9 +5200,16 @@ impl Session {
         }
         self.shared_folder_hash_jobs = remaining;
         if !completed.is_empty() {
-            for (path, modified, len, hash) in completed {
-                self.shared_folders_hashes
-                    .insert(path, (modified, len, hash));
+            for (path, modified, len, hash, part_hashes) in completed {
+                self.shared_folders_hashes.insert(
+                    path,
+                    SharedFolderHashEntry {
+                        modified,
+                        len,
+                        hash,
+                        part_hashes,
+                    },
+                );
             }
             let _ = self.persist_shared_hash_cache();
             self.shared_folders_deferred = true;
@@ -5206,15 +5245,13 @@ impl Session {
             };
             let stable = previous.get(path) == Some(&Some(metadata));
             let mut cached = false;
-            match self.shared_folders_hashes.get(path).copied() {
-                Some((Some(cached_modified), cached_len, _hash))
-                    if cached_len == metadata.1 && cached_modified == metadata.0 =>
-                {
+            match self.shared_folders_hashes.get(path).cloned() {
+                Some(entry) if entry.len == metadata.1 && entry.modified == Some(metadata.0) => {
                     cached = true;
                     scan_exact += 1;
                 }
-                Some((_, cached_len, hash))
-                    if cached_len == metadata.1
+                Some(entry)
+                    if entry.len == metadata.1
                         && shared_mtime_within_startup_grace(
                             metadata.0,
                             self.shared_folders_started_at,
@@ -5222,8 +5259,13 @@ impl Session {
                             self.shared_folders_restore_grace_until,
                         ) =>
                 {
-                    self.shared_folders_hashes
-                        .insert(path.clone(), (Some(metadata.0), metadata.1, hash));
+                    self.shared_folders_hashes.insert(
+                        path.clone(),
+                        SharedFolderHashEntry {
+                            modified: Some(metadata.0),
+                            ..entry
+                        },
+                    );
                     cached = true;
                     scan_grace += 1;
                 }
@@ -5247,9 +5289,14 @@ impl Session {
                         let hash_len = metadata.1;
                         std::thread::spawn(move || {
                             let started = Instant::now();
-                            let hash = lphant_core::ed2k::hash_file(&hash_path).ok();
+                            let hashes = lphant_core::ed2k::hash_file_parts(&hash_path).ok();
                             let nanos = duration_nanos(started.elapsed());
-                            let _ = sender.send(hash.map(|hash| (hash, hash_len, nanos)));
+                            let _ = sender.send(hashes.map(|hashes| SharedFolderHashOutcome {
+                                file_hash: hashes.file_hash,
+                                part_hashes: hashes.part_hashes,
+                                bytes: hash_len,
+                                nanos,
+                            }));
                         });
                         self.shared_folder_hash_jobs.push(SharedFolderHashJob {
                             path: path.clone(),
@@ -7231,8 +7278,8 @@ fn scan_shared_folders(
                            len: u64,
                            hashes_out: &mut SharedFolderHashCache| {
         if let Some(entry) = cache.get(path) {
-            if entry.0 == modified && entry.1 == len {
-                hashes_out.insert(path.clone(), *entry);
+            if entry.modified == modified && entry.len == len {
+                hashes_out.insert(path.clone(), entry.clone());
             }
         }
     };
@@ -7290,21 +7337,19 @@ fn scan_shared_folders(
                 deferred.push(path);
                 continue;
             }
-            let hash = match cache.get(&path) {
-                Some((cached_modified, cached_len, hash))
-                    if *cached_modified == Some(modified) && *cached_len == len =>
-                {
-                    *hash
+            let (hash, part_hashes) = match cache.get(&path) {
+                Some(entry) if entry.modified == Some(modified) && entry.len == len => {
+                    (entry.hash, entry.part_hashes.clone())
                 }
                 _ => {
                     let started = Instant::now();
-                    let result = lphant_core::ed2k::hash_file(&path);
+                    let result = lphant_core::ed2k::hash_file_parts(&path);
                     let elapsed = started.elapsed();
                     match result {
-                        Ok(hash) => {
+                        Ok(hashes) => {
                             hashed_bytes = hashed_bytes.saturating_add(len);
                             hash_nanos = hash_nanos.saturating_add(duration_nanos(elapsed));
-                            hash
+                            (hashes.file_hash, hashes.part_hashes)
                         }
                         Err(_) => {
                             deferred.push(path);
@@ -7321,8 +7366,22 @@ fn scan_shared_folders(
                 deferred.push(path);
                 continue;
             }
-            hashes_out.insert(path.clone(), (Some(modified), len, hash));
-            files_out.push((path, name, len, hash));
+            hashes_out.insert(
+                path.clone(),
+                SharedFolderHashEntry {
+                    modified: Some(modified),
+                    len,
+                    hash,
+                    part_hashes: part_hashes.clone(),
+                },
+            );
+            files_out.push(SharedFolderFile {
+                path,
+                name,
+                size: len,
+                hash,
+                part_hashes,
+            });
         }
     }
     SharedFolderScanResult {
@@ -7386,7 +7445,7 @@ fn sync_shared_folders(
         .collect();
     let desired_by_path: HashMap<PathBuf, [u8; 16]> = desired
         .iter()
-        .map(|(path, _, _, hash)| (canonical_shared_path(path), *hash))
+        .map(|file| (canonical_shared_path(&file.path), file.hash))
         .collect();
     let existing = service.shared_files();
     let existing_by_hash: HashMap<[u8; 16], (PathBuf, u8)> = existing
@@ -7412,16 +7471,30 @@ fn sync_shared_folders(
         }
     }
 
-    for (path, name, size, hash) in desired.iter().cloned() {
+    for file in desired.iter().cloned() {
+        let SharedFolderFile {
+            path,
+            name,
+            size,
+            hash,
+            part_hashes,
+        } = file;
         let canonical = canonical_shared_path(&path);
         if let Some((old_path, priority)) = existing_by_hash.get(&hash) {
             let old_canonical = canonical_shared_path(old_path);
             if old_canonical == canonical || completed_canonical.contains(&old_canonical) {
                 continue;
             }
-            let _ = service.share_file_with_priority(hash, name, size, path, *priority);
+            let _ = service.share_file_with_hashes(hash, name, size, path, *priority, part_hashes);
         } else {
-            let _ = service.share_file(hash, name, size, path);
+            let _ = service.share_file_with_hashes(
+                hash,
+                name,
+                size,
+                path,
+                lphant_ed2k::download::PRIORITY_NORMAL,
+                part_hashes,
+            );
         }
         let download = downloads
             .find_by_hash(&hash)
@@ -7536,7 +7609,8 @@ fn decode_file_notes(bytes: &[u8]) -> Option<HashMap<[u8; 16], FileNote>> {
     (pos == bytes.len()).then_some(notes)
 }
 
-const SHARED_HASH_MAGIC: &[u8] = b"LPHFSH1\n";
+const SHARED_HASH_MAGIC: &[u8] = b"LPHFSH2\n";
+const SHARED_HASH_MAGIC_V1: &[u8] = b"LPHFSH1\n";
 const SHARED_HASH_STATE_MAX_BYTES: u64 = 16 * 1024 * 1024;
 const SHARED_HASH_MAX_PATH_BYTES: usize = 4096;
 
@@ -7545,11 +7619,11 @@ fn encode_shared_hash_cache(cache: &SharedFolderHashCache) -> Vec<u8> {
     entries.sort_by(|left, right| left.0.cmp(right.0));
     let mut bytes = Vec::new();
     bytes.extend_from_slice(SHARED_HASH_MAGIC);
-    for (path, (modified, len, hash)) in entries {
+    for (path, entry) in entries {
         let path_bytes = path.to_string_lossy();
         bytes.extend_from_slice(&(path_bytes.len() as u64).to_be_bytes());
         bytes.extend_from_slice(path_bytes.as_bytes());
-        match modified {
+        match entry.modified {
             Some(time) => {
                 let duration = time.duration_since(UNIX_EPOCH).unwrap_or_default();
                 bytes.push(1);
@@ -7562,17 +7636,25 @@ fn encode_shared_hash_cache(cache: &SharedFolderHashCache) -> Vec<u8> {
                 bytes.extend_from_slice(&0u32.to_be_bytes());
             }
         }
-        bytes.extend_from_slice(&len.to_be_bytes());
-        bytes.extend_from_slice(hash);
+        bytes.extend_from_slice(&entry.len.to_be_bytes());
+        bytes.extend_from_slice(&entry.hash);
+        bytes.extend_from_slice(&(entry.part_hashes.len() as u32).to_be_bytes());
+        for part_hash in &entry.part_hashes {
+            bytes.extend_from_slice(part_hash);
+        }
     }
     bytes
 }
 
 fn decode_shared_hash_cache(bytes: &[u8]) -> Option<SharedFolderHashCache> {
-    if !bytes.starts_with(SHARED_HASH_MAGIC) {
+    let (version, magic_len) = if bytes.starts_with(SHARED_HASH_MAGIC) {
+        (2u8, SHARED_HASH_MAGIC.len())
+    } else if bytes.starts_with(SHARED_HASH_MAGIC_V1) {
+        (1u8, SHARED_HASH_MAGIC_V1.len())
+    } else {
         return None;
-    }
-    let mut offset = SHARED_HASH_MAGIC.len();
+    };
+    let mut offset = magic_len;
     let mut cache = HashMap::new();
     while offset < bytes.len() {
         let path_len_bytes: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
@@ -7603,9 +7685,41 @@ fn decode_shared_hash_cache(bytes: &[u8]) -> Option<SharedFolderHashCache> {
         };
         let len_bytes: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
         offset += 8;
+        let len = u64::from_be_bytes(len_bytes);
         let hash: [u8; 16] = bytes.get(offset..offset + 16)?.try_into().ok()?;
         offset += 16;
-        cache.insert(path, (modified, u64::from_be_bytes(len_bytes), hash));
+        let mut part_hashes = Vec::new();
+        if version >= 2 {
+            let count_bytes: [u8; 4] = bytes.get(offset..offset + 4)?.try_into().ok()?;
+            offset += 4;
+            let count = u32::from_be_bytes(count_bytes) as usize;
+            let expected = if len == 0 {
+                0
+            } else {
+                len.div_ceil(lphant_core::ed2k::PART_SIZE) as usize
+            };
+            if count != 0 && count != expected {
+                return None;
+            }
+            if count > u16::MAX as usize || count > (bytes.len() - offset) / 16 {
+                return None;
+            }
+            part_hashes.reserve(count);
+            for _ in 0..count {
+                let part: [u8; 16] = bytes.get(offset..offset + 16)?.try_into().ok()?;
+                offset += 16;
+                part_hashes.push(part);
+            }
+        }
+        cache.insert(
+            path,
+            SharedFolderHashEntry {
+                modified,
+                len,
+                hash,
+                part_hashes,
+            },
+        );
     }
     Some(cache)
 }

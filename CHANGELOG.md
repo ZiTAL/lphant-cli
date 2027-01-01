@@ -1,3 +1,28 @@
+## 0.5.89 — 2027-01-01
+
+Release que cachea los MD4 de partes eDonkey de los ficheros compartidos para
+responder `OP_HASHSETREQUEST` sin releer el fichero completo.
+
+### Added
+- `lphant_core::ed2k::FileHashes` y `hash_file_parts(path)`: `hash_file`
+  reutiliza esta API y devuelve además los MD4 de cada parte calculados con un
+  único buffer reutilizable (sin asignar `PART_SIZE` por parte).
+- `SharedFolders` persiste los MD4 de partes en `shared_hashes.state`
+  (`LPHFSH2`, con lectura retrocompatible de `LPHFSH1` sin partes) y los
+  propaga a `Ed2kService::share_file_with_hashes`; `share_download` reutiliza
+  `Download.chunk_hashes` cuando están completos.
+- Caché por fichero compartido en `SharedFile` (path, tamaño registrado,
+  tamaño real y mtime) con `Arc<[[u8; 16]]>`: `hashset_answer_packet` responde
+  desde caché sin abrir ni leer el fichero, calcula una sola vez en el primer
+  miss y se invalida al cambiar path/size/mtime; el servicio guarda la caché
+  calculada tras el primer `HashSetRequest`.
+
+### Changed
+- Tests: **606** (+3: caché/invalidación y `OP_HASHSETREQUEST` en servicio,
+  decodificación legacy `LPHFSH1`; ampliados hash por partes, hashset
+  multi-parte y persistencia de partes de `SharedFolders`);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+
 ## 0.5.88 — 2027-01-01
 
 Release de verificación final de la cola de optimización OPT-* y cierre

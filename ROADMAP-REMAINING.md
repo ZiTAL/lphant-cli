@@ -4,15 +4,18 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual (2027-01-01): **cola de optimización OPT-* cerrada y cola
-activa de `NEXT.md` vacía**; T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
+Estado actual (2027-01-01): T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
 posterior (web, red, API, métricas, doble pila, A4AF, auditoría final y
-optimización) están completadas. Última release: **`v0.5.88`** publicada en
-GitHub y desplegada en `opi5` (ARM64),
-con **603 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
-verdes; `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por
-tipo) verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/`
-no trackeado.
+primera ronda de optimización) están completadas. La nueva cola de
+optimización `OPT-*` de `NEXT.md` tiene `OPT-HASHSET-CACHE` completada y 6
+tareas activas pendientes (`OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`,
+`OPT-MD4-FAST`, `OPT-WEB-SSE-POLL`, `OPT-WATCH-INOTIFY` y
+`OPT-FINAL-VERIFY-2`). Última release: **`v0.5.89`** publicada en GitHub y
+desplegada en `opi5` (ARM64), con **606 tests** en `main`,
+`./tests/all.sh`, `fmt` y `clippy -D warnings` verdes;
+`status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por tipo)
+verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/` no
+trackeado.
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -2169,3 +2172,22 @@ release/tag/publicación o decisión de producto, el agente imprime
   10 s, VmRSS 20,420 kB, 16 hilos (8 `lphant-bt`; 4 tras asentarse), CPU
   0.44 s/5 s, `read_bytes` 5,386,240 B a 1 s y 8,220,672 B a 10 s; backups
   podados prev96/prev97.
+
+## CQ. OPT-HASHSET-CACHE (2027-01-01) — [x]
+
+- `lphant_core::ed2k::hash_file_parts` devuelve `FileHashes { file_hash,
+  part_hashes }` reutilizando un único buffer de `PART_SIZE`; `hash_file`
+  delega en ella.
+- `SharedFolders` guarda los MD4 de partes en `shared_hashes.state`
+  (`LPHFSH2`, decodificando también `LPHFSH1` sin partes) y los pasa a
+  `Ed2kService::share_file_with_hashes`; `share_download` reutiliza
+  `Download.chunk_hashes` completos.
+- `SharedFile` cachea `Arc<[[u8; 16]]>` con path, tamaño registrado, tamaño
+  real y mtime; `hashset_answer_packet` responde desde caché sin abrir ni leer
+  el fichero, calcula una sola vez en miss y se invalida al cambiar
+  path/tamaño/mtime. El handler de `HashSetRequest` persiste la caché
+  calculada en el fichero compartido.
+- Tests: **606** (+3) incluyendo caché sembrada, fichero modificado, cambio de
+  path/tamaño, dos `OP_HASHSETREQUEST` consecutivos, respuesta multi-parte
+  correcta y round-trip/legacy del sidecar.
+- Release `v0.5.89`: pendiente de cierre documental tras CI/despliegue.

@@ -61,6 +61,13 @@ pub fn hash(data: &[u8]) -> [u8; 16] {
     hash_from_chunks(&chunks)
 }
 
+/// Full eDonkey hash and per-part MD4 hashes of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHashes {
+    pub file_hash: [u8; 16],
+    pub part_hashes: Vec<[u8; 16]>,
+}
+
 /// Full eDonkey file hash, streaming from disk.
 ///
 /// Large files are read with a sequential page-cache hint and their clean
@@ -68,6 +75,14 @@ pub fn hash(data: &[u8]) -> [u8; 16] {
 /// pin gigabytes of page cache. The advisories do not modify the file or its
 /// open handles, so seeding remains unaffected.
 pub fn hash_file(path: impl AsRef<Path>) -> io::Result<[u8; 16]> {
+    Ok(hash_file_parts(path)?.file_hash)
+}
+
+/// Full eDonkey hash plus every per-part MD4 hash, streaming from disk.
+///
+/// The returned part hashes can be cached by shared-file uploads to answer
+/// `OP_HASHSETREQUEST` without reading the file again.
+pub fn hash_file_parts(path: impl AsRef<Path>) -> io::Result<FileHashes> {
     let mut file = File::open(path)?;
     let len = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
     let advise = crate::page_cache::should_advise(len);
@@ -81,7 +96,7 @@ pub fn hash_file(path: impl AsRef<Path>) -> io::Result<[u8; 16]> {
     result
 }
 
-fn hash_open_file(file: &mut File) -> io::Result<[u8; 16]> {
+fn hash_open_file(file: &mut File) -> io::Result<FileHashes> {
     let mut buffer = vec![0u8; PART_SIZE as usize];
     let mut chunks = Vec::new();
 
@@ -103,7 +118,11 @@ fn hash_open_file(file: &mut File) -> io::Result<[u8; 16]> {
         }
     }
 
-    Ok(hash_from_chunks(&chunks))
+    let file_hash = hash_from_chunks(&chunks);
+    Ok(FileHashes {
+        file_hash,
+        part_hashes: chunks,
+    })
 }
 
 /// Crumbs (first 8 bytes of the MD4) of a single part.
@@ -221,6 +240,9 @@ mod tests {
         let path = std::env::temp_dir().join(format!("lphant-ed2k-{}.bin", std::process::id()));
         std::fs::write(&path, &data).unwrap();
         assert_eq!(hash_file(&path).unwrap(), hash(&data));
+        let hashes = hash_file_parts(&path).unwrap();
+        assert_eq!(hashes.file_hash, hash(&data));
+        assert_eq!(hashes.part_hashes, vec![md4(&data)]);
         std::fs::remove_file(&path).ok();
     }
 

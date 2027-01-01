@@ -1221,16 +1221,22 @@ fn shared_hash_cache_persists_across_sessions() {
         first
             .shared_folders_hashes
             .get(&file_path)
-            .map(|entry| entry.2),
+            .map(|entry| entry.hash),
         Some(hash)
     );
     assert_eq!(
         first
             .shared_folders_hashes
             .get(&big_path)
-            .map(|entry| entry.2),
+            .map(|entry| entry.hash),
         Some(big_hash)
     );
+    let big_entry = first.shared_folders_hashes.get(&big_path).unwrap();
+    let expected_parts = lphant_core::ed2k::hash_file_parts(&big_path)
+        .unwrap()
+        .part_hashes;
+    assert_eq!(big_entry.part_hashes, expected_parts);
+    assert_eq!(big_entry.part_hashes.len(), 2);
     let state_path = config_path.with_file_name("shared_hashes.state");
     let encoded = std::fs::read(&state_path).unwrap();
     assert_eq!(
@@ -1245,7 +1251,7 @@ fn shared_hash_cache_persists_across_sessions() {
         second
             .shared_folders_hashes
             .get(&file_path)
-            .map(|entry| entry.2),
+            .map(|entry| entry.hash),
         Some(hash)
     );
     // Simulate a BitTorrent restart touching the completed file's mtime
@@ -1260,7 +1266,7 @@ fn shared_hash_cache_persists_across_sessions() {
         second
             .shared_folders_hashes
             .get(&big_path)
-            .map(|entry| entry.2),
+            .map(|entry| entry.hash),
         Some(big_hash)
     );
     assert_eq!(
@@ -1275,6 +1281,26 @@ fn shared_hash_cache_persists_across_sessions() {
 
     drop(second);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn legacy_shared_hash_cache_v1_decodes_without_part_hashes() {
+    let path = "/tmp/lphant-legacy-shared.bin";
+    let hash = [0x7Au8; 16];
+    let mut bytes = b"LPHFSH1\n".to_vec();
+    bytes.extend_from_slice(&(path.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(path.as_bytes());
+    bytes.push(1);
+    bytes.extend_from_slice(&100u64.to_be_bytes());
+    bytes.extend_from_slice(&5u32.to_be_bytes());
+    bytes.extend_from_slice(&1234u64.to_be_bytes());
+    bytes.extend_from_slice(&hash);
+    let cache = decode_shared_hash_cache(&bytes).unwrap();
+    let entry = cache.get(Path::new(path)).unwrap();
+    assert_eq!(entry.modified, Some(UNIX_EPOCH + Duration::new(100, 5)));
+    assert_eq!(entry.len, 1234);
+    assert_eq!(entry.hash, hash);
+    assert!(entry.part_hashes.is_empty());
 }
 
 #[test]
@@ -1423,7 +1449,10 @@ fn shared_hash_cache_grace_covers_slow_bittorrent_restore_touches() {
     run_shared_folder_scan(&mut first);
     let hash = md4(&data);
     assert_eq!(
-        first.shared_folders_hashes.get(&path).map(|entry| entry.2),
+        first
+            .shared_folders_hashes
+            .get(&path)
+            .map(|entry| entry.hash),
         Some(hash)
     );
     drop(first);
@@ -1452,7 +1481,10 @@ fn shared_hash_cache_grace_covers_slow_bittorrent_restore_touches() {
         .any(|file| file.file_hash == hash));
     // The cached mtime is refreshed to the touched value and persisted.
     assert_eq!(
-        second.shared_folders_hashes.get(&path).map(|entry| entry.0),
+        second
+            .shared_folders_hashes
+            .get(&path)
+            .map(|entry| entry.modified),
         Some(
             std::fs::metadata(&path)
                 .ok()
@@ -1472,7 +1504,10 @@ fn shared_hash_cache_grace_covers_slow_bittorrent_restore_touches() {
     assert_eq!(second.startup_diag.shared_cache_miss, 1);
     assert!(second.startup_diag.shared_hash_bytes >= changed.len() as u64);
     assert_eq!(
-        second.shared_folders_hashes.get(&path).map(|entry| entry.2),
+        second
+            .shared_folders_hashes
+            .get(&path)
+            .map(|entry| entry.hash),
         Some(md4(&changed))
     );
 

@@ -1,13 +1,19 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.88` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **603 tests** en `main`; **cola de
-> optimización OPT-* cerrada** (sin tareas `- [ ]` en `NEXT.md`) con
-> `OPT-FINAL-VERIFY`, `OPT-TOKIO-WORKERS`, `OPT-CONTROL-RETRY`,
-> `OPT-TICK-BT-SNAPSHOT`, `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX`
-> completadas: verificación final en `opi5` (12 hilos/4 `lphant-bt`, VmRSS
-> ~20 MB, `MemoryCurrent` ~38,9 MB, `read_bytes` ~26,3 MB, CPU 0.50 s/5 s,
-> seeding activo, `/metrics`/API v1/MCP/backups), workers Tokio/librqbit acotados a 2–4 con
+> Estado actual (2027-01-01): release `v0.5.89` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **606 tests** en `main`; **cola de
+> optimización OPT-* reabierta** con `OPT-HASHSET-CACHE` completada (caché de
+> MD4 de partes por fichero compartido, sidecar `LPHFSH2` compatible con
+> `LPHFSH1`, invalidación por path/tamaño/mtime y respuesta
+> `OP_HASHSETREQUEST` sin releer el fichero) y 6 tareas `- [ ]` pendientes en
+> `NEXT.md` (`OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`,
+> `OPT-MD4-FAST`, `OPT-WEB-SSE-POLL`, `OPT-WATCH-INOTIFY` y
+> `OPT-FINAL-VERIFY-2`). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
+> `OPT-TOKIO-WORKERS`, `OPT-CONTROL-RETRY`, `OPT-TICK-BT-SNAPSHOT`,
+> `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX` completadas: verificación final en
+> `opi5` (12 hilos/4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
+> `read_bytes` ~26,3 MB, CPU 0.50 s/5 s, seeding activo,
+> `/metrics`/API v1/MCP/backups), workers Tokio/librqbit acotados a 2–4 con
 > `BTWorkerThreads`, socket de control/MCP con hilo aceptador dedicado, hilos de
 > conexión y reintentos breves (`lphant_core::control`, sin `os error 11`), una sola instantánea de
 > `BtSession::list()` por `tick` reutilizada por los subsistemas y snapshot
@@ -78,7 +84,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.88>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.89>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -612,6 +618,22 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.89 — caché de hasheset eDonkey (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.89` y cierre documental;
+  **606 tests** en `main`; tag anotado `v0.5.89` publicado; tarea
+  `OPT-HASHSET-CACHE` completada y quedan 6 tareas `- [ ]` activas en
+  `NEXT.md`.
+- **Cambio**: `hash_file_parts` devuelve hash completo y MD4 de partes con un
+  buffer reutilizable; `SharedFolders` persiste las partes en `shared_hashes.state`
+  (`LPHFSH2`, legacy `LPHFSH1` sin partes) y las siembra en
+  `Ed2kService::share_file_with_hashes`; `SharedFile` cachea
+  `Arc<[[u8; 16]]>` validado por path/tamaño/mtime, invalida al cambiar y
+  atiende `OP_HASHSETREQUEST` sin releer el fichero.
+- **Tests**: **606** (+3: caché/invalidación, `OP_HASHSETREQUEST` con caché
+  en servicio y decodificación `LPHFSH1`; ampliados partes/hashset/sidecar);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 
 ## Handoff post-v0.5.88 — verificación final OPT-* (2027-01-01)
 

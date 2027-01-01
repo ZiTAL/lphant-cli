@@ -7,7 +7,7 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/deploy. El bucle debe tomar siempre la primera `- [ ]`, completarla y marcarla `[x]` solo tras CI verde y despliegue verificado en `opi5`.
 
-- [ ] OPT-HASHSET-CACHE — Cachear los hashes de partes eDonkey por fichero compartido: `hashset_answer_packet` no debe releer el fichero completo ni asignar `PART_SIZE` por parte en cada `OP_HASHSETREQUEST`. Reutilizar los MD4 de partes calculados por `hash_file`/`SharedFolders` (ampliar caché/sidecar o lazy cache por hash de fichero), invalidar al cambiar path/size/mtime, y añadir tests de caché, fichero modificado y respuesta hashset correcta.
+- [x] OPT-HASHSET-CACHE — Cachear los hashes de partes eDonkey por fichero compartido: `hashset_answer_packet` no debe releer el fichero completo ni asignar `PART_SIZE` por parte en cada `OP_HASHSETREQUEST`. Reutilizar los MD4 de partes calculados por `hash_file`/`SharedFolders` (ampliar caché/sidecar o lazy cache por hash de fichero), invalidar al cambiar path/size/mtime, y añadir tests de caché, fichero modificado y respuesta hashset correcta.
 - [ ] OPT-OPEN-FILES-PREAD — Caché LRU de ficheros compartidos abiertos en `Ed2kService` y lectura con `pread`/`read_at` sin `File::open` por cada bloque de 184 KB; evitar clonar `SharedFile` completo por bloque y reutilizar buffers de lectura. Tests de lectura concurrente, invalidación al descompartir/cambiar fichero y envío correcto de bloques.
 - [ ] OPT-UPLOAD-STATS-DEBOUNCE — No persistir `uploaded.stats` (tmp+rename) tras cada bloque de subida: acumular en memoria, volcar cada 1–2 s y al parar el servicio, con test de que no se pierde el contador y no se escribe por bloque.
 - [ ] OPT-MD4-FAST — Optimizar `lphant-core::md4`: evitar copia por bloque de 64 bytes y desenrollar rondas/simplificar el compresor manteniendo vectores de prueba RFC y comparación de rendimiento; ideally 1.5–2× más rápido en hashing de ficheros grandes.
@@ -32,13 +32,19 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] A4AF-SWAP — Implementar A4AF mínimo en `ed2k`: cuando un peer encolado para un fichero no tenga bloque/parte útil o el fichero haya quedado sin fuentes activas, reutilizar su conexión/fuente para otro fichero pendiente con fuentes comunes, con límite por peer y sin romper la cola justa de subida. Tests con peers mock y documentación del alcance.
 - [x] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
 
-Estado actual (2027-01-01): **603 tests** en `main` (455 en `v0.5.21`, 414 en
-`v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) y la cola
-de optimización OPT-* están completas (**cola activa vacía**); **`v0.5.88`**
-está publicada en GitHub y desplegada en `opi5` (ARM64) con la verificación
-final (12 hilos/4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
-`read_bytes` ~26,3 MB plano, CPU 0.50 s/5 s, seeding activo, `/metrics`/API
-v1/MCP/backups), además de workers Tokio/librqbit acotados a 2–4 (`BTWorkerThreads`,
+Estado actual (2027-01-01): **606 tests** en `main` (455 en `v0.5.21`, 414 en
+`v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) y la
+primera ronda de optimización OPT-* están completas, y en la nueva cola activa
+**`OPT-HASHSET-CACHE`** ya está completada (caché de MD4 de partes en
+`SharedFolders`/`SharedFile` con invalidación por path/tamaño/mtime y
+respuesta `OP_HASHSETREQUEST` sin releer el fichero); quedan **6 tareas
+`- [ ]`** (`OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST`,
+`OPT-WEB-SSE-POLL`, `OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). **`v0.5.89`**
+está publicada en GitHub y desplegada en `opi5` (ARM64); la verificación
+final anterior (**`v0.5.88`**) dejó 12 hilos/4 `lphant-bt`, VmRSS ~20 MB,
+`MemoryCurrent` ~38,9 MB, `read_bytes` ~26,3 MB plano, CPU 0.50 s/5 s,
+seeding activo y `/metrics`/API v1/MCP/backups, además de workers
+Tokio/librqbit acotados a 2–4 (`BTWorkerThreads`,
 `max_blocking_threads`, `runtime_worker_threads` de librqbit e hilos
 `lphant-bt`), del socket de control/MCP resiliente cuando el proceso está
 ocupado (`lphant_core::control` con reintentos por slices y timeout limpio,

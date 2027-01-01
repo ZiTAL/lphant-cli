@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **603 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **606 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -43,8 +43,16 @@ optimización `OPT-*` con la verificación final en `opi5` (12 hilos tras
 asentarse, 4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
 `read_bytes` ~26,3 MB plano tras reiniciar, CPU 0.50 s/5 s, seeding activo,
 `/metrics`/API v1/MCP y backups a 2) y se actualiza
-`analysis/amule-transmission-study.md`; sin tareas `- [ ]` en `NEXT.md`. Con
-**603 tests** en verde.
+`analysis/amule-transmission-study.md`; con la cola de esa ronda cerrada
+(la cola activa actual tiene 6 tareas `OPT-*` pendientes). Con **603 tests**
+en verde.
+
+En `0.5.89` (release publicada en GitHub el 2027-01-01) los ficheros
+compartidos responden `OP_HASHSETREQUEST` desde una caché de MD4 de partes
+sembrada por `SharedFolders` (`hash_file_parts`, sidecar `LPHFSH2` compatible
+con `LPHFSH1`) o calculada una sola vez con buffer reutilizable, invalidada al
+cambiar path/tamaño/mtime; no se relee el fichero completo en cada petición.
+Con **606 tests** en verde.
 
 En `0.5.87` (release publicada en GitHub el 2027-01-01) se acotan los hilos
 del runtime Tokio/librqbit: nueva clave `BTWorkerThreads` (`2..=4`, default

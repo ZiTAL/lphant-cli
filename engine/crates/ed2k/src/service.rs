@@ -7,14 +7,14 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use lphant_core::ed2k::PART_SIZE;
 use lphant_core::md4::md4;
@@ -109,6 +109,17 @@ impl Ed2kConfig {
     }
 }
 
+/// Cached per-part MD4 hashes for one shared file, validated against its
+/// path, registered size, current file size and mtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SharedPartHashCache {
+    path: PathBuf,
+    shared_size: u64,
+    file_size: u64,
+    modified: Option<SystemTime>,
+    hashes: Arc<[[u8; 16]]>,
+}
+
 /// A completed file registered for uploads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedFile {
@@ -124,6 +135,9 @@ pub struct SharedFile {
     pub comment: String,
     /// Shared-file rating `0..=5` sent via eMule `OP_FILEDESC`.
     pub rating: u8,
+    /// Cached part hashes for `OP_HASHSETREQUEST` (lazy or seeded from
+    /// `SharedFolders`/download metadata).
+    part_hashes: Option<SharedPartHashCache>,
 }
 
 impl SharedFile {
@@ -136,6 +150,7 @@ impl SharedFile {
             priority: PRIORITY_NORMAL,
             comment: String::new(),
             rating: 0,
+            part_hashes: None,
         }
     }
 
@@ -150,7 +165,51 @@ impl SharedFile {
             priority: download.up_priority,
             comment: download.comment.clone(),
             rating: download.rating.min(5),
+            part_hashes: None,
         }
+    }
+
+    fn seed_part_hashes(
+        &mut self,
+        hashes: Vec<[u8; 16]>,
+        file_size: u64,
+        modified: Option<SystemTime>,
+    ) {
+        let expected = if file_size == 0 {
+            0
+        } else {
+            file_size.div_ceil(PART_SIZE) as usize
+        };
+        if hashes.len() != expected {
+            return;
+        }
+        self.part_hashes = Some(SharedPartHashCache {
+            path: self.path.clone(),
+            shared_size: self.size,
+            file_size,
+            modified,
+            hashes: Arc::from(hashes),
+        });
+    }
+
+    fn cached_part_hashes(&self, metadata: &fs::Metadata) -> Option<Arc<[[u8; 16]]>> {
+        let cache = self.part_hashes.as_ref()?;
+        if cache.path != self.path
+            || cache.shared_size != self.size
+            || cache.file_size != metadata.len()
+            || cache.modified != metadata.modified().ok()
+        {
+            return None;
+        }
+        let expected = if metadata.len() == 0 {
+            0
+        } else {
+            metadata.len().div_ceil(PART_SIZE) as usize
+        };
+        if cache.hashes.len() != expected {
+            return None;
+        }
+        Some(Arc::clone(&cache.hashes))
     }
 }
 
@@ -480,14 +539,27 @@ impl Ed2kService {
         path: PathBuf,
         priority: u8,
     ) -> io::Result<()> {
+        self.share_file_with_hashes(file_hash, name, size, path, priority, Vec::new())
+    }
+
+    /// Registers a completed file for uploads, optionally seeding the
+    /// per-part MD4 cache from `hash_file_parts`/`SharedFolders`.
+    pub fn share_file_with_hashes(
+        &self,
+        file_hash: [u8; 16],
+        name: impl Into<String>,
+        size: u64,
+        path: PathBuf,
+        priority: u8,
+        part_hashes: Vec<[u8; 16]>,
+    ) -> io::Result<()> {
         let metadata = std::fs::metadata(&path)?;
-        let mut shared = SharedFile::new(
-            file_hash,
-            name,
-            if size == 0 { metadata.len() } else { size },
-            path,
-        );
+        let size = if size == 0 { metadata.len() } else { size };
+        let mut shared = SharedFile::new(file_hash, name, size, path);
         shared.priority = priority;
+        if metadata.len() == size {
+            shared.seed_part_hashes(part_hashes, metadata.len(), metadata.modified().ok());
+        }
         lock(&self.shared).insert(file_hash, shared);
         self.shared_generation.fetch_add(1, Ordering::Relaxed);
         Ok(())
@@ -500,6 +572,13 @@ impl Ed2kService {
         let mut shared = SharedFile::from_download(download, path);
         if shared.size == 0 {
             shared.size = metadata.len();
+        }
+        if metadata.len() == shared.size {
+            shared.seed_part_hashes(
+                download.chunk_hashes.clone(),
+                metadata.len(),
+                metadata.modified().ok(),
+            );
         }
         lock(&self.shared).insert(shared.file_hash, shared);
         self.shared_generation.fetch_add(1, Ordering::Relaxed);
@@ -982,34 +1061,55 @@ fn file_name_answer_packet(shared: &SharedFile) -> Packet {
     Packet::new(ClientCommand::FileRequestAnswer as u8, payload)
 }
 
-fn hashset_answer_packet(shared: &SharedFile) -> io::Result<Packet> {
+fn hashset_answer_packet_with_cache(
+    shared: &SharedFile,
+) -> io::Result<(Packet, Option<SharedPartHashCache>)> {
     let mut payload = shared.file_hash.to_vec();
     if shared.size <= PART_SIZE {
         payload.extend_from_slice(&0u16.to_le_bytes());
-        return Ok(Packet::new(ClientCommand::HashSetAnswer as u8, payload));
+        return Ok((
+            Packet::new(ClientCommand::HashSetAnswer as u8, payload),
+            None,
+        ));
     }
-    let count = shared.size.div_ceil(PART_SIZE);
-    if count > u16::MAX as u64 {
+    let before = fs::metadata(&shared.path)?;
+    let (hashes, cache) = match shared.cached_part_hashes(&before) {
+        Some(hashes) => (hashes, None),
+        None => {
+            let result = lphant_core::ed2k::hash_file_parts(&shared.path)?;
+            let after = fs::metadata(&shared.path)?;
+            let hashes: Arc<[[u8; 16]]> = Arc::from(result.part_hashes);
+            let cache = (after.len() == before.len()
+                && after.modified().ok() == before.modified().ok())
+            .then(|| SharedPartHashCache {
+                path: shared.path.clone(),
+                shared_size: shared.size,
+                file_size: after.len(),
+                modified: after.modified().ok(),
+                hashes: Arc::clone(&hashes),
+            });
+            (hashes, cache)
+        }
+    };
+    if hashes.len() > u16::MAX as usize {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "file has too many eDonkey parts for a hashset",
         ));
     }
-    let mut file = File::open(&shared.path)?;
-    let mut remaining = shared.size;
-    let mut hashes = Vec::with_capacity(count as usize);
-    while remaining > 0 {
-        let len = remaining.min(PART_SIZE) as usize;
-        let mut data = vec![0u8; len];
-        file.read_exact(&mut data)?;
-        hashes.push(md4(&data));
-        remaining -= len as u64;
-    }
     payload.extend_from_slice(&(hashes.len() as u16).to_le_bytes());
-    for hash in hashes {
-        payload.extend_from_slice(&hash);
+    for hash in hashes.iter() {
+        payload.extend_from_slice(hash);
     }
-    Ok(Packet::new(ClientCommand::HashSetAnswer as u8, payload))
+    Ok((
+        Packet::new(ClientCommand::HashSetAnswer as u8, payload),
+        cache,
+    ))
+}
+
+#[cfg(test)]
+fn hashset_answer_packet(shared: &SharedFile) -> io::Result<Packet> {
+    Ok(hashset_answer_packet_with_cache(shared)?.0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1257,10 +1357,19 @@ fn handle_upload_peer(
                 }
                 let mut file_hash = [0u8; 16];
                 file_hash.copy_from_slice(&packet.payload);
-                if let Some(shared_file) = lock(shared).get(&file_hash).cloned() {
-                    let Ok(answer) = hashset_answer_packet(&shared_file) else {
+                let shared_file = { lock(shared).get(&file_hash).cloned() };
+                if let Some(shared_file) = shared_file {
+                    let Ok((answer, cache)) = hashset_answer_packet_with_cache(&shared_file) else {
                         break;
                     };
+                    if let Some(cache) = cache {
+                        let mut guard = lock(shared);
+                        if let Some(entry) = guard.get_mut(&file_hash) {
+                            if entry.path == shared_file.path && entry.size == shared_file.size {
+                                entry.part_hashes = Some(cache);
+                            }
+                        }
+                    }
                     if connection.send(&answer).is_err() {
                         break;
                     }
@@ -3805,6 +3914,7 @@ mod tests {
     use crate::server::SearchRequest;
     use crate::tags::{Tag, TagId, TagValue};
     use crate::upload::MAX_BLOCK_REQUESTS;
+    use std::io::Read;
     use std::net::TcpListener;
 
     fn accept_download_peer(stream: &mut std::net::TcpStream, hash: [u8; 16]) {
@@ -5506,15 +5616,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::write(&path, &data).unwrap();
-        let shared = SharedFile {
-            file_hash,
-            name: "multi.bin".into(),
-            size: data.len() as u64,
-            path: path.clone(),
-            priority: PRIORITY_NORMAL,
-            comment: String::new(),
-            rating: 0,
-        };
+        let shared = SharedFile::new(file_hash, "multi.bin", data.len() as u64, path.clone());
         let packet = hashset_answer_packet(&shared).unwrap();
         assert_eq!(packet.command, ClientCommand::HashSetAnswer as u8);
         let parsed = HashSetResponse::parse(&packet.payload).unwrap();
@@ -5522,6 +5624,175 @@ mod tests {
         assert_eq!(parsed.hashes, vec![first_hash, second_hash]);
         assert!(parsed.verify());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn hashset_answer_uses_cached_part_hashes_and_invalidates_on_changes() {
+        let unique = format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let path = std::env::temp_dir().join(format!("lphant-hashset-cache-{unique}.part"));
+        let other_path = std::env::temp_dir().join(format!("lphant-hashset-other-{unique}.part"));
+        let mut data = vec![0x33u8; PART_SIZE as usize];
+        data.extend_from_slice(&[0x44u8; 512]);
+        std::fs::write(&path, &data).unwrap();
+        let actual = lphant_core::ed2k::hash_file_parts(&path).unwrap();
+        assert_eq!(actual.part_hashes.len(), 2);
+
+        // Seed deliberately different hashes: a cache hit must return them
+        // without reading the file again.
+        let cached = vec![[0xAAu8; 16], [0xBBu8; 16]];
+        let mut shared = SharedFile::new(
+            actual.file_hash,
+            "cached.bin",
+            data.len() as u64,
+            path.clone(),
+        );
+        let modified = std::fs::metadata(&path)
+            .ok()
+            .and_then(|metadata| metadata.modified().ok());
+        shared.seed_part_hashes(cached.clone(), data.len() as u64, modified);
+        let packet = hashset_answer_packet(&shared).unwrap();
+        let parsed = HashSetResponse::parse(&packet.payload).unwrap();
+        assert_eq!(parsed.hashes, cached);
+        assert!(!parsed.verify());
+
+        // Touching/modifying the file invalidates by mtime and rehashes.
+        std::thread::sleep(Duration::from_millis(20));
+        let mut changed = vec![0x55u8; PART_SIZE as usize];
+        changed.extend_from_slice(&[0x66u8; 512]);
+        changed[PART_SIZE as usize] = 0x77;
+        std::fs::write(&path, &changed).unwrap();
+        let changed_hashes = lphant_core::ed2k::hash_file_parts(&path).unwrap();
+        let (packet, new_cache) = hashset_answer_packet_with_cache(&shared).unwrap();
+        let parsed = HashSetResponse::parse(&packet.payload).unwrap();
+        assert_eq!(parsed.hashes, changed_hashes.part_hashes);
+        assert_ne!(parsed.hashes, cached);
+        assert!(new_cache.is_some());
+        shared.part_hashes = new_cache;
+
+        // Changing the path invalidates the previous cached metadata too.
+        let other_data = vec![0x88u8; PART_SIZE as usize + 32];
+        std::fs::write(&other_path, &other_data).unwrap();
+        let other_hashes = lphant_core::ed2k::hash_file_parts(&other_path).unwrap();
+        shared.path = other_path.clone();
+        shared.size = other_data.len() as u64;
+        let packet = hashset_answer_packet(&shared).unwrap();
+        let parsed = HashSetResponse::parse(&packet.payload).unwrap();
+        assert_eq!(parsed.hashes, other_hashes.part_hashes);
+
+        // Changing only the registered size also invalidates.
+        shared.part_hashes = Some(SharedPartHashCache {
+            path: other_path.clone(),
+            shared_size: shared.size,
+            file_size: other_data.len() as u64,
+            modified: std::fs::metadata(&other_path)
+                .ok()
+                .and_then(|metadata| metadata.modified().ok()),
+            hashes: std::sync::Arc::from(cached.clone()),
+        });
+        shared.size = other_data.len() as u64 + 1;
+        let packet = hashset_answer_packet(&shared).unwrap();
+        let parsed = HashSetResponse::parse(&packet.payload).unwrap();
+        assert_eq!(parsed.hashes, other_hashes.part_hashes);
+
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(other_path);
+    }
+
+    #[test]
+    fn hashset_request_caches_parts_from_shared_folder_seed() {
+        let unique = format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let path = std::env::temp_dir().join(format!("lphant-hashset-service-{unique}.part"));
+        let mut data = vec![0x12u8; PART_SIZE as usize];
+        data.extend_from_slice(&[0x34u8; 64]);
+        std::fs::write(&path, &data).unwrap();
+        let actual = lphant_core::ed2k::hash_file_parts(&path).unwrap();
+
+        let mut config = Ed2kConfig::new("127.0.0.1:1".parse().unwrap());
+        config.listen_port = Some(0);
+        let service = Ed2kService::start(config).unwrap();
+        let listen_addr = service.listen_addr().expect("upload listener");
+        // Seed a fake part hash to prove OP_HASHSETREQUEST reuses the
+        // SharedFolders cache instead of reading the file.
+        let seeded = vec![[0xCCu8; 16], [0xDDu8; 16]];
+        service
+            .share_file_with_hashes(
+                actual.file_hash,
+                "seeded.bin",
+                data.len() as u64,
+                path.clone(),
+                PRIORITY_NORMAL,
+                seeded.clone(),
+            )
+            .unwrap();
+
+        let ask = |addr: SocketAddr, hash: [u8; 16]| -> HashSetResponse {
+            let stream = local_connect(addr);
+            let mut connection = Connection::from_stream(stream);
+            connection
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            connection
+                .send(
+                    &ClientHello {
+                        user_hash: [8; 16],
+                        user_id: 0,
+                        tcp_port: 5000,
+                        user_name: "peer".to_string(),
+                        udp_port: 0,
+                        server_ip: 0,
+                        server_port: 0,
+                        response: false,
+                    }
+                    .to_packet(),
+                )
+                .unwrap();
+            assert_eq!(
+                connection.recv().unwrap().command,
+                ClientCommand::HelloAnswer as u8
+            );
+            connection
+                .send(&Packet::new(
+                    ClientCommand::HashSetRequest as u8,
+                    hash.to_vec(),
+                ))
+                .unwrap();
+            let answer = connection.recv().unwrap();
+            assert_eq!(answer.command, ClientCommand::HashSetAnswer as u8);
+            HashSetResponse::parse(&answer.payload).unwrap()
+        };
+
+        let first = ask(listen_addr, actual.file_hash);
+        assert_eq!(first.hashes, seeded);
+        // A second request keeps using the cached parts.
+        let second = ask(listen_addr, actual.file_hash);
+        assert_eq!(second.hashes, seeded);
+
+        // After modifying the file, the cached parts are invalidated and the
+        // service rehashes the new content.
+        std::thread::sleep(Duration::from_millis(20));
+        let mut changed = vec![0x56u8; PART_SIZE as usize];
+        changed.extend_from_slice(&[0x78u8; 64]);
+        std::fs::write(&path, &changed).unwrap();
+        let changed_hashes = lphant_core::ed2k::hash_file_parts(&path).unwrap();
+        let third = ask(listen_addr, actual.file_hash);
+        assert_eq!(third.hashes, changed_hashes.part_hashes);
+
+        let _ = std::fs::remove_file(path);
+        drop(service);
     }
 
     #[test]
