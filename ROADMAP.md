@@ -624,7 +624,15 @@ verde).
   limpio; 2 CLI de 16 clientes concurrentes y cliente inactivo sin bloquear
   el bucle principal; 1 web de 8 reenvíos concurrentes con respuestas
   lentas); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- **`opi5`**: verificación de despliegue en el cierre documental.
+- **`opi5`**: binario ARM64 `0.5.86` desplegado (SHA-256
+  `c0875f7e4960d318d47d70adfb55ae985bd739daf26def29336236fc899a6f4d`,
+  backups prev94/prev95) con `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256 `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `lphant_status` por
+  MCP OK (`HighID: True`, `Shared offered: 4`, `Kad shared: 4 source(s), 21
+  keyword(s)`). `MemoryCurrent` 995,680,256 B antes del despliegue y
+  35,749,888 B a 2 s tras reiniciar (VmRSS 22,428 kB, 16 hilos, `read_bytes`
+  22,466,560 B); backups podados prev94/prev95.
 
 ## Handoff post-v0.5.85 — instantánea única BitTorrent por tick (2027-01-01)
 

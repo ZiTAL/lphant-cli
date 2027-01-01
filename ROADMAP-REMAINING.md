@@ -2090,5 +2090,16 @@ release/tag/publicación o decisión de producto, el agente imprime
   16 clientes concurrentes y cliente inactivo, 1 web de 8 reenvíos
   concurrentes con respuestas lentas); `fmt`/tests/`./tests/all.sh`/`clippy
   -D warnings` verdes.
-- Release `v0.5.86` publicada y despliegue en `opi5` verificados en el cierre
-  documental.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `1cb561c2dada0de0abce2d27fcfaf9127dbb0c89606bee300a78ade9338a9242`);
+  release `v0.5.86` publicada en GitHub (commit `030cb78`, tag anotado), CI
+  verde `53151356126`.
+- `opi5` (ARM64) actualizado a `0.5.86` (SHA-256
+  `c0875f7e4960d318d47d70adfb55ae985bd739daf26def29336236fc899a6f4d`,
+  backups prev94/prev95): servicio activo, web 302 `/login` (IPv4/IPv6),
+  `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 4`,
+  `Kad shared: 4 source(s), 21 keyword(s)`), `MemoryCurrent` 995,680,256 B
+  antes del despliegue y 35,749,888 B a 2 s tras reiniciar (VmRSS 22,428 kB,
+  16 hilos, `read_bytes` 22,466,560 B); backups podados prev94/prev95.
