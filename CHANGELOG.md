@@ -20,8 +20,14 @@ GitHub el 2027-01-01).
   302 a `/login`.
 - Tests: **585** (sin cambios de código de producción); `fmt`/tests/
   `./tests/all.sh`/`clippy -D warnings` verdes.
-- Release: `v0.5.81` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz` (SHA-256 `165e4a0f0294da7a0dae07bc19e1ef6a12c1720bfd96008205bb8b775eb1c021`).
+- Release: `v0.5.81` publicada en GitHub (commit `79741fa`, tag anotado,
+  CI verde `53135749826`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `165e4a0f0294da7a0dae07bc19e1ef6a12c1720bfd96008205bb8b775eb1c021`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `8c7205b61f88951f63cd1393b57ff90de9258bc8b8f6df28770d617f52be8d70`,
+  backups prev89/prev90), `lphant.service` activo, web 302 `/login`,
+  `config.xml` intacto (`IPFilterEnabled=False`) y `lphant_status` por MCP OK.
 
 ## 0.5.80 — 2027-01-01
 
