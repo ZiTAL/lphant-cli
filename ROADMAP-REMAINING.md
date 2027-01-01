@@ -1969,5 +1969,14 @@ release/tag/publicación o decisión de producto, el agente imprime
 - Tests: **587** (+2: caché/gracia y contadores de bytes/tiempo hasheados;
   restauración BitTorrent con tiempo y estado inicial); `fmt`/tests/
   `./tests/all.sh`/`clippy -D warnings` verdes.
-- Release `v0.5.82` publicada y despliegue en `opi5` verificados en el cierre
-  documental.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `1de7270d454b3627d9e90ee52021af6a9546fd47c2cb32a30e03fbd3801ef2a5`);
+  release `v0.5.82` publicada en GitHub (commit `207df90`, tag anotado), CI
+  verde `53144003680`.
+- `opi5` (ARM64) actualizado a `0.5.82` (SHA-256
+  `5b0cbec0b402878827295e48cfa158d77a18afd00419d6939edf34806c12b1a9`,
+  backups prev90/prev91): servicio activo, web 302 `/login` (IPv4/IPv6),
+  `config.xml` intacto (`IPFilterEnabled=False`), `lphant_status` por MCP OK y
+  `Startup diag: shared cache exact=3 grace=1 miss=0 deferred=0; hashed 0 in
+  0 ns; bt restore 290.3 ms (1 torrent(s), state initializing=1, settled
+  495.0 ms)`; backups podados prev90/prev91.

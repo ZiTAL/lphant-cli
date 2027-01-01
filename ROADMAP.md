@@ -604,18 +604,29 @@ verde).
 
 ## Handoff post-v0.5.82 — instrumentación de arranque (2027-01-01)
 
-- **Repositorio**: `main` con la release `v0.5.82` y cierre documental;
-  **587 tests** en `main`; tag anotado `v0.5.82` publicado.
-- **Instrumentación**: `Session::startup_diag` registra decisiones de caché de
-  `SharedFolders` (hit exacto, gracia de `mtime` de arranque, miss/hash y
-  deferred), bytes y tiempo hasheados, y tiempo/estado inicial de restauración
-  de torrents BitTorrent (incluido el tiempo hasta dejar `initializing`);
-  visible en `status` (`Startup diag:`), `/metrics` y `/api/status`
-  (`startup_diag`), con logs `shared cache:`/`shared hash:`/`bt restore:`.
+- **Repositorio**: `main` con la release `v0.5.82` (commit `207df90`, CI
+  verde `53144003680`) y cierre documental; **587 tests** en `main`; tag
+  anotado `v0.5.82` publicado.
+- **Release**: `v0.5.82` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256
+  `1de7270d454b3627d9e90ee52021af6a9546fd47c2cb32a30e03fbd3801ef2a5`);
+  instrumentación de arranque (`Session::startup_diag`) para decisiones de
+  caché de `SharedFolders` (exacta/gracia/miss/defer), bytes y tiempo
+  hasheados y tiempo/estado de restauración BitTorrent en `status`
+  (`Startup diag:`), `/metrics` y `/api/status` (`startup_diag`), con logs
+  `shared cache:`/`shared hash:`/`bt restore:`.
 - **Tests**: **587** (+2: caché/gracia y bytes/tiempo hasheados; restauración
   BitTorrent con tiempo y estado inicial); `fmt`/tests/`./tests/all.sh`/
   `clippy -D warnings` verdes.
-- **`opi5`**: verificación de despliegue en el cierre documental.
+- **`opi5`**: binario ARM64 `0.5.82` desplegado (SHA-256
+  `5b0cbec0b402878827295e48cfa158d77a18afd00419d6939edf34806c12b1a9`,
+  backups prev90/prev91) con `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256 `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `lphant_status` por
+  MCP OK y `Startup diag` visible (`exact=3 grace=1 miss=0 deferred=0`,
+  `hashed 0 in 0 ns`; BT restore 290.3 ms, `initializing=1`, settled
+  495.0 ms); backups podados prev90/prev91. Cola de optimización `OPT-*`
+  pendiente.
 
 ## Handoff post-v0.5.81 — cierre final del roadmap (2027-01-01)
 

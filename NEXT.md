@@ -270,11 +270,20 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
 ### Cierre v0.5.82 (2027-01-01)
-- Release `v0.5.82` publicada en GitHub y desplegada en `opi5`: tarea
-  OPT-REHASH-DIAG (diagnósticos de arranque de `SharedFolders` y restauración
-  BitTorrent en `status`/`/metrics`/`/api/status`, 587 tests).
-- Detalle de release, SHA-256 y verificación de `opi5` actualizados al cierre
-  documental.
+- Release `v0.5.82` publicada en GitHub (commit `207df90`, tag anotado,
+  paquete `lphant-engine-20270101.tar.gz`, SHA-256
+  `1de7270d454b3627d9e90ee52021af6a9546fd47c2cb32a30e03fbd3801ef2a5`, CI
+  verde `53144003680`) y desplegada en `opi5` (ARM64, binario SHA-256
+  `5b0cbec0b402878827295e48cfa158d77a18afd00419d6939edf34806c12b1a9`,
+  backups prev90/prev91): tarea OPT-REHASH-DIAG con `Startup diag:` en
+  `status`, contadores en `/metrics` y `startup_diag` en `/api/status`; 587
+  tests.
+- Verificación `opi5`: `lphant.service` activo, web 302 `/login`
+  (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK y `Startup diag: shared cache exact=3 grace=1
+  miss=0 deferred=0; hashed 0 in 0 ns; bt restore 290.3 ms (1 torrent(s),
+  state initializing=1, settled 495.0 ms)`; backups podados prev90/prev91.
 
 ### Cierre v0.5.81 (2027-01-01)
 - Release `v0.5.81` publicada en GitHub (commit `79741fa`, tag anotado,

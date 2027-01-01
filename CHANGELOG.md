@@ -26,6 +26,17 @@ el 2027-01-01).
 - Tests: **587** (+2: decisiones de caché/gracia y bytes/tiempo hasheados;
   restauración BitTorrent con tiempo y estado inicial); `fmt`/tests/
   `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.82` publicada en GitHub (commit `207df90`, tag anotado,
+  CI verde `53144003680`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `1de7270d454b3627d9e90ee52021af6a9546fd47c2cb32a30e03fbd3801ef2a5`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `5b0cbec0b402878827295e48cfa158d77a18afd00419d6939edf34806c12b1a9`,
+  backups prev90/prev91), `lphant.service` activo, web 302 `/login`
+  (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf34...c234d7b3e`) y `lphant_status` por MCP OK. `Startup diag`
+  observado en `opi5`: `exact=3 grace=1 miss=0 deferred=0`, `hashed 0 in
+  0 ns`; BT restore 290.3 ms (`initializing=1`, settled 495.0 ms).
 
 ## 0.5.81 — 2027-01-01
 
