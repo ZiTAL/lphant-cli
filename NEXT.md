@@ -253,6 +253,18 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.75 (2027-01-01)
+- Release `v0.5.75` publicada en GitHub (commit `e5d50b9`, tag anotado,
+  paquete `lphant-engine-20270101.tar.gz`, SHA-256
+  `74d5d81f9df805634f2a84df9be4f39957371ef7ccc41b735279af348e1e8172`, CI
+  verde `53128806849`) y desplegada en `opi5` (ARM64, SHA-256
+  `e28a1ff63efc23f9018320279a336aff162dde4d4831661187a8d3d6503b6eae`,
+  backup `prev84`): listener UDP de Kad dual-stack `[::]:4672` con fallback
+  IPv4 y normalización de direcciones IPv4-mapped; 558 tests; servicio activo,
+  web 302 `/login`, `config.xml` intacto (`IPFilterEnabled=False`), `HighID:
+  True`, `Shared offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk
+  free: 399.97 GB`, `lphant_status` por MCP OK, backups podados prev83/prev84.
+
 ### Cierre v0.5.74 (2027-01-01)
 - Release `v0.5.74` publicada en GitHub (commit `5b00657`, tag anotado,
   paquete `lphant-engine-20270101.tar.gz`, SHA-256

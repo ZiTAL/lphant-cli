@@ -1826,4 +1826,12 @@ release/tag/publicación o decisión de producto, el agente imprime
   respuesta, fallback IPv4 con IPv6 bloqueado y recepción IPv4 en
   `KadService`); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 - Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `74d5d81f9df805634f2a84df9be4f39957371ef7ccc41b735279af348e1e8172`);
-  release `v0.5.75` publicada en GitHub.
+  release `v0.5.75` publicada en GitHub (commit `e5d50b9`, tag anotado), CI
+  verde `53128806849`.
+- `opi5` (ARM64) actualizado a `0.5.75` (SHA-256
+  `e28a1ff63efc23f9018320279a336aff162dde4d4831661187a8d3d6503b6eae`,
+  backup `prev84`): Kad `[::]:4672` dual-stack verificado (`ss` y `kad
+  status`), servicio activo, web 302 `/login`, `config.xml` intacto
+  (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
+  4 source(s), 21 keyword(s)`, `Disk free: 399.97 GB`, `lphant_status` por MCP
+  OK, backups podados prev83/prev84.

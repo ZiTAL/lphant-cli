@@ -599,6 +599,25 @@ verde).
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
 
+## Handoff post-v0.5.75 — estado para el siguiente agente (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.75` (commit `e5d50b9`, CI verde
+  `53128806849`) más el cierre documental; tag anotado `v0.5.75` publicado.
+- **Tests**: **558** en `main`; `./tests/all.sh`, `fmt`, `cargo test
+  --workspace` y `clippy -D warnings` verdes.
+- **Release**: `v0.5.75` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256
+  `74d5d81f9df805634f2a84df9be4f39957371ef7ccc41b735279af348e1e8172`);
+  Kad UDP dual-stack IPv6/IPv4 `[::]:puerto` con fallback IPv4 y
+  normalización de direcciones IPv4-mapped para fuentes/contactos.
+- **`opi5`**: binario ARM64 `0.5.75` desplegado (SHA-256
+  `e28a1ff63efc23f9018320279a336aff162dde4d4831661187a8d3d6503b6eae`,
+  backup `/home/pi/lphant-engine.bak-0.5.74-prev84`), `lphant.service` activo,
+  Kad escuchando en `[::]:4672` dual-stack, web 302 `/login`, `HighID: True`,
+  `config.xml` intacto (`IPFilterEnabled=False`), `Shared offered: 4`,
+  `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free: 399.97 GB`,
+  `lphant_status` por MCP OK, backups podados prev83/prev84.
+
 ## Handoff post-v0.5.74 — estado para el siguiente agente (2027-01-01)
 
 - **Repositorio**: `main` con la release `v0.5.74` (commit `5b00657`, CI verde
