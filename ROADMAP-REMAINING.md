@@ -1755,3 +1755,20 @@ release/tag/publicación o decisión de producto, el agente imprime
   backup `prev80`): servicio activo, web 302 `/login`, `config.xml` intacto,
   `HighID: True`, `Shared offered: 4`, `Kad shared: 4 source(s), 21
   keyword(s)`, `lphant_status` por MCP OK, backups podados prev79/prev80.
+
+
+## BZ. API REST v1 shared/servers/config (2027-01-01) — [x]
+
+- Ampliación de la API REST autenticada `/api/v1`:
+  `POST /api/v1/shared/{hash}/priority` (`{"priority":0|1|2|3|5}`),
+  `POST /api/v1/servers/refresh`, `POST /api/v1/servers/load` (JSON con `url`
+  o multipart/body `server.met` reutilizando validación/import existentes) y
+  `POST /api/v1/config/{key}` (`{"value":"..."}`) limitado a claves existentes
+  no readonly (`ID`/`KadID`/`KadIP`) y sin `RemotePassword`.
+- Respuestas JSON consistentes `{ok,command,result}` con auth por cookie web,
+  allow-list/reenvío daemon-foreground y códigos 200/202/400/404/405/409/502.
+- Tests: **554** (+3 HTTP: auth/validación/errores y foreground; carga URL con
+  mock HTTP; reenvío y conflictos en daemon); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `f7c8431f8865695bfd29f45f5bbcbbe8d577f69432ed41c7d10b899a8bbe420d`);
+  release `v0.5.72` publicada en GitHub.

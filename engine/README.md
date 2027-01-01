@@ -3,8 +3,8 @@
 Reescritura del motor en Rust para eliminar Mono. `lphant-engine` es un
 binario Rust que habla eDonkey/Kad/BitTorrent y sirve el front-end web sin
 reescribir nada en C#; el host Mono/C# fue retirado en `0.5.0`. Estado actual
-(2027-01-01): port completado en la versión `0.5.71` (release publicada en
-GitHub), con validación real G4/G5 y suite completa en verde. `0.5.71` añade la API REST `/api/v1` de control autenticada (descargas, torrents, conexión de servidor) reutilizando `/control`; `0.5.70` añade listener BitTorrent dual-stack IPv6/IPv4; `0.5.69` añade `BTCompletedScript` y `BTAutostartTorrents` en `bt add`; `0.5.68` añade `BTSeedIdleTimeout`; `0.5.67` implementa `BTCopyToIncoming`; `0.5.66` añade PCP RFC 6887 al port forwarding; `0.5.65` persiste notas en `file_notes.state`; `0.5.64` añade notas Kad (búsqueda/publicación de comentarios y ratings) y `kad notes`; `0.5.63` añade comentarios/ratings eDonkey y nombres alternativos; `0.5.62` añade descarga `Range` de compartidos por `/api/v1/shared/{hash}/content`; `0.5.61` añade `/api/v1/status` y SSE `/api/v1/events`; `0.5.60` añade límites alternativos con horario semanal; `0.5.59` añade `BTWatchDir` para autoimportar `.torrent`; `0.5.58` aplica el ratio de siembra `BTSeedRatio`; `0.5.57` añade `/metrics` Prometheus, disco/reputación en API+UI y snapshot web completo; `0.5.56` añade comprobación de espacio libre con reserva de 16 MiB antes de descargas; `0.5.55` añade la reputación de peers por corrupción (umbral 32% y ban temporal) y filtra fuentes/uploads baneados; `0.5.54` añade
+(2027-01-01): port completado en la versión `0.5.72` (release publicada en
+GitHub), con validación real G4/G5 y suite completa en verde. `0.5.72` amplía la API REST `/api/v1` autenticada con prioridad de compartidos, recarga/carga de servidores y configuración limitada; `0.5.71` añade la API REST `/api/v1` de control autenticada (descargas, torrents, conexión de servidor) reutilizando `/control`; `0.5.70` añade listener BitTorrent dual-stack IPv6/IPv4; `0.5.69` añade `BTCompletedScript` y `BTAutostartTorrents` en `bt add`; `0.5.68` añade `BTSeedIdleTimeout`; `0.5.67` implementa `BTCopyToIncoming`; `0.5.66` añade PCP RFC 6887 al port forwarding; `0.5.65` persiste notas en `file_notes.state`; `0.5.64` añade notas Kad (búsqueda/publicación de comentarios y ratings) y `kad notes`; `0.5.63` añade comentarios/ratings eDonkey y nombres alternativos; `0.5.62` añade descarga `Range` de compartidos por `/api/v1/shared/{hash}/content`; `0.5.61` añade `/api/v1/status` y SSE `/api/v1/events`; `0.5.60` añade límites alternativos con horario semanal; `0.5.59` añade `BTWatchDir` para autoimportar `.torrent`; `0.5.58` aplica el ratio de siembra `BTSeedRatio`; `0.5.57` añade `/metrics` Prometheus, disco/reputación en API+UI y snapshot web completo; `0.5.56` añade comprobación de espacio libre con reserva de 16 MiB antes de descargas; `0.5.55` añade la reputación de peers por corrupción (umbral 32% y ban temporal) y filtra fuentes/uploads baneados; `0.5.54` añade
 el `GlobalSourceScheduler` (presupuestos/gaps por servidor para UDP global de
 fuentes y TTL 30 min Kad / 15 min UDP); `0.5.53` añade
 la publicación de compartidos en eDonkey (`OP_OFFERFILES`) y Kad (fuentes y
@@ -205,7 +205,12 @@ acciones (`POST /api/v1/downloads/{index}/{stop|resume|cancel}`,
 `POST /api/v1/bittorrent/{id}/{pause|resume|remove}` con body opcional
 `{"delete_files":bool}`, `POST /api/v1/connect/{index}` y
 `POST /api/v1/disconnect`) reutilizando la allow-list y devolviendo
-`{"ok","command","result"}` con códigos 200/202/400/404/405/409.
+`{"ok","command","result"}` con códigos 200/202/400/404/405/409. La API se
+amplía con `POST /api/v1/shared/{hash}/priority` (`{"priority":0|1|2|3|5}`),
+`POST /api/v1/servers/refresh`, `POST /api/v1/servers/load` (JSON con `url` o
+multipart/body `server.met`) y `POST /api/v1/config/{key}`
+(`{"value":"..."}`), limitado a claves existentes no readonly y sin
+`RemotePassword`.
 
 La web actual sirve una shell con navegación **Home**, **Search**, **Files**,
 **Servers**, **Config**, **Status** y **Logout**, manteniendo los alias `.asp`

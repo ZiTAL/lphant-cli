@@ -1,3 +1,29 @@
+## 0.5.72 — 2027-01-01
+
+Release que amplía la API REST `/api/v1` autenticada con prioridad de
+compartidos, recarga/carga de servidores y configuración (publicada en GitHub
+el 2027-01-01).
+
+### Added
+- `POST /api/v1/shared/{hash}/priority` con body JSON `{"priority":0|1|2|3|5}`
+  (hash MD4 de 32 hex; reutiliza la allow-list de `sharedpriority`).
+- `POST /api/v1/servers/refresh` y `POST /api/v1/servers/load`: carga desde
+  JSON `{"url":"http://..."}` o multipart/body `server.met`, reutilizando la
+  validación, descarga y el import `servers import` existentes.
+- `POST /api/v1/config/{key}` con body JSON `{"value":"..."}` limitado a claves
+  existentes no readonly (`ID`/`KadID`/`KadIP`) y sin `RemotePassword`.
+- Auth por la sesión/cookie web existente; respuestas JSON consistentes
+  `{ok,command,result}` con códigos 200/202 en éxito, 400 en validación o
+  claves no escribibles, 404 en índice/clave inexistente, 405 en método
+  incorrecto, 409 en rechazo del daemon/socket y 502 en fallo de descarga URL.
+
+### Changed
+- Tests: **554** (+3 HTTP: auth, validación y foreground de shared/servers/
+  config; carga por URL con mock HTTP; reenvío y conflictos por socket daemon);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.72` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256 `f7c8431f8865695bfd29f45f5bbcbbe8d577f69432ed41c7d10b899a8bbe420d`).
+
 ## 0.5.71 — 2027-01-01
 
 Release que añade la API REST `/api/v1` autenticada de control de descargas,

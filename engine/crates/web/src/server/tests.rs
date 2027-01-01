@@ -3317,6 +3317,7 @@ fn search_order_parses_and_serializes_pagination() {
         path: "/search".into(),
         query: "page=2&per_page=50&sort=size&dir=desc".into(),
         cookie: String::new(),
+        content_type: String::new(),
         range: None,
         body: Vec::new(),
     };
@@ -5702,6 +5703,391 @@ fn api_v1_control_forwards_to_daemon_socket_and_reports_conflicts() {
     assert_eq!(
         received.lock().unwrap().as_slice(),
         ["stop 0", "bt pause 3", "bt pause 3"]
+    );
+    let _ = std::fs::remove_file(&socket_path);
+}
+
+#[test]
+fn api_v1_shared_servers_config_auth_and_validation() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let shared = server.state();
+    {
+        let mut state = shared.write().unwrap();
+        state.password = Some(lphant_core::md5::md5_hex(b"secret"));
+        state.sessions.push("test-token".into());
+        state.config = vec![
+            ("MaxConnections".into(), "140".into()),
+            ("ID".into(), "0".into()),
+            ("KadID".into(), String::new()),
+            ("RemotePassword".into(), "hash".into()),
+        ];
+        state.config_types = vec![
+            ("MaxConnections".into(), "int".into()),
+            ("ID".into(), "uint".into()),
+            ("KadID".into(), "string".into()),
+            ("RemotePassword".into(), "string".into()),
+        ];
+    }
+    let worker = std::thread::spawn(move || {
+        for _ in 0..17 {
+            let _ = server.serve_once();
+        }
+    });
+    let cookie = Some("lphant_session=test-token");
+    let hash = "4152056EB61A3333D54AEB51BC442B8D";
+
+    let response = http_request(
+        address,
+        "POST",
+        &format!("/api/v1/shared/{hash}/priority"),
+        None,
+        "{\"priority\":2}",
+    );
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /login"), "{response}");
+
+    let priority_path = format!("/api/v1/shared/{hash}/priority");
+    let response = http_request(address, "GET", &priority_path, cookie, "");
+    assert!(response.starts_with("HTTP/1.1 405"), "{response}");
+    assert!(response.contains("\"ok\":false"), "{response}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/shared/not-a-hash/priority",
+        cookie,
+        "{\"priority\":2}",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+
+    let response = http_request(address, "POST", &priority_path, cookie, "{\"priority\":4}");
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(response.contains("invalid priority"), "{response}");
+
+    let response = http_request(address, "POST", &priority_path, cookie, "{\"priority\":2}");
+    assert!(response.starts_with("HTTP/1.1 202"), "{response}");
+    assert!(response.contains("\"ok\":true"), "{response}");
+    assert!(
+        response.contains("\"command\":\"sharedpriority 4152056eb61a3333d54aeb51bc442b8d 2\""),
+        "{response}"
+    );
+
+    let response = http_request(address, "POST", "/api/v1/servers/refresh", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 202"), "{response}");
+    assert!(
+        response.contains("\"command\":\"servers refresh\""),
+        "{response}"
+    );
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/servers/load",
+        cookie,
+        "{\"url\":\"file:///etc/passwd\"}",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+
+    let response = http_raw_request(
+        address,
+        "POST",
+        "/api/v1/servers/load",
+        cookie,
+        "application/octet-stream",
+        b"not a server.met",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(response.contains("\"ok\":false"), "{response}");
+
+    let met = sample_server_met("MultipartServer", 4661);
+    let boundary = "----lphant-api-boundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"server.met\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(&met);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let response = http_raw_request(
+        address,
+        "POST",
+        "/api/v1/servers/load",
+        cookie,
+        &format!("multipart/form-data; boundary={boundary}"),
+        &body,
+    );
+    assert!(response.starts_with("HTTP/1.1 202"), "{response}");
+    assert!(response.contains("\"ok\":true"), "{response}");
+    assert!(
+        response.contains("\"command\":\"servers import "),
+        "{response}"
+    );
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/config/UnknownKey",
+        cookie,
+        "{\"value\":\"1\"}",
+    );
+    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+    assert!(response.contains("\"ok\":false"), "{response}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/config/ID",
+        cookie,
+        "{\"value\":\"1\"}",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/config/RemotePassword",
+        cookie,
+        "{\"value\":\"newpass\"}",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(
+        response.contains("not writable through the API"),
+        "{response}"
+    );
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/config/MaxConnections",
+        cookie,
+        "{broken",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/config/MaxConnections",
+        cookie,
+        "{\"value\":200}",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(response.contains("value must be a string"), "{response}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/config/MaxConnections",
+        cookie,
+        "{\"value\":\"\"}",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+
+    let response = http_request(address, "GET", "/api/v1/config/MaxConnections", cookie, "");
+    assert!(response.starts_with("HTTP/1.1 405"), "{response}");
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/config/MaxConnections",
+        cookie,
+        "{\"value\":\"200\"}",
+    );
+    assert!(response.starts_with("HTTP/1.1 202"), "{response}");
+    assert!(response.contains("\"ok\":true"), "{response}");
+    assert!(
+        response.contains("\"command\":\"setconfig MaxConnections 200\""),
+        "{response}"
+    );
+
+    worker.join().unwrap();
+    let commands = shared.write().unwrap().take_commands();
+    assert_eq!(
+        commands[0],
+        "sharedpriority 4152056eb61a3333d54aeb51bc442b8d 2"
+    );
+    assert_eq!(commands[1], "servers refresh");
+    assert_eq!(commands[3], "setconfig MaxConnections 200");
+    let import_path = commands[2]
+        .strip_prefix("servers import ")
+        .expect("servers import command");
+    assert_eq!(std::fs::read(import_path).unwrap(), met);
+    let _ = std::fs::remove_file(import_path);
+}
+
+#[test]
+fn api_v1_servers_load_url_fetches_and_reuses_import_handler() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let met_url_addr = listener.local_addr().unwrap();
+    let met = sample_server_met("ApiUrlServer", 4661);
+    let served_met = met.clone();
+    let met_server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request);
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            served_met.len()
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+        stream.write_all(&served_met).unwrap();
+        stream.flush().unwrap();
+    });
+
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    state.write().unwrap().config = vec![(
+        "ServerMetUri".into(),
+        "https://example.test/server.met".into(),
+    )];
+    let worker = std::thread::spawn(move || {
+        let _ = server.serve_once();
+    });
+
+    let url = format!("http://{met_url_addr}/server.met");
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/servers/load",
+        None,
+        &format!("{{\"url\":\"{url}\"}}"),
+    );
+    assert!(response.starts_with("HTTP/1.1 202"), "{response}");
+    assert!(response.contains("\"ok\":true"), "{response}");
+    assert!(
+        response.contains("\"command\":\"servers import "),
+        "{response}"
+    );
+
+    worker.join().unwrap();
+    met_server.join().unwrap();
+    let commands = state.write().unwrap().take_commands();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    assert_eq!(commands[0], format!("setconfig ServerMetUri {url}"));
+    let import_path = commands[1]
+        .strip_prefix("servers import ")
+        .expect("servers import command");
+    assert_eq!(std::fs::read(import_path).unwrap(), met);
+    let _ = std::fs::remove_file(import_path);
+}
+
+#[cfg(unix)]
+#[test]
+fn api_v1_shared_servers_config_forwards_to_daemon_socket() {
+    use std::os::unix::net::UnixListener;
+    let socket_path = std::env::temp_dir().join(format!(
+        "lphant-web-api-v1-shared-servers-config-{}.sock",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&socket_path);
+    let listener = UnixListener::bind(&socket_path).unwrap();
+    let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&received);
+    let mock = std::thread::spawn(move || {
+        let replies = [
+            "SomeFile: upload priority = Normal\n",
+            "priority shared: file is not shared\n",
+            "server list refreshed: 2 new server(s)\n",
+            "MaxConnections = 200\n",
+            "setconfig: invalid int\n",
+        ];
+        for reply in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            recorded.lock().unwrap().push(line.trim().to_string());
+            stream.write_all(reply.as_bytes()).unwrap();
+            stream.flush().unwrap();
+        }
+    });
+
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    {
+        let mut state = state.write().unwrap();
+        state.control_socket = Some(socket_path.clone());
+        state.config = vec![("MaxConnections".into(), "140".into())];
+        state.config_types = vec![("MaxConnections".into(), "int".into())];
+    }
+    let worker = std::thread::spawn(move || {
+        for _ in 0..5 {
+            let _ = server.serve_once();
+        }
+    });
+    let hash = "4152056EB61A3333D54AEB51BC442B8D";
+
+    let response = http_request(
+        address,
+        "POST",
+        &format!("/api/v1/shared/{hash}/priority"),
+        None,
+        "{\"priority\":3}",
+    );
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.contains("\"ok\":true"), "{response}");
+    assert!(
+        response.contains("\"result\":\"SomeFile: upload priority = Normal\""),
+        "{response}"
+    );
+
+    let response = http_request(
+        address,
+        "POST",
+        &format!("/api/v1/shared/{hash}/priority"),
+        None,
+        "{\"priority\":3}",
+    );
+    assert!(response.starts_with("HTTP/1.1 409 Conflict"), "{response}");
+    assert!(response.contains("\"ok\":false"), "{response}");
+
+    let response = http_request(address, "POST", "/api/v1/servers/refresh", None, "");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(
+        response.contains("\"result\":\"server list refreshed: 2 new server(s)\""),
+        "{response}"
+    );
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/config/MaxConnections",
+        None,
+        "{\"value\":\"200\"}",
+    );
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.contains("\"ok\":true"), "{response}");
+    assert!(
+        response.contains("\"command\":\"setconfig MaxConnections 200\""),
+        "{response}"
+    );
+
+    let response = http_request(
+        address,
+        "POST",
+        "/api/v1/config/MaxConnections",
+        None,
+        "{\"value\":\"abc\"}",
+    );
+    assert!(response.starts_with("HTTP/1.1 409 Conflict"), "{response}");
+    assert!(response.contains("\"ok\":false"), "{response}");
+
+    worker.join().unwrap();
+    mock.join().unwrap();
+    assert_eq!(
+        received.lock().unwrap().as_slice(),
+        [
+            format!("sharedpriority {} 3", hash.to_ascii_lowercase()),
+            format!("sharedpriority {} 3", hash.to_ascii_lowercase()),
+            "servers refresh".to_string(),
+            "setconfig MaxConnections 200".to_string(),
+            "setconfig MaxConnections abc".to_string(),
+        ]
     );
     let _ = std::fs::remove_file(&socket_path);
 }

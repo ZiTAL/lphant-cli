@@ -593,6 +593,7 @@ struct Request {
     /// variables from the query string).
     query: String,
     cookie: String,
+    content_type: String,
     range: Option<String>,
     body: Vec<u8>,
 }
@@ -1140,8 +1141,183 @@ fn handle_api_v1_control(
                 "disconnect".to_string(),
             ))
         }
+        "shared" => {
+            if segments.len() != 5 || !segments[4].eq_ignore_ascii_case("priority") {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "unknown shared endpoint",
+                ));
+            }
+            if !method_ok {
+                return Some(api_json_response(
+                    stream,
+                    405,
+                    false,
+                    None,
+                    "method not allowed",
+                ));
+            }
+            let hash = segments[3];
+            if hash.len() != 32 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Some(api_json_response(
+                    stream,
+                    400,
+                    false,
+                    None,
+                    "invalid shared hash",
+                ));
+            }
+            let priority = match parse_priority_body(&request.body) {
+                Ok(priority) => priority,
+                Err(error) => return Some(api_json_response(stream, 400, false, None, error)),
+            };
+            let command = format!("sharedpriority {} {priority}", hash.to_ascii_lowercase());
+            Some(dispatch_api_v1_control(stream, state, command))
+        }
+        "servers" => {
+            if segments.len() != 4 {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "unknown servers endpoint",
+                ));
+            }
+            if !method_ok {
+                return Some(api_json_response(
+                    stream,
+                    405,
+                    false,
+                    None,
+                    "method not allowed",
+                ));
+            }
+            match segments[3].to_ascii_lowercase().as_str() {
+                "refresh" => Some(dispatch_api_v1_control(
+                    stream,
+                    state,
+                    "servers refresh".to_string(),
+                )),
+                "load" => Some(handle_api_v1_servers_load(stream, request, state)),
+                _ => Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "unknown servers endpoint",
+                )),
+            }
+        }
+        "config" => {
+            if segments.len() != 4 {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "unknown config endpoint",
+                ));
+            }
+            if !method_ok {
+                return Some(api_json_response(
+                    stream,
+                    405,
+                    false,
+                    None,
+                    "method not allowed",
+                ));
+            }
+            let key = segments[3];
+            if key.is_empty()
+                || key.len() > 128
+                || key
+                    .chars()
+                    .any(|character| character.is_whitespace() || character.is_control())
+            {
+                return Some(api_json_response(
+                    stream,
+                    400,
+                    false,
+                    None,
+                    "invalid configuration key",
+                ));
+            }
+            let exists = {
+                let state = state
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.config.iter().any(|(name, _)| name == key)
+            };
+            if !exists {
+                return Some(api_json_response(
+                    stream,
+                    404,
+                    false,
+                    None,
+                    "configuration key not found",
+                ));
+            }
+            if config_is_readonly(key) || key == "RemotePassword" {
+                return Some(api_json_response(
+                    stream,
+                    400,
+                    false,
+                    None,
+                    "configuration key is not writable through the API",
+                ));
+            }
+            let value = match parse_config_value_body(&request.body) {
+                Ok(value) => value,
+                Err(error) => return Some(api_json_response(stream, 400, false, None, error)),
+            };
+            if key == "UserName" && value.chars().count() > MAX_USERNAME_LEN {
+                return Some(api_json_response(
+                    stream,
+                    400,
+                    false,
+                    None,
+                    "invalid eDonkey username",
+                ));
+            }
+            let command = format!("setconfig {key} {value}");
+            Some(dispatch_api_v1_command(stream, state, command))
+        }
         _ => None,
     }
+}
+
+fn parse_priority_body(body: &[u8]) -> Result<u8, &'static str> {
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| "invalid JSON body")?;
+    let object = value.as_object().ok_or("JSON body must be an object")?;
+    let priority = object
+        .get("priority")
+        .ok_or("missing priority")?
+        .as_u64()
+        .ok_or("priority must be an integer")?;
+    if !matches!(priority, 0 | 1 | 2 | 3 | 5) {
+        return Err("invalid priority (use 0, 1, 2, 3 or 5)");
+    }
+    Ok(priority as u8)
+}
+
+fn parse_config_value_body(body: &[u8]) -> Result<String, &'static str> {
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| "invalid JSON body")?;
+    let object = value.as_object().ok_or("JSON body must be an object")?;
+    let value = object
+        .get("value")
+        .ok_or("missing value")?
+        .as_str()
+        .ok_or("value must be a string")?
+        .trim();
+    const MAX_VALUE_LEN: usize = 4096;
+    if value.is_empty() || value.len() > MAX_VALUE_LEN || value.chars().any(char::is_control) {
+        return Err("invalid configuration value");
+    }
+    Ok(value.to_string())
 }
 
 fn parse_delete_files_body(body: &[u8]) -> Result<bool, &'static str> {
@@ -1191,26 +1367,36 @@ fn dispatch_api_v1_control(
             "command rejected by control allow-list",
         );
     };
-    match dispatch_web_command(state, &validated) {
+    dispatch_api_v1_command(stream, state, validated)
+}
+
+/// Dispatches an already validated API command through the same daemon
+/// socket/foreground queue as `/control` and renders a consistent JSON reply.
+fn dispatch_api_v1_command(
+    stream: &mut TcpStream,
+    state: &Arc<RwLock<WebState>>,
+    command: String,
+) -> io::Result<()> {
+    match dispatch_web_command(state, &command) {
         Ok(Some(reply)) => {
             if control_reply_is_error(&reply) {
-                api_json_response(stream, 409, false, Some(&validated), reply.trim_end())
+                api_json_response(stream, 409, false, Some(&command), reply.trim_end())
             } else {
-                api_json_response(stream, 200, true, Some(&validated), reply.trim_end())
+                api_json_response(stream, 200, true, Some(&command), reply.trim_end())
             }
         }
         Ok(None) => api_json_response(
             stream,
             202,
             true,
-            Some(&validated),
+            Some(&command),
             "queued for foreground processing",
         ),
         Err(error) => api_json_response(
             stream,
             409,
             false,
-            Some(&validated),
+            Some(&command),
             &format!("control socket error: {error}"),
         ),
     }
@@ -1229,6 +1415,14 @@ fn control_reply_is_error(reply: &str) -> bool {
         "bt pause:",
         "bt resume:",
         "bt remove:",
+        "servers refresh:",
+        "servers load:",
+        "servers:",
+        "priority shared:",
+        "priority servers:",
+        "sharedpriority:",
+        "setconfig:",
+        "Too high priority",
     ]
     .iter()
     .any(|prefix| trimmed.starts_with(prefix))
@@ -1723,6 +1917,52 @@ fn fetch_server_met(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+struct ServerMetImport {
+    command: String,
+    /// `None` when the command was queued for foreground processing.
+    reply: Option<String>,
+}
+
+fn import_server_met(
+    state: &Arc<RwLock<WebState>>,
+    bytes: &[u8],
+    save_url: Option<&str>,
+) -> Result<ServerMetImport, (u16, String)> {
+    let counter = SERVER_MET_UPLOAD_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "lphant-servermet-{}-{counter}.met",
+        std::process::id()
+    ));
+    if let Err(error) = std::fs::write(&path, bytes) {
+        return Err((500, format!("cannot stage server.met: {error}")));
+    }
+    if let Some(url) = save_url {
+        if let Err(error) = dispatch_web_command(state, &format!("setconfig ServerMetUri {url}")) {
+            let _ = std::fs::remove_file(&path);
+            return Err((502, format!("save ServerMetUri failed: {error}")));
+        }
+    }
+    let command = format!("servers import {}", path.display());
+    match dispatch_web_command(state, &command) {
+        Ok(Some(reply)) if !reply.starts_with("servers loaded:") => {
+            let _ = std::fs::remove_file(&path);
+            Err((400, reply))
+        }
+        Ok(Some(reply)) => Ok(ServerMetImport {
+            command,
+            reply: Some(reply),
+        }),
+        Ok(None) => Ok(ServerMetImport {
+            command,
+            reply: None,
+        }),
+        Err(error) => {
+            let _ = std::fs::remove_file(&path);
+            Err((502, format!("servers load failed: {error}")))
+        }
+    }
+}
+
 fn apply_server_met(
     stream: &mut TcpStream,
     state: &Arc<RwLock<WebState>>,
@@ -1730,53 +1970,182 @@ fn apply_server_met(
     count: usize,
     save_url: Option<&str>,
 ) -> io::Result<()> {
-    let counter = SERVER_MET_UPLOAD_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "lphant-servermet-{}-{counter}.met",
-        std::process::id()
-    ));
-    if let Err(error) = std::fs::write(&path, bytes) {
-        return respond(
-            stream,
-            500,
-            "text/plain; charset=utf-8",
-            &format!("cannot stage server.met: {error}\n"),
-        );
-    }
-    if let Some(url) = save_url {
-        if let Err(error) = dispatch_web_command(state, &format!("setconfig ServerMetUri {url}")) {
-            let _ = std::fs::remove_file(&path);
-            return respond(
-                stream,
-                502,
-                "text/plain; charset=utf-8",
-                &format!("save ServerMetUri failed: {error}\n"),
-            );
-        }
-    }
-    let command = format!("servers import {}", path.display());
-    match dispatch_web_command(state, &command) {
-        Ok(Some(reply)) if !reply.starts_with("servers loaded:") => {
-            let _ = std::fs::remove_file(&path);
-            let message = if reply.ends_with('\n') {
-                reply
-            } else {
-                format!("{reply}\n")
-            };
-            respond(stream, 400, "text/plain; charset=utf-8", &message)
-        }
+    match import_server_met(state, bytes, save_url) {
         Ok(_) => {
             let message = format!("servers loaded: {count} server(s)\n");
             respond(stream, 200, "text/plain; charset=utf-8", &message)
         }
-        Err(error) => {
-            let _ = std::fs::remove_file(&path);
-            respond(
+        Err((status, message)) => {
+            let message = if message.ends_with('\n') {
+                message
+            } else {
+                format!("{message}\n")
+            };
+            respond(stream, status, "text/plain; charset=utf-8", &message)
+        }
+    }
+}
+
+enum ServerLoadInput {
+    Url(String),
+    Bytes(Vec<u8>),
+}
+
+fn parse_api_server_load(request: &Request) -> Result<ServerLoadInput, (u16, String)> {
+    let content_type = request.content_type.trim();
+    let lower_content_type = content_type.to_ascii_lowercase();
+    let mime = lower_content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let starts_json = request
+        .body
+        .iter()
+        .copied()
+        .find(|byte| !byte.is_ascii_whitespace())
+        == Some(b'{');
+    if mime == "application/json" || mime.ends_with("+json") || starts_json {
+        let value: serde_json::Value =
+            serde_json::from_slice(&request.body).map_err(|_| (400, "invalid JSON body".into()))?;
+        let object = value
+            .as_object()
+            .ok_or((400, "JSON body must be an object".to_string()))?;
+        let url = object
+            .get("url")
+            .ok_or((400, "missing url".to_string()))?
+            .as_str()
+            .ok_or((400, "url must be a string".to_string()))?
+            .trim();
+        if !valid_server_met_url(url) {
+            return Err((
+                400,
+                "invalid server.met URL (use http:// or https://)".into(),
+            ));
+        }
+        return Ok(ServerLoadInput::Url(url.to_string()));
+    }
+    if mime == "multipart/form-data" {
+        let bytes = extract_multipart_file(content_type, &request.body)
+            .map_err(|_| (400, "invalid multipart server.met upload".to_string()))?;
+        return Ok(ServerLoadInput::Bytes(bytes));
+    }
+    Ok(ServerLoadInput::Bytes(request.body.clone()))
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn multipart_boundary(content_type: &str) -> Option<&str> {
+    for parameter in content_type.split(';').skip(1) {
+        let Some((name, value)) = parameter.trim().split_once('=') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("boundary") {
+            continue;
+        }
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|inner| inner.strip_suffix('"'))
+            .unwrap_or(value);
+        if !value.is_empty() {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn extract_multipart_file(content_type: &str, body: &[u8]) -> Result<Vec<u8>, ()> {
+    let boundary = multipart_boundary(content_type).ok_or(())?;
+    let delimiter = format!("--{boundary}");
+    let delimiter = delimiter.as_bytes();
+    let mut rest = body;
+    let mut fallback: Option<Vec<u8>> = None;
+    while let Some(position) = find_bytes(rest, delimiter) {
+        let after = &rest[position + delimiter.len()..];
+        if after.starts_with(b"--") {
+            break;
+        }
+        let after = after
+            .strip_prefix(b"\r\n")
+            .unwrap_or_else(|| after.strip_prefix(b"\n").unwrap_or(after));
+        let next = find_bytes(after, delimiter).ok_or(())?;
+        let part = &after[..next];
+        let part = part
+            .strip_suffix(b"\r\n")
+            .unwrap_or_else(|| part.strip_suffix(b"\n").unwrap_or(part));
+        let split = find_bytes(part, b"\r\n\r\n")
+            .map(|position| (position, 4))
+            .or_else(|| find_bytes(part, b"\n\n").map(|position| (position, 2)));
+        if let Some((header_end, separator_len)) = split {
+            let headers = part[..header_end].to_ascii_lowercase();
+            let payload = &part[header_end + separator_len..];
+            if find_bytes(&headers, b"filename=").is_some() {
+                return Ok(payload.to_vec());
+            }
+            if fallback.is_none() && !payload.is_empty() {
+                fallback = Some(payload.to_vec());
+            }
+        }
+        rest = &after[next..];
+    }
+    fallback.ok_or(())
+}
+
+fn handle_api_v1_servers_load(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<RwLock<WebState>>,
+) -> io::Result<()> {
+    let input = match parse_api_server_load(request) {
+        Ok(input) => input,
+        Err((code, message)) => return api_json_response(stream, code, false, None, &message),
+    };
+    let (bytes, save_url) = match input {
+        ServerLoadInput::Url(url) => match fetch_server_met(&url) {
+            Ok(bytes) => (bytes, Some(url)),
+            Err(error) => return api_json_response(stream, 502, false, None, &error),
+        },
+        ServerLoadInput::Bytes(bytes) => (bytes, None),
+    };
+    if bytes.is_empty() {
+        return api_json_response(stream, 400, false, None, "empty server.met file");
+    }
+    if bytes.len() > MAX_SERVER_MET_BYTES {
+        return api_json_response(stream, 400, false, None, "server.met file too large");
+    }
+    if let Err(error) = lphant_ed2k::servermet::parse_server_met(&bytes) {
+        return api_json_response(
+            stream,
+            400,
+            false,
+            None,
+            &format!("invalid server.met: {error}"),
+        );
+    }
+    match import_server_met(state, &bytes, save_url.as_deref()) {
+        Ok(import) => match import.reply {
+            Some(reply) => {
+                api_json_response(stream, 200, true, Some(&import.command), reply.trim_end())
+            }
+            None => api_json_response(
                 stream,
-                502,
-                "text/plain; charset=utf-8",
-                &format!("servers load failed: {error}\n"),
-            )
+                202,
+                true,
+                Some(&import.command),
+                "queued for foreground processing",
+            ),
+        },
+        Err((status, message)) => {
+            api_json_response(stream, status, false, None, message.trim_end())
         }
     }
 }
@@ -2500,6 +2869,7 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
 
     let mut content_length: Option<usize> = None;
     let mut cookie = String::new();
+    let mut content_type = String::new();
     let mut range: Option<String> = None;
     let mut header_count = 0usize;
     loop {
@@ -2540,6 +2910,8 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
             content_length = Some(parsed);
         } else if lower.starts_with("cookie:") {
             cookie = header["cookie:".len()..].trim().to_string();
+        } else if lower.starts_with("content-type:") {
+            content_type = header["content-type:".len()..].trim().to_string();
         } else if lower.starts_with("range:") {
             range = Some(header["range:".len()..].trim().to_string());
         }
@@ -2556,6 +2928,7 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
         path,
         query,
         cookie,
+        content_type,
         range,
         body,
     }))

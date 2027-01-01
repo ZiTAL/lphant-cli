@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **551 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **554 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -37,6 +37,13 @@ forwarding** NAT-PMP/UPnP IGD (`crates/portmap`) para los puertos de
 eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
+
+En `0.5.72` (release publicada en GitHub el 2027-01-01) se amplía la API REST
+autenticada `/api/v1` con prioridad de compartidos
+(`/api/v1/shared/{hash}/priority`), recarga y carga de servidores
+(`/api/v1/servers/refresh`, `/api/v1/servers/load` con URL JSON o
+`server.met` multipart/body) y configuración (`/api/v1/config/{key}`)
+limitada a claves existentes no readonly y sin `RemotePassword`.
 
 En `0.5.71` (release publicada en GitHub el 2027-01-01) se añade la API REST
 autenticada `/api/v1` de control para descargas, torrents y conexión de
@@ -253,12 +260,28 @@ curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/bittorrent/0/remove \
   -H 'Content-Type: application/json' -d '{"delete_files":true}'
 curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/connect/0
 curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/disconnect
+
+# Shared priority, servers and config (200 daemon, 202 foreground)
+curl -X POST -b cookies.txt \
+  http://127.0.0.1:4711/api/v1/shared/4152056EB61A3333D54AEB51BC442B8D/priority \
+  -H 'Content-Type: application/json' -d '{"priority":2}'
+curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/servers/refresh
+curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/servers/load \
+  -H 'Content-Type: application/json' -d '{"url":"https://example.test/server.met"}'
+curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/servers/load \
+  -F 'file=@server.met'
+curl -X POST -b cookies.txt http://127.0.0.1:4711/api/v1/config/MaxConnections \
+  -H 'Content-Type: application/json' -d '{"value":"200"}'
 ```
 
 Todas las respuestas tienen la forma
 `{"ok":bool,"command":string|null,"result":string}`; los errores usan `400`
-(entrada inválida), `404` (índice/torrent/servidor inexistente), `405`
-(método incorrecto) y `409` (rechazo del daemon o error del socket).
+(entrada inválida, clave readonly o `RemotePassword`), `404`
+(índice/torrent/servidor/clave inexistente), `405` (método incorrecto), `409`
+(rechazo del daemon o error del socket) y `502` (fallo al descargar la URL de
+`server.met`). `/api/v1/config/{key}` solo acepta claves existentes no
+readonly y excluye `RemotePassword`; `/api/v1/servers/load` acepta JSON con
+`url` o el fichero `server.met` como multipart o body.
 
 Comandos disponibles: `help`, `status`, `config`, `servers` (y
 `servers refresh` / `servers load <file.met>`), `connect`, `disconnect`, `search`, `download`, `files`,
