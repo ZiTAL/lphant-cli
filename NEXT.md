@@ -18,10 +18,10 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [ ] A4AF-SWAP — Implementar A4AF mínimo en `ed2k`: cuando un peer encolado para un fichero no tenga bloque/parte útil o el fichero haya quedado sin fuentes activas, reutilizar su conexión/fuente para otro fichero pendiente con fuentes comunes, con límite por peer y sin romper la cola justa de subida. Tests con peers mock y documentación del alcance.
 - [ ] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
 
-Estado actual (2027-01-01): **551 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2027-01-01): **554 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.71`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con la API REST `/api/v1` de control autenticada, listener BitTorrent dual-stack IPv6/IPv4, `BTCompletedScript`, `BTSeedIdleTimeout`, `BTCopyToIncoming`, PCP, persistencia de notas (`file_notes.state`), notas Kad y comentarios/ratings eDonkey, descarga `Range` de compartidos, `/api/v1/events` SSE, límites alternativos programables, `BTWatchDir`, ratio de siembra `BTSeedRatio`, `/metrics` Prometheus, comprobación de espacio libre, reputación de peers por corrupción y `GlobalSourceScheduler` (presupuesto/gaps por servidor y TTL
+completas; **`v0.5.72`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con la API REST `/api/v1` autenticada de control, prioridades de compartidos, servidores y configuración, listener BitTorrent dual-stack IPv6/IPv4, `BTCompletedScript`, `BTSeedIdleTimeout`, `BTCopyToIncoming`, PCP, persistencia de notas (`file_notes.state`), notas Kad y comentarios/ratings eDonkey, descarga `Range` de compartidos, `/api/v1/events` SSE, límites alternativos programables, `BTWatchDir`, ratio de siembra `BTSeedRatio`, `/metrics` Prometheus, comprobación de espacio libre, reputación de peers por corrupción y `GlobalSourceScheduler` (presupuesto/gaps por servidor y TTL
 30 min Kad/15 min UDP); `v0.5.53` dejó la publicación de compartidos en
 eDonkey/Kad e IP filter/blocklist
 (`v0.5.52` dejó el **port forwarding NAT-PMP/UPnP IGD**; `v0.5.51` dejó `/bittorrent` revertido a alias de Home; `v0.5.50` había añadido
@@ -252,6 +252,19 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   `lphant_sources`, `lphant_config`; la sesión abierta actual mantiene 8 hasta
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
+
+### Cierre v0.5.72 (2027-01-01)
+- Release `v0.5.72` publicada en GitHub (commit `06bedc9`, tag anotado,
+  paquete `lphant-engine-20270101.tar.gz`, SHA-256
+  `f7c8431f8865695bfd29f45f5bbcbbe8d577f69432ed41c7d10b899a8bbe420d`, CI
+  verde `53125998329`) y desplegada en `opi5` (ARM64, SHA-256
+  `b7b6a16c84ba9aab9943128f00895fa55a0e589c0b373690ecb9d718e3f86a64`,
+  backup `prev81`): API REST `/api/v1` ampliada
+  (`/shared/{hash}/priority`, `/servers/refresh`, `/servers/load` JSON o
+  multipart/body, `/config/{key}`); 554 tests; servicio activo, web 302
+  `/login`, `config.xml` intacto (`IPFilterEnabled=False`), `HighID: True`,
+  `Shared offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free:
+  401.49 GB`, `lphant_status` por MCP OK, backups prev80/prev81.
 
 ### Cierre v0.5.71 (2027-01-01)
 - Release `v0.5.71` publicada en GitHub (commit `c70f0e8`, tag anotado,

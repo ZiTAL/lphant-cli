@@ -1771,4 +1771,11 @@ release/tag/publicación o decisión de producto, el agente imprime
   mock HTTP; reenvío y conflictos en daemon); `fmt`/tests/`./tests/all.sh`/
   `clippy -D warnings` verdes.
 - Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `f7c8431f8865695bfd29f45f5bbcbbe8d577f69432ed41c7d10b899a8bbe420d`);
-  release `v0.5.72` publicada en GitHub.
+  release `v0.5.72` publicada en GitHub (commit `06bedc9`, tag anotado), CI
+  verde `53125998329`.
+- `opi5` (ARM64) actualizado a `0.5.72` (SHA-256
+  `b7b6a16c84ba9aab9943128f00895fa55a0e589c0b373690ecb9d718e3f86a64`,
+  backup `prev81`): servicio activo, web 302 `/login`, `config.xml` intacto
+  (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
+  4 source(s), 21 keyword(s)`, `Disk free: 401.49 GB`, `lphant_status` por MCP
+  OK, backups podados prev80/prev81.
