@@ -1,3 +1,21 @@
+## 0.5.92 — 2027-01-01
+
+Release que optimiza el compresor MD4 de `lphant-core` para el hashing de
+ficheros grandes eDonkey/Kad e híbridos sin cambiar el digest resultante.
+
+### Changed
+- `lphant_core::md4` comprime directamente cada bloque de 64 bytes desde la
+  entrada (sin copiar a un buffer intermedio en `update`), carga las palabras
+  little-endian directamente del bloque y desenrolla las tres rondas del
+  compresor con funciones booleanas simplificadas (`F = d ^ (b & (c ^ d))`,
+  `G = (b & c) | (d & (b | c))`), manteniendo los vectores RFC 1320.
+- Tests: **619** (+3: igualdad frente a la implementación de referencia en
+  longitudes 0–200 y casos límite, fronteras de `update` incremental y
+  comparación de rendimiento con mínimo de 5 muestras sobre 512 KiB);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+
+- Release `v0.5.92`: pendiente de cierre documental tras CI/despliegue.
+
 ## 0.5.91 — 2027-01-01
 
 Release que difiere en memoria la persistencia de los contadores

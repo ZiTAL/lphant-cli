@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **616 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **619 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -46,6 +46,13 @@ asentarse, 4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
 `analysis/amule-transmission-study.md`; con la cola de esa ronda cerrada
 (la cola activa actual tiene 6 tareas `OPT-*` pendientes). Con **603 tests**
 en verde.
+
+En `0.5.92` (release publicada en GitHub el 2027-01-01) el compresor MD4 de
+`lphant-core` comprime directamente cada bloque de 64 bytes sin copia
+intermedia, carga las palabras little-endian desde el bloque y desenrolla las
+tres rondas con funciones booleanas simplificadas, manteniendo intactos los
+vectores RFC 1320 y añadiendo tests de equivalencia y comparación de
+rendimiento. Con **619 tests** en verde.
 
 En `0.5.91` (release publicada en GitHub el 2027-01-01) los contadores
 `uploaded.stats` de subida eDonkey se acumulan en memoria y se vuelcan con

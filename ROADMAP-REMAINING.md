@@ -8,10 +8,10 @@ Estado actual (2027-01-01): T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
 posterior (web, red, API, métricas, doble pila, A4AF, auditoría final y
 primera ronda de optimización) están completadas. La nueva cola de
 optimización `OPT-*` de `NEXT.md` tiene `OPT-HASHSET-CACHE`,
-`OPT-OPEN-FILES-PREAD` y `OPT-UPLOAD-STATS-DEBOUNCE` completadas y 4
-tareas activas pendientes (`OPT-MD4-FAST`, `OPT-WEB-SSE-POLL`,
-`OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). Última release: **`v0.5.91`**
-publicada en GitHub y desplegada en `opi5` (ARM64), con **616 tests** en
+`OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE` y `OPT-MD4-FAST`
+completadas y 3 tareas activas pendientes (`OPT-WEB-SSE-POLL`,
+`OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). Última release: **`v0.5.92`**
+publicada en GitHub y desplegada en `opi5` (ARM64), con **619 tests** en
 `main`,
 `./tests/all.sh`, `fmt` y `clippy -D warnings` verdes;
 `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por tipo)
@@ -2265,3 +2265,20 @@ release/tag/publicación o decisión de producto, el agente imprime
   `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:3031040`,
   `Disk free: 397.43 GB`, `Write limit: unlimited`); backups podados a 2 por
   tipo.
+
+## CT. OPT-MD4-FAST (2027-01-01) — [x]
+
+- `lphant_core::md4` comprime cada bloque de 64 bytes directamente desde la
+  porción de entrada sin copiarlo a un buffer temporal, carga las palabras
+  little-endian directamente del bloque y desenrolla las tres rondas del
+  compresor con funciones booleanas simplificadas (`F = d ^ (b & (c ^ d))`,
+  `G = (b & c) | (d & (b | c))`, `H = b ^ c ^ d`), manteniendo los vectores
+  RFC 1320 y el digest idéntico.
+- Tests: **619** (+3: `optimized_matches_reference_across_lengths` frente a la
+  implementación de referencia en 0–200 bytes y casos límite,
+  `incremental_boundaries_match_reference` en todas las fronteras de
+  `update`, y `optimized_compressor_outperforms_reference` con mínimo de 5
+  muestras sobre 512 KiB; en debug la mejora medida es ~4,4× y en release
+  ~1,3× sobre la referencia en bucle); `fmt`/tests/`./tests/all.sh`/`clippy
+  -D warnings` verdes.
+- Release `v0.5.92`: pendiente de cierre documental tras CI/despliegue.

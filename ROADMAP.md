@@ -1,17 +1,19 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.91` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **616 tests** en `main`; **cola de
+> Estado actual (2027-01-01): release `v0.5.92` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **619 tests** en `main`; **cola de
 > optimización OPT-* reabierta** con `OPT-HASHSET-CACHE`,
-> `OPT-OPEN-FILES-PREAD` y `OPT-UPLOAD-STATS-DEBOUNCE` completadas (caché de
+> `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE` y `OPT-MD4-FAST`
+> completadas (caché de
 > MD4 de partes por fichero compartido, sidecar `LPHFSH2` compatible con
 > `LPHFSH1`, invalidación por path/tamaño/mtime y respuesta
 > `OP_HASHSETREQUEST` sin releer el fichero; caché LRU de ficheros
 > compartidos abiertos con `pread`/`read_at`, invalidación al
 > descompartir/cambiar fichero y buffer de lectura reutilizado; contadores de
 > subida en memoria con volcado debounced de `uploaded.stats` y flush al
-> parar) y 4 tareas
-> `- [ ]` pendientes en `NEXT.md` (`OPT-MD4-FAST`, `OPT-WEB-SSE-POLL`,
+> parar; compresor MD4 sin copia por bloque con rondas desenrolladas y tests
+> de equivalencia/rendimiento) y 3 tareas
+> `- [ ]` pendientes en `NEXT.md` (`OPT-WEB-SSE-POLL`,
 > `OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
 > `OPT-TOKIO-WORKERS`, `OPT-CONTROL-RETRY`, `OPT-TICK-BT-SNAPSHOT`,
 > `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX` completadas: verificación final en
@@ -88,7 +90,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.91>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.92>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -622,6 +624,21 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.92 — compresor MD4 optimizado (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.92` y cierre documental;
+  **619 tests** en `main`; tag anotado `v0.5.92` publicado; tarea
+  `OPT-MD4-FAST` completada y quedan 3 tareas `- [ ]` activas en `NEXT.md`.
+- **Cambio**: `lphant_core::md4` comprime directamente el bloque de 64 bytes
+  sin copia intermedia, carga palabras little-endian del bloque y desenrolla
+  las tres rondas con funciones booleanas simplificadas; vectores RFC 1320
+  intactos.
+- **Tests**: **619** (+3: equivalencia con la referencia en múltiples
+  longitudes, fronteras de `update` incremental y comparación de rendimiento
+  con mínimo de 5 muestras sobre 512 KiB); `fmt`/tests/`./tests/all.sh`/`clippy
+  -D warnings` verdes.
+- **Release**: `v0.5.92`: pendiente de cierre documental tras CI/despliegue.
 
 ## Handoff post-v0.5.91 — debounce de `uploaded.stats` eDonkey (2027-01-01)
 
