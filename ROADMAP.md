@@ -1,10 +1,10 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.92` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **619 tests** en `main`; **cola de
+> Estado actual (2027-01-01): release `v0.5.93` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **620 tests** en `main`; **cola de
 > optimización OPT-* reabierta** con `OPT-HASHSET-CACHE`,
-> `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE` y `OPT-MD4-FAST`
-> completadas (caché de
+> `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST` y
+> `OPT-WEB-SSE-POLL` completadas (caché de
 > MD4 de partes por fichero compartido, sidecar `LPHFSH2` compatible con
 > `LPHFSH1`, invalidación por path/tamaño/mtime y respuesta
 > `OP_HASHSETREQUEST` sin releer el fichero; caché LRU de ficheros
@@ -12,9 +12,10 @@
 > descompartir/cambiar fichero y buffer de lectura reutilizado; contadores de
 > subida en memoria con volcado debounced de `uploaded.stats` y flush al
 > parar; compresor MD4 sin copia por bloque con rondas desenrolladas y tests
-> de equivalencia/rendimiento) y 3 tareas
-> `- [ ]` pendientes en `NEXT.md` (`OPT-WEB-SSE-POLL`,
-> `OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
+> de equivalencia/rendimiento; Home/Files actualizados incrementalmente por
+> SSE `/api/v1/events` sin polling) y 2 tareas
+> `- [ ]` pendientes en `NEXT.md` (`OPT-WATCH-INOTIFY` y
+> `OPT-FINAL-VERIFY-2`). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
 > `OPT-TOKIO-WORKERS`, `OPT-CONTROL-RETRY`, `OPT-TICK-BT-SNAPSHOT`,
 > `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX` completadas: verificación final en
 > `opi5` (12 hilos/4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
@@ -90,7 +91,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.92>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.93>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -624,6 +625,22 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.93 — SSE incremental en Home/Files (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.93` y cierre documental;
+  **620 tests** en `main`; tag anotado `v0.5.93` publicado; tarea
+  `OPT-WEB-SSE-POLL` completada y quedan 2 tareas `- [ ]` activas en `NEXT.md`.
+- **Cambio**: Home y Files consumen `EventSource('/api/v1/events')` y aplican
+  los eventos `status` de forma incremental sobre los marcadores existentes;
+  Home ya no usa `setInterval(refreshStatus, 1000)` ni `fetch('/api/status')` y
+  Files elimina su `<meta http-equiv="Refresh">` de 5 s. El payload `shared`
+  incluye `edk_uploaded`/`bt_uploaded` para refrescar la tabla sin recargar.
+- **Tests**: **620** (+1: `sse_events_push_incremental_home_and_files_updates`
+  verifica el segundo evento SSE tras mutar descargas/compartidos y sus
+  campos incrementales; aserciones de scripts Home/Files actualizadas);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- **Release**: `v0.5.93`: pendiente de cierre documental tras CI/despliegue.
 
 ## Handoff post-v0.5.92 — compresor MD4 optimizado (2027-01-01)
 

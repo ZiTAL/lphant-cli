@@ -1,3 +1,31 @@
+## 0.5.93 — 2027-01-01
+
+Release que elimina el polling periódico de la web en Home y Files usando el
+stream SSE `/api/v1/events` con actualización incremental del DOM.
+
+### Changed
+- Home (`HOME_SCRIPT`) sustituye `setInterval(refreshStatus, 1000)` y el
+  `fetch('/api/status')` completo por un `EventSource('/api/v1/events')`: cada
+  evento `status` aplica la misma actualización incremental de descargas,
+  torrents, subidas, velocidades, peers, botones de control y firma de
+  `auto_matches` (con recarga solo si cambia la lista o su identidad).
+- Files (`FILES_SCRIPT`) deja de recargar la página cada 5 s (`<meta
+  http-equiv="Refresh">` eliminado) y escucha el mismo SSE para actualizar en
+  sitio el `uploaded` de cada compartido (con desglose eDonkey/BitTorrent), el
+  total, el contador y la prioridad si otro cliente la cambia, recargando solo
+  si cambian la lista/identidad de ficheros. El JSON de `shared` añade
+  `edk_uploaded` y `bt_uploaded` de forma aditiva.
+- `refreshStatus`/`refreshFiles` conservan la lógica incremental existente y
+  reaplican el último estado al volver a la pestaña; `EventSource` reconecta
+  automáticamente si se corta el stream.
+- Tests: **620** (+1: `sse_events_push_incremental_home_and_files_updates`
+  verifica el segundo evento `status` con `id` incremental y los datos
+  actualizados de descargas y compartidos; actualizadas las aserciones de
+  scripts Home/Files sin polling); `fmt`/tests/`./tests/all.sh`/`clippy -D
+  warnings` verdes.
+
+- Release `v0.5.93`: pendiente de cierre documental tras CI/despliegue.
+
 ## 0.5.92 — 2027-01-01
 
 Release que optimiza el compresor MD4 de `lphant-core` para el hashing de

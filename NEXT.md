@@ -11,7 +11,7 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] OPT-OPEN-FILES-PREAD — Caché LRU de ficheros compartidos abiertos en `Ed2kService` y lectura con `pread`/`read_at` sin `File::open` por cada bloque de 184 KB; evitar clonar `SharedFile` completo por bloque y reutilizar buffers de lectura. Tests de lectura concurrente, invalidación al descompartir/cambiar fichero y envío correcto de bloques.
 - [x] OPT-UPLOAD-STATS-DEBOUNCE — No persistir `uploaded.stats` (tmp+rename) tras cada bloque de subida: acumular en memoria, volcar cada 1–2 s y al parar el servicio, con test de que no se pierde el contador y no se escribe por bloque.
 - [x] OPT-MD4-FAST — Optimizar `lphant-core::md4`: evitar copia por bloque de 64 bytes y desenrollar rondas/simplificar el compresor manteniendo vectores de prueba RFC y comparación de rendimiento; ideally 1.5–2× más rápido en hashing de ficheros grandes.
-- [ ] OPT-WEB-SSE-POLL — Reducir el polling web: sustituir `setInterval(refreshStatus, 1000)` + `/api/status` completo por SSE `/api/v1/events` o endpoint ligero/ETag con actualización incremental de Home/Files; tests de actualización y compatibilidad con el JS actual.
+- [x] OPT-WEB-SSE-POLL — Reducir el polling web: sustituir `setInterval(refreshStatus, 1000)` + `/api/status` completo por SSE `/api/v1/events` o endpoint ligero/ETag con actualización incremental de Home/Files; tests de actualización y compatibilidad con el JS actual.
 - [ ] OPT-WATCH-INOTIFY — Añadir vigilancia inotify en Linux o backoff adaptativo para `SharedFolders` y `BTWatchDir` (2 s → 30 s sin cambios), manteniendo detección de altas/borrados/renombrados; tests de fallback y escaneo.
 - [ ] OPT-FINAL-VERIFY-2 — Medición final en `opi5` tras las optimizaciones (CPU, RSS, hilos, `/metrics`, `status`, hashset eDonkey, subida, web) y cierre documental de la cola.
 - [x] OPT-REHASH-DIAG — Instrumentar el arranque para localizar la lectura/rehash de ~210 GB del ISO GTA en `opi5`: registrar decisiones de caché de `SharedFolders` (hit exacto, gracia de `mtime`, miss/hash), bytes y tiempo hasheados, y el tiempo/estado inicial de restauración de torrents BitTorrent. Exponer contadores útiles en `status` o `/metrics` si es viable; tests de aceptación de caché/gracia y de los contadores.
@@ -32,20 +32,23 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] A4AF-SWAP — Implementar A4AF mínimo en `ed2k`: cuando un peer encolado para un fichero no tenga bloque/parte útil o el fichero haya quedado sin fuentes activas, reutilizar su conexión/fuente para otro fichero pendiente con fuentes comunes, con límite por peer y sin romper la cola justa de subida. Tests con peers mock y documentación del alcance.
 - [x] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
 
-Estado actual (2027-01-01): **619 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2027-01-01): **620 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) y la
 primera ronda de optimización OPT-* están completas, y en la nueva cola activa
 **`OPT-HASHSET-CACHE`**, **`OPT-OPEN-FILES-PREAD`**,
-**`OPT-UPLOAD-STATS-DEBOUNCE`** y **`OPT-MD4-FAST`** ya están completadas
+**`OPT-UPLOAD-STATS-DEBOUNCE`**, **`OPT-MD4-FAST`** y
+**`OPT-WEB-SSE-POLL`** ya están completadas
 (caché de MD4 de partes en `SharedFolders`/`SharedFile` con invalidación por
 path/tamaño/mtime y respuesta `OP_HASHSETREQUEST` sin releer el fichero, caché
 LRU de ficheros compartidos abiertos en `Ed2kService` con lectura
 `pread`/`read_at`, invalidación al descompartir/cambiar fichero y buffer de
 lectura reutilizado por conexión, contadores de subida en memoria con volcado
-debounced de `uploaded.stats` cada segundo y al parar el servicio, y compresor
+debounced de `uploaded.stats` cada segundo y al parar el servicio, compresor
 MD4 sin copia por bloque con rondas desenrolladas y tests de
-equivalencia/rendimiento); quedan **3 tareas `- [ ]`** (`OPT-WEB-SSE-POLL`,
-`OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). **`v0.5.92`**
+equivalencia/rendimiento, y Home/Files actualizados incrementalmente por SSE
+`/api/v1/events` sin polling de `/api/status` ni recarga periódica); quedan
+**2 tareas `- [ ]`** (`OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`).
+**`v0.5.93`**
 está publicada en GitHub y desplegada en `opi5` (ARM64); la verificación
 final anterior (**`v0.5.88`**) dejó 12 hilos/4 `lphant-bt`, VmRSS ~20 MB,
 `MemoryCurrent` ~38,9 MB, `read_bytes` ~26,3 MB plano, CPU 0.50 s/5 s,

@@ -4310,14 +4310,6 @@ fn render_addlink_form() -> &'static str {
      <button type=\"submit\">Add</button></form>"
 }
 
-fn stat(label: &str, value: &str) -> String {
-    format!(
-        "<div class=\"stat\"><span class=\"stat-label\">{}</span><strong>{}</strong></div>",
-        escape(label),
-        escape(value)
-    )
-}
-
 fn data_table_class(is_empty: bool, extra: &str) -> String {
     let mut classes = String::from("data-table");
     if is_empty {
@@ -5148,17 +5140,12 @@ const HOME_SCRIPT: &str = r#"<script>
       }
     }
   }
-  var refreshInFlight = false;
-  function refreshStatus() {
-    if (document.hidden || refreshInFlight) return;
-    refreshInFlight = true;
-    fetch('/api/status', {
-      headers: { 'Accept': 'application/json' },
-      cache: 'no-store'
-    }).then(function (response) {
-      if (!response.ok) throw new Error('status unavailable');
-      return response.json();
-    }).then(function (status) {
+  var lastStatus = null;
+  function refreshStatus(status) {
+    if (!status) return;
+    lastStatus = status;
+    if (document.hidden) return;
+    {
       var homeRoot = document.querySelector('[data-auto-match-signature]');
       if (homeRoot) {
         var autoMatches = (status && status.auto_matches) || [];
@@ -5264,11 +5251,24 @@ const HOME_SCRIPT: &str = r#"<script>
         if (!tUploadItem) continue;
         updateUploadSpeed(tUploadRow, tUploadItem.upload_bytes_per_sec);
       }
-    }).catch(function () {}).then(function () { refreshInFlight = false; });
+    }
   }
-  setInterval(refreshStatus, 1000);
+  var statusSource = null;
+  function connectStatusEvents() {
+    if (!window.EventSource) return;
+    if (statusSource) statusSource.close();
+    statusSource = new EventSource('/api/v1/events');
+    statusSource.addEventListener('status', function (event) {
+      try {
+        refreshStatus(JSON.parse(event.data));
+      } catch (error) {}
+    });
+  }
+  connectStatusEvents();
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) refreshStatus();
+    if (document.hidden) return;
+    if (statusSource && statusSource.readyState === 2) connectStatusEvents();
+    if (lastStatus) refreshStatus(lastStatus);
   });
 })();
 </script>"#;
@@ -6199,7 +6199,9 @@ fn render_files(state: &WebState) -> String {
             format_size(file.bt_uploaded)
         );
         rows.push_str(&format!(
-            "<tr><td class=\"num\">{index}</td><td class=\"file-name\">{}</td><td class=\"num\" title=\"{size} bytes\">{}</td><td class=\"file-hash\">{}</td><td>{}</td><td class=\"num\" title=\"{}\">{}</td><td class=\"file-path\">{path}</td></tr>",
+            "<tr data-shared-index=\"{index}\" data-shared-name=\"{}\" data-shared-hash=\"{}\"><td class=\"num\">{index}</td><td class=\"file-name\">{}</td><td class=\"num\" title=\"{size} bytes\">{}</td><td class=\"file-hash\">{}</td><td>{}</td><td class=\"num shared-uploaded\" title=\"{}\">{}</td><td class=\"file-path\">{path}</td></tr>",
+            escape(&file.name),
+            escape(&file.hash),
             escape(&file.name),
             format_size(file.size),
             escape(&file.hash),
@@ -6223,21 +6225,24 @@ fn render_files(state: &WebState) -> String {
         ),
     );
     let total_size_stat = format!(
-        "<div class=\"stat\"><span class=\"stat-label\">Total size</span><strong title=\"{total_size} bytes\">{}</strong></div>",
+        "<div class=\"stat\"><span class=\"stat-label\">Total size</span><strong class=\"shared-total-size\" title=\"{total_size} bytes\">{}</strong></div>",
         format_size(total_size)
+    );
+    let shared_files_stat = format!(
+        "<div class=\"stat\"><span class=\"stat-label\">Shared files</span><strong class=\"shared-file-count\">{}</strong></div>",
+        state.shared_files.len()
     );
     let content = format!(
         "<h1>Files</h1>\
          <div class=\"grid\">{}{}</div>\
          <section class=\"card\"><h2>Shared folders</h2><div class=\"shared-folders\">{folders_html}</div></section>\
          <section class=\"card\"><h2>Shared files</h2>{rows_table}</section>{FILES_SCRIPT}",
-        stat("Shared files", &state.shared_files.len().to_string()),
-        total_size_stat
+        shared_files_stat, total_size_stat
     );
     page_shell_with_logout(
         "Files",
         "Files",
-        Some((5, "/files")),
+        None,
         web_password_configured(state),
         &content,
     )
@@ -6252,6 +6257,85 @@ const FILES_SCRIPT: &str = r#"<script>
       'hash',
       select.getAttribute('data-hash')
     );
+  });
+  function formatSize(bytes) {
+    var value = Number(bytes) || 0;
+    if (value < 1024) return value + ' B';
+    var units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    var unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value = value / 1024;
+      unit += 1;
+    }
+    return value.toFixed(2) + ' ' + units[unit];
+  }
+  var lastStatus = null;
+  function refreshFiles(status) {
+    if (!status) return;
+    lastStatus = status;
+    if (document.hidden) return;
+    var rows = Array.prototype.slice.call(
+      document.querySelectorAll('[data-shared-index]')
+    );
+    var shared = (status && status.shared) || [];
+    if (rows.length !== shared.length) {
+      window.location.reload();
+      return;
+    }
+    for (var i = 0; i < rows.length; i++) {
+      var item = shared[i];
+      if (!item ||
+          item.name !== rows[i].getAttribute('data-shared-name') ||
+          item.hash !== rows[i].getAttribute('data-shared-hash')) {
+        window.location.reload();
+        return;
+      }
+    }
+    var total = 0;
+    for (var j = 0; j < rows.length; j++) {
+      var row = rows[j];
+      var file = shared[j];
+      total += Number(file.size) || 0;
+      var uploaded = Number(file.uploaded) || 0;
+      var edk = Number(file.edk_uploaded) || 0;
+      var bt = Number(file.bt_uploaded) || 0;
+      var cell = row.querySelector('.shared-uploaded');
+      if (cell) {
+        cell.textContent = formatSize(uploaded);
+        cell.title = uploaded + ' ' + window.tr('bytes') + ' · eDonkey: ' +
+          formatSize(edk) + ' · BitTorrent: ' + formatSize(bt);
+      }
+      var select = row.querySelector('[data-shared-priority]');
+      if (select && document.activeElement !== select) {
+        var priority = String(file.priority);
+        if (select.value !== priority) select.value = priority;
+        select.setAttribute('data-current', priority);
+      }
+    }
+    var totalEl = document.querySelector('.shared-total-size');
+    if (totalEl) {
+      totalEl.textContent = formatSize(total);
+      totalEl.title = total + ' bytes';
+    }
+    var countEl = document.querySelector('.shared-file-count');
+    if (countEl) countEl.textContent = String(shared.length);
+  }
+  var statusSource = null;
+  function connectStatusEvents() {
+    if (!window.EventSource) return;
+    if (statusSource) statusSource.close();
+    statusSource = new EventSource('/api/v1/events');
+    statusSource.addEventListener('status', function (event) {
+      try {
+        refreshFiles(JSON.parse(event.data));
+      } catch (error) {}
+    });
+  }
+  connectStatusEvents();
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    if (statusSource && statusSource.readyState === 2) connectStatusEvents();
+    if (lastStatus) refreshFiles(lastStatus);
   });
 })();
 </script>"#;
@@ -7329,7 +7413,7 @@ fn render_json(state: &WebState) -> String {
         .iter()
         .map(|file| {
             format!(
-                "{{\"name\":\"{}\",\"size\":{},\"hash\":\"{}\",\"priority\":{},\"path\":\"{}\",\"uploading\":{},\"waiting\":{},\"uploaded\":{}}}",
+                "{{\"name\":\"{}\",\"size\":{},\"hash\":\"{}\",\"priority\":{},\"path\":\"{}\",\"uploading\":{},\"waiting\":{},\"uploaded\":{},\"edk_uploaded\":{},\"bt_uploaded\":{}}}",
                 escape_json(&file.name),
                 file.size,
                 escape_json(&file.hash),
@@ -7337,7 +7421,9 @@ fn render_json(state: &WebState) -> String {
                 escape_json(&file.path),
                 file.uploading,
                 file.waiting,
-                file.uploaded
+                file.uploaded,
+                file.edk_uploaded,
+                file.bt_uploaded
             )
         })
         .collect();

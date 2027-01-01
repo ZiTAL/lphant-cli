@@ -758,7 +758,9 @@ fn files_page_renders_shared_files_and_priority_controls() {
     assert!(response.contains("Cache-Control: no-store"));
     assert!(response.contains("<title>Files</title>"));
     assert_nav(&response, "/files", "normal active", "Files");
-    assert!(response.contains("<span class=\"stat-label\">Shared files</span><strong>1</strong>"));
+    assert!(response.contains(
+        "<span class=\"stat-label\">Shared files</span><strong class=\"shared-file-count\">1</strong>"
+    ));
     assert!(response.contains("<div class=\"shared-folders\"><code>/tmp/Lphant/Downloads</code><code>/srv/share</code></div>"));
     assert!(response.contains("<table class=\"data-table files-table\">"));
     assert!(response.contains("class=\"file-hash\""));
@@ -776,22 +778,35 @@ fn files_page_renders_shared_files_and_priority_controls() {
     assert!(!response.contains("Uploading peers"));
     assert!(response.contains("<td class=\"file-name\">shared&lt;&amp;&gt;.bin</td>"));
     assert!(response.contains("<td class=\"num\" title=\"123 bytes\">123 B</td>"));
+    assert!(response.contains(
+        "<tr data-shared-index=\"0\" data-shared-name=\"shared&lt;&amp;&gt;.bin\" data-shared-hash=\"4152056eb61a3333d54aeb51bc442b8d\">"
+    ));
     assert!(response
         .contains("title=\"1536 bytes · eDonkey: 512 B · BitTorrent: 1.00 KB\">1.50 KB</td>"));
     assert!(response.contains(
-        "<span class=\"stat-label\">Total size</span><strong title=\"123 bytes\">123 B</strong>"
+        "<span class=\"stat-label\">Total size</span><strong class=\"shared-total-size\" title=\"123 bytes\">123 B</strong>"
     ));
+    assert!(response.contains(
+        "<span class=\"stat-label\">Shared files</span><strong class=\"shared-file-count\">1</strong>"
+    ));
+    assert!(response.contains("data-shared-index"));
+    assert!(response.contains("refreshFiles(JSON.parse(event.data))"));
+    assert!(response.contains(".shared-uploaded"));
+    assert!(response.contains("select.setAttribute('data-current', priority)"));
 
     let response = http_request(address, "GET", "/api/status", None, "");
     assert!(response.contains(
-            "\"shared\":[{\"name\":\"shared<&>.bin\",\"size\":123,\"hash\":\"4152056eb61a3333d54aeb51bc442b8d\",\"priority\":2,\"path\":\"/tmp/Lphant/Downloads/shared.bin\",\"uploading\":1,\"waiting\":2,\"uploaded\":1536}]"
+            "\"shared\":[{\"name\":\"shared<&>.bin\",\"size\":123,\"hash\":\"4152056eb61a3333d54aeb51bc442b8d\",\"priority\":2,\"path\":\"/tmp/Lphant/Downloads/shared.bin\",\"uploading\":1,\"waiting\":2,\"uploaded\":1536,\"edk_uploaded\":512,\"bt_uploaded\":1024}]"
         ));
     worker.join().unwrap();
 
     let empty = render_files(&WebState::default());
     assert!(empty.contains("No shared files yet."));
     assert!(empty.contains("Files placed in Shared folders"));
-    assert!(empty.contains("<meta http-equiv=\"Refresh\" content=\"5;URL=/files\">"));
+    assert!(!empty.contains("<meta http-equiv=\"Refresh\""));
+    assert!(empty.contains("new EventSource('/api/v1/events')"));
+    assert!(empty.contains("refreshFiles(JSON.parse(event.data))"));
+    assert!(empty.contains("data-shared-priority"));
     assert!(empty.contains("Not configured"));
 }
 
@@ -4052,11 +4067,12 @@ fn home_forms_report_inline_feedback_and_refresh_state() {
     );
     assert!(page.contains("input.setAttribute('aria-invalid', 'true')"));
     assert!(page.contains("window.location.href = options.successUrl"));
-    assert!(home.contains("setInterval(refreshStatus, 1000)"));
-    assert!(home.contains("refreshInFlight"));
+    assert!(!home.contains("setInterval(refreshStatus, 1000)"));
+    assert!(!home.contains("fetch('/api/status'"));
+    assert!(home.contains("new EventSource('/api/v1/events')"));
+    assert!(home.contains("refreshStatus(JSON.parse(event.data))"));
     assert!(home.contains("querySelectorAll('[data-upload-index]')"));
     assert!(home.contains("querySelectorAll('[data-torrent-upload-id]')"));
-    assert!(home.contains("fetch('/api/status'"));
     assert!(home.contains("download.peers_downloading"));
     assert!(home.contains("function formatSpeed"));
     assert!(home.contains("document.hidden"));
@@ -5385,6 +5401,101 @@ fn api_v1_status_alias_and_sse_events_stream_json() {
         "{response}"
     );
     assert!(response.contains("\"name\":\"stream.bin\""), "{response}");
+    drop(stream);
+    worker.join().unwrap();
+}
+
+#[test]
+fn sse_events_push_incremental_home_and_files_updates() {
+    let server = WebServer::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let state = server.state();
+    {
+        let mut guard = state.write().unwrap();
+        guard.downloads.push(DownloadRow {
+            name: "live.bin".into(),
+            size: 100,
+            progress: 10,
+            speed: 1,
+            network: Network::Ed2k,
+            stopped: false,
+            peers_downloading: 0,
+            peers_connected: 0,
+            error: None,
+            known_sources: 0,
+            retry_pending: false,
+        });
+        guard.shared_files.push(SharedRow {
+            name: "shared.bin".into(),
+            size: 200,
+            hash: "4252056eb61a3333d54aeb51bc442b8d".into(),
+            priority: 1,
+            path: "/tmp/shared.bin".into(),
+            uploading: 0,
+            waiting: 0,
+            uploaded: 512,
+            edk_uploaded: 512,
+            bt_uploaded: 0,
+        });
+    }
+    let worker = std::thread::spawn(move || {
+        server.serve_once().unwrap();
+    });
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    stream
+        .write_all(b"GET /api/v1/events HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut response = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let read = stream.read(&mut chunk).unwrap_or(0);
+        if read == 0 {
+            break;
+        }
+        response.extend_from_slice(&chunk[..read]);
+        let text = String::from_utf8_lossy(&response);
+        if text.matches("event: status\ndata: ").count() >= 1 {
+            break;
+        }
+    }
+    let first = String::from_utf8_lossy(&response);
+    assert!(first.contains("\"progress\":10"), "{first}");
+    assert!(first.contains("\"uploaded\":512"), "{first}");
+    {
+        let mut guard = state.write().unwrap();
+        guard.downloads[0].progress = 75;
+        guard.downloads[0].speed = 9;
+        guard.shared_files[0].uploaded = 2048;
+        guard.shared_files[0].edk_uploaded = 1024;
+        guard.shared_files[0].bt_uploaded = 1024;
+        guard.shared_files[0].priority = 3;
+    }
+    loop {
+        let read = stream.read(&mut chunk).unwrap_or(0);
+        if read == 0 {
+            break;
+        }
+        response.extend_from_slice(&chunk[..read]);
+        let text = String::from_utf8_lossy(&response);
+        if text.matches("event: status\ndata: ").count() >= 2 && text.contains("\"progress\":75") {
+            break;
+        }
+    }
+    let updated = String::from_utf8_lossy(&response);
+    assert!(
+        updated.contains("id: 2\nevent: status\ndata: {"),
+        "{updated}"
+    );
+    assert!(updated.contains("\"progress\":75"), "{updated}");
+    assert!(updated.contains("\"speed\":9"), "{updated}");
+    assert!(
+        updated.contains("\"uploaded\":2048,\"edk_uploaded\":1024,\"bt_uploaded\":1024"),
+        "{updated}"
+    );
+    assert!(updated.contains("\"priority\":3"), "{updated}");
     drop(stream);
     worker.join().unwrap();
 }

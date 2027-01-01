@@ -8,10 +8,10 @@ Estado actual (2027-01-01): T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
 posterior (web, red, API, métricas, doble pila, A4AF, auditoría final y
 primera ronda de optimización) están completadas. La nueva cola de
 optimización `OPT-*` de `NEXT.md` tiene `OPT-HASHSET-CACHE`,
-`OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE` y `OPT-MD4-FAST`
-completadas y 3 tareas activas pendientes (`OPT-WEB-SSE-POLL`,
-`OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). Última release: **`v0.5.92`**
-publicada en GitHub y desplegada en `opi5` (ARM64), con **619 tests** en
+`OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST` y
+`OPT-WEB-SSE-POLL` completadas y 2 tareas activas pendientes
+(`OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). Última release: **`v0.5.93`**
+publicada en GitHub y desplegada en `opi5` (ARM64), con **620 tests** en
 `main`,
 `./tests/all.sh`, `fmt` y `clippy -D warnings` verdes;
 `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por tipo)
@@ -2294,3 +2294,23 @@ release/tag/publicación o decisión de producto, el agente imprime
   `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`, `Kad
   shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.38 GB`,
   `Write limit: unlimited`); backups podados a 2 por tipo.
+
+## CU. OPT-WEB-SSE-POLL (2027-01-01) — [x]
+
+- Home sustituye `setInterval(refreshStatus, 1000)` + `fetch('/api/status')`
+  completo por `EventSource('/api/v1/events')`: cada evento `status` se aplica
+  de forma incremental sobre los marcadores existentes de descargas, torrents,
+  subidas, velocidades, peers, botones y firma de `auto_matches` (recarga solo
+  si cambia la lista/identidad). `refreshStatus` guarda el último estado y se
+  reaplica al volver a la pestaña; el `EventSource` reconecta automáticamente.
+- Files elimina el `<meta http-equiv="Refresh">` de 5 s y usa el mismo SSE
+  para actualizar el `uploaded` de cada compartido (con desglose
+  `edk_uploaded`/`bt_uploaded`), el total, el contador y la prioridad si otro
+  cliente la cambia, recargando solo si cambia la lista/identidad. El JSON de
+  `shared` añade `edk_uploaded` y `bt_uploaded` de forma aditiva.
+- Tests: **620** (+1: `sse_events_push_incremental_home_and_files_updates`
+  comprueba el segundo evento `status` con `id` incremental y los datos
+  actualizados de descargas/compartidos; actualizadas las aserciones de los
+  scripts Home/Files para verificar `EventSource` y ausencia de polling);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release `v0.5.93`: pendiente de cierre documental tras CI/despliegue.
