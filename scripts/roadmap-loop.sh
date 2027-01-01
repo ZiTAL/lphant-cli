@@ -14,7 +14,7 @@ ROOT=${ROOT:-/home/projects/lphant-cli}
 cd "$ROOT" || exit 1
 
 BRANCH=${BRANCH:-main}
-MAX_ITER=${MAX_ITER:-30}
+MAX_ITER=${MAX_ITER:-40}
 MAX_BLOCKS=${MAX_BLOCKS:-3}
 ITER_TIMEOUT=${ITER_TIMEOUT:-3600}
 LOG="$ROOT/roadmap-loop.log"

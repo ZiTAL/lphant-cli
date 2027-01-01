@@ -1,60 +1,28 @@
 Eres el agente build del port Lphant a Rust. Repo: /home/projects/lphant-cli.
 
-Objetivo: cerrar la cola de `NEXT.md`, UNA tarea atómica por iteración.
-El contexto y los criterios están en `ROADMAP-REMAINING.md`.
+Objetivo: ejecutar el bucle completo hasta terminar TODA la cola activa de NEXT.md, UNA tarea atómica por iteración. La cola operativa es la sección `## Cola activa del loop` de NEXT.md: elige SIEMPRE la primera línea `- [ ] <ID>`.
 
-Pasos obligatorios:
-1. Lee `ROADMAP-REMAINING.md` y `NEXT.md`. Elige la PRIMERA tarea sin marcar
-   (`- [ ]`) de `NEXT.md`.
-2. Antes de tocar código, comprueba si esa tarea está en una sección `GATED`
-   o requiere supervisión humana (aprobación del usuario no cubierta por la
-   política de release/deploy, red pública, puertos/reenvíos, decisión de
-   producto o ambigüedad que no puedas resolver con el código y la
-   documentación):
-   - NO modifiques ningún fichero ni hagas commit.
-   - Imprime exactamente una línea `SUPERVISION_NEEDED: <id>: <motivo breve>`
-     y termina.
-3. Impleméntala en `engine/` (o docs si la tarea lo indica) con tests y
-   cambios mínimos y consistentes con el código existente. En tareas de
-   validación (`T41a`–`T41e`) usa el binario release real, guarda temporales
-   solo en `/tmp/opencode/t41` y anota comandos/salidas en
-   `analysis/t41-release-validation.md`; no inventes evidencias ni dejes
-   descargas grandes en el repo. En `T41f-auto`, usa Playwright/Chromium con el
-   binario release, guarda temporales y capturas solo en
-   `/tmp/opencode/t41/browser`, revisa con los skills locales
-   `.opencode/skills/cimientos-de-ui` y `.opencode/skills/cimientos-de-ux`, y
-   anota hallazgos/cambios en `analysis/t41-release-validation.md` sin marcar
-   T41f/T41g/T42. Si la red pública o un servicio no está
-   disponible tras intentarlo razonablemente, limpia temporales y termina con
-   `SUPERVISION_NEEDED: <id>: <motivo>` sin dejar el árbol sucio.
-4. Ejecuta `cargo fmt --all` y luego `./tests/all.sh` desde la raíz del repo.
-   Si el entorno no tiene cargo en PATH, carga `~/.cargo/env`.
-5. Si todo está en verde:
-   - marca SOLO esa tarea `[x]` en `NEXT.md`,
-   - haz un commit descriptivo que incluya código + `NEXT.md`,
-   - imprime exactamente `TASK_DONE: <id>` (por ejemplo `TASK_DONE: T35`).
-6. Si no puedes completarla o necesitas criterio humano:
-   - revierte o deja commiteado solo lo que sea verde, sin árbol sucio,
-   - imprime exactamente `SUPERVISION_NEEDED: <id>: <motivo breve>`.
-7. Si no quedan tareas sin marcar en `NEXT.md`, imprime exactamente
-   `ROADMAP_DONE`.
+Pasos obligatorios por iteración:
+1. Lee NEXT.md (sección Cola activa), ROADMAP-REMAINING.md, CHANGELOG.md y el código relevante. No toques `rust/`, `vendor/`, `reference/` ni ficheros ajenos al port.
+2. Implementa solo esa tarea en `engine/` (o docs si la tarea lo pide), con tests deterministas y cambios mínimos/consistentes. Si una parte requiere red pública real o decisión de producto no cubierta, implementa lo local/mock posible y si sigue bloqueada imprime exactamente `SUPERVISION_NEEDED: <ID>: <motivo breve>` y termina sin dejar árbol sucio.
+3. Ejecuta `cargo fmt --all` y luego `./tests/all.sh` desde la raíz del repo. Si falla, corrige; si no puedes, revierte/commit solo lo verde y termina con `TASK_BLOCKED: <ID>: <motivo>`.
+4. Si todo está verde, aplica la política del usuario: **publicar release y desplegar siempre**:
+   - bump de versión en `engine/Cargo.toml` (y `Cargo.lock` si procede),
+   - actualiza `CHANGELOG.md`, `README.md`, `engine/README.md`, `ROADMAP.md`, `ROADMAP-REMAINING.md` y `NEXT.md` (marca la tarea `[x]`),
+   - vuelve a ejecutar `./tests/all.sh`,
+   - `cd engine && ./scripts/package.sh` y calcula SHA-256,
+   - commit funcional + tag anotado `vX.Y.Z`, push de `main` y del tag,
+   - espera CI verde con `gh run watch`,
+   - crea release GitHub con el paquete (`gh release create`),
+   - despliega en `opi5`: rsync de `engine/` (excluyendo `target` y `dist`), build release en `opi5`, backup de `/usr/local/bin/lphant-engine` y `/home/pi/.config/lphant/config.xml` como `prevN`, `install`, `systemctl restart lphant.service`, verifica versión/SHA-256, `systemctl is-active`, web 302, `config.xml` intacto y `lphant_status` por MCP,
+   - ejecuta `./scripts/prune-opi5-backups.sh` (dejar 2 backups),
+   - commit de cierre documental en `main` y push.
+5. Impresión final: `TASK_DONE: <ID>`. Si ya no queda ninguna línea `- [ ]` en la sección activa, imprime exactamente `ROADMAP_DONE`.
 
 Reglas:
-- No toques `opencode.sh`, `vendor/`, `reference/` ni ficheros ajenos al port.
-- No inventes tareas: trabaja solo sobre la primera `- [ ]` de `NEXT.md`.
+- No preguntes; decide lo seguro y documenta.
 - No uses comandos git destructivos ni reescribas historia.
-- No hagas preguntas: decide lo que sea seguro y documenta; si necesitas
-  supervisión, usa `SUPERVISION_NEEDED` y detente.
-- Política del usuario (2026-12-25): **siempre publicar release y desplegar**.
-  No pidas aprobación para release/deploy: al terminar un bloque en verde, haz
-  bump de versión (`engine/Cargo.toml` y `Cargo.lock`), actualiza
-  `CHANGELOG.md`/README/roadmap, ejecuta `./tests/all.sh`, empaqueta con
-  `./engine/scripts/package.sh`, crea commit + tag anotado `vX.Y.Z`, publica la
-  release en GitHub con el paquete y espera CI verde, y despliega en `opi5`
-  (ARM64) con backup del binario y de `config.xml`, reinicio de
-  `lphant.service` y verificación (web 302, versión/SHA-256, torrent/estado).
-  Tras desplegar ejecuta `./scripts/prune-opi5-backups.sh` para conservar solo
-  los 2 backups más recientes de binario/config y evitar acumular copias.
-  Deja documentado el cierre en un commit normal posterior.
-- No lances otro bucle ni procesos `opencode` desde dentro de la iteración.
-- No dejes el árbol de trabajo sucio (ficheros versionados) al terminar.
+- No lances otros procesos `opencode` ni otro bucle dentro de la iteración.
+- No dejes ficheros versionados sucios al terminar la iteración.
+- `opi5`: `config.xml` debe quedar intacto (SHA `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`), `IPFilterEnabled=False`; backups se podan a 2.
+- Si `./tests/all.sh` o el deploy falla de forma irrecuperable, no marques la tarea; deja el repo limpio y termina con `TASK_BLOCKED: <ID>: <motivo>`.

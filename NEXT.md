@@ -3,6 +3,21 @@
 Una tarea atómica por iteración. El bucle es `scripts/roadmap-loop.sh` y el
 contexto completo está en `ROADMAP-REMAINING.md`.
 
+## Cola activa del loop (2027-01-01)
+
+Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/deploy. El bucle debe tomar siempre la primera `- [ ]`, completarla y marcarla `[x]` solo tras CI verde y despliegue verificado en `opi5`.
+
+- [ ] API-V1-CONTROL — API REST `/api/v1` autenticada para control: `POST /api/v1/downloads/{index}/{stop|resume|cancel}`, `POST /api/v1/bittorrent/{id}/{pause|resume|remove}` (body opcional `{"delete_files":bool}`), `POST /api/v1/connect/{index}` y `POST /api/v1/disconnect`. Reutilizar la allow-list/reenvío de `/control` (socket daemon o cola foreground), devolver JSON `{ok, command, result}` con códigos 200/202/400/404/405/409, sin abrir comandos nuevos fuera de la allow-list. Tests HTTP de auth, acciones válidas/inválidas y daemon/foreground.
+- [ ] API-V1-SHARED-SERVERS — API REST `/api/v1` autenticada para `POST /api/v1/shared/{hash}/priority` (`{"priority":0|1|2|3|5}`), `POST /api/v1/servers/refresh`, `POST /api/v1/servers/load` (JSON con `url` o multipart/body `server.met` reutilizando los handlers existentes) y `POST /api/v1/config/{key}` (`{"value":"..."}`) limitado a claves existentes no readonly y sin `RemotePassword`. Respuestas JSON consistentes y tests de validación/errores.
+- [ ] WEB-DUALSTACK — `Session::start_web`/`WebServer::bind` deben intentar listener dual-stack IPv6/IPv4 (`[::]:port`) con fallback a `0.0.0.0:port`, exponiendo la dirección real; test local de conexión IPv4 y IPv6 cuando esté disponible y mantener todos los tests web existentes.
+- [ ] KAD-DUALSTACK — `KadService::start`/`KadNode` deben intentar bind UDP dual-stack `[::]:port` con fallback IPv4; normalizar direcciones IPv4-mapped (`::ffff:a.b.c.d`) a `u32` para fuentes/contactos y mantener compatibilidad con nodos IPv4. Tests de recepción IPv4 a través de socket dual-stack y fallback.
+- [ ] DISK-WRITE-BUDGET — Añadir configuración `MaxWriteRate` (float KB/s, `0` = ilimitado; agrupar en Network, unidad KB/s) con limitador de escritura compartido para descargas eDonkey e híbridas/BitTorrent, aplicado en `tick`/setconfig y visible en `status` y `/metrics`. Tests de cálculo del limitador, token bucket y configuración.
+- [ ] DISK-PREALLOC — Añadir configuración booleana `PreallocateFiles` (default `False`, grupo Files): al crear `.part`/ficheros híbridos nuevos preasignar el tamaño completo cuando esté activo, conservar sparse/incompleto seguro y no romper fastresume, cancelación ni límites de disco. Tests de creación, reanudación y borrado.
+- [ ] NATT-CALLBACK-CLI — Exponer el callback LowID existente en CLI (`callback <client-id-u32>` o hex) y API/servicio auxiliar: solicita `CallBackRequest` al servidor conectado, valida `CallBackRequested`, muestra IP/puerto y registra error si no hay servidor. Tests con servidor mock y parser de comandos; documentar que NAT-T completo (agujeros UDP/buddy) queda fuera si no hay red real.
+- [ ] IPV6-ED2K-DUALSTACK — Listener TCP de subida eDonkey dual-stack IPv6/IPv4 con fallback IPv4 y normalización de peers IPv4-mapped; aplicar `IpFilter`/reputación sobre la IPv4 normalizada, mantener compatibilidad de `Hello`/uploads IPv4 y añadir test de conexión local. Documentar límites del protocolo eDonkey IPv4 para peers nativos IPv6.
+- [ ] A4AF-SWAP — Implementar A4AF mínimo en `ed2k`: cuando un peer encolado para un fichero no tenga bloque/parte útil o el fichero haya quedado sin fuentes activas, reutilizar su conexión/fuente para otro fichero pendiente con fuentes comunes, con límite por peer y sin romper la cola justa de subida. Tests con peers mock y documentación del alcance.
+- [ ] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
+
 Estado actual (2026-12-30): **548 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
 completas; **`v0.5.70`** está publicada en GitHub y desplegada en `opi5`
