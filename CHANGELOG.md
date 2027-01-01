@@ -1,3 +1,27 @@
+## 0.5.83 — 2027-01-01
+
+Release que evita rehashes/relecturas completas de ficheros compartidos
+enormes al reiniciar (publicada en GitHub el 2027-01-01).
+
+### Added
+- `lphant_bittorrent::inspect_fastresume_bitv` valida antes de restaurar que
+  cada `.bitv` persistido de librqbit tiene la longitud exacta de piezas de su
+  `.torrent` hermano y avisa de los inválidos; `BtSession::fastresume_report()`
+  expone el resumen y el log `bt restore:` incluye `fastresume bitv valid=...
+  invalid=...`.
+- La ventana de gracia de `mtime` de `SharedFolders` cubre también el toque
+  de `mtime` que hace librqbit (`ensure_file_length`) al terminar una
+  restauración lenta/full check (mientras está activa y durante 120 s tras
+  asentarse), evitando rehashear el ISO de 193 GiB si el restore tardó más de
+  los 120 s originales; cambios de tamaño o ediciones posteriores siguen
+  invalidando la caché.
+
+### Changed
+- Tests: **591** (+4: validez de `.bitv` frente a metadatos, fastresume tras
+  toque de `mtime` con bitfield intacto, gracia de `SharedFolders` con restore
+  lento y matriz de ventanas de gracia); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes.
+
 ## 0.5.82 — 2027-01-01
 
 Release de instrumentación de arranque para diagnosticar rehashes grandes de

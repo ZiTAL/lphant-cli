@@ -218,6 +218,10 @@ pub struct Session {
     /// Session start used to accept cached large-file hashes whose mtime was
     /// bumped by a torrent restart (same path/size, mtime near startup).
     shared_folders_started_at: SystemTime,
+    /// Extra grace deadline set when BitTorrent restore settles so an mtime
+    /// touched at the end of a slow fastresume/full check still reuses the
+    /// cached SharedFolders hash instead of rehashing a huge file.
+    shared_folders_restore_grace_until: Option<SystemTime>,
     /// Background SharedFolders scan in flight (hashing runs off the main loop).
     shared_folders_scan: Option<Receiver<SharedFolderScanResult>>,
     /// Background hash jobs for large stable SharedFolders files, so one huge
@@ -981,6 +985,7 @@ impl Session {
             shared_folders_stamp: Vec::new(),
             shared_folders_checked_at: Instant::now(),
             shared_folders_started_at: SystemTime::now(),
+            shared_folders_restore_grace_until: None,
             shared_folders_scan: None,
             shared_folder_hash_jobs: Vec::new(),
             shared_folders_hashes: HashMap::new(),
@@ -1057,6 +1062,7 @@ impl Session {
         self.reload_ip_filter();
         self.startup_diag = StartupDiagnostics::default();
         self.bt_restore_started_at = None;
+        self.shared_folders_restore_grace_until = None;
         self.hybrid_listen_port = resolve_hybrid_listen_port(
             services.hybrid_port,
             self.config.get_ushort("HybridListenPort"),
@@ -1135,6 +1141,7 @@ impl Session {
                     self.shared_folder_hash_jobs.clear();
                     self.shared_folders_hashes = self.load_shared_hash_cache();
                     self.shared_folders_started_at = SystemTime::now();
+                    self.shared_folders_restore_grace_until = None;
                     self.shared_folders_deferred = false;
                     self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
                 }
@@ -1210,12 +1217,17 @@ impl Session {
                         self.bt_restore_started_at = Some(bt_started);
                     } else {
                         self.startup_diag.bt_restore_settled_nanos = restore_nanos;
+                        self.shared_folders_restore_grace_until =
+                            Some(SystemTime::now() + SHARED_RESTORE_TOUCH_AFTER);
                     }
+                    let fastresume = session.fastresume_report();
                     eprintln!(
-                        "bt restore: {} ms, {} torrent(s) [{}]",
+                        "bt restore: {} ms, {} torrent(s) [{}]; fastresume bitv valid={} invalid={}",
                         restore_nanos / 1_000_000,
                         initial.len(),
-                        state_summary
+                        state_summary,
+                        fastresume.valid_bitv_files,
+                        fastresume.invalid_bitv_files
                     );
                     self.bt_completed_seen = initial
                         .into_iter()
@@ -3035,6 +3047,7 @@ impl Session {
             self.shared_folders_scan = None;
             self.shared_folder_hash_jobs.clear();
             self.shared_folders_started_at = SystemTime::now();
+            self.shared_folders_restore_grace_until = None;
             self.shared_folders_deferred = false;
             self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
         }
@@ -5034,6 +5047,8 @@ impl Session {
         let elapsed = duration_nanos(started.elapsed());
         self.startup_diag.bt_restore_settled_nanos = elapsed;
         self.bt_restore_started_at = None;
+        self.shared_folders_restore_grace_until =
+            Some(SystemTime::now() + SHARED_RESTORE_TOUCH_AFTER);
         eprintln!(
             "bt restore: settled in {} ms [{}]",
             elapsed / 1_000_000,
@@ -5163,6 +5178,8 @@ impl Session {
                         && shared_mtime_within_startup_grace(
                             metadata.0,
                             self.shared_folders_started_at,
+                            self.bt_restore_started_at.is_some(),
+                            self.shared_folders_restore_grace_until,
                         ) =>
                 {
                     self.shared_folders_hashes
@@ -7060,17 +7077,31 @@ const SHARED_HASH_IMMEDIATE_MAX_BYTES: u64 = 16 * 1024 * 1024;
 /// zero holes. They are picked up once their allocated blocks approach the
 /// logical size and metadata is stable.
 /// Some BitTorrent clients touch an already-complete shared file when the
-/// service restarts. Accept an existing cached hash for the same path/size
-/// when the mtime sits in a small window around session startup, updating the
-/// cached mtime, so multi-GB torrents are not rehashed on every restart.
-fn shared_mtime_within_startup_grace(modified: SystemTime, started: SystemTime) -> bool {
-    const BEFORE: Duration = Duration::from_secs(30);
-    const AFTER: Duration = Duration::from_secs(120);
+/// service restarts (`truncate` to the same length updates mtime). Accept an
+/// existing cached hash for the same path+size when the mtime sits in a small
+/// window around session startup, during a BitTorrent restore (which can take
+/// minutes for a full recheck of a huge file), or shortly after it settles,
+/// updating the cached mtime so multi-GB torrents are not rehashed on every
+/// restart. Actual size changes or later edits still invalidate the cache.
+const SHARED_RESTORE_TOUCH_BEFORE: Duration = Duration::from_secs(30);
+const SHARED_RESTORE_TOUCH_AFTER: Duration = Duration::from_secs(120);
+const SHARED_RESTORE_MAX_TOUCH_WINDOW: Duration = Duration::from_secs(6 * 60 * 60);
+
+fn shared_mtime_within_startup_grace(
+    modified: SystemTime,
+    started: SystemTime,
+    bt_restore_active: bool,
+    restore_grace_until: Option<SystemTime>,
+) -> bool {
     match modified.duration_since(started) {
-        Ok(after) => after <= AFTER,
+        Ok(after) => {
+            after <= SHARED_RESTORE_TOUCH_AFTER
+                || (bt_restore_active && after <= SHARED_RESTORE_MAX_TOUCH_WINDOW)
+                || restore_grace_until.is_some_and(|until| modified <= until)
+        }
         Err(_) => started
             .duration_since(modified)
-            .is_ok_and(|before| before <= BEFORE),
+            .is_ok_and(|before| before <= SHARED_RESTORE_TOUCH_BEFORE),
     }
 }
 

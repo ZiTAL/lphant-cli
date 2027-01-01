@@ -7,8 +7,8 @@ build OK.
 Estado actual (2027-01-01): **cola de optimización activa en `NEXT.md`**
 (OPT-*); T20–T44, G1–G5, T41a–T41g, T42 y toda la cola posterior (web, red,
 API, métricas, doble pila, A4AF y auditoría final) están completadas. Última
-release: **`v0.5.82`** publicada en GitHub y desplegada en `opi5` (ARM64),
-con **587 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
+release: **`v0.5.83`** publicada en GitHub y desplegada en `opi5` (ARM64),
+con **591 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
 verdes; `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por
 tipo) verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/`
 no trackeado.
@@ -1980,3 +1980,22 @@ release/tag/publicación o decisión de producto, el agente imprime
   `Startup diag: shared cache exact=3 grace=1 miss=0 deferred=0; hashed 0 in
   0 ns; bt restore 290.3 ms (1 torrent(s), state initializing=1, settled
   495.0 ms)`; backups podados prev90/prev91.
+
+## CK. Arreglo de rehash/relectura completa al reiniciar (2027-01-01) — [x]
+
+- `SharedFolders` amplía la gracia de `mtime` que reutiliza el hash cacheado
+  para el mismo `path+size`: mientras una restauración de BitTorrent está
+  activa (hasta 6 h) y durante 120 s tras asentarse, el `mtime` tocado por
+  `ensure_file_length` de librqbit no provoca un rehash del ISO de 193 GiB;
+  cambios de tamaño o ediciones fuera de esa ventana siguen invalidando.
+- Nuevo `lphant_bittorrent::inspect_fastresume_bitv`/`BtFastresumeReport`
+  valida antes de restaurar que cada `.bitv` persistido tiene la longitud
+  exacta de piezas (`ceil(pieces/8)`) de su `.torrent` hermano y que el hash
+  coincide con el nombre; `BtSession::fastresume_report()` expone el resumen y
+  el log `bt restore:` añade `fastresume bitv valid=N invalid=M`.
+- Tests: **591** (+4: validez/`invalid` de `.bitv`, fastresume tras toque de
+  `mtime` con bitfield intacto, gracia de `SharedFolders` con restore lento y
+  matriz de ventanas de gracia); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes.
+- Release `v0.5.83` publicada y despliegue en `opi5` verificados en el cierre
+  documental.

@@ -18,8 +18,8 @@ pub use peer::{
 };
 pub use piece::{PieceError, PieceManager};
 pub use session::{
-    sanitize_tracker_url, BtConfig, BtDhtStats, BtError, BtPeer, BtSession, BtTorrent,
-    BtTrackerProbe,
+    inspect_fastresume_bitv, sanitize_tracker_url, BtConfig, BtDhtStats, BtError,
+    BtFastresumeReport, BtPeer, BtSession, BtTorrent, BtTrackerProbe,
 };
 pub use sha1::sha1;
 pub use torrent::{TorrentError, TorrentFile, TorrentInfo};

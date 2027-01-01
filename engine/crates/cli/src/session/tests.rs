@@ -1356,6 +1356,130 @@ fn startup_diag_tracks_shared_hash_cache_decisions_and_bytes() {
 }
 
 #[test]
+fn shared_mtime_grace_window_covers_active_restore_and_settled_deadline() {
+    let now = SystemTime::now();
+    let started = now - Duration::from_secs(600);
+    assert!(shared_mtime_within_startup_grace(now, started, true, None));
+    assert!(!shared_mtime_within_startup_grace(
+        now, started, false, None
+    ));
+    assert!(shared_mtime_within_startup_grace(
+        now,
+        started,
+        false,
+        Some(now + Duration::from_secs(1))
+    ));
+    assert!(!shared_mtime_within_startup_grace(
+        now,
+        started,
+        false,
+        Some(now - Duration::from_secs(1))
+    ));
+    // Touches before startup are accepted only inside the short grace.
+    let early = started - Duration::from_secs(10);
+    assert!(shared_mtime_within_startup_grace(
+        early, started, false, None
+    ));
+    let too_old = started - Duration::from_secs(60);
+    assert!(!shared_mtime_within_startup_grace(
+        too_old, started, false, None
+    ));
+}
+
+#[test]
+fn shared_hash_cache_grace_covers_slow_bittorrent_restore_touches() {
+    let dir = unique_path("shared-slow-restore");
+    let shared = dir.join("shared");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&shared).unwrap();
+    let path = shared.join("slow.iso");
+    let data = b"completed iso content".to_vec();
+    std::fs::write(&path, &data).unwrap();
+    let config_path = dir.join("config.xml");
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    let make_session = |config: Config, config_path: &Path| {
+        let mut session = Session::new(config, Vec::new());
+        session.config_path = Some(config_path.to_path_buf());
+        session.start_services(&ServiceConfig {
+            ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+            ..ServiceConfig::default()
+        });
+        session
+    };
+
+    let mut first = make_session(config.clone(), &config_path);
+    run_shared_folder_scan(&mut first);
+    let hash = md4(&data);
+    assert_eq!(
+        first.shared_folders_hashes.get(&path).map(|entry| entry.2),
+        Some(hash)
+    );
+    drop(first);
+
+    let mut second = make_session(config.clone(), &config_path);
+    // Simulate a long BitTorrent restore: the session started 10 minutes ago
+    // and the torrent library touches the completed ISO mtime only when the
+    // restore settles (outside the old 120 s startup window).
+    second.shared_folders_started_at = SystemTime::now() - Duration::from_secs(600);
+    second.bt_restore_started_at = None;
+    second.shared_folders_restore_grace_until =
+        Some(SystemTime::now() + SHARED_RESTORE_TOUCH_AFTER);
+    std::thread::sleep(Duration::from_millis(10));
+    std::fs::write(&path, &data).unwrap();
+    run_shared_folder_scan(&mut second);
+    assert_eq!(second.startup_diag.shared_cache_grace, 1);
+    assert_eq!(second.startup_diag.shared_cache_miss, 0);
+    assert_eq!(second.startup_diag.shared_hash_bytes, 0);
+    assert!(second.shared_folder_hash_jobs.is_empty());
+    assert!(second
+        .ed2k
+        .as_ref()
+        .unwrap()
+        .shared_files()
+        .iter()
+        .any(|file| file.file_hash == hash));
+    // The cached mtime is refreshed to the touched value and persisted.
+    assert_eq!(
+        second.shared_folders_hashes.get(&path).map(|entry| entry.0),
+        Some(
+            std::fs::metadata(&path)
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+        )
+    );
+
+    // Once restore is no longer active and the grace deadline is over, a
+    // same-size edit outside the window is a real miss and is rehashed.
+    second.bt_restore_started_at = None;
+    second.shared_folders_restore_grace_until = None;
+    let changed = b"completed ISO CONTENT".to_vec();
+    assert_eq!(changed.len(), data.len());
+    std::thread::sleep(Duration::from_millis(10));
+    std::fs::write(&path, &changed).unwrap();
+    run_shared_folder_scan(&mut second);
+    assert_eq!(second.startup_diag.shared_cache_miss, 1);
+    assert!(second.startup_diag.shared_hash_bytes >= changed.len() as u64);
+    assert_eq!(
+        second.shared_folders_hashes.get(&path).map(|entry| entry.2),
+        Some(md4(&changed))
+    );
+
+    drop(second);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn startup_diag_records_bittorrent_restore_time_and_state() {
     let dir = unique_path("bt-restore-diag");
     let download_dir = dir.join("downloads");

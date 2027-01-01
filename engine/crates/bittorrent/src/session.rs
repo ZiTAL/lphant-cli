@@ -192,6 +192,72 @@ fn ratio_reached(uploaded: u64, downloaded: u64, ratio_percent: u32) -> bool {
         && u128::from(uploaded) * 100 >= u128::from(downloaded) * u128::from(ratio_percent)
 }
 
+/// Summary of persisted librqbit fastresume bitfields found before restore.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BtFastresumeReport {
+    /// `.bitv` files present in the persistence folder.
+    pub bitv_files: usize,
+    /// `.bitv` files whose length matches the sibling `.torrent` piece count.
+    pub valid_bitv_files: usize,
+    /// `.bitv` files missing sibling metadata or with the wrong length.
+    pub invalid_bitv_files: usize,
+}
+
+/// Inspects the persistence folder without modifying it so startup logs can
+/// show whether librqbit will be able to reuse persisted piece bitfields
+/// (avoiding a full recheck of large files). A valid `.bitv` must have the
+/// exact `ceil(pieces / 8)` byte length expected by its matching `.torrent`.
+pub fn inspect_fastresume_bitv(folder: &std::path::Path) -> BtFastresumeReport {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return BtFastresumeReport::default();
+    };
+    let mut report = BtFastresumeReport::default();
+    let mut bitv_paths: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "bitv"))
+        .collect();
+    bitv_paths.sort();
+    for bitv_path in bitv_paths {
+        report.bitv_files += 1;
+        let stem = bitv_path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let torrent_path = bitv_path.with_extension("torrent");
+        let valid = std::fs::read(&torrent_path)
+            .ok()
+            .and_then(|bytes| crate::torrent::TorrentInfo::parse(&bytes).ok())
+            .zip(std::fs::metadata(&bitv_path).ok())
+            .is_some_and(|(torrent, metadata)| {
+                let expected = torrent.pieces.len().div_ceil(8);
+                expected > 0
+                    && metadata.len() == expected as u64
+                    && hex_bytes(&torrent.info_hash) == stem
+            });
+        if valid {
+            report.valid_bitv_files += 1;
+        } else {
+            report.invalid_bitv_files += 1;
+            eprintln!(
+                "bt fastresume: ignoring invalid bitv {} (metadata/length mismatch)",
+                bitv_path.display()
+            );
+        }
+    }
+    report
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
 /// Blocking BitTorrent session backed by librqbit.
 pub struct BtSession {
     // Declared before `runtime`: fields drop in declaration order and the
@@ -202,11 +268,21 @@ pub struct BtSession {
     dht_enabled: bool,
     listen_port: Option<u16>,
     global_trackers: Vec<String>,
+    fastresume_report: BtFastresumeReport,
 }
 
 impl BtSession {
     /// Starts a librqbit session on its own Tokio runtime.
     pub fn new(config: BtConfig) -> Result<Self, BtError> {
+        let fastresume_report = if config.fastresume {
+            config
+                .persistence_dir
+                .as_deref()
+                .map(inspect_fastresume_bitv)
+                .unwrap_or_default()
+        } else {
+            BtFastresumeReport::default()
+        };
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -297,7 +373,13 @@ impl BtSession {
             dht_enabled,
             listen_port,
             global_trackers,
+            fastresume_report,
         })
+    }
+
+    /// Persisted `.bitv` validation summary computed before session restore.
+    pub fn fastresume_report(&self) -> &BtFastresumeReport {
+        &self.fastresume_report
     }
 
     /// Actual bound incoming listener address, when enabled.
@@ -1023,6 +1105,113 @@ mod tests {
         drop(session);
         let _ = std::fs::remove_dir_all(dir);
     }
+    #[test]
+    fn fastresume_report_validates_bitv_length_against_torrent_metadata() {
+        let dir = unique_dir("fastresume-report");
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = b"validated fastresume payload";
+        let torrent = single_file_torrent("report.bin", data);
+        let info = crate::torrent::TorrentInfo::parse(&torrent).unwrap();
+        let hash_hex = hex_bytes(&info.info_hash);
+        let expected_bitv = info.pieces.len().div_ceil(8);
+        std::fs::write(dir.join(format!("{hash_hex}.torrent")), &torrent).unwrap();
+        let bitv_path = dir.join(format!("{hash_hex}.bitv"));
+        std::fs::write(&bitv_path, vec![0xFFu8; expected_bitv]).unwrap();
+        let report = inspect_fastresume_bitv(&dir);
+        assert_eq!(
+            report,
+            BtFastresumeReport {
+                bitv_files: 1,
+                valid_bitv_files: 1,
+                invalid_bitv_files: 0,
+            }
+        );
+
+        std::fs::write(&bitv_path, vec![0xFFu8; expected_bitv.saturating_sub(1)]).unwrap();
+        let report = inspect_fastresume_bitv(&dir);
+        assert_eq!(report.bitv_files, 1);
+        assert_eq!(report.valid_bitv_files, 0);
+        assert_eq!(report.invalid_bitv_files, 1);
+
+        std::fs::remove_file(dir.join(format!("{hash_hex}.torrent"))).unwrap();
+        let report = inspect_fastresume_bitv(&dir);
+        assert_eq!(report.invalid_bitv_files, 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fastresume_reuses_bitv_after_mtime_touch_on_restart() {
+        let dir = unique_dir("fastresume-restart");
+        let downloads = dir.join("downloads");
+        let persistence = dir.join("persistence");
+        std::fs::create_dir_all(&downloads).unwrap();
+        let data = b"persisted fastresume content".to_vec();
+        std::fs::write(downloads.join("fast.bin"), &data).unwrap();
+        let torrent_path = dir.join("fast.torrent");
+        let torrent = single_file_torrent("fast.bin", &data);
+        std::fs::write(&torrent_path, &torrent).unwrap();
+        let make_session = || {
+            BtSession::new(BtConfig {
+                download_dir: downloads.clone(),
+                disable_trackers: true,
+                persistence_dir: Some(persistence.clone()),
+                fastresume: true,
+                ..BtConfig::default()
+            })
+            .unwrap()
+        };
+        let wait_finished = |session: &BtSession| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while std::time::Instant::now() < deadline {
+                if let Some(torrent) = session.list().first() {
+                    if torrent.finished && torrent.progress_bytes == data.len() as u64 {
+                        return torrent.clone();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("torrent did not finish: {:?}", session.list());
+        };
+
+        let first = make_session();
+        assert_eq!(first.fastresume_report().bitv_files, 0);
+        first
+            .add_torrent_file(std::fs::read(&torrent_path).unwrap())
+            .unwrap();
+        wait_finished(&first);
+        assert!(persistence.join("session.json").exists());
+        let report = inspect_fastresume_bitv(&persistence);
+        assert_eq!(report.valid_bitv_files, 1, "{report:?}");
+        let bitv_path = std::fs::read_dir(&persistence)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "bitv"))
+            .unwrap();
+        let bitv_before = std::fs::read(&bitv_path).unwrap();
+        drop(first);
+
+        // Mimic librqbit's restore `ensure_file_length`: truncate to the same
+        // length, which updates mtime without changing content.
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(downloads.join("fast.bin"))
+            .unwrap()
+            .set_len(data.len() as u64)
+            .unwrap();
+
+        let second = make_session();
+        assert_eq!(second.fastresume_report().valid_bitv_files, 1);
+        assert_eq!(second.fastresume_report().invalid_bitv_files, 0);
+        let restored = wait_finished(&second);
+        let expected_info = crate::torrent::TorrentInfo::parse(&torrent).unwrap();
+        assert_eq!(restored.info_hash, hex_bytes(&expected_info.info_hash));
+        assert_eq!(std::fs::read(&bitv_path).unwrap(), bitv_before);
+        drop(second);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn dual_stack_listener_binds_and_accepts_connections() {
         let dir = unique_dir("dual-stack");

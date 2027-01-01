@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **587 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **591 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -37,6 +37,15 @@ forwarding** NAT-PMP/UPnP IGD (`crates/portmap`) para los puertos de
 eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
+
+En `0.5.83` (release publicada en GitHub el 2027-01-01) se evita la relectura
+o rehash completo del ISO de 193 GiB al reiniciar: `SharedFolders` reutiliza el
+hash cacheado cuando `path+size` coinciden y el `mtime` fue tocado por el
+restore de BitTorrent (incluso si el restore/full check tarda más de 120 s o
+termina de asentarse), y el arranque valida los `.bitv` de librqbit frente a
+su `.torrent` para detectar fastresume inválido, registrando
+`fastresume bitv valid/invalid` en el log de restore. Con **591 tests** en
+verde.
 
 En `0.5.82` (release publicada en GitHub el 2027-01-01) se añade
 instrumentación de arranque para diagnosticar rehashes de `SharedFolders` y la
