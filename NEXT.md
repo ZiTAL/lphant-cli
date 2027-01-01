@@ -20,7 +20,7 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 
 Estado actual (2027-01-01): **555 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.73`** está publicada en GitHub y desplegada en `opi5`
+completas; **`v0.5.74`** está publicada en GitHub y desplegada en `opi5`
 (ARM64) con la API REST `/api/v1` autenticada de control, prioridades de compartidos, servidores y configuración, listeners dual-stack IPv6/IPv4 web y BitTorrent, `BTCompletedScript`, `BTSeedIdleTimeout`, `BTCopyToIncoming`, PCP, persistencia de notas (`file_notes.state`), notas Kad y comentarios/ratings eDonkey, descarga `Range` de compartidos, `/api/v1/events` SSE, límites alternativos programables, `BTWatchDir`, ratio de siembra `BTSeedRatio`, `/metrics` Prometheus, comprobación de espacio libre, reputación de peers por corrupción y `GlobalSourceScheduler` (presupuesto/gaps por servidor y TTL
 30 min Kad/15 min UDP); `v0.5.53` dejó la publicación de compartidos en
 eDonkey/Kad e IP filter/blocklist

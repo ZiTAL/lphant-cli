@@ -557,6 +557,7 @@ fn bind_listener(addr: SocketAddr) -> io::Result<TcpListener> {
                 Some(socket2::Protocol::TCP),
             )?;
             socket.set_only_v6(false)?;
+            socket.set_reuse_address(true)?;
             socket.bind(&addr.into())?;
             socket.listen(128)?;
             return Ok(socket.into());

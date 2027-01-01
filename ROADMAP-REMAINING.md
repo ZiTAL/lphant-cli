@@ -1791,3 +1791,15 @@ release/tag/publicación o decisión de producto, el agente imprime
   verdes.
 - Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `ee98792670d85fedc227d8e6cceec2aed3aff69411569a75dc0c3a451d154719`);
   release `v0.5.73` publicada en GitHub.
+
+## CB. Listener web dual-stack con SO_REUSEADDR (2027-01-01) — [x]
+
+- Correctiva sobre `v0.5.73`: el socket IPv6 dual-stack de
+  `WebServer::bind_dual_stack` activa `SO_REUSEADDR`, de modo que reiniciar
+  `lphant.service` con conexiones recientes en `TIME_WAIT` mantiene
+  `[::]:4711` en lugar de caer a `0.0.0.0:4711`; el fallback IPv4 se conserva
+  para hosts sin IPv6.
+- Tests: **555** (+0: cubierto por el test dual-stack existente);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `349cfa2364f54059f96208d09d1ef54ff70143b50473772041acb4088cf083a9`);
+  release `v0.5.74` publicada en GitHub.

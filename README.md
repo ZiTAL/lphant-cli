@@ -38,9 +38,10 @@ eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
 
-En `0.5.73` (release publicada en GitHub el 2027-01-01) el front-end web
-usa un listener dual-stack IPv6/IPv4 (`[::]:puerto`) con fallback a
-`0.0.0.0:puerto`, exponiendo la dirección real enlazada (`Session::web_addr`).
+En `0.5.74` (release publicada en GitHub el 2027-01-01) el front-end web
+usa un listener dual-stack IPv6/IPv4 (`[::]:puerto`, con `SO_REUSEADDR` para
+reinicios limpios) con fallback a `0.0.0.0:puerto`, exponiendo la dirección
+real enlazada (`Session::web_addr`).
 
 En `0.5.72` (release publicada en GitHub el 2027-01-01) se amplía la API REST
 autenticada `/api/v1` con prioridad de compartidos

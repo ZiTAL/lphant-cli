@@ -1,3 +1,20 @@
+## 0.5.74 — 2027-01-01
+
+Release correctiva del listener dual-stack web: activa `SO_REUSEADDR` en el
+socket IPv6 para que un reinicio del servicio no caiga a IPv4 por sockets en
+`TIME_WAIT` (publicada en GitHub el 2027-01-01).
+
+### Fixed
+- `WebServer::bind_dual_stack` configura `set_reuse_address(true)` antes de
+  enlazar `[::]:port`, manteniendo el listener dual-stack IPv6/IPv4 tras
+  reinicios con conexiones web recientes; sigue cayendo a `0.0.0.0:port` si
+  IPv6 no está disponible.
+
+### Changed
+- Tests: **555**; `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.74` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256 `349cfa2364f54059f96208d09d1ef54ff70143b50473772041acb4088cf083a9`).
+
 ## 0.5.73 — 2027-01-01
 
 Release que añade listener dual-stack IPv6/IPv4 al front-end web con fallback
