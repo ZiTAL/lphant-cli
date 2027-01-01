@@ -1,3 +1,24 @@
+## 0.5.84 — 2027-01-01
+
+Release que libera la page cache tras hashes secuenciales de ficheros grandes
+(publicada en GitHub el 2027-01-01).
+
+### Added
+- Nuevo módulo `lphant_core::page_cache` con avisos `posix_fadvise`:
+  `advise_sequential` (`POSIX_FADV_SEQUENTIAL`) antes de leer y
+  `advise_dontneed` (`POSIX_FADV_DONTNEED`) tras hashear ficheros de al menos
+  `CACHE_ADVISE_MIN_BYTES` (16 MiB); `cfg(unix)` usa la llamada POSIX y el
+  resto de plataformas compila con no-op seguro.
+- `lphant_core::ed2k::hash_file` aplica ambos avisos al hashing secuencial de
+  ficheros grandes (`SharedFolders` y trabajos en segundo plano de la CLI),
+  descartando páginas limpias de caché sin modificar el fichero ni los
+  descriptores abiertos, por lo que seeding y descargas no se ven afectados.
+
+### Changed
+- Tests: **595** (+4: umbral de 16 MiB, avisos sobre fichero real sin alterar
+  su contenido, mapeo de errores POSIX y hash de fichero grande por la ruta
+  con avisos); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+
 ## 0.5.83 — 2027-01-01
 
 Release que evita rehashes/relecturas completas de ficheros compartidos

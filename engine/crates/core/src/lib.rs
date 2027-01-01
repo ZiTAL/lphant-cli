@@ -9,5 +9,6 @@ pub mod ed2k;
 pub mod gaps;
 pub mod md4;
 pub mod md5;
+pub mod page_cache;
 pub mod partfile;
 pub mod rate_limit;

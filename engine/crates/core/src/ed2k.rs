@@ -62,8 +62,26 @@ pub fn hash(data: &[u8]) -> [u8; 16] {
 }
 
 /// Full eDonkey file hash, streaming from disk.
+///
+/// Large files are read with a sequential page-cache hint and their clean
+/// cached pages are dropped afterwards so hashing huge shared files does not
+/// pin gigabytes of page cache. The advisories do not modify the file or its
+/// open handles, so seeding remains unaffected.
 pub fn hash_file(path: impl AsRef<Path>) -> io::Result<[u8; 16]> {
     let mut file = File::open(path)?;
+    let len = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+    let advise = crate::page_cache::should_advise(len);
+    if advise {
+        let _ = crate::page_cache::advise_sequential(&file);
+    }
+    let result = hash_open_file(&mut file);
+    if advise {
+        let _ = crate::page_cache::advise_dontneed(&file);
+    }
+    result
+}
+
+fn hash_open_file(file: &mut File) -> io::Result<[u8; 16]> {
     let mut buffer = vec![0u8; PART_SIZE as usize];
     let mut chunks = Vec::new();
 
@@ -203,6 +221,25 @@ mod tests {
         let path = std::env::temp_dir().join(format!("lphant-ed2k-{}.bin", std::process::id()));
         std::fs::write(&path, &data).unwrap();
         assert_eq!(hash_file(&path).unwrap(), hash(&data));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn hash_file_large_uses_advisory_path() {
+        let len = crate::page_cache::CACHE_ADVISE_MIN_BYTES + 4096;
+        let path = std::env::temp_dir().join(format!(
+            "lphant-ed2k-large-{}-{}.bin",
+            std::process::id(),
+            len
+        ));
+        let file = File::create(&path).unwrap();
+        file.set_len(len).unwrap();
+        drop(file);
+
+        let first = vec![0u8; PART_SIZE as usize];
+        let tail = vec![0u8; (len - PART_SIZE) as usize];
+        let expected = hash_from_chunks(&[md4(&first), md4(&tail)]);
+        assert_eq!(hash_file(&path).unwrap(), expected);
         std::fs::remove_file(&path).ok();
     }
 

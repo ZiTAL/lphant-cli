@@ -9,7 +9,7 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 
 - [x] OPT-REHASH-DIAG — Instrumentar el arranque para localizar la lectura/rehash de ~210 GB del ISO GTA en `opi5`: registrar decisiones de caché de `SharedFolders` (hit exacto, gracia de `mtime`, miss/hash), bytes y tiempo hasheados, y el tiempo/estado inicial de restauración de torrents BitTorrent. Exponer contadores útiles en `status` o `/metrics` si es viable; tests de aceptación de caché/gracia y de los contadores.
 - [x] OPT-REHASH-FIX — Eliminar la relectura/rehash completo del ISO de 193 GiB en cada reinicio: aprovechar correctamente `.bitv`/`session.json` de librqbit y/o el hash cacheado de `SharedFolders` cuando `path+size` coincidan y el `mtime` lo haya tocado el reinicio. Aceptación en `opi5`: tras reiniciar el servicio, `read_bytes` delta < 2 GB, CPU de arranque baja y `Shared offered`/Kad/BitTorrent siguen correctos; tests deterministas del caso de caché y fastresume.
-- [ ] OPT-FADVISE-CACHE — Liberar page cache tras hashes secuenciales grandes (usar `posix_fadvise(POSIX_FADV_SEQUENTIAL/DONTNEED)` en `lphant-core`/CLI tras leer ficheros enormes) sin afectar seeding; medir `MemoryCurrent` en `opi5` y añadir tests/portabilidad segura (`cfg(unix)`).
+- [x] OPT-FADVISE-CACHE — Liberar page cache tras hashes secuenciales grandes (usar `posix_fadvise(POSIX_FADV_SEQUENTIAL/DONTNEED)` en `lphant-core`/CLI tras leer ficheros enormes) sin afectar seeding; medir `MemoryCurrent` en `opi5` y añadir tests/portabilidad segura (`cfg(unix)`).
 - [ ] OPT-TICK-BT-SNAPSHOT — Obtener una sola instantánea de `BtSession::list()` por `tick` y reutilizarla en seed ratio, seed idle, copy incoming, scripts, totales y snapshot web; evitar recorridos/locks repetidos y añadir test de que los subsistemas usan la misma vista.
 - [ ] OPT-CONTROL-RETRY — Corregir `Resource temporarily unavailable (os error 11)` en el socket de control/MCP cuando el proceso está ocupado (reintentos breves/aceptación bloqueante o hilo dedicado), con tests de concurrencia y sin bloquear el bucle principal.
 - [ ] OPT-TOKIO-WORKERS — Acotar workers del runtime de librqbit/Tokio a un valor razonable (2–4 o configurable) para 25 hilos actuales en `opi5`, manteniendo rendimiento de seeding; medir RSS/CPU/hilos y añadir tests/config si aplica.
@@ -25,13 +25,16 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] A4AF-SWAP — Implementar A4AF mínimo en `ed2k`: cuando un peer encolado para un fichero no tenga bloque/parte útil o el fichero haya quedado sin fuentes activas, reutilizar su conexión/fuente para otro fichero pendiente con fuentes comunes, con límite por peer y sin romper la cola justa de subida. Tests con peers mock y documentación del alcance.
 - [x] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
 
-Estado actual (2027-01-01): **591 tests** en `main` (455 en `v0.5.21`, 414 en
+Estado actual (2027-01-01): **595 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.83`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con el arreglo de rehash/relectura al reiniciar (`SharedFolders`
-reutiliza el hash cacheado también tras restores lentos de BitTorrent y valida
-`.bitv` de librqbit con `inspect_fastresume_bitv`/`fastresume_report`), además
-de la instrumentación de arranque (`Startup diag:` en `status`, contadores en
+completas; **`v0.5.84`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con la liberación de page cache tras hashes secuenciales grandes
+(`lphant_core::page_cache` con `posix_fadvise` `SEQUENTIAL`/`DONTNEED` para
+ficheros de 16 MiB+, no-op fuera de Unix y sin afectar seeding), además del
+arreglo de rehash/relectura al reiniciar (`SharedFolders` reutiliza el hash
+cacheado también tras restores lentos de BitTorrent y valida `.bitv` de
+librqbit con `inspect_fastresume_bitv`/`fastresume_report`), la
+instrumentación de arranque (`Startup diag:` en `status`, contadores en
 `/metrics` y `startup_diag` en `/api/status`) y la cola de optimización
 `OPT-*` activa; además, **`v0.5.81`** quedó desplegada en `opi5`
 (ARM64) con auditoría final del roadmap y cola vacía, A4AF mínimo en eDonkey (reutilización de conexión encolada para
@@ -269,6 +272,14 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   `lphant_sources`, `lphant_config`; la sesión abierta actual mantiene 8 hasta
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
+
+### Cierre v0.5.84 (2027-01-01)
+- Release `v0.5.84` publicada en GitHub y desplegada en `opi5`: tarea
+  OPT-FADVISE-CACHE (`lphant_core::page_cache` con `POSIX_FADV_SEQUENTIAL`/
+  `POSIX_FADV_DONTNEED` para hashes grandes de 16 MiB+, `cfg(unix)` con no-op
+  seguro, 595 tests).
+- Detalle de release, SHA-256 y verificación de `opi5` actualizados al cierre
+  documental.
 
 ### Cierre v0.5.83 (2027-01-01)
 - Release `v0.5.83` publicada en GitHub (commit `fced791`, tag anotado,

@@ -7,8 +7,8 @@ build OK.
 Estado actual (2027-01-01): **cola de optimización activa en `NEXT.md`**
 (OPT-*); T20–T44, G1–G5, T41a–T41g, T42 y toda la cola posterior (web, red,
 API, métricas, doble pila, A4AF y auditoría final) están completadas. Última
-release: **`v0.5.83`** publicada en GitHub y desplegada en `opi5` (ARM64),
-con **591 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
+release: **`v0.5.84`** publicada en GitHub y desplegada en `opi5` (ARM64),
+con **595 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
 verdes; `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por
 tipo) verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/`
 no trackeado.
@@ -2009,3 +2009,20 @@ release/tag/publicación o decisión de producto, el agente imprime
   (< 2 GB), CPU 1 s a 5 s, `fastresume bitv valid=1 invalid=0`, `shared cache
   exact=3 grace=1 miss=0 deferred=0; hashed 0 in 0 ns`, `Shared offered: 4` y
   `Kad shared: 4 source(s), 21 keyword(s)`; backups podados prev91/prev92.
+
+## CL. Liberar page cache tras hashes secuenciales grandes (2027-01-01) — [x]
+
+- Nuevo `lphant_core::page_cache`: `CACHE_ADVISE_MIN_BYTES = 16 MiB`,
+  `should_advise`, `advise_sequential` (`POSIX_FADV_SEQUENTIAL`) y
+  `advise_dontneed` (`POSIX_FADV_DONTNEED`) con `posix_fadvise` bajo
+  `cfg(unix)` y no-op seguro en otras plataformas; los errores POSIX se
+  convierten en `io::Error`.
+- `lphant_core::ed2k::hash_file` aplica ambos avisos a ficheros grandes,
+  manteniendo intacto el contenido, los descriptores abiertos, el hashing y el
+  seeding; cubre el hashing de `SharedFolders` y los trabajos de fondo de la
+  CLI.
+- Tests: **595** (+4: umbral, avisos sobre fichero real, mapeo de errores POSIX
+  y hash de fichero grande por la ruta con avisos); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release `v0.5.84` publicada y despliegue en `opi5` verificados en el cierre
+  documental.
