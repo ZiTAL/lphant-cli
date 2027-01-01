@@ -14,7 +14,19 @@ ficheros grandes eDonkey/Kad e híbridos sin cambiar el digest resultante.
   comparación de rendimiento con mínimo de 5 muestras sobre 512 KiB);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 
-- Release `v0.5.92`: pendiente de cierre documental tras CI/despliegue.
+- Release: `v0.5.92` publicada en GitHub (commit `6988c3d`, tag anotado,
+  CI verde `53204339449`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `18a86e023471eee19313f5c7c623ec6db7a0771a13af69bd2389a28e3f93de2b`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `3ecdd8c7922d65a47ec3265d918b762b995f3d741e1f25df8e4c53f085a0419a`,
+  backups binario prev100/prev101 y config prev99/prev100, podados a 2),
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `config.xml`
+  intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
+  `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.38
+  GB`, `Write limit: unlimited`).
 
 ## 0.5.91 — 2027-01-01
 
