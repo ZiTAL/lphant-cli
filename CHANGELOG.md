@@ -23,8 +23,14 @@ Release que expone el callback LowID existente en CLI y API REST (publicada en G
   directo con servidor mock, respuesta malformada/sin servidor, callback vía
   servicio eDonkey y API v1 web); `fmt`/tests/`./tests/all.sh`/`clippy -D
   warnings` verdes.
-- Release: `v0.5.78` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz` (SHA-256 `03c994288bd461a56ffa263bd321d35d7aebf9d984c24a8a2e43517beff94d41`).
+- Release: `v0.5.78` publicada en GitHub (commit `0f2165f`, tag anotado,
+  CI verde `53132528031`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `03c994288bd461a56ffa263bd321d35d7aebf9d984c24a8a2e43517beff94d41`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `a53cd7dddc1fede79ee827ec0abdc65f6ecd1ff7cf2fc73d66939916361ab7f4`,
+  backups prev86/prev87), `lphant.service` activo, web 302 `/login`,
+  `config.xml` intacto (`IPFilterEnabled=False`) y `lphant_status` por MCP OK.
 
 ## 0.5.77 — 2027-01-01
 

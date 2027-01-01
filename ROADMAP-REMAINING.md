@@ -1910,5 +1910,13 @@ release/tag/publicación o decisión de producto, el agente imprime
   servidor mock, respuesta malformada/sin servidor, callback vía servicio
   eDonkey y API v1); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
 - Alcance: NAT-T completo (agujeros UDP/buddy) queda fuera sin red real.
-- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `03c994288bd461a56ffa263bd321d35d7aebf9d984c24a8a2e43517beff94d41`); release
-  `v0.5.78` publicada en GitHub.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `03c994288bd461a56ffa263bd321d35d7aebf9d984c24a8a2e43517beff94d41`);
+  release `v0.5.78` publicada en GitHub (commit `0f2165f`, tag anotado), CI
+  verde `53132528031`.
+- `opi5` (ARM64) actualizado a `0.5.78` (SHA-256
+  `a53cd7dddc1fede79ee827ec0abdc65f6ecd1ff7cf2fc73d66939916361ab7f4`,
+  backup `prev87`): servicio activo, web 302 `/login`, `config.xml` intacto
+  (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
+  4 source(s), 21 keyword(s)`, `Disk free: 399.9 GB`, `Write limit:
+  unlimited`, `lphant_status` por MCP OK, backups podados prev86/prev87.

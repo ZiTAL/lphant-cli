@@ -601,19 +601,24 @@ verde).
 
 ## Handoff post-v0.5.78 — estado para el siguiente agente (2027-01-01)
 
-- **Repositorio**: `main` con la release `v0.5.78` (tag anotado `v0.5.78`) y
-  cierre documental; **574 tests** en `main`.
+- **Repositorio**: `main` con la release `v0.5.78` (commit `0f2165f`, CI
+  verde `53132528031`) y cierre documental; **574 tests** en `main`; tag
+  anotado `v0.5.78` publicado.
 - **Release**: `v0.5.78` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz`; expone el callback LowID existente en CLI
-  (`callback <client-id-u32|hex>`) y API REST
-  (`POST /api/v1/callback/{client-id}`), con validación de
+  `lphant-engine-20270101.tar.gz` (SHA-256
+  `03c994288bd461a56ffa263bd321d35d7aebf9d984c24a8a2e43517beff94d41`);
+  expone el callback LowID existente en CLI (`callback <client-id-u32|hex>`)
+  y API REST (`POST /api/v1/callback/{client-id}`), con validación de
   `CallBackRequested` (IP/puerto no nulos), `<ip>:<puerto>` y error sin
   servidor; NAT-T completo (agujeros UDP/buddy) queda fuera de alcance.
-- **`opi5`**: binario ARM64 `0.5.78` desplegado con `config.xml` intacto
-  (`IPFilterEnabled=False`, SHA-256
+- **`opi5`**: binario ARM64 `0.5.78` desplegado (SHA-256
+  `a53cd7dddc1fede79ee827ec0abdc65f6ecd1ff7cf2fc73d66939916361ab7f4`,
+  backup `prev87`) con `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
   `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
-  `lphant.service` activo, web 302 `/login`, `HighID: True` y `lphant_status`
-  por MCP OK; backups podados a 2.
+  `lphant.service` activo, web 302 `/login`, `HighID: True`, `Shared offered:
+  4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free: 399.9 GB`,
+  `Write limit: unlimited` y `lphant_status` por MCP OK; backups podados
+  prev86/prev87.
 
 ## Handoff post-v0.5.77 — estado para el siguiente agente (2027-01-01)
 

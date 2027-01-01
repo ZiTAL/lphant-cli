@@ -253,6 +253,22 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.78 (2027-01-01)
+- Release `v0.5.78` publicada en GitHub (commit `0f2165f`, tag anotado,
+  paquete `lphant-engine-20270101.tar.gz`, SHA-256
+  `03c994288bd461a56ffa263bd321d35d7aebf9d984c24a8a2e43517beff94d41`, CI
+  verde `53132528031`) y desplegada en `opi5` (ARM64, SHA-256
+  `a53cd7dddc1fede79ee827ec0abdc65f6ecd1ff7cf2fc73d66939916361ab7f4`,
+  backup `prev87`): callback LowID expuesto en CLI (`callback
+  <client-id-u32|hex>`) y API REST (`POST /api/v1/callback/{client-id}`),
+  `CallBackRequest`/`CallBackRequested` validado (6 bytes, IP/puerto no
+  nulos), `<ip>:<puerto>` y error sin servidor; NAT-T completo (agujeros
+  UDP/buddy) fuera de alcance; 574 tests; servicio activo, web 302 `/login`,
+  `config.xml` intacto (`IPFilterEnabled=False`), `HighID: True`, `Shared
+  offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free: 399.9
+  GB`, `Write limit: unlimited`, `lphant_status` por MCP OK, backups podados
+  prev86/prev87.
+
 ### Cierre v0.5.77 (2027-01-01)
 - Release `v0.5.77` publicada en GitHub (commit `f39a933`, tag anotado,
   paquete `lphant-engine-20270101.tar.gz`, SHA-256
