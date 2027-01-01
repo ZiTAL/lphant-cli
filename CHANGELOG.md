@@ -1,3 +1,31 @@
+## 0.5.90 — 2027-01-01
+
+Release que mantiene abiertos en caché LRU los ficheros compartidos eDonkey
+para servir cada bloque de subida con `pread`/`read_at` sin reabrir el fichero.
+
+### Added
+- Nuevo `lphant_ed2k::open_files::SharedOpenFileCache` (LRU de 16 ficheros por
+  defecto) integrado en `Ed2kService`: reutiliza descriptores por hash,
+  valida tamaño/mtime en cada uso, se invalida al descompartir o re-registrar
+  un fichero y expone `open_count`/`hit_count`/`len` para diagnóstico y
+  tests.
+- `SharedOpenFile::read_exact_at` usa `FileExt::read_at` en Unix (con fallback
+  portable) para lecturas posicionales concurrentes sin carreras de cursor;
+  `upload_block_to_peer_cached` reutiliza un buffer de lectura por conexión y
+  construye el paquete `SendingPart`/`SendingPartI64` directamente.
+
+### Changed
+- El bucle de subida de `Ed2kService` ya no clona `SharedFile` ni llama a
+  `File::open` por cada bloque de 184 KiB: obtiene el descriptor de la caché
+  LRU y lo comparte entre peers concurrentes; el buffer de lectura se reutiliza
+  entre bloques.
+- Tests: **614** (+8: 4 de caché LRU/lectura concurrente/EOF y 4 de servicio
+  de reutilización sin reapertura, fichero modificado y cambio de path,
+  descompartir e invalidación, y dos peers concurrentes); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+
+- Release `v0.5.90`: pendiente de cierre documental tras CI/despliegue.
+
 ## 0.5.89 — 2027-01-01
 
 Release que cachea los MD4 de partes eDonkey de los ficheros compartidos para

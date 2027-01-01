@@ -12,11 +12,12 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Mutex;
 
 use crate::client::{
-    AcceptUploadRequest, BlockRequest, CancelTransfer, SendingPart, SendingPartI64,
-    StartUploadRequest,
+    AcceptUploadRequest, BlockRequest, CancelTransfer, SendingPart, StartUploadRequest,
 };
 use crate::connection::Connection;
-use crate::protocol::{ClientCommand, BLOCK_SIZE};
+use crate::open_files::SharedOpenFile;
+use crate::packet::Packet;
+use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, BLOCK_SIZE};
 use crate::upload::{CreditLedger, UploadBlock, UploadQueue};
 
 /// Serves a single block request from `data` to the peer identified by
@@ -51,10 +52,11 @@ fn validate_upload_blocks(file_size: u64, blocks: &[(u64, u64)]) -> io::Result<(
     Ok(())
 }
 
-fn send_upload_block(
+fn send_upload_block_from_reader(
     connection: &mut Connection,
-    file: &mut File,
     block: UploadBlock,
+    scratch: &mut Vec<u8>,
+    mut read: impl FnMut(&mut [u8]) -> io::Result<()>,
 ) -> io::Result<u64> {
     if block.end < block.start {
         return Err(io::Error::new(
@@ -75,27 +77,48 @@ fn send_upload_block(
     if len == 0 {
         return Ok(0);
     }
-    let mut data = vec![0u8; len as usize];
-    file.seek(SeekFrom::Start(block.start))?;
-    file.read_exact(&mut data)?;
-    if block.end > u32::MAX as u64 {
-        let part = SendingPartI64 {
-            file_hash: block.file_hash,
-            start: block.start,
-            end: block.end,
-            data,
-        };
-        connection.send(&part.to_packet())?;
+    // Reuse the per-connection scratch buffer for the sequential read, then
+    // build the packet payload directly (one allocation instead of two per
+    // block).
+    let len = len as usize;
+    scratch.resize(len, 0);
+    read(&mut scratch[..len])?;
+    let i64_part = block.end > u32::MAX as u64;
+    let header_len = if i64_part { 32 } else { 24 };
+    let mut payload = Vec::with_capacity(header_len + len);
+    payload.extend_from_slice(&block.file_hash);
+    if i64_part {
+        payload.extend_from_slice(&block.start.to_le_bytes());
+        payload.extend_from_slice(&block.end.to_le_bytes());
     } else {
-        let part = SendingPart {
-            file_hash: block.file_hash,
-            start: block.start as u32,
-            end: block.end as u32,
-            data,
-        };
-        connection.send(&part.to_packet())?;
+        payload.extend_from_slice(&(block.start as u32).to_le_bytes());
+        payload.extend_from_slice(&(block.end as u32).to_le_bytes());
     }
-    Ok(len)
+    payload.extend_from_slice(&scratch[..len]);
+    let packet = if i64_part {
+        Packet::with_protocol(
+            ClientCommandExt::SendingPartI64 as u8,
+            ProtocolType::EMule,
+            payload,
+        )
+    } else {
+        Packet::new(ClientCommand::SendingPart as u8, payload)
+    };
+    connection.send(&packet)?;
+    Ok(len as u64)
+}
+
+fn send_upload_block(
+    connection: &mut Connection,
+    file: &mut File,
+    block: UploadBlock,
+    scratch: &mut Vec<u8>,
+) -> io::Result<u64> {
+    let start = block.start;
+    send_upload_block_from_reader(connection, block, scratch, |buffer| {
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(buffer)
+    })
 }
 
 fn upload_file_blocks(
@@ -106,6 +129,7 @@ fn upload_file_blocks(
     mut on_sent: impl FnMut(u64),
 ) -> io::Result<u64> {
     let mut sent = 0u64;
+    let mut scratch = Vec::with_capacity(BLOCK_SIZE as usize);
     for &(start, end) in blocks {
         let mut cursor = start;
         while cursor < end {
@@ -122,6 +146,7 @@ fn upload_file_blocks(
                     start: cursor,
                     end: next,
                 },
+                &mut scratch,
             )?;
             if bytes > 0 {
                 on_sent(bytes);
@@ -209,6 +234,54 @@ pub fn upload_block_to_peer_shared(
     file: &mut File,
     block: UploadBlock,
 ) -> io::Result<u64> {
+    let mut scratch = Vec::new();
+    upload_block_to_peer_with(
+        connection,
+        queue,
+        ledger,
+        user_hash,
+        block,
+        &mut scratch,
+        |buffer| {
+            file.seek(SeekFrom::Start(block.start))?;
+            file.read_exact(buffer)
+        },
+    )
+}
+
+/// Like [`upload_block_to_peer_shared`], but reads through a cached shared
+/// file handle with positional reads (`pread`/`read_at`) and reuses the
+/// caller's scratch buffer across blocks. No `File::open` or seek happens
+/// per block, and concurrent upload threads can share the same descriptor.
+pub fn upload_block_to_peer_cached(
+    connection: &mut Connection,
+    queue: &Mutex<UploadQueue>,
+    ledger: &Mutex<CreditLedger>,
+    user_hash: &[u8; 16],
+    shared: &SharedOpenFile,
+    block: UploadBlock,
+    scratch: &mut Vec<u8>,
+) -> io::Result<u64> {
+    upload_block_to_peer_with(
+        connection,
+        queue,
+        ledger,
+        user_hash,
+        block,
+        scratch,
+        |buffer| shared.read_exact_at(block.start, buffer),
+    )
+}
+
+fn upload_block_to_peer_with(
+    connection: &mut Connection,
+    queue: &Mutex<UploadQueue>,
+    ledger: &Mutex<CreditLedger>,
+    user_hash: &[u8; 16],
+    block: UploadBlock,
+    scratch: &mut Vec<u8>,
+    read: impl FnMut(&mut [u8]) -> io::Result<()>,
+) -> io::Result<u64> {
     {
         let queue = queue
             .lock()
@@ -220,7 +293,7 @@ pub fn upload_block_to_peer_shared(
             ));
         }
     }
-    let bytes = send_upload_block(connection, file, block)?;
+    let bytes = send_upload_block_from_reader(connection, block, scratch, read)?;
     if bytes > 0 {
         queue
             .lock()
@@ -314,6 +387,7 @@ pub fn upload_to_peer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::SendingPartI64;
     use crate::packet::Packet;
     use crate::upload::UploadPeer;
     use std::net::TcpListener;

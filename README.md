@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **606 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **614 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -46,6 +46,14 @@ asentarse, 4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
 `analysis/amule-transmission-study.md`; con la cola de esa ronda cerrada
 (la cola activa actual tiene 6 tareas `OPT-*` pendientes). Con **603 tests**
 en verde.
+
+En `0.5.90` (release publicada en GitHub el 2027-01-01) las subidas eDonkey
+reutilizan una caché LRU de ficheros compartidos abiertos en `Ed2kService`
+con lecturas posicionales `pread`/`read_at` y buffer de lectura reutilizado
+por conexión, sin `File::open` ni clonar `SharedFile` por cada bloque de
+184 KiB; la caché se invalida al descompartir o cambiar el fichero (path,
+tamaño o mtime) y comparte descriptor entre peers concurrentes. Con **614
+tests** en verde.
 
 En `0.5.89` (release publicada en GitHub el 2027-01-01) los ficheros
 compartidos responden `OP_HASHSETREQUEST` desde una caché de MD4 de partes

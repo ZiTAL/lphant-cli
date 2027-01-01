@@ -7,11 +7,12 @@ build OK.
 Estado actual (2027-01-01): T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
 posterior (web, red, API, métricas, doble pila, A4AF, auditoría final y
 primera ronda de optimización) están completadas. La nueva cola de
-optimización `OPT-*` de `NEXT.md` tiene `OPT-HASHSET-CACHE` completada y 6
-tareas activas pendientes (`OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`,
+optimización `OPT-*` de `NEXT.md` tiene `OPT-HASHSET-CACHE` y
+`OPT-OPEN-FILES-PREAD` completadas y 5
+tareas activas pendientes (`OPT-UPLOAD-STATS-DEBOUNCE`,
 `OPT-MD4-FAST`, `OPT-WEB-SSE-POLL`, `OPT-WATCH-INOTIFY` y
-`OPT-FINAL-VERIFY-2`). Última release: **`v0.5.89`** publicada en GitHub y
-desplegada en `opi5` (ARM64), con **606 tests** en `main`,
+`OPT-FINAL-VERIFY-2`). Última release: **`v0.5.90`** publicada en GitHub y
+desplegada en `opi5` (ARM64), con **614 tests** en `main`,
 `./tests/all.sh`, `fmt` y `clippy -D warnings` verdes;
 `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por tipo)
 verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/` no
@@ -2205,3 +2206,21 @@ release/tag/publicación o decisión de producto, el agente imprime
   shared cache exact=4 grace=1 miss=0 deferred=0; hashed 0 in 0 ns; bt
   restore 44.7 ms (1 torrent(s), state initializing=1, settled 249.1 ms)`);
   backups podados a 2 por tipo.
+
+## CR. OPT-OPEN-FILES-PREAD (2027-01-01) — [x]
+
+- Nuevo `lphant_ed2k::open_files` con `SharedOpenFileCache` LRU (16 entradas
+  por defecto) y `SharedOpenFile::read_exact_at`; en Unix usa
+  `FileExt::read_at` (`pread`) y mantiene fallback portable. `Ed2kService`
+  guarda la caché y la pasa al listener de subidas; `share_file*`,
+  `share_download` y `unshare_file` incrementan generación e invalidan la
+  entrada.
+- El bucle de subida ya no clona `SharedFile` ni llama a `File::open` por
+  bloque: obtiene el descriptor de la caché LRU (validando path/tamaño/mtime),
+  reutiliza un buffer de lectura por conexión y `upload_block_to_peer_cached`
+  construye `SendingPart`/`SendingPartI64` sin allocating intermedio extra.
+- Tests: **614** (+8: caché LRU/lectura concurrente/EOF y 4 de servicio de
+  reutilización sin reapertura, fichero modificado y cambio de path,
+  descompartir y lectura concurrente de dos peers); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release `v0.5.90`: pendiente de cierre documental tras CI/despliegue.

@@ -6,7 +6,7 @@
 //! snapshot, so `status`/`search` never block on the socket for long.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, TcpListener};
 use std::path::{Path, PathBuf};
@@ -37,8 +37,9 @@ use crate::downloader::{
     switch_peer_download_with_queue_callback, PrepareOutcome, QueuedPeerInfo,
 };
 use crate::obfuscation::random_client_material;
+use crate::open_files::{SharedOpenFileCache, DEFAULT_OPEN_SHARED_FILE_LIMIT};
 use crate::packet::Packet;
-use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, ServerCommand};
+use crate::protocol::{ClientCommand, ClientCommandExt, ProtocolType, ServerCommand, BLOCK_SIZE};
 use crate::reputation::{PeerReputation, ReputationStats};
 use crate::server::{
     is_high_id, parse_server_list, CallbackResponse, IdChange, LoginRequest, LowIdRetryHelper,
@@ -47,7 +48,7 @@ use crate::server::{
 use crate::shared::{SharedBlockStore, SharedDownload};
 use crate::tags::{TagId, TagValue};
 use crate::upload::{CreditLedger, UploadFairQueue, UploadPeer, UploadQueue, UploadSlot};
-use crate::uploader::upload_block_to_peer_shared;
+use crate::uploader::upload_block_to_peer_cached;
 
 /// Configuration of the background server connection.
 #[derive(Debug, Clone)]
@@ -299,6 +300,7 @@ pub struct Ed2kService {
     workers: Arc<Mutex<HashMap<[u8; 16], JoinHandle<()>>>>,
     shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
     shared_generation: Arc<AtomicU64>,
+    open_files: Arc<SharedOpenFileCache>,
     uploads: Arc<Mutex<UploadQueue>>,
     fair_uploads: Arc<Mutex<UploadFairQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
@@ -357,6 +359,7 @@ impl Ed2kService {
         let workers = Arc::new(Mutex::new(HashMap::new()));
         let shared = Arc::new(Mutex::new(HashMap::new()));
         let shared_generation = Arc::new(AtomicU64::new(1));
+        let open_files = Arc::new(SharedOpenFileCache::new(DEFAULT_OPEN_SHARED_FILE_LIMIT));
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
@@ -381,6 +384,8 @@ impl Ed2kService {
                 let listener_stop = Arc::clone(&stop);
                 let listener_config = config.clone();
                 let listener_shared = Arc::clone(&shared);
+                let listener_shared_generation = Arc::clone(&shared_generation);
+                let listener_open_files = Arc::clone(&open_files);
                 let listener_sources = Arc::clone(&sources);
                 let listener_uploads = Arc::clone(&uploads);
                 let listener_fair_uploads = Arc::clone(&fair_uploads);
@@ -396,6 +401,8 @@ impl Ed2kService {
                                 listener_stop,
                                 listener_config,
                                 listener_shared,
+                                listener_shared_generation,
+                                listener_open_files,
                                 listener_sources,
                                 listener_uploads,
                                 listener_fair_uploads,
@@ -460,6 +467,7 @@ impl Ed2kService {
             workers,
             shared,
             shared_generation,
+            open_files,
             uploads,
             fair_uploads,
             credits,
@@ -561,7 +569,8 @@ impl Ed2kService {
             shared.seed_part_hashes(part_hashes, metadata.len(), metadata.modified().ok());
         }
         lock(&self.shared).insert(file_hash, shared);
-        self.shared_generation.fetch_add(1, Ordering::Relaxed);
+        self.shared_generation.fetch_add(1, Ordering::Release);
+        self.open_files.invalidate(&file_hash);
         Ok(())
     }
 
@@ -580,8 +589,10 @@ impl Ed2kService {
                 metadata.modified().ok(),
             );
         }
-        lock(&self.shared).insert(shared.file_hash, shared);
-        self.shared_generation.fetch_add(1, Ordering::Relaxed);
+        let file_hash = shared.file_hash;
+        lock(&self.shared).insert(file_hash, shared);
+        self.shared_generation.fetch_add(1, Ordering::Release);
+        self.open_files.invalidate(&file_hash);
         Ok(())
     }
 
@@ -612,7 +623,8 @@ impl Ed2kService {
     /// Stops sharing `file_hash`.
     pub fn unshare_file(&self, file_hash: &[u8; 16]) {
         if lock(&self.shared).remove(file_hash).is_some() {
-            self.shared_generation.fetch_add(1, Ordering::Relaxed);
+            self.shared_generation.fetch_add(1, Ordering::Release);
+            self.open_files.invalidate(file_hash);
         }
     }
 
@@ -990,6 +1002,8 @@ fn upload_listener(
     stop: Arc<AtomicBool>,
     config: Ed2kConfig,
     shared: Arc<Mutex<HashMap<[u8; 16], SharedFile>>>,
+    shared_generation: Arc<AtomicU64>,
+    open_files: Arc<SharedOpenFileCache>,
     sources: Arc<Mutex<HashMap<[u8; 16], Vec<Source>>>>,
     uploads: Arc<Mutex<UploadQueue>>,
     fair_uploads: Arc<Mutex<UploadFairQueue>>,
@@ -1002,6 +1016,8 @@ fn upload_listener(
             Ok((stream, _)) => {
                 let config = config.clone();
                 let shared = Arc::clone(&shared);
+                let shared_generation = Arc::clone(&shared_generation);
+                let open_files = Arc::clone(&open_files);
                 let sources = Arc::clone(&sources);
                 let uploads = Arc::clone(&uploads);
                 let fair_uploads = Arc::clone(&fair_uploads);
@@ -1015,6 +1031,8 @@ fn upload_listener(
                             stream,
                             &config,
                             &shared,
+                            &shared_generation,
+                            &open_files,
                             &sources,
                             &uploads,
                             &fair_uploads,
@@ -1117,6 +1135,8 @@ fn handle_upload_peer(
     stream: std::net::TcpStream,
     config: &Ed2kConfig,
     shared: &Mutex<HashMap<[u8; 16], SharedFile>>,
+    shared_generation: &AtomicU64,
+    open_files: &SharedOpenFileCache,
     sources: &Mutex<HashMap<[u8; 16], Vec<Source>>>,
     uploads: &Mutex<UploadQueue>,
     fair_uploads: &Mutex<UploadFairQueue>,
@@ -1180,27 +1200,33 @@ fn handle_upload_peer(
         })
         .unwrap_or_else(|| "peer".to_string());
     let mut requested: Option<[u8; 16]> = None;
+    let mut read_scratch = Vec::with_capacity(BLOCK_SIZE as usize);
 
     loop {
         let next_block = { lock(fair_uploads).try_next_block(&user_hash) };
         if let Some(block) = next_block {
-            let shared_file = { lock(shared).get(&block.file_hash).cloned() };
-            let result = match shared_file {
-                Some(shared_file) => match File::open(&shared_file.path) {
-                    Ok(mut file) => upload_block_to_peer_shared(
-                        &mut connection,
-                        uploads,
-                        credits,
-                        &user_hash,
-                        &mut file,
-                        block,
-                    ),
-                    Err(error) => Err(error),
-                },
-                None => Err(io::Error::new(
+            let generation = shared_generation.load(Ordering::Acquire);
+            let open = open_files.acquire(&block.file_hash, generation, || {
+                let guard = lock(shared);
+                guard
+                    .get(&block.file_hash)
+                    .map(|entry| (entry.path.clone(), entry.size))
+            });
+            let result = match open {
+                Ok(Some(shared_file)) => upload_block_to_peer_cached(
+                    &mut connection,
+                    uploads,
+                    credits,
+                    &user_hash,
+                    &shared_file,
+                    block,
+                    &mut read_scratch,
+                ),
+                Ok(None) => Err(io::Error::new(
                     io::ErrorKind::NotFound,
                     "shared upload file is no longer registered",
                 )),
+                Err(error) => Err(error),
             };
             match result {
                 Ok(sent) => {
@@ -3914,6 +3940,7 @@ mod tests {
     use crate::server::SearchRequest;
     use crate::tags::{Tag, TagId, TagValue};
     use crate::upload::MAX_BLOCK_REQUESTS;
+    use std::fs::File;
     use std::io::Read;
     use std::net::TcpListener;
 
@@ -4769,6 +4796,8 @@ mod tests {
             hash,
             vec![Source::plain(requester_ip, requester_port), known],
         )])));
+        let shared_generation = Arc::new(AtomicU64::new(1));
+        let open_files = Arc::new(SharedOpenFileCache::default());
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
@@ -4780,6 +4809,8 @@ mod tests {
                 stream,
                 &config,
                 &shared,
+                &shared_generation,
+                &open_files,
                 &sources,
                 &uploads,
                 &fair_uploads,
@@ -5384,6 +5415,228 @@ mod tests {
             || service.uploaded_for_file(&hash) == data.len() as u64
         ));
         assert_eq!(service.uploaded_bytes(), data.len() as u64);
+        drop(service);
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn send_upload_start_and_request(
+        connection: &mut Connection,
+        hash: [u8; 16],
+        range: (u32, u32),
+    ) {
+        connection
+            .send(&StartUploadRequest { file_hash: hash }.to_packet())
+            .unwrap();
+        assert_eq!(
+            connection.recv().unwrap().command,
+            ClientCommand::AcceptUploadRequest as u8
+        );
+        connection
+            .send(
+                &BlockRequest {
+                    file_hash: hash,
+                    blocks: vec![range],
+                }
+                .to_packet(),
+            )
+            .unwrap();
+    }
+
+    fn recv_upload_payload(connection: &mut Connection, expected: usize) -> Vec<u8> {
+        let mut received = Vec::new();
+        while received.len() < expected {
+            let packet = connection.recv().unwrap();
+            if packet.command != ClientCommand::SendingPart as u8 {
+                continue;
+            }
+            let part = SendingPart::parse(&packet.payload).unwrap();
+            received.extend_from_slice(&part.data);
+        }
+        received
+    }
+
+    #[test]
+    fn upload_blocks_reuse_open_file_cache_without_reopening() {
+        let hash = [0x98; 16];
+        let block = BLOCK_SIZE as usize;
+        let data: Vec<u8> = (0..block + 1024).map(|i| (i * 31 + 9) as u8).collect();
+        let path = upload_test_path("open-file-cache");
+        std::fs::write(&path, &data).unwrap();
+        let (service, addr) = start_upload_test_service();
+        service
+            .share_file(hash, "cached-open.bin", data.len() as u64, path.clone())
+            .unwrap();
+        assert!(service.open_files.is_empty());
+
+        let mut connection = accept_upload_client(addr, [0x71; 16]);
+        send_upload_start_and_request(&mut connection, hash, (0, data.len() as u32));
+        let received = recv_upload_payload(&mut connection, data.len());
+        assert_eq!(received, data);
+        assert!(wait_for(
+            || service.uploaded_for_file(&hash) == data.len() as u64
+        ));
+        assert!(service.open_files.contains(&hash));
+        assert_eq!(service.open_files.len(), 1);
+        assert_eq!(service.open_files.open_count(), 1);
+        assert_eq!(service.open_files.hit_count(), 1);
+
+        drop(connection);
+        drop(service);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn upload_cache_invalidates_on_changed_file_and_path() {
+        let hash = [0x99; 16];
+        let path_a = upload_test_path("open-file-change-a");
+        let path_b = upload_test_path("open-file-change-b");
+        let data_a = vec![0x31u8; 1024];
+        let changed_a = vec![0x42u8; 1200];
+        let data_b = vec![0x53u8; 768];
+        std::fs::write(&path_a, &data_a).unwrap();
+        std::fs::write(&path_b, &data_b).unwrap();
+        let (service, addr) = start_upload_test_service();
+        service
+            .share_file(
+                hash,
+                "changed-cache.bin",
+                data_a.len() as u64,
+                path_a.clone(),
+            )
+            .unwrap();
+        let mut connection = accept_upload_client(addr, [0x72; 16]);
+        send_upload_start_and_request(&mut connection, hash, (0, 256));
+        assert_eq!(recv_upload_payload(&mut connection, 256), vec![0x31u8; 256]);
+        assert_eq!(service.open_files.open_count(), 1);
+
+        // Replacing the file contents behind the cache (size + mtime change)
+        // reopens it before serving the next block.
+        std::fs::write(&path_a, &changed_a).unwrap();
+        connection
+            .send(
+                &BlockRequest {
+                    file_hash: hash,
+                    blocks: vec![(0, 256)],
+                }
+                .to_packet(),
+            )
+            .unwrap();
+        assert_eq!(recv_upload_payload(&mut connection, 256), vec![0x42u8; 256]);
+        assert_eq!(service.open_files.open_count(), 2);
+
+        // Re-sharing the hash with a different path invalidates immediately.
+        service
+            .share_file(
+                hash,
+                "changed-cache.bin",
+                data_b.len() as u64,
+                path_b.clone(),
+            )
+            .unwrap();
+        assert!(!service.open_files.contains(&hash));
+        connection
+            .send(
+                &BlockRequest {
+                    file_hash: hash,
+                    blocks: vec![(0, 256)],
+                }
+                .to_packet(),
+            )
+            .unwrap();
+        assert_eq!(recv_upload_payload(&mut connection, 256), vec![0x53u8; 256]);
+        assert_eq!(service.open_files.open_count(), 3);
+
+        drop(connection);
+        drop(service);
+        let _ = std::fs::remove_file(path_a);
+        let _ = std::fs::remove_file(path_b);
+    }
+
+    #[test]
+    fn unshare_invalidates_cached_open_file_and_stops_upload() {
+        let hash = [0x9A; 16];
+        let data = vec![0x61u8; 1024];
+        let path = upload_test_path("open-file-unshare");
+        std::fs::write(&path, &data).unwrap();
+        let (service, addr) = start_upload_test_service();
+        service
+            .share_file(hash, "unshared.bin", data.len() as u64, path.clone())
+            .unwrap();
+        let mut connection = accept_upload_client(addr, [0x73; 16]);
+        send_upload_start_and_request(&mut connection, hash, (0, 128));
+        assert_eq!(recv_upload_payload(&mut connection, 128), vec![0x61u8; 128]);
+        assert!(wait_for(|| service.uploaded_for_file(&hash) == 128));
+        assert!(service.open_files.contains(&hash));
+
+        service.unshare_file(&hash);
+        assert!(!service.open_files.contains(&hash));
+        connection
+            .send(
+                &BlockRequest {
+                    file_hash: hash,
+                    blocks: vec![(0, 128)],
+                }
+                .to_packet(),
+            )
+            .unwrap();
+        assert!(connection.recv().is_err());
+        assert_eq!(service.uploaded_for_file(&hash), 128);
+        assert_eq!(service.uploaded_bytes(), 128);
+
+        drop(connection);
+        drop(service);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn concurrent_upload_peers_share_cached_open_file() {
+        let hash = [0x9B; 16];
+        let block = BLOCK_SIZE as usize;
+        let data: Vec<u8> = (0..block * 2).map(|i| (i * 13 + 5) as u8).collect();
+        let path = upload_test_path("open-file-concurrent");
+        std::fs::write(&path, &data).unwrap();
+        let (service, addr) = start_upload_test_service();
+        service
+            .share_file(hash, "concurrent.bin", data.len() as u64, path.clone())
+            .unwrap();
+        let generation = service.shared_generation.load(Ordering::Acquire);
+        service
+            .open_files
+            .acquire(&hash, generation, || {
+                Some((path.clone(), data.len() as u64))
+            })
+            .unwrap()
+            .expect("prewarmed open file");
+        assert_eq!(service.open_files.open_count(), 1);
+
+        let expected = data[block..block + 4096].to_vec();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let mut peers = Vec::new();
+        for id in 0u8..2 {
+            let expected = expected.clone();
+            let barrier = Arc::clone(&barrier);
+            peers.push(thread::spawn(move || {
+                let mut connection = accept_upload_client(addr, [id + 0x80; 16]);
+                send_upload_start_and_request(
+                    &mut connection,
+                    hash,
+                    (block as u32, (block + 4096) as u32),
+                );
+                barrier.wait();
+                assert_eq!(
+                    recv_upload_payload(&mut connection, expected.len()),
+                    expected
+                );
+            }));
+        }
+        for peer in peers {
+            peer.join().unwrap();
+        }
+        assert_eq!(service.open_files.open_count(), 1);
+        assert!(service.open_files.hit_count() >= 2);
+        assert!(wait_for(
+            || service.uploaded_for_file(&hash) == (4096 * 2) as u64
+        ));
         drop(service);
         let _ = std::fs::remove_file(path);
     }
@@ -6842,6 +7095,8 @@ mod tests {
         let config = Ed2kConfig::new("127.0.0.1:1".parse().unwrap());
         let shared = Arc::new(Mutex::new(HashMap::new()));
         let sources = Arc::new(Mutex::new(HashMap::new()));
+        let shared_generation = Arc::new(AtomicU64::new(1));
+        let open_files = Arc::new(SharedOpenFileCache::default());
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
@@ -6856,6 +7111,8 @@ mod tests {
                 stream,
                 &config,
                 &shared,
+                &shared_generation,
+                &open_files,
                 &sources,
                 &uploads,
                 &fair_uploads,
@@ -7223,6 +7480,8 @@ mod reputation_integration_tests {
         shared_file.rating = 4;
         let shared = Arc::new(Mutex::new(HashMap::from([(hash, shared_file)])));
         let sources = Arc::new(Mutex::new(HashMap::new()));
+        let shared_generation = Arc::new(AtomicU64::new(1));
+        let open_files = Arc::new(SharedOpenFileCache::default());
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
@@ -7234,6 +7493,8 @@ mod reputation_integration_tests {
                 stream,
                 &config,
                 &shared,
+                &shared_generation,
+                &open_files,
                 &sources,
                 &uploads,
                 &fair_uploads,

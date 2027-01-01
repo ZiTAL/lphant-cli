@@ -1,12 +1,15 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.89` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **606 tests** en `main`; **cola de
-> optimización OPT-* reabierta** con `OPT-HASHSET-CACHE` completada (caché de
+> Estado actual (2027-01-01): release `v0.5.90` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **614 tests** en `main`; **cola de
+> optimización OPT-* reabierta** con `OPT-HASHSET-CACHE` y
+> `OPT-OPEN-FILES-PREAD` completadas (caché de
 > MD4 de partes por fichero compartido, sidecar `LPHFSH2` compatible con
 > `LPHFSH1`, invalidación por path/tamaño/mtime y respuesta
-> `OP_HASHSETREQUEST` sin releer el fichero) y 6 tareas `- [ ]` pendientes en
-> `NEXT.md` (`OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`,
+> `OP_HASHSETREQUEST` sin releer el fichero; caché LRU de ficheros
+> compartidos abiertos con `pread`/`read_at`, invalidación al
+> descompartir/cambiar fichero y buffer de lectura reutilizado) y 5 tareas
+> `- [ ]` pendientes en `NEXT.md` (`OPT-UPLOAD-STATS-DEBOUNCE`,
 > `OPT-MD4-FAST`, `OPT-WEB-SSE-POLL`, `OPT-WATCH-INOTIFY` y
 > `OPT-FINAL-VERIFY-2`). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
 > `OPT-TOKIO-WORKERS`, `OPT-CONTROL-RETRY`, `OPT-TICK-BT-SNAPSHOT`,
@@ -84,7 +87,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.89>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.90>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -618,6 +621,24 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.90 — caché LRU de ficheros compartidos abiertos (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.90` y cierre documental;
+  **614 tests** en `main`; tag anotado `v0.5.90` publicado; tarea
+  `OPT-OPEN-FILES-PREAD` completada y quedan 5 tareas `- [ ]` activas en
+  `NEXT.md`.
+- **Cambio**: nuevo `SharedOpenFileCache` LRU (16 entradas) en
+  `Ed2kService` con `SharedOpenFile::read_exact_at` (`pread`/`read_at` en
+  Unix), validación de path/tamaño/mtime, invalidación en
+  `share_file`/`share_download`/`unshare_file`, `upload_block_to_peer_cached`
+  con buffer de lectura reutilizado por conexión y sin clonar `SharedFile`
+  ni abrir el fichero por bloque.
+- **Tests**: **614** (+8: 4 de caché LRU/lectura concurrente/LRU/EOF y 4 de
+  servicio de reutilización, fichero modificado y cambio de path,
+  descompartir y peers concurrentes); `fmt`/tests/`./tests/all.sh`/`clippy
+  -D warnings` verdes.
+- **Release**: `v0.5.90`: pendiente de cierre documental tras CI/despliegue.
 
 ## Handoff post-v0.5.89 — caché de hasheset eDonkey (2027-01-01)
 
