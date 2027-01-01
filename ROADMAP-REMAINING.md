@@ -1934,5 +1934,14 @@ release/tag/publicación o decisión de producto, el agente imprime
 - `git ls-files rust/` vacío (`rust/` no trackeado); todo el código de
   producción del workspace tiene tests y `./tests/all.sh` + `clippy
   -D warnings` verdes.
-- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `165e4a0f0294da7a0dae07bc19e1ef6a12c1720bfd96008205bb8b775eb1c021`); release
-  `v0.5.81` publicada en GitHub.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `165e4a0f0294da7a0dae07bc19e1ef6a12c1720bfd96008205bb8b775eb1c021`);
+  release `v0.5.81` publicada en GitHub (commit `79741fa`, tag anotado), CI
+  verde `53135749826`.
+- `opi5` (ARM64) actualizado a `0.5.81` (SHA-256
+  `8c7205b61f88951f63cd1393b57ff90de9258bc8b8f6df28770d617f52be8d70`,
+  backup `prev90`): servicio activo, web 302 `/login` (IPv4/IPv6),
+  `config.xml` intacto (`IPFilterEnabled=False`), `HighID: True`, `Shared
+  offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free: 399.82
+  GB`, `Write limit: unlimited`, `lphant_status` por MCP OK, backups podados
+  prev89/prev90.

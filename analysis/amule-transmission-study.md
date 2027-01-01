@@ -120,5 +120,6 @@ Auditoría final (2027-01-01): todos los puntos anteriores tienen tests
 unitarios/mock; `./tests/all.sh` y `clippy -D warnings` en verde con **585
 tests**; `/metrics`, `/api/v1/status` y `/api/v1/config` verificados de forma
 autenticada sobre instancia local y `lphant_status` por MCP verificado contra
-`opi5` (`v0.5.80`, backups podados a 2). No quedan tareas `- [ ]` en la cola
-activa de `NEXT.md` ni código de producción sin cobertura en el workspace.
+`opi5` (`v0.5.81`, backups podados a 2, `config.xml` intacto). No quedan
+tareas `- [ ]` en la cola activa de `NEXT.md` ni código de producción sin
+cobertura en el workspace.

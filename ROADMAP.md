@@ -602,17 +602,23 @@ verde).
 
 ## Handoff post-v0.5.81 — cierre final del roadmap (2027-01-01)
 
-- **Repositorio**: `main` con la release `v0.5.81` (tag anotado `v0.5.81`) y
-  cierre documental; **585 tests** en `main`; cola activa de `NEXT.md` vacía.
+- **Repositorio**: `main` con la release `v0.5.81` (commit `79741fa`, CI
+  verde `53135749826`) y cierre documental; **585 tests** en `main`; tag
+  anotado `v0.5.81` publicado; cola activa de `NEXT.md` vacía.
 - **Release**: `v0.5.81` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz`; auditoría final del roadmap: documentación
-  coherente, `analysis/amule-transmission-study.md` actualizado, `status`/
-  `/metrics`/API `/api/v1` y MCP verificados, `rust/` no trackeado.
-- **`opi5`**: binario ARM64 `0.5.81` desplegado con `config.xml` intacto
-  (`IPFilterEnabled=False`, SHA-256
+  `lphant-engine-20270101.tar.gz` (SHA-256
+  `165e4a0f0294da7a0dae07bc19e1ef6a12c1720bfd96008205bb8b775eb1c021`);
+  auditoría final del roadmap: documentación coherente,
+  `analysis/amule-transmission-study.md` actualizado, `status`/`/metrics`/API
+  `/api/v1` y MCP verificados, `rust/` no trackeado.
+- **`opi5`**: binario ARM64 `0.5.81` desplegado (SHA-256
+  `8c7205b61f88951f63cd1393b57ff90de9258bc8b8f6df28770d617f52be8d70`,
+  backup `prev90`) con `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
   `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
-  `lphant.service` activo, web 302 `/login`, `lphant_status` por MCP OK;
-  backups podados a 2. **Roadmap completado; no quedan tareas pendientes.**
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `HighID: True`,
+  `Shared offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free:
+  399.82 GB`, `Write limit: unlimited` y `lphant_status` por MCP OK; backups
+  podados prev89/prev90. **Roadmap completado; no quedan tareas pendientes.**
 
 ## Handoff post-v0.5.80 — estado para el siguiente agente (2027-01-01)
 
