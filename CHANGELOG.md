@@ -19,7 +19,19 @@ borrados, renombrados y modificaciones.
   `bt_watch_dir_backoff_detects_add_change_rename_and_remove`); `fmt`/tests/
   `./tests/all.sh`/`clippy -D warnings` verdes.
 
-- Release `v0.5.94`: pendiente de cierre documental tras CI/despliegue.
+- Release: `v0.5.94` publicada en GitHub (commit `d6d1891`, tag anotado,
+  CI verde `53206490790`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `0da5c038ebc353a9c74759df9d306cea8aa3361ecc2117cecf51bbfa062a2de3`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `4d687da209b5735b71f123effdb679ce8c38cfdccba612892039c84d1a6143fd`,
+  backups binario prev102/prev103 y config prev100/prev101, podados a 2),
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `config.xml`
+  intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
+  `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.31
+  GB`, `Write limit: unlimited`).
 
 ## 0.5.93 — 2027-01-01
 

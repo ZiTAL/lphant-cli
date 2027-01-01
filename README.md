@@ -47,7 +47,7 @@ asentarse, 4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
 (la cola activa actual tiene 6 tareas `OPT-*` pendientes). Con **603 tests**
 en verde.
 
-En `0.5.94` (release pendiente de cierre documental) `SharedFolders` y
+En `0.5.94` (release publicada en GitHub el 2027-01-01) `SharedFolders` y
 `BTWatchDir` usan un backoff adaptativo de sondeo como fallback (2 s al
 principio, duplicándose hasta 30 s sin cambios y volviendo a 2 s al detectar
 altas, borrados, renombrados o modificaciones), sin dependencias nuevas y

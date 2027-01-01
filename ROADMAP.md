@@ -1,7 +1,7 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.94` pendiente de cierre
-> documental tras CI/despliegue en `opi5` (ARM64); **623 tests** en `main`;
+> Estado actual (2027-01-01): release `v0.5.94` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **623 tests** en `main`;
 > **cola de optimización OPT-*** con `OPT-HASHSET-CACHE`,
 > `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST`,
 > `OPT-WEB-SSE-POLL` y `OPT-WATCH-INOTIFY` completadas (caché de
@@ -628,9 +628,10 @@ verde).
 
 ## Handoff post-v0.5.94 — backoff adaptativo de vigilancia (2027-01-01)
 
-- **Repositorio**: `main` con la release `v0.5.94` pendiente de cierre
-  documental; **623 tests** en `main`; tarea `OPT-WATCH-INOTIFY` completada y
-  queda 1 tarea `- [ ]` activa (`OPT-FINAL-VERIFY-2`) en `NEXT.md`.
+- **Repositorio**: `main` con la release `v0.5.94` publicada y el cierre
+  documental; **623 tests** en `main`; tag anotado `v0.5.94` publicado; tarea
+  `OPT-WATCH-INOTIFY` completada y queda 1 tarea `- [ ]` activa
+  (`OPT-FINAL-VERIFY-2`) en `NEXT.md`.
 - **Cambio**: `WatchBackoff` adaptativo (2 s → 4 → 8 → 16 → 30 s sin cambios,
   reset a 2 s en altas/borrados/renombrados/modificaciones y al cambiar
   `SharedFolders`/`BTWatchDir`/`BTAutoaddTorrents`) aplicado a
@@ -640,7 +641,19 @@ verde).
   `shared_folders_watch_backs_off_and_resets_on_changes` y
   `bt_watch_dir_backoff_detects_add_change_rename_and_remove`);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- **Release**: `v0.5.94`: pendiente de cierre documental tras CI/despliegue.
+- **Release**: `v0.5.94` publicada en GitHub (commit `d6d1891`, tag anotado,
+  CI verde `53206490790`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `0da5c038ebc353a9c74759df9d306cea8aa3361ecc2117cecf51bbfa062a2de3`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `4d687da209b5735b71f123effdb679ce8c38cfdccba612892039c84d1a6143fd`,
+  backups binario prev102/prev103 y config prev100/prev101): servicio activo,
+  web 302 `/login` (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`, `Kad
+  shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.31 GB`,
+  `Write limit: unlimited`).
 
 ## Handoff post-v0.5.93 — SSE incremental en Home/Files (2027-01-01)
 

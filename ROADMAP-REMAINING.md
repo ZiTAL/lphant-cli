@@ -11,7 +11,7 @@ optimización `OPT-*` de `NEXT.md` tiene `OPT-HASHSET-CACHE`,
 `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST`,
 `OPT-WEB-SSE-POLL` y `OPT-WATCH-INOTIFY` completadas y 1 tarea activa
 pendiente (`OPT-FINAL-VERIFY-2`). Última release: **`v0.5.94`**
-pendiente de cierre documental tras CI/despliegue, con **623 tests** en
+publicada en GitHub y desplegada en `opi5` (ARM64), con **623 tests** en
 `main`,
 `./tests/all.sh`, `fmt` y `clippy -D warnings` verdes;
 `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por tipo)
@@ -2343,4 +2343,16 @@ release/tag/publicación o decisión de producto, el agente imprime
   `shared_folders_watch_backs_off_and_resets_on_changes` y
   `bt_watch_dir_backoff_detects_add_change_rename_and_remove`);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Release `v0.5.94`: pendiente de cierre documental tras CI/despliegue.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `0da5c038ebc353a9c74759df9d306cea8aa3361ecc2117cecf51bbfa062a2de3`);
+  release `v0.5.94` publicada en GitHub (commit `d6d1891`, tag anotado), CI
+  verde `53206490790`.
+- `opi5` (ARM64) actualizado a `0.5.94` (SHA-256
+  `4d687da209b5735b71f123effdb679ce8c38cfdccba612892039c84d1a6143fd`,
+  backups binario prev102/prev103 y config prev100/prev101): servicio activo,
+  web 302 `/login` (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
+  `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.31
+  GB`, `Write limit: unlimited`); backups podados a 2 por tipo.

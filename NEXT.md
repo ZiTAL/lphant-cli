@@ -307,6 +307,28 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.94 (2027-01-01)
+- Release `v0.5.94` publicada en GitHub (commit `d6d1891`, tag anotado,
+  CI verde `53206490790`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `0da5c038ebc353a9c74759df9d306cea8aa3361ecc2117cecf51bbfa062a2de3`);
+  tarea OPT-WATCH-INOTIFY completada (backoff adaptativo de sondeo para
+  `SharedFolders` y `BTWatchDir` de 2 s a 30 s sin cambios y vuelta a 2 s en
+  altas/borrados/renombrados/modificaciones, sin inotify ni dependencias
+  nuevas; 623 tests). Queda 1 tarea `- [ ]` activa en la cola
+  (`OPT-FINAL-VERIFY-2`).
+- `opi5` (ARM64) actualizado a `0.5.94` (SHA-256
+  `4d687da209b5735b71f123effdb679ce8c38cfdccba612892039c84d1a6143fd`,
+  backups binario prev102/prev103 y config prev100/prev101): servicio activo,
+  web 302 `/login` (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`, `Kad
+  shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.31 GB`,
+  `Write limit: unlimited`, `Startup diag: shared cache exact=4 grace=1 miss=0
+  deferred=0; hashed 0 in 0 ns; bt restore 34.5 ms (1 torrent(s), state
+  initializing=1, settled 245.8 ms)`); backups podados a 2 por tipo.
+
 ### Cierre v0.5.93 (2027-01-01)
 - Release `v0.5.93` publicada en GitHub (commit `cd48692`, tag anotado,
   CI verde `53205481090`) con paquete `lphant-engine-20270101.tar.gz`
