@@ -7,12 +7,12 @@ build OK.
 Estado actual (2027-01-01): T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
 posterior (web, red, API, métricas, doble pila, A4AF, auditoría final y
 primera ronda de optimización) están completadas. La nueva cola de
-optimización `OPT-*` de `NEXT.md` tiene `OPT-HASHSET-CACHE` y
-`OPT-OPEN-FILES-PREAD` completadas y 5
-tareas activas pendientes (`OPT-UPLOAD-STATS-DEBOUNCE`,
-`OPT-MD4-FAST`, `OPT-WEB-SSE-POLL`, `OPT-WATCH-INOTIFY` y
-`OPT-FINAL-VERIFY-2`). Última release: **`v0.5.90`** publicada en GitHub y
-desplegada en `opi5` (ARM64), con **614 tests** en `main`,
+optimización `OPT-*` de `NEXT.md` tiene `OPT-HASHSET-CACHE`,
+`OPT-OPEN-FILES-PREAD` y `OPT-UPLOAD-STATS-DEBOUNCE` completadas y 4
+tareas activas pendientes (`OPT-MD4-FAST`, `OPT-WEB-SSE-POLL`,
+`OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). Última release: **`v0.5.91`**
+publicada en GitHub y desplegada en `opi5` (ARM64), con **616 tests** en
+`main`,
 `./tests/all.sh`, `fmt` y `clippy -D warnings` verdes;
 `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por tipo)
 verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/` no
@@ -2236,3 +2236,19 @@ release/tag/publicación o decisión de producto, el agente imprime
   `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
   `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.47
   GB`, `Write limit: unlimited`); backups podados a 2 por tipo.
+
+## CS. OPT-UPLOAD-STATS-DEBOUNCE (2027-01-01) — [x]
+
+- `Ed2kService` sustituye el mapa de contadores por un `UploadStats` en
+  memoria compartido: cada bloque de subida solo suma bytes y marca `dirty`;
+  no se escribe ni renombra `uploaded.stats` por bloque.
+- El listener de subidas (bucle de 50 ms) y el propio bloque llaman a
+  `flush_if_due(now)` con `UPLOAD_STATS_FLUSH_INTERVAL` de 1 s (campo interno
+  `Ed2kConfig::upload_stats_flush_interval` para tests deterministas), y
+  `Drop` fuerza `flush()` al parar el servicio para no perder contadores;
+  `uploaded_for_file` lee la caché en memoria y el arranque recarga el fichero.
+- Tests: **616** (+2: debounce/intervalo/recarga sin duplicar y volcado
+  periódico con servicio en marcha; `serves_shared_files` verifica que no se
+  escribe por bloque y que al parar se persiste); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release `v0.5.91`: pendiente de cierre documental tras CI/despliegue.

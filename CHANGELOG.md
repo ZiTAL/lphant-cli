@@ -1,3 +1,25 @@
+## 0.5.91 — 2027-01-01
+
+Release que difiere en memoria la persistencia de los contadores
+`uploaded.stats` de subida eDonkey y los vuelca cada segundo o al detener el
+servicio, sin escribir el fichero tras cada bloque.
+
+### Changed
+- `Ed2kService` agrupa los contadores por fichero en `UploadStats`: cada
+  bloque de subida solo suma bytes bajo lock y marca el estado como sucio; el
+  listener de subidas (bucle de 50 ms) y el propio bloque vuelcan
+  `uploaded.stats` con escritura temporal + rename como máximo una vez por
+  `upload_stats_flush_interval` (1 s por defecto), y `Drop` fuerza el volcado
+  final para no perder contadores al parar el servicio.
+- Nuevo campo interno `Ed2kConfig::upload_stats_flush_interval` (default 1 s)
+  para tests deterministas; `uploaded_for_file` consulta la caché en memoria.
+- Tests: **616** (+2: debounce/volcado al vencer el intervalo, recarga sin
+  duplicar contadores y volcado periódico con el servicio en marcha;
+  `serves_shared_files` verifica que no se escribe por bloque y que al parar
+  se persiste); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+
+- Release `v0.5.91`: pendiente de cierre documental tras CI/despliegue.
+
 ## 0.5.90 — 2027-01-01
 
 Release que mantiene abiertos en caché LRU los ficheros compartidos eDonkey

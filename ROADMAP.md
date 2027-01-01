@@ -1,17 +1,18 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.90` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **614 tests** en `main`; **cola de
-> optimización OPT-* reabierta** con `OPT-HASHSET-CACHE` y
-> `OPT-OPEN-FILES-PREAD` completadas (caché de
+> Estado actual (2027-01-01): release `v0.5.91` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **616 tests** en `main`; **cola de
+> optimización OPT-* reabierta** con `OPT-HASHSET-CACHE`,
+> `OPT-OPEN-FILES-PREAD` y `OPT-UPLOAD-STATS-DEBOUNCE` completadas (caché de
 > MD4 de partes por fichero compartido, sidecar `LPHFSH2` compatible con
 > `LPHFSH1`, invalidación por path/tamaño/mtime y respuesta
 > `OP_HASHSETREQUEST` sin releer el fichero; caché LRU de ficheros
 > compartidos abiertos con `pread`/`read_at`, invalidación al
-> descompartir/cambiar fichero y buffer de lectura reutilizado) y 5 tareas
-> `- [ ]` pendientes en `NEXT.md` (`OPT-UPLOAD-STATS-DEBOUNCE`,
-> `OPT-MD4-FAST`, `OPT-WEB-SSE-POLL`, `OPT-WATCH-INOTIFY` y
-> `OPT-FINAL-VERIFY-2`). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
+> descompartir/cambiar fichero y buffer de lectura reutilizado; contadores de
+> subida en memoria con volcado debounced de `uploaded.stats` y flush al
+> parar) y 4 tareas
+> `- [ ]` pendientes en `NEXT.md` (`OPT-MD4-FAST`, `OPT-WEB-SSE-POLL`,
+> `OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
 > `OPT-TOKIO-WORKERS`, `OPT-CONTROL-RETRY`, `OPT-TICK-BT-SNAPSHOT`,
 > `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX` completadas: verificación final en
 > `opi5` (12 hilos/4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
@@ -87,7 +88,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.90>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.91>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -621,6 +622,23 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.91 — debounce de `uploaded.stats` eDonkey (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.91` y cierre documental;
+  **616 tests** en `main`; tag anotado `v0.5.91` publicado; tarea
+  `OPT-UPLOAD-STATS-DEBOUNCE` completada y quedan 4 tareas `- [ ]` activas en
+  `NEXT.md`.
+- **Cambio**: `UploadStats` agrupa los contadores por fichero en memoria; los
+  bloques de subida solo acumulan y el listener de subidas vuelca
+  `uploaded.stats` con tmp+rename como mucho una vez por intervalo (1 s por
+  defecto, campo interno `Ed2kConfig::upload_stats_flush_interval`), forzando
+  el flush en `Drop` al parar el servicio.
+- **Tests**: **616** (+2: debounce/intervalo/recarga y volcado periódico con
+  servicio activo; `serves_shared_files` comprueba ausencia de escritura por
+  bloque y persistencia al parar); `fmt`/tests/`./tests/all.sh`/`clippy
+  -D warnings` verdes.
+- **Release**: `v0.5.91`: pendiente de cierre documental tras CI/despliegue.
 
 ## Handoff post-v0.5.90 — caché LRU de ficheros compartidos abiertos (2027-01-01)
 

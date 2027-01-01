@@ -80,6 +80,8 @@ pub struct Ed2kConfig {
     pub preallocate_files: bool,
     /// Optional file used to persist per-file uploaded byte counters.
     pub upload_stats_path: Option<PathBuf>,
+    /// Minimum interval between debounced `uploaded.stats` flushes.
+    pub upload_stats_flush_interval: Duration,
     /// Maximum sources kept per file (0 = unlimited).
     pub max_sources_per_file: usize,
     /// Shared IP filter/blocklist applied to servers and peers.
@@ -104,6 +106,7 @@ impl Ed2kConfig {
             write_limiter: None,
             preallocate_files: false,
             upload_stats_path: None,
+            upload_stats_flush_interval: UPLOAD_STATS_FLUSH_INTERVAL,
             max_sources_per_file: 20,
             ip_filter: None,
         }
@@ -304,7 +307,7 @@ pub struct Ed2kService {
     uploads: Arc<Mutex<UploadQueue>>,
     fair_uploads: Arc<Mutex<UploadFairQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
-    file_uploaded: Arc<Mutex<HashMap<[u8; 16], u64>>>,
+    upload_stats: Arc<Mutex<UploadStats>>,
     listen_addr: Option<SocketAddr>,
     commands: Sender<Command>,
     stop: Arc<AtomicBool>,
@@ -363,13 +366,10 @@ impl Ed2kService {
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
-        let file_uploaded = Arc::new(Mutex::new(
-            config
-                .upload_stats_path
-                .as_deref()
-                .map(load_upload_stats)
-                .unwrap_or_default(),
-        ));
+        let upload_stats = Arc::new(Mutex::new(UploadStats::new(
+            config.upload_stats_path.clone(),
+            config.upload_stats_flush_interval,
+        )));
         let (commands, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -390,7 +390,7 @@ impl Ed2kService {
                 let listener_uploads = Arc::clone(&uploads);
                 let listener_fair_uploads = Arc::clone(&fair_uploads);
                 let listener_credits = Arc::clone(&credits);
-                let listener_file_uploaded = Arc::clone(&file_uploaded);
+                let listener_upload_stats = Arc::clone(&upload_stats);
                 let listener_reputation = Arc::clone(&reputation);
                 listener_thread = Some(
                     thread::Builder::new()
@@ -407,7 +407,7 @@ impl Ed2kService {
                                 listener_uploads,
                                 listener_fair_uploads,
                                 listener_credits,
-                                listener_file_uploaded,
+                                listener_upload_stats,
                                 listener_reputation,
                             )
                         })?,
@@ -471,7 +471,7 @@ impl Ed2kService {
             uploads,
             fair_uploads,
             credits,
-            file_uploaded,
+            upload_stats,
             listen_addr,
             commands,
             stop,
@@ -653,10 +653,7 @@ impl Ed2kService {
 
     /// Total bytes uploaded for one shared file.
     pub fn uploaded_for_file(&self, file_hash: &[u8; 16]) -> u64 {
-        lock(&self.file_uploaded)
-            .get(file_hash)
-            .copied()
-            .unwrap_or(0)
+        lock(&self.upload_stats).uploaded_for(file_hash)
     }
 
     /// Drains the progress events produced by the transfer workers.
@@ -923,6 +920,8 @@ impl Drop for Ed2kService {
         if let Some(thread) = self.listener_thread.take() {
             let _ = thread.join();
         }
+        // Persist any debounced upload counters before returning.
+        lock(&self.upload_stats).flush();
         // Bound shutdown: workers may be blocked on a peer read (up to
         // `peer_read_timeout`). Give them a short grace period and detach
         // any straggler; their cancel flag is already set, so they stop
@@ -1008,10 +1007,11 @@ fn upload_listener(
     uploads: Arc<Mutex<UploadQueue>>,
     fair_uploads: Arc<Mutex<UploadFairQueue>>,
     credits: Arc<Mutex<CreditLedger>>,
-    file_uploaded: Arc<Mutex<HashMap<[u8; 16], u64>>>,
+    upload_stats: Arc<Mutex<UploadStats>>,
     reputation: Arc<Mutex<PeerReputation>>,
 ) {
     while !stop.load(Ordering::Relaxed) {
+        lock(&upload_stats).flush_if_due(Instant::now());
         match listener.accept() {
             Ok((stream, _)) => {
                 let config = config.clone();
@@ -1022,7 +1022,7 @@ fn upload_listener(
                 let uploads = Arc::clone(&uploads);
                 let fair_uploads = Arc::clone(&fair_uploads);
                 let credits = Arc::clone(&credits);
-                let file_uploaded = Arc::clone(&file_uploaded);
+                let upload_stats = Arc::clone(&upload_stats);
                 let reputation = Arc::clone(&reputation);
                 let _ = thread::Builder::new()
                     .name("lphant-ed2k-upload".to_string())
@@ -1037,7 +1037,7 @@ fn upload_listener(
                             &uploads,
                             &fair_uploads,
                             &credits,
-                            &file_uploaded,
+                            &upload_stats,
                             &reputation,
                         )
                     });
@@ -1141,7 +1141,7 @@ fn handle_upload_peer(
     uploads: &Mutex<UploadQueue>,
     fair_uploads: &Mutex<UploadFairQueue>,
     credits: &Mutex<CreditLedger>,
-    file_uploaded: &Mutex<HashMap<[u8; 16], u64>>,
+    upload_stats: &Mutex<UploadStats>,
     reputation: &Mutex<PeerReputation>,
 ) {
     if let Ok(address) = stream.peer_addr() {
@@ -1232,12 +1232,9 @@ fn handle_upload_peer(
                 Ok(sent) => {
                     lock(fair_uploads).complete_block(&user_hash);
                     if sent > 0 {
-                        let mut counters = lock(file_uploaded);
-                        let entry = counters.entry(block.file_hash).or_insert(0);
-                        *entry = entry.saturating_add(sent);
-                        if let Some(path) = &config.upload_stats_path {
-                            let _ = save_upload_stats(path, &counters);
-                        }
+                        let mut stats = lock(upload_stats);
+                        stats.add(block.file_hash, sent);
+                        stats.flush_if_due(Instant::now());
                     }
                 }
                 Err(_) => break,
@@ -2158,6 +2155,71 @@ fn parse_upload_hash(text: &str) -> Option<[u8; 16]> {
         out[index] = (high << 4) | low;
     }
     Some(out)
+}
+
+/// Minimum interval between debounced `uploaded.stats` writes.
+const UPLOAD_STATS_FLUSH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// In-memory per-file upload counters persisted with a debounce.
+struct UploadStats {
+    path: Option<PathBuf>,
+    counters: HashMap<[u8; 16], u64>,
+    dirty: bool,
+    last_save: Instant,
+    flush_interval: Duration,
+}
+
+impl UploadStats {
+    fn new(path: Option<PathBuf>, flush_interval: Duration) -> Self {
+        let counters = path.as_deref().map(load_upload_stats).unwrap_or_default();
+        Self {
+            path,
+            counters,
+            dirty: false,
+            last_save: Instant::now(),
+            flush_interval,
+        }
+    }
+
+    fn add(&mut self, file_hash: [u8; 16], bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        let entry = self.counters.entry(file_hash).or_insert(0);
+        *entry = entry.saturating_add(bytes);
+        if self.path.is_some() {
+            self.dirty = true;
+        }
+    }
+
+    fn uploaded_for(&self, file_hash: &[u8; 16]) -> u64 {
+        self.counters.get(file_hash).copied().unwrap_or(0)
+    }
+
+    fn flush_if_due(&mut self, now: Instant) {
+        if !self.dirty || now.saturating_duration_since(self.last_save) < self.flush_interval {
+            return;
+        }
+        self.flush_at(now);
+    }
+
+    fn flush(&mut self) {
+        self.flush_at(Instant::now());
+    }
+
+    fn flush_at(&mut self, now: Instant) {
+        if !self.dirty {
+            return;
+        }
+        let Some(path) = self.path.as_deref() else {
+            self.dirty = false;
+            return;
+        };
+        if save_upload_stats(path, &self.counters).is_ok() {
+            self.dirty = false;
+        }
+        self.last_save = now;
+    }
 }
 
 fn load_upload_stats(path: &Path) -> HashMap<[u8; 16], u64> {
@@ -4801,7 +4863,10 @@ mod tests {
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
-        let file_uploaded = Arc::new(Mutex::new(HashMap::new()));
+        let upload_stats = Arc::new(Mutex::new(UploadStats::new(
+            None,
+            UPLOAD_STATS_FLUSH_INTERVAL,
+        )));
         let reputation = Arc::new(Mutex::new(PeerReputation::default()));
         let worker = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
@@ -4815,7 +4880,7 @@ mod tests {
                 &uploads,
                 &fair_uploads,
                 &credits,
-                &file_uploaded,
+                &upload_stats,
                 &reputation,
             );
         });
@@ -5100,6 +5165,7 @@ mod tests {
         config.listen_port = Some(0);
         config.reconnect_delay = Duration::from_millis(50);
         config.upload_stats_path = Some(stats_path.clone());
+        config.upload_stats_flush_interval = Duration::from_secs(60);
         let service = Ed2kService::start(config).unwrap();
         let listen_addr = service.listen_addr().expect("upload listener");
         service
@@ -5190,6 +5256,11 @@ mod tests {
         assert!(wait_for(
             || service.uploaded_for_file(&hash) >= data.len() as u64
         ));
+        // Counters stay in memory until the debounce interval or service stop.
+        assert!(!stats_path.exists());
+        service.unshare_file(&hash);
+        assert!(service.shared_files().is_empty());
+        drop(service);
         let saved = std::fs::read_to_string(&stats_path).unwrap();
         assert!(
             saved.contains(&format!("{} {}", hex(&hash), data.len())),
@@ -5197,9 +5268,86 @@ mod tests {
         );
         let loaded = load_upload_stats(&stats_path);
         assert_eq!(loaded.get(&hash).copied(), Some(data.len() as u64));
-        service.unshare_file(&hash);
-        assert!(service.shared_files().is_empty());
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(stats_path);
+    }
+
+    #[test]
+    fn upload_stats_debounces_and_flushes_when_due() {
+        let hash = [0x9D; 16];
+        let stats_path = upload_test_path("stats-debounce");
+        let _ = std::fs::remove_file(&stats_path);
+        let mut stats = UploadStats::new(Some(stats_path.clone()), Duration::from_millis(500));
+
+        stats.add(hash, 100);
+        assert_eq!(stats.uploaded_for(&hash), 100);
+        assert!(!stats_path.exists(), "add must not persist immediately");
+        let start = stats.last_save;
+        stats.flush_if_due(start + Duration::from_millis(100));
+        assert!(
+            !stats_path.exists(),
+            "flush before interval must be skipped"
+        );
+
+        stats.add(hash, 50);
+        stats.flush_if_due(start + Duration::from_millis(499));
+        assert!(!stats_path.exists(), "still before the debounce interval");
+        stats.flush_if_due(start + Duration::from_millis(500));
+        assert_eq!(
+            load_upload_stats(&stats_path).get(&hash).copied(),
+            Some(150)
+        );
+
+        stats.add(hash, 25);
+        assert_eq!(stats.uploaded_for(&hash), 175);
+        stats.flush();
+        assert_eq!(
+            load_upload_stats(&stats_path).get(&hash).copied(),
+            Some(175)
+        );
+        let reloaded = UploadStats::new(Some(stats_path.clone()), Duration::from_secs(60));
+        assert_eq!(reloaded.uploaded_for(&hash), 175);
+        let _ = std::fs::remove_file(stats_path);
+    }
+
+    #[test]
+    fn upload_stats_flushes_periodically_while_service_runs() {
+        let hash = [0x9E; 16];
+        let data = vec![0x5Au8; 4096];
+        let path = upload_test_path("stats-periodic");
+        let stats_path = upload_test_path("stats-periodic-persist");
+        let _ = std::fs::remove_file(&stats_path);
+        std::fs::write(&path, &data).unwrap();
+
+        let mut config = Ed2kConfig::new("127.0.0.1:1".parse().unwrap());
+        config.listen_port = Some(0);
+        config.reconnect_delay = Duration::from_millis(50);
+        config.upload_stats_path = Some(stats_path.clone());
+        config.upload_stats_flush_interval = Duration::from_millis(50);
+        let service = Ed2kService::start(config).unwrap();
+        let addr = service.listen_addr().expect("upload listener");
+        service
+            .share_file(hash, "periodic.bin", data.len() as u64, path.clone())
+            .unwrap();
+
+        let mut connection = accept_upload_client(addr, [0x7A; 16]);
+        send_upload_start_and_request(&mut connection, hash, (0, data.len() as u32));
+        assert_eq!(recv_upload_payload(&mut connection, data.len()), data);
+        assert!(wait_for(
+            || service.uploaded_for_file(&hash) == data.len() as u64
+        ));
+        assert!(wait_for(|| stats_path.exists()));
+        assert_eq!(
+            load_upload_stats(&stats_path).get(&hash).copied(),
+            Some(data.len() as u64)
+        );
+
+        drop(connection);
         drop(service);
+        assert_eq!(
+            load_upload_stats(&stats_path).get(&hash).copied(),
+            Some(data.len() as u64)
+        );
         let _ = std::fs::remove_file(path);
         let _ = std::fs::remove_file(stats_path);
     }
@@ -7100,7 +7248,10 @@ mod tests {
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
-        let file_uploaded = Arc::new(Mutex::new(HashMap::new()));
+        let upload_stats = Arc::new(Mutex::new(UploadStats::new(
+            None,
+            UPLOAD_STATS_FLUSH_INTERVAL,
+        )));
         let mut reputation = PeerReputation::default();
         let banned_ip = u32::from_le_bytes(Ipv4Addr::LOCALHOST.octets());
         assert!(reputation.record_bad(banned_ip, 10_000, Instant::now()));
@@ -7117,7 +7268,7 @@ mod tests {
                 &uploads,
                 &fair_uploads,
                 &credits,
-                &file_uploaded,
+                &upload_stats,
                 &reputation,
             );
         });
@@ -7485,7 +7636,10 @@ mod reputation_integration_tests {
         let uploads = Arc::new(Mutex::new(UploadQueue::new(4)));
         let fair_uploads = Arc::new(Mutex::new(UploadFairQueue::default()));
         let credits = Arc::new(Mutex::new(CreditLedger::default()));
-        let file_uploaded = Arc::new(Mutex::new(HashMap::new()));
+        let upload_stats = Arc::new(Mutex::new(UploadStats::new(
+            None,
+            UPLOAD_STATS_FLUSH_INTERVAL,
+        )));
         let reputation = Arc::new(Mutex::new(PeerReputation::default()));
         let worker = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
@@ -7499,7 +7653,7 @@ mod reputation_integration_tests {
                 &uploads,
                 &fair_uploads,
                 &credits,
-                &file_uploaded,
+                &upload_stats,
                 &reputation,
             );
         });
