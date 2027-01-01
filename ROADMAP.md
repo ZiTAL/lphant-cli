@@ -621,7 +621,19 @@ verde).
   librqbit recibe `runtime_worker_threads = Some(n)`.
 - **Tests**: **603** (+1: clamp `2..=4` y runtime con 2 workers); `fmt`/
   tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- **`opi5`**: verificación de despliegue en el cierre documental.
+- **`opi5`**: binario ARM64 `0.5.87` desplegado (SHA-256
+  `044c6d59e7ca3784ceaab856dad4dbcf040b22a681d3f89ee7a36b4e08d2e5fe`,
+  backups prev95/prev96) con `config.xml` intacto (`IPFilterEnabled=False`,
+  sin `BTWorkerThreads` -> default 4, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `lphant_status` por
+  MCP OK (`HighID: True`, `Shared offered: 4`, `Kad shared: 4 source(s), 21
+  keyword(s)`, seeding activo `Uploaded:458752`/`Upload Speed:97178`). Hilos
+  `23 -> 16` tras asentarse (`14 -> 8` `lphant-bt`/`tokio-rt-worker`; 4
+  workers + 4 blocking), VmRSS 23,040 -> 17,220 kB a 2 s (20,500 kB a ~8 s),
+  `MemoryCurrent` 544,890,880 B antes -> 41,750,528 B a 2 s (47,980,544 B a
+  ~8 s), CPU 1.23 s/5 s, `read_bytes` delta 1,884,160 B/5 s; backups podados
+  prev95/prev96.
 
 ## Handoff post-v0.5.86 — socket de control/MCP resiliente (2027-01-01)
 

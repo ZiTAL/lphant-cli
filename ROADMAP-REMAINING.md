@@ -2117,5 +2117,20 @@ release/tag/publicación o decisión de producto, el agente imprime
   `config.xml`.
 - Tests: **603** (+1: normalización `2..=4` y runtime con 2 workers);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Release `v0.5.87` publicada y despliegue en `opi5` verificados en el cierre
-  documental.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `ebb7c44cc899032340e1d9eb9a68cf7f89f3475a138d84b6234561c1d096f4e9`);
+  release `v0.5.87` publicada en GitHub (commit `b4e9aaf`, tag anotado), CI
+  verde `53152431294`.
+- `opi5` (ARM64) actualizado a `0.5.87` (SHA-256
+  `044c6d59e7ca3784ceaab856dad4dbcf040b22a681d3f89ee7a36b4e08d2e5fe`,
+  backups prev95/prev96): servicio activo, web 302 `/login` (IPv4/IPv6),
+  `config.xml` intacto (`IPFilterEnabled=False`, sin `BTWorkerThreads` ->
+  default 4, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 4`,
+  `Kad shared: 4 source(s), 21 keyword(s)`, seeding activo `Uploaded:458752`/
+  `Upload Speed:97178`), hilos `23 -> 16` tras asentarse (`14 -> 8`
+  `lphant-bt`/`tokio-rt-worker`), VmRSS 23,040 -> 17,220 kB a 2 s (20,500 kB
+  a ~8 s), `MemoryCurrent` 544,890,880 B antes -> 41,750,528 B a 2 s
+  (47,980,544 B a ~8 s), CPU 1.23 s/5 s, `read_bytes` delta 1,884,160 B/5 s;
+  backups podados prev95/prev96.
