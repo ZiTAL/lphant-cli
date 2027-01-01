@@ -1,10 +1,10 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.93` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **620 tests** en `main`; **cola de
-> optimización OPT-* reabierta** con `OPT-HASHSET-CACHE`,
-> `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST` y
-> `OPT-WEB-SSE-POLL` completadas (caché de
+> Estado actual (2027-01-01): release `v0.5.94` pendiente de cierre
+> documental tras CI/despliegue en `opi5` (ARM64); **623 tests** en `main`;
+> **cola de optimización OPT-*** con `OPT-HASHSET-CACHE`,
+> `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST`,
+> `OPT-WEB-SSE-POLL` y `OPT-WATCH-INOTIFY` completadas (caché de
 > MD4 de partes por fichero compartido, sidecar `LPHFSH2` compatible con
 > `LPHFSH1`, invalidación por path/tamaño/mtime y respuesta
 > `OP_HASHSETREQUEST` sin releer el fichero; caché LRU de ficheros
@@ -13,9 +13,9 @@
 > subida en memoria con volcado debounced de `uploaded.stats` y flush al
 > parar; compresor MD4 sin copia por bloque con rondas desenrolladas y tests
 > de equivalencia/rendimiento; Home/Files actualizados incrementalmente por
-> SSE `/api/v1/events` sin polling) y 2 tareas
-> `- [ ]` pendientes en `NEXT.md` (`OPT-WATCH-INOTIFY` y
-> `OPT-FINAL-VERIFY-2`). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
+> SSE `/api/v1/events` sin polling; backoff adaptativo de sondeo 2 s → 30 s
+> para `SharedFolders`/`BTWatchDir` con reset en altas/borrados/renombrados)
+> y 1 tarea `- [ ]` pendiente en `NEXT.md` (`OPT-FINAL-VERIFY-2`). La ronda anterior cerró con `OPT-FINAL-VERIFY`,
 > `OPT-TOKIO-WORKERS`, `OPT-CONTROL-RETRY`, `OPT-TICK-BT-SNAPSHOT`,
 > `OPT-FADVISE-CACHE` y `OPT-REHASH-FIX` completadas: verificación final en
 > `opi5` (12 hilos/4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
@@ -91,7 +91,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.93>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.94>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -625,6 +625,22 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.94 — backoff adaptativo de vigilancia (2027-01-01)
+
+- **Repositorio**: `main` con la release `v0.5.94` pendiente de cierre
+  documental; **623 tests** en `main`; tarea `OPT-WATCH-INOTIFY` completada y
+  queda 1 tarea `- [ ]` activa (`OPT-FINAL-VERIFY-2`) en `NEXT.md`.
+- **Cambio**: `WatchBackoff` adaptativo (2 s → 4 → 8 → 16 → 30 s sin cambios,
+  reset a 2 s en altas/borrados/renombrados/modificaciones y al cambiar
+  `SharedFolders`/`BTWatchDir`/`BTAutoaddTorrents`) aplicado a
+  `SharedFolders` y `BTWatchDir` como fallback de polling, sin dependencias
+  nuevas.
+- **Tests**: **623** (+3: `watch_backoff_grows_to_cap_and_resets`,
+  `shared_folders_watch_backs_off_and_resets_on_changes` y
+  `bt_watch_dir_backoff_detects_add_change_rename_and_remove`);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- **Release**: `v0.5.94`: pendiente de cierre documental tras CI/despliegue.
 
 ## Handoff post-v0.5.93 — SSE incremental en Home/Files (2027-01-01)
 

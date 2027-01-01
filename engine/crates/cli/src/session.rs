@@ -183,6 +183,9 @@ pub struct Session {
     /// Last `(mtime, len)` imported per `.torrent` path from `BTWatchDir`.
     bt_watch_seen: HashMap<PathBuf, (Option<SystemTime>, u64)>,
     bt_watch_checked_at: Instant,
+    /// Adaptive polling fallback for `BTWatchDir`: 2 s growing to 30 s while
+    /// the directory is unchanged, reset on additions/removals/modifications.
+    bt_watch_backoff: WatchBackoff,
     kad_shared_publisher: KadSharedPublisher,
     /// Last transfer error per file hash.
     pub transfer_errors: HashMap<[u8; 16], String>,
@@ -215,6 +218,9 @@ pub struct Session {
     shared_folders_stamp: Vec<(PathBuf, Option<(SystemTime, u64)>)>,
     /// Last time `shared_folders_stamp` was compared (throttles rescans).
     shared_folders_checked_at: Instant,
+    /// Adaptive polling fallback for `SharedFolders`: 2 s growing to 30 s
+    /// while the folder stamp is unchanged, reset on any entry change.
+    shared_folders_backoff: WatchBackoff,
     /// Session start used to accept cached large-file hashes whose mtime was
     /// bumped by a torrent restart (same path/size, mtime near startup).
     shared_folders_started_at: SystemTime,
@@ -239,6 +245,39 @@ pub struct Session {
     last_uploaded: Cell<u64>,
     last_upload_at: Cell<Instant>,
     rate: RateControl,
+}
+
+const WATCH_POLL_INITIAL: Duration = Duration::from_secs(2);
+const WATCH_POLL_MAX: Duration = Duration::from_secs(30);
+
+/// Adaptive polling fallback when no OS directory watch is available: scan at
+/// 2 s, doubling the interval up to 30 s while entries stay unchanged and
+/// returning to 2 s as soon as an add/remove/rename/modification is seen.
+#[derive(Debug, Clone)]
+struct WatchBackoff {
+    interval: Duration,
+}
+
+impl Default for WatchBackoff {
+    fn default() -> Self {
+        Self {
+            interval: WATCH_POLL_INITIAL,
+        }
+    }
+}
+
+impl WatchBackoff {
+    fn interval(&self) -> Duration {
+        self.interval
+    }
+
+    fn note_change(&mut self) {
+        self.interval = WATCH_POLL_INITIAL;
+    }
+
+    fn note_unchanged(&mut self) {
+        self.interval = self.interval.saturating_mul(2).min(WATCH_POLL_MAX);
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -989,6 +1028,7 @@ impl Session {
             file_notes: HashMap::new(),
             bt_watch_seen: HashMap::new(),
             bt_watch_checked_at: Instant::now(),
+            bt_watch_backoff: WatchBackoff::default(),
             kad_shared_publisher: KadSharedPublisher::default(),
             transfer_errors: HashMap::new(),
             pending_transfers: HashMap::new(),
@@ -1006,6 +1046,7 @@ impl Session {
             bt_restore_started_at: None,
             shared_folders_stamp: Vec::new(),
             shared_folders_checked_at: Instant::now(),
+            shared_folders_backoff: WatchBackoff::default(),
             shared_folders_started_at: SystemTime::now(),
             shared_folders_restore_grace_until: None,
             shared_folders_scan: None,
@@ -1166,6 +1207,7 @@ impl Session {
                     self.shared_folders_restore_grace_until = None;
                     self.shared_folders_deferred = false;
                     self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
+                    self.shared_folders_backoff.note_change();
                 }
                 Err(error) => self.ed2k_error = Some(format!("start ed2k service: {error}")),
             }
@@ -3086,6 +3128,11 @@ impl Session {
             self.shared_folders_restore_grace_until = None;
             self.shared_folders_deferred = false;
             self.shared_folders_checked_at = Instant::now() - Duration::from_secs(5);
+            self.shared_folders_backoff.note_change();
+        }
+        if matches!(key, "BTWatchDir" | "BTAutoaddTorrents") {
+            self.bt_watch_backoff.note_change();
+            self.bt_watch_checked_at = Instant::now() - Duration::from_secs(5);
         }
         if key == "IPFilterEnabled" {
             self.reload_ip_filter();
@@ -4783,11 +4830,9 @@ impl Session {
     }
 
     fn poll_bt_watch_dir(&mut self) {
-        const WATCH_INTERVAL: Duration = Duration::from_secs(2);
-        if self.bt_watch_checked_at.elapsed() < WATCH_INTERVAL {
+        if self.bt_watch_checked_at.elapsed() < self.bt_watch_backoff.interval() {
             return;
         }
-        self.bt_watch_checked_at = Instant::now();
         if !self.config.get_bool("BTAutoaddTorrents").unwrap_or(true) {
             return;
         }
@@ -4803,7 +4848,11 @@ impl Session {
         else {
             return;
         };
+        self.bt_watch_checked_at = Instant::now();
         let Ok(entries) = fs::read_dir(&dir) else {
+            // A temporarily missing/unreadable watch directory keeps the
+            // fast polling fallback so it is picked up promptly once created.
+            self.bt_watch_backoff.note_change();
             return;
         };
         let mut paths: Vec<PathBuf> = entries
@@ -4818,14 +4867,19 @@ impl Session {
             .collect();
         paths.sort();
         let autostart = self.config.get_bool("BTAutostartTorrents").unwrap_or(true);
+        let mut changed = false;
         for path in paths {
             let stamp = match fs::metadata(&path) {
                 Ok(metadata) => (metadata.modified().ok(), metadata.len()),
-                Err(_) => continue,
+                Err(_) => {
+                    changed = true;
+                    continue;
+                }
             };
             if self.bt_watch_seen.get(&path) == Some(&stamp) {
                 continue;
             }
+            changed = true;
             self.bt_watch_seen.insert(path.clone(), stamp);
             let result = fs::read(&path)
                 .map_err(|error| error.to_string())
@@ -4842,7 +4896,16 @@ impl Session {
                 Err(error) => eprintln!("bt watch: {}: {error}", path.display()),
             }
         }
+        let seen_before = self.bt_watch_seen.len();
         self.bt_watch_seen.retain(|path, _| path.exists());
+        if self.bt_watch_seen.len() != seen_before {
+            changed = true;
+        }
+        if changed {
+            self.bt_watch_backoff.note_change();
+        } else {
+            self.bt_watch_backoff.note_unchanged();
+        }
     }
 
     #[cfg(test)]
@@ -5217,20 +5280,21 @@ impl Session {
     }
 
     fn refresh_shared_folders_if_changed(&mut self) {
-        const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
         self.poll_shared_folder_scan();
         self.poll_shared_folder_hash_jobs();
         if self.shared_folders_scan.is_some()
             || self.ed2k.is_none()
-            || self.shared_folders_checked_at.elapsed() < RESCAN_INTERVAL
+            || self.shared_folders_checked_at.elapsed() < self.shared_folders_backoff.interval()
         {
             return;
         }
         self.shared_folders_checked_at = Instant::now();
         let stamp = shared_folders_stamp(&self.config);
         if stamp == self.shared_folders_stamp && !self.shared_folders_deferred {
+            self.shared_folders_backoff.note_unchanged();
             return;
         }
+        self.shared_folders_backoff.note_change();
         let previous: HashMap<PathBuf, Option<(SystemTime, u64)>> =
             self.shared_folders_stamp.iter().cloned().collect();
         let mut target: HashMap<PathBuf, (SystemTime, u64)> = HashMap::new();

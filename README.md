@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **620 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **623 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -46,6 +46,12 @@ asentarse, 4 `lphant-bt`, VmRSS ~20 MB, `MemoryCurrent` ~38,9 MB,
 `analysis/amule-transmission-study.md`; con la cola de esa ronda cerrada
 (la cola activa actual tiene 6 tareas `OPT-*` pendientes). Con **603 tests**
 en verde.
+
+En `0.5.94` (release pendiente de cierre documental) `SharedFolders` y
+`BTWatchDir` usan un backoff adaptativo de sondeo como fallback (2 s al
+principio, duplicándose hasta 30 s sin cambios y volviendo a 2 s al detectar
+altas, borrados, renombrados o modificaciones), sin dependencias nuevas y
+manteniendo el refresco en caliente. Con **623 tests** en verde.
 
 En `0.5.93` (release publicada en GitHub el 2027-01-01) la web deja de
 hacer polling periódico en Home y Files: usa el stream SSE

@@ -1,3 +1,26 @@
+## 0.5.94 — 2027-01-01
+
+Release que añade backoff adaptativo de sondeo para `SharedFolders` y
+`BTWatchDir` (2 s → 30 s sin cambios) manteniendo la detección de altas,
+borrados, renombrados y modificaciones.
+
+### Changed
+- Nuevo `WatchBackoff` en `Session`: intervalo inicial de 2 s que se duplica
+  hasta un tope de 30 s mientras no cambian las entradas y vuelve a 2 s en
+  cuanto se detecta un alta, borrado, renombrado o cambio de metadata, o al
+  cambiar la configuración relacionada (`SharedFolders`, `BTWatchDir`,
+  `BTAutoaddTorrents`). Un directorio de vigilancia ilegible o ausente
+  conserva el sondeo rápido para detectarlo en cuanto aparezca.
+- `refresh_shared_folders_if_changed` y `poll_bt_watch_dir` usan el backoff
+  adaptativo como fallback de polling (sin dependencias nuevas ni inotify),
+  manteniendo el escaneo y la sincronización de compartidos existentes.
+- Tests: **623** (+3: `watch_backoff_grows_to_cap_and_resets`,
+  `shared_folders_watch_backs_off_and_resets_on_changes` y
+  `bt_watch_dir_backoff_detects_add_change_rename_and_remove`); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+
+- Release `v0.5.94`: pendiente de cierre documental tras CI/despliegue.
+
 ## 0.5.93 — 2027-01-01
 
 Release que elimina el polling periódico de la web en Home y Files usando el

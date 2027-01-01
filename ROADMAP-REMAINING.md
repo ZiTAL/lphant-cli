@@ -8,10 +8,10 @@ Estado actual (2027-01-01): T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
 posterior (web, red, API, métricas, doble pila, A4AF, auditoría final y
 primera ronda de optimización) están completadas. La nueva cola de
 optimización `OPT-*` de `NEXT.md` tiene `OPT-HASHSET-CACHE`,
-`OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST` y
-`OPT-WEB-SSE-POLL` completadas y 2 tareas activas pendientes
-(`OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2`). Última release: **`v0.5.93`**
-publicada en GitHub y desplegada en `opi5` (ARM64), con **620 tests** en
+`OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST`,
+`OPT-WEB-SSE-POLL` y `OPT-WATCH-INOTIFY` completadas y 1 tarea activa
+pendiente (`OPT-FINAL-VERIFY-2`). Última release: **`v0.5.94`**
+pendiente de cierre documental tras CI/despliegue, con **623 tests** en
 `main`,
 `./tests/all.sh`, `fmt` y `clippy -D warnings` verdes;
 `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por tipo)
@@ -2326,3 +2326,21 @@ release/tag/publicación o decisión de producto, el agente imprime
   `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`, `Kad
   shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.35 GB`,
   `Write limit: unlimited`); backups podados a 2 por tipo.
+
+## CV. OPT-WATCH-INOTIFY (2027-01-01) — [x]
+
+- Nuevo `WatchBackoff` en `Session` (`WATCH_POLL_INITIAL` 2 s,
+  `WATCH_POLL_MAX` 30 s): el intervalo se duplica en cada sondeo sin cambios
+  y vuelve a 2 s en cuanto hay un alta, borrado, renombrado o cambio de
+  metadata; también se reinicia al cambiar `SharedFolders`, `BTWatchDir` o
+  `BTAutoaddTorrents`.
+- `refresh_shared_folders_if_changed` y `poll_bt_watch_dir` usan el backoff
+  adaptativo como fallback de polling (sin dependencias nuevas ni inotify);
+  un directorio de vigilancia ilegible/movido conserva el sondeo rápido y el
+  escaneo/sincronización de compartidos mantiene la caché, el defer de
+  ficheros grandes y la detección de renombrados/borrados.
+- Tests: **623** (+3: `watch_backoff_grows_to_cap_and_resets`,
+  `shared_folders_watch_backs_off_and_resets_on_changes` y
+  `bt_watch_dir_backoff_detects_add_change_rename_and_remove`);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release `v0.5.94`: pendiente de cierre documental tras CI/despliegue.

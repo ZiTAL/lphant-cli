@@ -16,7 +16,7 @@ fn run_shared_folder_scan(session: &mut Session) {
     // Hashing runs in the background in debug builds; leave generous headroom
     // when the host is busy so this helper does not flake on CPU contention.
     let deadline = Instant::now() + Duration::from_secs(30);
-    session.shared_folders_checked_at = Instant::now() - Duration::from_secs(10);
+    session.shared_folders_checked_at = Instant::now() - Duration::from_secs(60);
     session.tick();
     while session.shared_folders_scan.is_some() {
         assert!(
@@ -5900,7 +5900,7 @@ fn bt_watch_dir_imports_new_torrents_and_respects_toggles() {
         })
         .unwrap(),
     ));
-    session.bt_watch_checked_at = Instant::now() - Duration::from_secs(5);
+    session.bt_watch_checked_at = Instant::now() - Duration::from_secs(60);
     session.tick();
     let torrents = session.bittorrent.as_ref().unwrap().list();
     assert_eq!(torrents.len(), 1, "{torrents:?}");
@@ -5908,7 +5908,7 @@ fn bt_watch_dir_imports_new_torrents_and_respects_toggles() {
     assert_eq!(session.bt_watch_seen.len(), 1);
 
     // Re-scanning the same unchanged file does not duplicate the torrent.
-    session.bt_watch_checked_at = Instant::now() - Duration::from_secs(5);
+    session.bt_watch_checked_at = Instant::now() - Duration::from_secs(60);
     session.tick();
     assert_eq!(session.bittorrent.as_ref().unwrap().list().len(), 1);
 
@@ -5930,12 +5930,185 @@ fn bt_watch_dir_imports_new_torrents_and_respects_toggles() {
         })
         .unwrap(),
     ));
-    disabled.bt_watch_checked_at = Instant::now() - Duration::from_secs(5);
+    disabled.bt_watch_checked_at = Instant::now() - Duration::from_secs(60);
     disabled.tick();
     assert!(disabled.bittorrent.as_ref().unwrap().list().is_empty());
 
     drop(session);
     drop(disabled);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn watch_backoff_grows_to_cap_and_resets() {
+    let mut backoff = WatchBackoff::default();
+    assert_eq!(backoff.interval(), Duration::from_secs(2));
+    backoff.note_unchanged();
+    assert_eq!(backoff.interval(), Duration::from_secs(4));
+    backoff.note_unchanged();
+    assert_eq!(backoff.interval(), Duration::from_secs(8));
+    backoff.note_unchanged();
+    assert_eq!(backoff.interval(), Duration::from_secs(16));
+    backoff.note_unchanged();
+    assert_eq!(backoff.interval(), Duration::from_secs(30));
+    backoff.note_unchanged();
+    assert_eq!(backoff.interval(), Duration::from_secs(30));
+    backoff.note_change();
+    assert_eq!(backoff.interval(), Duration::from_secs(2));
+}
+
+#[test]
+fn shared_folders_watch_backs_off_and_resets_on_changes() {
+    let dir = unique_path("shared-backoff");
+    let shared = dir.join("shared");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&shared).unwrap();
+    let data_a = b"first shared file".to_vec();
+    let data_b = b"second shared file".to_vec();
+    std::fs::write(shared.join("a.bin"), &data_a).unwrap();
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    let mut session = Session::new(config, Vec::new());
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+        ..ServiceConfig::default()
+    });
+
+    run_shared_folder_scan(&mut session);
+    assert_eq!(
+        session.shared_folders_backoff.interval(),
+        Duration::from_secs(2)
+    );
+    run_shared_folder_scan(&mut session);
+    assert_eq!(
+        session.shared_folders_backoff.interval(),
+        Duration::from_secs(4)
+    );
+    run_shared_folder_scan(&mut session);
+    assert_eq!(
+        session.shared_folders_backoff.interval(),
+        Duration::from_secs(8)
+    );
+
+    // Adding a file is detected and resets the polling fallback to 2 s.
+    std::fs::write(shared.join("b.bin"), &data_b).unwrap();
+    run_shared_folder_scan(&mut session);
+    assert_eq!(
+        session.shared_folders_backoff.interval(),
+        Duration::from_secs(2)
+    );
+    let names = |session: &Session| {
+        let mut names: Vec<String> = session
+            .ed2k
+            .as_ref()
+            .unwrap()
+            .shared_files()
+            .into_iter()
+            .map(|file| file.name)
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        names(&session),
+        vec!["a.bin".to_string(), "b.bin".to_string()]
+    );
+
+    // Renames and deletions are also detected via the adaptive scan.
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::rename(shared.join("b.bin"), shared.join("renamed.bin")).unwrap();
+    run_shared_folder_scan(&mut session);
+    assert_eq!(
+        session.shared_folders_backoff.interval(),
+        Duration::from_secs(2)
+    );
+    assert_eq!(
+        names(&session),
+        vec!["a.bin".to_string(), "renamed.bin".to_string()]
+    );
+
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::remove_file(shared.join("renamed.bin")).unwrap();
+    run_shared_folder_scan(&mut session);
+    assert_eq!(
+        session.shared_folders_backoff.interval(),
+        Duration::from_secs(2)
+    );
+    assert_eq!(names(&session), vec!["a.bin".to_string()]);
+
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn bt_watch_dir_backoff_detects_add_change_rename_and_remove() {
+    let dir = unique_path("bt-watch-backoff");
+    let watch = dir.join("watch");
+    let downloads = dir.join("downloads");
+    std::fs::create_dir_all(&watch).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    let torrent = watched_test_torrent("watched.bin", b"watched payload");
+    let mut config = Config::lphant_defaults();
+    config.set(
+        "BTWatchDir",
+        "string",
+        Value::String(watch.display().to_string()),
+    );
+    config.set("BTAutoaddTorrents", "bool", Value::Bool(true));
+    config.set("BTAutostartTorrents", "bool", Value::Bool(false));
+    let mut session = Session::new(config, Vec::new());
+    session.bittorrent = Some(Arc::new(
+        BtSession::new(BtConfig {
+            download_dir: downloads.clone(),
+            disable_trackers: true,
+            ..BtConfig::default()
+        })
+        .unwrap(),
+    ));
+
+    let force_tick = |session: &mut Session| {
+        session.bt_watch_checked_at = Instant::now() - Duration::from_secs(60);
+        session.tick();
+    };
+
+    force_tick(&mut session);
+    assert_eq!(session.bt_watch_backoff.interval(), Duration::from_secs(4));
+    force_tick(&mut session);
+    assert_eq!(session.bt_watch_backoff.interval(), Duration::from_secs(8));
+
+    let first = watch.join("first.torrent");
+    std::fs::write(&first, &torrent).unwrap();
+    force_tick(&mut session);
+    assert_eq!(session.bt_watch_backoff.interval(), Duration::from_secs(2));
+    assert_eq!(session.bittorrent.as_ref().unwrap().list().len(), 1);
+    assert!(session.bt_watch_seen.contains_key(&first));
+
+    force_tick(&mut session);
+    assert_eq!(session.bt_watch_backoff.interval(), Duration::from_secs(4));
+
+    let renamed = watch.join("renamed.torrent");
+    std::fs::rename(&first, &renamed).unwrap();
+    force_tick(&mut session);
+    assert_eq!(session.bt_watch_backoff.interval(), Duration::from_secs(2));
+    assert!(!session.bt_watch_seen.contains_key(&first));
+    assert!(session.bt_watch_seen.contains_key(&renamed));
+
+    std::fs::remove_file(&renamed).unwrap();
+    force_tick(&mut session);
+    assert_eq!(session.bt_watch_backoff.interval(), Duration::from_secs(2));
+    assert!(session.bt_watch_seen.is_empty());
+
+    drop(session);
     std::fs::remove_dir_all(dir).ok();
 }
 
