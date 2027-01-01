@@ -1970,5 +1970,14 @@ release/tag/publicación o decisión de producto, el agente imprime
 - Tests: **585** (+6: planificador/triggers/fuente común/límite, conmutación
   de conexión con peer mock y servicio completo con dos peers mock);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `66f11a158314f52458cc9c718ace4cba9495c56b2796d7c14a2ba6219af8fa1f`); release
-  `v0.5.80` publicada en GitHub.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `66f11a158314f52458cc9c718ace4cba9495c56b2796d7c14a2ba6219af8fa1f`);
+  release `v0.5.80` publicada en GitHub (commit `f297df0`, tag anotado), CI
+  verde `53134977242`.
+- `opi5` (ARM64) actualizado a `0.5.80` (SHA-256
+  `10990047927d58798f5d02a367e3ff06592f66926a396ce4461983a0d670e59a`,
+  backup `prev89`): servicio activo, web 302 `/login` (IPv4/IPv6), `config.xml`
+  intacto (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`,
+  `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free: 399.82 GB`,
+  `Write limit: unlimited`, `lphant_status` por MCP OK, backups podados
+  prev88/prev89.

@@ -257,6 +257,20 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.80 (2027-01-01)
+- Release `v0.5.80` publicada en GitHub (commit `f297df0`, tag anotado,
+  paquete `lphant-engine-20270101.tar.gz`, SHA-256
+  `66f11a158314f52458cc9c718ace4cba9495c56b2796d7c14a2ba6219af8fa1f`, CI
+  verde `53134977242`) y desplegada en `opi5` (ARM64, SHA-256
+  `10990047927d58798f5d02a367e3ff06592f66926a396ce4461983a0d670e59a`,
+  backup `prev89`): A4AF mínimo en eDonkey (conexión encolada reutilizada para
+  otro fichero pendiente con fuente común, 2 swaps por peer, alcance
+  secuencial); 585 tests; servicio activo, web 302 `/login` (IPv4/IPv6),
+  `config.xml` intacto (`IPFilterEnabled=False`), `HighID: True`, `Shared
+  offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free: 399.82
+  GB`, `Write limit: unlimited`, `lphant_status` por MCP OK, backups podados
+  prev88/prev89.
+
 ### Cierre v0.5.79 (2027-01-01)
 - Release `v0.5.79` publicada en GitHub (commit `4b559ab`, tag anotado,
   paquete `lphant-engine-20270101.tar.gz`, SHA-256

@@ -29,8 +29,14 @@ fichero pendiente) en eDonkey (publicada en GitHub el 2027-01-01).
   conmutación de conexión encolada en `downloader` y prueba de servicio con
   dos peers mock que completa el fichero destino reutilizando la conexión);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Release: `v0.5.80` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz` (SHA-256 `66f11a158314f52458cc9c718ace4cba9495c56b2796d7c14a2ba6219af8fa1f`).
+- Release: `v0.5.80` publicada en GitHub (commit `f297df0`, tag anotado,
+  CI verde `53134977242`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `66f11a158314f52458cc9c718ace4cba9495c56b2796d7c14a2ba6219af8fa1f`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `10990047927d58798f5d02a367e3ff06592f66926a396ce4461983a0d670e59a`,
+  backups prev88/prev89), `lphant.service` activo, web 302 `/login`,
+  `config.xml` intacto (`IPFilterEnabled=False`) y `lphant_status` por MCP OK.
 
 ## 0.5.79 — 2027-01-01
 

@@ -601,19 +601,25 @@ verde).
 
 ## Handoff post-v0.5.80 — estado para el siguiente agente (2027-01-01)
 
-- **Repositorio**: `main` con la release `v0.5.80` (tag anotado `v0.5.80`) y
-  cierre documental; **585 tests** en `main`.
+- **Repositorio**: `main` con la release `v0.5.80` (commit `f297df0`, CI
+  verde `53134977242`) y cierre documental; **585 tests** en `main`; tag
+  anotado `v0.5.80` publicado.
 - **Release**: `v0.5.80` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz`; A4AF mínimo en eDonkey: un peer encolado
-  sin bloque/parte útil o con el fichero sin fuentes activas reutiliza su
-  conexión TCP para otro fichero pendiente con fuente común, con límite de 2
-  swaps por peer y sin tocar la cola justa de subida. Alcance secuencial sin
-  descarga simultánea multi-fichero ni transferencia de cola en servidor.
-- **`opi5`**: binario ARM64 `0.5.80` desplegado con `config.xml` intacto
-  (`IPFilterEnabled=False`, SHA-256
+  `lphant-engine-20270101.tar.gz` (SHA-256
+  `66f11a158314f52458cc9c718ace4cba9495c56b2796d7c14a2ba6219af8fa1f`);
+  A4AF mínimo en eDonkey: un peer encolado sin bloque/parte útil o con el
+  fichero sin fuentes activas reutiliza su conexión TCP para otro fichero
+  pendiente con fuente común, con límite de 2 swaps por peer y sin tocar la
+  cola justa de subida. Alcance secuencial sin descarga simultánea
+  multi-fichero ni transferencia de cola en servidor.
+- **`opi5`**: binario ARM64 `0.5.80` desplegado (SHA-256
+  `10990047927d58798f5d02a367e3ff06592f66926a396ce4461983a0d670e59a`,
+  backup `prev89`) con `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
   `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
-  `lphant.service` activo, web 302 `/login`, `lphant_status` por MCP OK;
-  backups podados a 2.
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `HighID: True`,
+  `Shared offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free:
+  399.82 GB`, `Write limit: unlimited` y `lphant_status` por MCP OK; backups
+  podados prev88/prev89.
 
 ## Handoff post-v0.5.79 — estado para el siguiente agente (2027-01-01)
 
