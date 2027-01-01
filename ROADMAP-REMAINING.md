@@ -2223,4 +2223,16 @@ release/tag/publicación o decisión de producto, el agente imprime
   reutilización sin reapertura, fichero modificado y cambio de path,
   descompartir y lectura concurrente de dos peers); `fmt`/tests/
   `./tests/all.sh`/`clippy -D warnings` verdes.
-- Release `v0.5.90`: pendiente de cierre documental tras CI/despliegue.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `8e6b7d00b1fcbc73fb7b82b303c6e4696465c2c90714cfa314a96aa9d1e6069f`);
+  release `v0.5.90` publicada en GitHub (commit `9a27b66`, tag anotado), CI
+  verde `53202126751`.
+- `opi5` (ARM64) actualizado a `0.5.90` (SHA-256
+  `63654d9f1d1bb527b9d4dad63b469ab51a27f53653ed3dc2088cd866b57dda54`,
+  backups binario prev98/prev99 y config prev97/prev98): servicio activo, web
+  302 `/login` (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
+  `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.47
+  GB`, `Write limit: unlimited`); backups podados a 2 por tipo.

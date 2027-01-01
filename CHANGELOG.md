@@ -24,7 +24,21 @@ para servir cada bloque de subida con `pread`/`read_at` sin reabrir el fichero.
   descompartir e invalidación, y dos peers concurrentes); `fmt`/tests/
   `./tests/all.sh`/`clippy -D warnings` verdes.
 
-- Release `v0.5.90`: pendiente de cierre documental tras CI/despliegue.
+- Release: `v0.5.90` publicada en GitHub (commit `9a27b66`, tag anotado,
+  CI verde `53202126751`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `8e6b7d00b1fcbc73fb7b82b303c6e4696465c2c90714cfa314a96aa9d1e6069f`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `63654d9f1d1bb527b9d4dad63b469ab51a27f53653ed3dc2088cd866b57dda54`,
+  backups binario prev98/prev99 y config prev97/prev98, podados a 2),
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `config.xml`
+  intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
+  `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:0`, `Disk free: 397.47
+  GB`, `Write limit: unlimited`, `Startup diag: shared cache exact=4 grace=1
+  miss=0 deferred=0; hashed 0 in 0 ns; bt restore 37.5 ms (1 torrent(s), state
+  initializing=1, settled 258.2 ms)`).
 
 ## 0.5.89 — 2027-01-01
 
