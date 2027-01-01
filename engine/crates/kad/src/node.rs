@@ -2,7 +2,7 @@
 //! publish. Wire formats mirror aMule/eMule Kad2.
 
 use std::io;
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
 use crate::id::NodeId;
@@ -14,17 +14,63 @@ use crate::values::{KadValue, ValueStore};
 
 pub struct KadNode {
     socket: UdpSocket,
+    dual_stack: bool,
     local_id: NodeId,
     table: RoutingTable,
     store: ValueStore,
 }
 
+fn bind_dual_stack_udp(port: u16) -> io::Result<UdpSocket> {
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV6,
+        socket2::Type::DGRAM,
+        Some(socket2::Protocol::UDP),
+    )?;
+    socket.set_only_v6(false)?;
+    let addr = SocketAddr::from((Ipv6Addr::UNSPECIFIED, port));
+    socket.bind(&addr.into())?;
+    Ok(socket.into())
+}
+
+fn bind_udp(addr: SocketAddr) -> io::Result<(UdpSocket, bool)> {
+    let unspecified_port = match addr {
+        SocketAddr::V4(v4) if v4.ip().is_unspecified() => Some(v4.port()),
+        SocketAddr::V6(v6) if v6.ip().is_unspecified() => Some(v6.port()),
+        _ => None,
+    };
+    if let Some(port) = unspecified_port {
+        match bind_dual_stack_udp(port) {
+            Ok(socket) => return Ok((socket, true)),
+            Err(v6_error) => {
+                let v4 = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+                return match UdpSocket::bind(v4) {
+                    Ok(socket) => Ok((socket, false)),
+                    Err(v4_error) => Err(io::Error::new(
+                        v4_error.kind(),
+                        format!("[::]:{port}: {v6_error}; 0.0.0.0:{port}: {v4_error}"),
+                    )),
+                };
+            }
+        }
+    }
+    Ok((UdpSocket::bind(addr)?, false))
+}
+
 impl KadNode {
+    /// Binds the UDP socket. Wildcard addresses (`0.0.0.0:port` or
+    /// `[::]:port`) first try a dual-stack IPv6/IPv4 listener and fall back
+    /// to IPv4 (`0.0.0.0:port`) when IPv6 is unavailable or cannot be made
+    /// dual-stack.
     pub fn bind(local_id: NodeId, addr: impl ToSocketAddrs) -> io::Result<Self> {
-        let socket = UdpSocket::bind(addr)?;
+        let addr = addr
+            .to_socket_addrs()?
+            .next()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no socket address"))?;
+        let (socket, dual_stack) = bind_udp(addr)?;
         socket.set_read_timeout(Some(Duration::from_millis(200)))?;
         Ok(Self {
             socket,
+            dual_stack,
             local_id,
             table: RoutingTable::new(local_id, 10),
             store: ValueStore::new(),
@@ -52,6 +98,19 @@ impl KadNode {
     }
 
     pub fn send(&self, message: &KadMessage, to: SocketAddr) -> io::Result<()> {
+        let to = if self.dual_stack {
+            match to {
+                SocketAddr::V4(v4) => SocketAddr::V6(std::net::SocketAddrV6::new(
+                    v4.ip().to_ipv6_mapped(),
+                    v4.port(),
+                    0,
+                    0,
+                )),
+                other => other,
+            }
+        } else {
+            to
+        };
         self.socket.send_to(&message.to_bytes(), to)?;
         Ok(())
     }
@@ -331,7 +390,9 @@ impl KadNode {
 fn ip_from_addr(from: SocketAddr) -> Option<u32> {
     match from.ip() {
         std::net::IpAddr::V4(ip) => Some(u32::from_le_bytes(ip.octets())),
-        std::net::IpAddr::V6(_) => None,
+        std::net::IpAddr::V6(ip) => ip
+            .to_ipv4_mapped()
+            .map(|ipv4| u32::from_le_bytes(ipv4.octets())),
     }
 }
 
@@ -387,6 +448,91 @@ mod tests {
 
         let (message, _) = a.receive().unwrap().expect("pong");
         assert!(matches!(message, KadMessage::Pong { .. }));
+    }
+
+    #[test]
+    fn dual_stack_receives_ipv4_and_normalizes_mapped_addresses() {
+        let mut node = KadNode::bind(id(0x31), "0.0.0.0:0").unwrap();
+        let addr = node.local_addr().unwrap();
+        assert_ne!(addr.port(), 0);
+        let target = SocketAddr::from((Ipv4Addr::LOCALHOST, addr.port()));
+        let client = UdpSocket::bind("127.0.0.1:0").unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+
+        let key = id(0xDD);
+        let publish = KadMessage::PublishSource {
+            key,
+            source_id: id(0x44),
+            source: crate::values::KadSource::new(0, 4672, 4662),
+        };
+        client
+            .send_to(&publish.to_bytes(), target)
+            .expect("send ipv4 datagram to dual-stack socket");
+        let (message, from) = node.receive().unwrap().expect("publish from ipv4");
+        if let SocketAddr::V6(v6) = from {
+            assert_eq!(v6.ip().to_ipv4_mapped(), Some(Ipv4Addr::LOCALHOST));
+        }
+        let reply = node
+            .handle(message, from)
+            .unwrap()
+            .expect("publish response");
+        assert!(matches!(reply, KadMessage::PublishResponse { .. }));
+
+        let mut buffer = [0u8; 2048];
+        let (length, _) = client.recv_from(&mut buffer).unwrap();
+        assert!(matches!(
+            KadMessage::parse(&buffer[..length]).unwrap(),
+            KadMessage::PublishResponse { .. }
+        ));
+        let stored = node.store().get(&key);
+        assert_eq!(stored.len(), 1);
+        match &stored[0] {
+            KadValue::Source(source) => {
+                assert_eq!(source.ip, u32::from_le_bytes([127, 0, 0, 1]));
+            }
+            other => panic!("unexpected stored value: {other:?}"),
+        }
+
+        let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        node.send(&KadMessage::Ping, peer.local_addr().unwrap())
+            .expect("send to ipv4 from dual-stack socket");
+        let (length, _) = peer.recv_from(&mut buffer).unwrap();
+        assert!(matches!(
+            KadMessage::parse(&buffer[..length]).unwrap(),
+            KadMessage::Ping
+        ));
+    }
+
+    #[test]
+    fn wildcard_bind_falls_back_to_ipv4_when_dual_stack_is_unavailable() {
+        let Ok(blocker) = socket2::Socket::new(
+            socket2::Domain::IPV6,
+            socket2::Type::DGRAM,
+            Some(socket2::Protocol::UDP),
+        ) else {
+            return;
+        };
+        if blocker.set_only_v6(true).is_err() {
+            return;
+        }
+        let v6 = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0));
+        if blocker.bind(&v6.into()).is_err() {
+            return;
+        }
+        let port = blocker
+            .local_addr()
+            .ok()
+            .and_then(|addr| addr.as_socket())
+            .expect("blocker address")
+            .port();
+        let node = KadNode::bind(id(0x32), SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))
+            .expect("ipv4 fallback bind");
+        let local = node.local_addr().unwrap();
+        assert!(local.is_ipv4(), "expected IPv4 fallback, got {local}");
+        assert_eq!(local.port(), port);
     }
 
     #[test]

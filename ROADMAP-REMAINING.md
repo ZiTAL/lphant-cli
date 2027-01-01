@@ -1811,3 +1811,19 @@ release/tag/publicación o decisión de producto, el agente imprime
   (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
   4 source(s), 21 keyword(s)`, `Disk free: 399.99 GB`, `lphant_status` por MCP
   OK, backups podados prev82/prev83.
+
+
+## CC. Listener Kad UDP dual-stack IPv6/IPv4 (2027-01-01) — [x]
+
+- `KadNode::bind`/`KadService::start` intentan enlazar UDP dual-stack
+  `[::]:puerto` (`IPV6_V6ONLY=0`, vía `socket2`) para direcciones comodín y
+  caen a `0.0.0.0:puerto` si IPv6 no está disponible o no puede ser
+  dual-stack; `Session` conserva el arranque de Kad en `UDPPort`.
+- Normaliza direcciones IPv4-mapped (`::ffff:a.b.c.d`) a `u32` para fuentes,
+  contactos y respuestas firewall, y mapea destinos IPv4 al enviar desde el
+  socket dual-stack, manteniendo compatibilidad con nodos IPv4.
+- Tests: **558** (+3: recepción IPv4 por dual-stack con normalización y
+  respuesta, fallback IPv4 con IPv6 bloqueado y recepción IPv4 en
+  `KadService`); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `74d5d81f9df805634f2a84df9be4f39957371ef7ccc41b735279af348e1e8172`);
+  release `v0.5.75` publicada en GitHub.

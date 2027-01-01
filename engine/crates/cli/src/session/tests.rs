@@ -238,7 +238,8 @@ fn web_ui_serves_kad_and_json() {
         "{response}"
     );
     assert!(
-        response.contains("\"kad\":{\"addr\":\"0.0.0.0:"),
+        response.contains("\"kad\":{\"addr\":\"[::]:")
+            || response.contains("\"kad\":{\"addr\":\"0.0.0.0:"),
         "{response}"
     );
     assert!(response.contains("\"bittorrent\":[]"), "{response}");
@@ -2445,7 +2446,11 @@ fn starts_kad_on_an_ephemeral_port() {
         ..ServiceConfig::default()
     });
     let text = session.handle(Command::Kad(KadAction::Status));
-    assert!(text.starts_with("kad: listening on 0.0.0.0:"), "{text}");
+    assert!(
+        text.starts_with("kad: listening on [::]:")
+            || text.starts_with("kad: listening on 0.0.0.0:"),
+        "{text}"
+    );
     assert!(text.contains("kad id: "), "{text}");
     assert!(text.contains("nodes: 0"), "{text}");
 

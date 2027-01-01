@@ -1,3 +1,24 @@
+## 0.5.75 — 2027-01-01
+
+Release que añade listener UDP dual-stack IPv6/IPv4 a Kad con fallback IPv4 y
+normalización de direcciones IPv4-mapped (publicada en GitHub el 2027-01-01).
+
+### Added
+- `KadNode::bind` (y `KadService::start`) intenta enlazar UDP dual-stack
+  `[::]:puerto` con `IPV6_V6ONLY=0` mediante `socket2` para direcciones
+  comodín y cae a `0.0.0.0:puerto` si IPv6 no está disponible o no puede ser
+  dual-stack.
+- Normalización de direcciones IPv4-mapped (`::ffff:a.b.c.d`) a IPv4 `u32` en
+  `ip_from_addr` para fuentes, contactos y respuestas firewall, y envío a
+  contactos IPv4 mapeados desde el socket dual-stack.
+
+### Changed
+- Tests: **558** (+3: recepción IPv4 por socket dual-stack con normalización,
+  fallback IPv4 con IPv6 bloqueado y recepción IPv4 en `KadService`);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.75` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256 `74d5d81f9df805634f2a84df9be4f39957371ef7ccc41b735279af348e1e8172`).
+
 ## 0.5.74 — 2027-01-01
 
 Release correctiva del listener dual-stack web: activa `SO_REUSEADDR` en el

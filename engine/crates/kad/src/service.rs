@@ -398,6 +398,29 @@ mod tests {
     }
 
     #[test]
+    fn wildcard_start_receives_ipv4_peer_and_normalizes_source() {
+        let service = KadService::start(id(0x12), "0.0.0.0:0").unwrap();
+        let port = service.local_addr().port();
+        let peer = KadNode::bind(id(0x34), "127.0.0.1:0").unwrap();
+        let contact = KadContact::new(id(0x12), u32::from_le_bytes([127, 0, 0, 1]), port, port, 8);
+        let key = id(0xEE);
+        peer.publish(
+            &key,
+            KadValue::Source(KadSource::new(0, 4672, 4662)),
+            &contact,
+        )
+        .expect("send publish to ipv4 contact");
+        assert!(wait_for(|| service.status().value_keys >= 1));
+        let stored = service.with_node(|node| node.store().get(&key).to_vec());
+        match &stored[0] {
+            KadValue::Source(source) => {
+                assert_eq!(source.ip, u32::from_le_bytes([127, 0, 0, 1]));
+            }
+            other => panic!("unexpected stored value: {other:?}"),
+        }
+    }
+
+    #[test]
     fn background_loop_answers_bootstrap_and_learns_contacts() {
         let a = KadService::start(id(0x11), "127.0.0.1:0").unwrap();
         let b = KadService::start(id(0x22), "127.0.0.1:0").unwrap();
