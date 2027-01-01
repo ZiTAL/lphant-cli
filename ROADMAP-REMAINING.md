@@ -2190,4 +2190,18 @@ release/tag/publicación o decisión de producto, el agente imprime
 - Tests: **606** (+3) incluyendo caché sembrada, fichero modificado, cambio de
   path/tamaño, dos `OP_HASHSETREQUEST` consecutivos, respuesta multi-parte
   correcta y round-trip/legacy del sidecar.
-- Release `v0.5.89`: pendiente de cierre documental tras CI/despliegue.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `1353c293787be6cb74db1324dca2b09c2f34747495b1d56062d06724eb4ce0b4`);
+  release `v0.5.89` publicada en GitHub (commit `42d8364`, tag anotado), CI
+  verde `53200824539`.
+- `opi5` (ARM64) actualizado a `0.5.89` (SHA-256
+  `21dc6ff8ac8a0a377ddf2b285a91d0785ef0086be76f0cdc9cdec401bc8573f5`,
+  backups binario prev97/prev98 y config prev96/prev97): servicio activo, web
+  302 `/login` (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`,
+  SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 5`,
+  `Kad shared: 5 source(s), 29 keyword(s)`, `Uploaded:327680`, `Startup diag:
+  shared cache exact=4 grace=1 miss=0 deferred=0; hashed 0 in 0 ns; bt
+  restore 44.7 ms (1 torrent(s), state initializing=1, settled 249.1 ms)`);
+  backups podados a 2 por tipo.
