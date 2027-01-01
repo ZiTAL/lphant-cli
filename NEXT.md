@@ -16,12 +16,12 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] NATT-CALLBACK-CLI — Exponer el callback LowID existente en CLI (`callback <client-id-u32>` o hex) y API/servicio auxiliar: solicita `CallBackRequest` al servidor conectado, valida `CallBackRequested`, muestra IP/puerto y registra error si no hay servidor. Tests con servidor mock y parser de comandos; documentar que NAT-T completo (agujeros UDP/buddy) queda fuera si no hay red real.
 - [x] IPV6-ED2K-DUALSTACK — Listener TCP de subida eDonkey dual-stack IPv6/IPv4 con fallback IPv4 y normalización de peers IPv4-mapped; aplicar `IpFilter`/reputación sobre la IPv4 normalizada, mantener compatibilidad de `Hello`/uploads IPv4 y añadir test de conexión local. Documentar límites del protocolo eDonkey IPv4 para peers nativos IPv6.
 - [x] A4AF-SWAP — Implementar A4AF mínimo en `ed2k`: cuando un peer encolado para un fichero no tenga bloque/parte útil o el fichero haya quedado sin fuentes activas, reutilizar su conexión/fuente para otro fichero pendiente con fuentes comunes, con límite por peer y sin romper la cola justa de subida. Tests con peers mock y documentación del alcance.
-- [ ] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
+- [x] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
 
 Estado actual (2027-01-01): **585 tests** en `main` (455 en `v0.5.21`, 414 en
 `v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) están
-completas; **`v0.5.80`** está publicada en GitHub y desplegada en `opi5`
-(ARM64) con A4AF mínimo en eDonkey (reutilización de conexión encolada para
+completas; **`v0.5.81`** está publicada en GitHub y desplegada en `opi5`
+(ARM64) con auditoría final del roadmap y cola vacía, A4AF mínimo en eDonkey (reutilización de conexión encolada para
 otro fichero pendiente con fuente común, 2 swaps por peer y alcance
 secuencial), listener TCP de subida eDonkey dual-stack IPv6/IPv4 (`[::]:4662`
 con fallback IPv4) y normalización IPv4-mapped para IP filter/reputación

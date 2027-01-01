@@ -1,3 +1,28 @@
+## 0.5.81 — 2027-01-01
+
+Release de auditoría final del roadmap y cierre documental (publicada en
+GitHub el 2027-01-01).
+
+### Changed
+- Auditoría final: cola activa de `NEXT.md` vacía, README/engine README/
+  ROADMAP/ROADMAP-REMAINING/NEXT/CHANGELOG coherentes en versión `0.5.81` y
+  **585 tests**, `analysis/amule-transmission-study.md` actualizado con el
+  estado implementado y el backlog opcional restante, y verificado que
+  `rust/` no está trackeado.
+- Verificación de `opi5` (solo lectura): `v0.5.80` activo, `config.xml`
+  intacto (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  listeners `*:4662`/`*:4711` dual-stack, web 302 `/login` por IPv4/IPv6,
+  `lphant_status` por MCP OK y backups `prev88`/`prev89` (2 de cada tipo).
+- Verificación local autenticada de web/API: `/metrics` 200 Prometheus,
+  `/api/v1/status` 200 JSON, `POST /api/v1/config/MaxConnections` 200 con
+  valor válido y 409 con valor rechazado; sin sesión todas las rutas redirigen
+  302 a `/login`.
+- Tests: **585** (sin cambios de código de producción); `fmt`/tests/
+  `./tests/all.sh`/`clippy -D warnings` verdes.
+- Release: `v0.5.81` publicada en GitHub con paquete
+  `lphant-engine-20270101.tar.gz` (SHA-256 `165e4a0f0294da7a0dae07bc19e1ef6a12c1720bfd96008205bb8b775eb1c021`).
+
 ## 0.5.80 — 2027-01-01
 
 Release que añade A4AF mínimo (reutilización de un peer encolado para otro

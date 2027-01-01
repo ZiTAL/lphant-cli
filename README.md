@@ -38,6 +38,12 @@ eDonkey/Kad, BitTorrent e híbrido cuando `UPNPEnabled` está activo, con
 descubrimiento del gateway, renovación de leases, reintentos y estado visible
 en `status` y en **Status** web.
 
+En `0.5.81` (release publicada en GitHub el 2027-01-01) se completa la
+**auditoría final del roadmap**: cola activa vacía, documentación y
+`analysis/amule-transmission-study.md` actualizados, `status`/`/metrics`/API
+`/api/v1` y MCP verificados, backups de `opi5` podados a 2 y `rust/` fuera de
+git. El port queda cerrado con **585 tests** en verde.
+
 En `0.5.80` (release publicada en GitHub el 2027-01-01) se añade **A4AF
 mínimo** en eDonkey: un peer encolado para un fichero sin bloque/parte útil o
 cuando el fichero queda sin fuentes activas puede reutilizar su conexión TCP

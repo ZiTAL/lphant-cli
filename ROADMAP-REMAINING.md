@@ -4,82 +4,14 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual (2026-12-26): **T20–T44, G1–G5, T41a–T41g y T42 completadas** (T41f firmada
-por el usuario el 2026-12-23; 473 tests en `main` (395 en `v0.5.17`, 414 en
-`v0.5.18`, 455 en `v0.5.21`; +41 por el híbrido real eDonkey+BitTorrent, su
-ampliación BT, el matcher cruzado manual y el diagnóstico de trackers/DHT
-BitTorrent, +2 por el puerto de seeding híbrido configurable, +1 por el
-diagnóstico web/API del listener híbrido, +5 por Home simplificada,
-cross-network automática y sus tests de UI/sesión, +2 por los tests de las
-rutas de alta unificada y subida `.torrent`, +4 por i18n y sus tests, y +3 por
-Files Uploaded eDonkey+BitTorrent persistente);
-versión `0.5.19` publicada en GitHub el 2026-12-24 y desplegada en `opi5`
-(ARM64) con el híbrido real, la ampliación BT, el matcher cruzado manual y el
-diagnóstico de trackers/DHT; `v0.5.20` publicada y desplegada en `opi5`
-(ARM64) el 2026-12-24 con el pulido UI/UX web, `v0.5.21` publicada y
-desplegada en `opi5` (ARM64) el 2026-12-24 con el pulido UI/UX del resto de
-páginas web, `v0.5.22` publicada y desplegada en `opi5` (ARM64) el
-2026-12-25 con el puerto de seeding híbrido configurable, la Home simplificada
-y la cross-network automática, `v0.5.23` publicada el 2026-12-25 con el
-botón de info al inicio de cada fila y scroll al detalle, `v0.5.24`
-publicada el 2026-12-25 con la Home responsive sin scroll horizontal y
-`v0.5.25` publicada el 2026-12-25 con alta unificada por enlace y subida de
-`.torrent`, `v0.5.26` publicada el 2026-12-25 con i18n completa (en/es/eu/fr),
-`v0.5.27` publicada el 2026-12-25 con Uploaded eDonkey+BitTorrent persistente
-en Files, `v0.5.28` publicada el 2026-12-25 con la Home **Add** sin
-desplegables, `v0.5.29` publicada el 2026-12-25 con **Search** sin texto de
-ayuda, sin placeholder `ubuntu`, sin botón **Apply** y **Results per page**
-auto-aplicado, `v0.5.30` publicada el 2026-12-25 con iconos de flecha para
-ascendente/descendente en los controles de orden de **Search** y `v0.5.31`
-publicada el 2026-12-25 con **Files** sin caché y auto-refrescada cada 5 s para
-mostrar ficheros propios en `SharedFolders` y `v0.5.32` publicada el 2026-12-25
-con `SharedFolders` usando caché en el primer escaneo y hash grande en segundo
-plano, `v0.5.33` publicada el 2026-12-25 con **Config** simplificada,
-`v0.5.34` publicada el 2026-12-25 con caché de `SharedFolders` tolerante al
-`mtime` tocado al reiniciar, `v0.5.35` publicada el 2026-12-26 con velocidad
-de subida en **Home → Uploads**, `v0.5.36` publicada el 2026-12-26 con
-refresco de **Home** cada 1 s y **Uploading** en vivo y `v0.5.37` publicada el
-2026-12-26 con consulta inmediata de fuentes al servidor desde **Search** y
-mejor manejo de cuarentena, `v0.5.38` publicada el 2026-12-26 con el error de
-descarga solo en **Detalles** y `v0.5.39` publicada el 2026-12-26 con la
-velocidad **Uploading** de **Detalles** sincronizada con la fila y `v0.5.40`
-publicada el 2026-12-27 con servidor **MCP real** (`--mcp`) y `v0.5.41`
-publicada el 2026-12-27 con respaldo de fuentes UDP global y `v0.5.42`
-publicada el 2026-12-27 con MCP ampliado a 16 herramientas y `v0.5.43`
-publicada el 2026-12-27 con default `MaxUploadRate=1024` y poda de backups y
-`v0.5.44` publicada el 2026-12-27 con espera en cola de peers eDonkey y
-`v0.5.45` publicada el 2026-12-27 con tabla **Servers** simplificada y
-`v0.5.46` publicada el 2026-12-27 con **Status** pulido y `v0.5.47` publicada
-el 2026-12-28 con **Download all** en **Search** y `v0.5.48` publicada el
-2026-12-28 con reintentos de LowID al arrancar y `v0.5.49` publicada el
-2026-12-28 con MCP de 22 herramientas y `v0.5.50` publicada el 2026-12-28 con
-página BitTorrent dedicada (revertida en `v0.5.51`) y `v0.5.51` publicada el
-2026-12-28 dejando `/bittorrent` como alias de Home;
-`v0.5.18` del 2026-12-24 (commit `4bb3403`, CI verde run `51554850144`) y
-desplegada en `opi5` (ARM64) con cuarentena de fuentes muertas y cola justa
-de subida eDonkey; `v0.5.17` del 2026-12-23, commit `6600a23`,
-CI verde run `51448717833`) e incluye subida eDonkey sin bloquear los locks
-globales
-durante E/S, caché persistente de hashes de `SharedFolders`, diagnóstico
-por peer y pipeline eDonkey adaptativo RTT/BDP, fastresume, límites y pipeline
-eDonkey, los fixes post-`v0.5.11` (`SharedFolders`,
-persistencia BT y normalización web), los fixes post-`v0.5.10`, los fixes
-post-`v0.5.9`, SourceExchange, >4 GiB, refactor web y alineación del toolbar;
-con parsers eDonkey/Kad/BitTorrent/web endurecidos contra entradas malformadas,
-límites de memoria/tiempo, CI con `clippy -D warnings`, fallback Kad corregido,
-cierre de pulido web/CLI, validación T41a–T41e en
-`analysis/t41-release-validation.md`, pestañas Servers/Files, Config de 41
-claves persistente, descargas eDonkey/Kad con CryptLayer/multi-peer y
-finalización de `.part`). G4 se validó manualmente en red real
-el 2026-12-18 y se regresó sobre `0.5.6` (arreglo publicado en `0.5.7`; ver
-`analysis/g4-network-validation.md`); G5 se ejecutó por decisión explícita de
-producto. T40 se completó como release local `v0.5.8` (commit `4092534`, sin
-tag `v0.5.8` ni publicación); los cambios acumulados después se publicaron
-como `v0.5.9` (sección J) y los fixes posteriores/refactor como `v0.5.10`
-(sección M). No queda cola automática ni tareas gated: T41f se cerró con la
-firma visual del usuario el 2026-12-23 (botón Save de Change web password en
-azul primario); T41g (seeding entrante público) se completó el 2026-12-22 y
-Ubuntu 26.04 se descargó y verificó.
+Estado actual (2027-01-01): **cola activa vacía y roadmap cerrado**;
+T20–T44, G1–G5, T41a–T41g, T42 y toda la cola posterior (web, red, API,
+métricas, doble pila, A4AF y auditoría final) están completadas. Última
+release: **`v0.5.81`** publicada en GitHub y desplegada en `opi5` (ARM64),
+con **585 tests** en `main`, `./tests/all.sh`, `fmt` y `clippy -D warnings`
+verdes; `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por
+tipo) verificados, `config.xml` intacto (`IPFilterEnabled=False`) y `rust/`
+no trackeado.
 
 Este documento separa lo que **se puede automatizar ya** (cola del bucle
 `scripts/roadmap-loop.sh`) de lo que queda **bloqueado por referencia externa,
@@ -1981,3 +1913,26 @@ release/tag/publicación o decisión de producto, el agente imprime
   `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free: 399.82 GB`,
   `Write limit: unlimited`, `lphant_status` por MCP OK, backups podados
   prev88/prev89.
+
+
+## CI. Auditoría final del roadmap (2027-01-01) — [x]
+
+- Cola activa de `NEXT.md` vacía: todas las tareas `- [x]`; sin tareas
+  bloqueadas ni gated pendientes.
+- Documentación revisada y alineada (README, `engine/README.md`, ROADMAP,
+  ROADMAP-REMAINING, NEXT, CHANGELOG) en `v0.5.81` y **585 tests**;
+  `analysis/amule-transmission-study.md` actualizado con lo implementado y el
+  backlog opcional restante.
+- Verificación local autenticada: `/metrics` 200 Prometheus,
+  `/api/v1/status` 200 JSON, `POST /api/v1/config/MaxConnections` 200/409,
+  rutas sin sesión 302 `/login`; tests web/API/MCP en verde.
+- Verificación `opi5` (solo lectura): `v0.5.80` activo, `config.xml` intacto
+  (`IPFilterEnabled=False`, SHA-256
+  `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
+  listeners `*:4662`/`*:4711` dual-stack, web 302 IPv4/IPv6, `lphant_status`
+  por MCP OK, backups `prev88`/`prev89` (2 de cada tipo).
+- `git ls-files rust/` vacío (`rust/` no trackeado); todo el código de
+  producción del workspace tiene tests y `./tests/all.sh` + `clippy
+  -D warnings` verdes.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `165e4a0f0294da7a0dae07bc19e1ef6a12c1720bfd96008205bb8b775eb1c021`); release
+  `v0.5.81` publicada en GitHub.
