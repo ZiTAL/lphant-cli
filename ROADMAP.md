@@ -601,19 +601,25 @@ verde).
 
 ## Handoff post-v0.5.79 — estado para el siguiente agente (2027-01-01)
 
-- **Repositorio**: `main` con la release `v0.5.79` (tag anotado `v0.5.79`) y
-  cierre documental; **579 tests** en `main`.
+- **Repositorio**: `main` con la release `v0.5.79` (commit `4b559ab`, CI
+  verde `53133636612`) y cierre documental; **579 tests** en `main`; tag
+  anotado `v0.5.79` publicado.
 - **Release**: `v0.5.79` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz`; el listener TCP de subida eDonkey usa
-  dual-stack IPv6/IPv4 con fallback IPv4 y normaliza peers IPv4-mapped antes
-  de aplicar `IpFilter`/reputación, manteniendo `Hello`/uploads IPv4. Límite:
-  eDonkey no transporta direcciones IPv6 nativas (solo TCP directo sujeto al
-  IP filter IPv6).
-- **`opi5`**: binario ARM64 `0.5.79` desplegado con `config.xml` intacto
-  (`IPFilterEnabled=False`, SHA-256
+  `lphant-engine-20270101.tar.gz` (SHA-256
+  `d9b04a1f5878e884fe3f40d09da5b6f476a52864df057d618f0c928c84ed6ca5`);
+  el listener TCP de subida eDonkey usa dual-stack IPv6/IPv4 (`*:4662`, con
+  fallback IPv4) y normaliza peers IPv4-mapped antes de aplicar
+  `IpFilter`/reputación, manteniendo `Hello`/uploads IPv4. Límite: eDonkey no
+  transporta direcciones IPv6 nativas (solo TCP directo sujeto al IP filter
+  IPv6).
+- **`opi5`**: binario ARM64 `0.5.79` desplegado (SHA-256
+  `32d682f371b1edb3ebfae0fd761df6211f59d822037517cd2d1226e92a53ed60`,
+  backup `prev88`) con `config.xml` intacto (`IPFilterEnabled=False`, SHA-256
   `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`),
-  `lphant.service` activo, web 302 `/login`, `lphant_status` por MCP OK;
-  backups podados a 2.
+  `lphant.service` activo, web 302 `/login` (IPv4/IPv6), `HighID: True`,
+  `Shared offered: 4`, `Kad shared: 4 source(s), 21 keyword(s)`, `Disk free:
+  399.86 GB`, `Write limit: unlimited` y `lphant_status` por MCP OK; backups
+  podados prev87/prev88.
 
 ## Handoff post-v0.5.78 — estado para el siguiente agente (2027-01-01)
 

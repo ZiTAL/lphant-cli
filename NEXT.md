@@ -255,6 +255,21 @@ alineación del toolbar y la limpieza de `shared` fantasma. Suite actual:
   reconectar/recargar.
 - Sin cambios de código en este bucle; última release sigue siendo `v0.5.46`.
 
+### Cierre v0.5.79 (2027-01-01)
+- Release `v0.5.79` publicada en GitHub (commit `4b559ab`, tag anotado,
+  paquete `lphant-engine-20270101.tar.gz`, SHA-256
+  `d9b04a1f5878e884fe3f40d09da5b6f476a52864df057d618f0c928c84ed6ca5`, CI
+  verde `53133636612`) y desplegada en `opi5` (ARM64, SHA-256
+  `32d682f371b1edb3ebfae0fd761df6211f59d822037517cd2d1226e92a53ed60`,
+  backup `prev88`): listener TCP de subida eDonkey dual-stack IPv6/IPv4
+  (`*:4662`, fallback IPv4) con normalización de peers IPv4-mapped para
+  `IpFilter`/reputación, `Hello`/uploads IPv4 intactos y límite documentado
+  de eDonkey IPv4 para peers nativos IPv6; 579 tests; servicio activo, web
+  302 `/login` (IPv4/IPv6), `config.xml` intacto (`IPFilterEnabled=False`),
+  `HighID: True`, `Shared offered: 4`, `Kad shared: 4 source(s), 21
+  keyword(s)`, `Disk free: 399.86 GB`, `Write limit: unlimited`,
+  `lphant_status` por MCP OK, backups podados prev87/prev88.
+
 ### Cierre v0.5.78 (2027-01-01)
 - Release `v0.5.78` publicada en GitHub (commit `0f2165f`, tag anotado,
   paquete `lphant-engine-20270101.tar.gz`, SHA-256

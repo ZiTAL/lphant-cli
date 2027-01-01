@@ -1937,5 +1937,14 @@ release/tag/publicación o decisión de producto, el agente imprime
 - Tests: **579** (+5: normalización IPv4-mapped, conexión local IPv4/IPv6 por
   listener dual-stack, IP filter y reputación sobre peer IPv4-mapped y fallback
   IPv4); `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Paquete `lphant-engine-20270101.tar.gz` (SHA-256 `d9b04a1f5878e884fe3f40d09da5b6f476a52864df057d618f0c928c84ed6ca5`); release
-  `v0.5.79` publicada en GitHub.
+- Paquete `lphant-engine-20270101.tar.gz` (SHA-256
+  `d9b04a1f5878e884fe3f40d09da5b6f476a52864df057d618f0c928c84ed6ca5`);
+  release `v0.5.79` publicada en GitHub (commit `4b559ab`, tag anotado), CI
+  verde `53133636612`.
+- `opi5` (ARM64) actualizado a `0.5.79` (SHA-256
+  `32d682f371b1edb3ebfae0fd761df6211f59d822037517cd2d1226e92a53ed60`,
+  backup `prev88`): servicio activo, listener TCP de subida eDonkey `*:4662`
+  dual-stack, web 302 `/login` (IPv4 e IPv6), `config.xml` intacto
+  (`IPFilterEnabled=False`), `HighID: True`, `Shared offered: 4`, `Kad shared:
+  4 source(s), 21 keyword(s)`, `Disk free: 399.86 GB`, `Write limit:
+  unlimited`, `lphant_status` por MCP OK, backups podados prev87/prev88.

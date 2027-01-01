@@ -22,8 +22,15 @@ normalización de peers IPv4-mapped (publicada en GitHub el 2027-01-01).
   el listener dual-stack, IP filter y reputación sobre peer IPv4-mapped y
   fallback IPv4 cuando el dual-stack no está disponible);
   `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
-- Release: `v0.5.79` publicada en GitHub con paquete
-  `lphant-engine-20270101.tar.gz` (SHA-256 `d9b04a1f5878e884fe3f40d09da5b6f476a52864df057d618f0c928c84ed6ca5`).
+- Release: `v0.5.79` publicada en GitHub (commit `4b559ab`, tag anotado,
+  CI verde `53133636612`) con paquete `lphant-engine-20270101.tar.gz`
+  (SHA-256
+  `d9b04a1f5878e884fe3f40d09da5b6f476a52864df057d618f0c928c84ed6ca5`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `32d682f371b1edb3ebfae0fd761df6211f59d822037517cd2d1226e92a53ed60`,
+  backups prev87/prev88), `lphant.service` activo, listener TCP de subida
+  eDonkey en `*:4662` dual-stack, web 302 `/login`, `config.xml` intacto
+  (`IPFilterEnabled=False`) y `lphant_status` por MCP OK.
 
 ## 0.5.78 — 2027-01-01
 
