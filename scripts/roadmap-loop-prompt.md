@@ -24,5 +24,5 @@ Reglas:
 - No uses comandos git destructivos ni reescribas historia.
 - No lances otros procesos `opencode` ni otro bucle dentro de la iteración.
 - No dejes ficheros versionados sucios al terminar la iteración.
-- `opi5`: `config.xml` debe quedar intacto (SHA `3d44cf3466f3a83aa796f3fcd03643e079a19e4b90ccac67b7ba436c234d7b3e`), `IPFilterEnabled=False`; backups se podan a 2.
+- `opi5`: `config.xml` debe quedar intacto (SHA `a28dcc83986637d4dfbfebc04e2f7be602de4accf98a3cce78285bae3217f83c`; rutas de trabajo `/multimedia/lphant` para descargas y `/multimedia/lphant/temp` para temporales), `IPFilterEnabled=False`; backups se podan a 2.
 - Si `./tests/all.sh` o el deploy falla de forma irrecuperable, no marques la tarea; deja el repo limpio y termina con `TASK_BLOCKED: <ID>: <motivo>`.
