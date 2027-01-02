@@ -1,3 +1,27 @@
+## 0.5.96 — 2027-01-02
+
+Release que congela el diagnóstico de arranque de `SharedFolders` tras la
+primera pasada y elimina el spam de `shared cache:` en journal cuando no hay
+cambios.
+
+### Changed
+- `Startup diag` congela `shared_cache_exact/grace/miss/deferred` y
+  `shared_hash_bytes/nanos` tras la primera pasada de escaneo/hash de
+  `SharedFolders`; los ticks y rescans periódicos posteriores ya no acumulan
+  el diagnóstico de arranque. Los contadores de actividad posteriores se
+  mantienen aparte en `SharedCacheRuntimeStats`.
+- El log `shared cache: exact=... grace=... miss=... deferred=...` solo se
+  emite en la primera pasada o cuando cambia el resumen de decisiones; los
+  escaneos repetidos con las mismas decisiones se suprimen. `status`,
+  `/metrics` y `/api/status` conservan los contadores de arranque (con ayuda
+  actualizada a "startup/first pass").
+- Tests: **625** (+2: `shared_cache_log_state_suppresses_unchanged_scans` y
+  `later_shared_folder_ticks_do_not_grow_startup_diag_or_repeat_logs`; tests
+  de diagnóstico existentes adaptados al congelado y contadores runtime);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+
+- Release `v0.5.96`: pendiente de cierre documental tras CI/despliegue.
+
 ## 0.5.95 — 2027-01-01
 
 Release de verificación final de la cola de optimización `OPT-*` tras

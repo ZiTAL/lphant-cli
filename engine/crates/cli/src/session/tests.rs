@@ -1348,18 +1348,35 @@ fn startup_diag_tracks_shared_hash_cache_decisions_and_bytes() {
     let status = first.render_status();
     assert!(status.contains("Startup diag:"), "{status}");
     assert!(status.contains("miss=1"), "{status}");
+    let startup_snapshot = first.startup_diag.clone();
+    let logs_after_startup = first.shared_cache_log.emitted;
+    let runtime_after_startup = first.shared_cache_runtime;
+    assert_eq!(logs_after_startup, 1);
 
     let second_path = shared.join("second.bin");
     let second_data = b"second cached file".to_vec();
     std::fs::write(&second_path, &second_data).unwrap();
     run_shared_folder_scan(&mut first);
-    assert_eq!(first.startup_diag.shared_cache_exact, 1);
-    assert_eq!(first.startup_diag.shared_cache_miss, 2);
+    // Live rescans after the first pass keep the startup diagnostic frozen
+    // while runtime counters still track real cache activity.
+    assert_eq!(first.startup_diag, startup_snapshot);
+    assert_eq!(first.startup_diag.shared_cache_exact, 0);
+    assert_eq!(first.startup_diag.shared_cache_miss, 1);
     assert_eq!(
         first.startup_diag.shared_hash_bytes,
+        first_data.len() as u64
+    );
+    assert_eq!(first.shared_cache_runtime.exact, 1);
+    assert_eq!(first.shared_cache_runtime.miss, 2);
+    assert_eq!(
+        first.shared_cache_runtime.hashed_bytes,
         (first_data.len() + second_data.len()) as u64
     );
-    assert!(first.startup_diag.shared_hash_nanos > 0);
+    assert_eq!(
+        first.shared_cache_log.emitted,
+        logs_after_startup.saturating_add(1)
+    );
+    assert_ne!(first.shared_cache_runtime, runtime_after_startup);
     drop(first);
 
     let mut second = make_session(config, &config_path);
@@ -1501,8 +1518,14 @@ fn shared_hash_cache_grace_covers_slow_bittorrent_restore_touches() {
     std::thread::sleep(Duration::from_millis(10));
     std::fs::write(&path, &changed).unwrap();
     run_shared_folder_scan(&mut second);
-    assert_eq!(second.startup_diag.shared_cache_miss, 1);
-    assert!(second.startup_diag.shared_hash_bytes >= changed.len() as u64);
+    // The startup diagnostic stays frozen at the first pass; the post-startup
+    // rehash is still tracked in the runtime counters and shared hashes.
+    assert_eq!(second.startup_diag.shared_cache_grace, 1);
+    assert_eq!(second.startup_diag.shared_cache_miss, 0);
+    assert_eq!(second.startup_diag.shared_hash_bytes, 0);
+    assert_eq!(second.startup_diag.shared_hash_nanos, 0);
+    assert_eq!(second.shared_cache_runtime.miss, 1);
+    assert!(second.shared_cache_runtime.hashed_bytes >= changed.len() as u64);
     assert_eq!(
         second
             .shared_folders_hashes
@@ -1512,6 +1535,101 @@ fn shared_hash_cache_grace_covers_slow_bittorrent_restore_touches() {
     );
 
     drop(second);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn shared_cache_log_state_suppresses_unchanged_scans() {
+    let decisions = SharedCacheDecisions {
+        exact: 2,
+        grace: 1,
+        miss: 1,
+        deferred: 3,
+    };
+    let mut log = SharedCacheLogState::default();
+    assert_eq!(
+        log.observe(decisions).as_deref(),
+        Some("shared cache: exact=2 grace=1 miss=1 deferred=3")
+    );
+    assert_eq!(log.emitted, 1);
+    for _ in 0..10 {
+        assert_eq!(log.observe(decisions), None);
+    }
+    assert_eq!(log.emitted, 1);
+    let changed = SharedCacheDecisions {
+        miss: 2,
+        ..decisions
+    };
+    assert_eq!(
+        log.observe(changed).as_deref(),
+        Some("shared cache: exact=2 grace=1 miss=2 deferred=3")
+    );
+    assert_eq!(log.emitted, 2);
+    assert_eq!(log.observe(SharedCacheDecisions::default()), None);
+    assert_eq!(log.emitted, 2);
+}
+
+#[test]
+fn later_shared_folder_ticks_do_not_grow_startup_diag_or_repeat_logs() {
+    let dir = unique_path("shared-diag-frozen-ticks");
+    let shared = dir.join("shared");
+    let temp = dir.join("temp");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("first.bin"), b"first startup file").unwrap();
+    let mut config = Config::new("0.02");
+    config.set("TCPPort", "ushort", Value::UShort(0));
+    config.set(
+        "TempFolders",
+        "string[]",
+        Value::StringArray(vec![temp.display().to_string()]),
+    );
+    config.set(
+        "SharedFolders",
+        "string[]",
+        Value::StringArray(vec![shared.display().to_string()]),
+    );
+    let mut session = Session::new(config, Vec::new());
+    session.start_services(&ServiceConfig {
+        ed2k_server: Some("127.0.0.1:1".parse().unwrap()),
+        ..ServiceConfig::default()
+    });
+    run_shared_folder_scan(&mut session);
+    let startup_snapshot = session.startup_diag.clone();
+    let startup_logs = session.shared_cache_log.emitted;
+    let startup_runtime = session.shared_cache_runtime;
+    assert_eq!(startup_snapshot.shared_cache_miss, 1);
+    assert_eq!(startup_logs, 1);
+
+    // Unchanged periodic ticks neither rescan nor log nor touch diagnostics.
+    for _ in 0..8 {
+        session.shared_folders_checked_at = Instant::now() - Duration::from_secs(60);
+        session.tick();
+        assert_eq!(session.startup_diag, startup_snapshot);
+        assert_eq!(session.shared_cache_log.emitted, startup_logs);
+        assert_eq!(session.shared_cache_runtime, startup_runtime);
+    }
+
+    // A real file addition logs once, updates runtime counters, and still
+    // leaves the startup diagnostic snapshot frozen.
+    std::fs::write(shared.join("second.bin"), b"second live file").unwrap();
+    run_shared_folder_scan(&mut session);
+    session.tick();
+    let after_add_logs = session.shared_cache_log.emitted;
+    assert_eq!(after_add_logs, startup_logs + 1);
+    assert_eq!(session.startup_diag, startup_snapshot);
+    assert_eq!(
+        session.shared_cache_runtime.scans,
+        startup_runtime.scans + 1
+    );
+    assert_eq!(session.shared_cache_runtime.miss, startup_runtime.miss + 1);
+    for _ in 0..8 {
+        session.shared_folders_checked_at = Instant::now() - Duration::from_secs(60);
+        session.tick();
+        assert_eq!(session.startup_diag, startup_snapshot);
+        assert_eq!(session.shared_cache_log.emitted, after_add_logs);
+    }
+
+    drop(session);
     let _ = std::fs::remove_dir_all(dir);
 }
 

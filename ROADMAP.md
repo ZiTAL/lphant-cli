@@ -1,9 +1,13 @@
 # Roadmap — lphant-cli
 
-> Estado actual (2027-01-01): release `v0.5.95` publicada en GitHub y
-> desplegada en `opi5` (ARM64); **623 tests** en `main`;
-> **cola de optimización OPT-* cerrada** (sin tareas `- [ ]` en `NEXT.md`)
-> con `OPT-FINAL-VERIFY-2`, `OPT-HASHSET-CACHE`,
+> Estado actual (2027-01-02): release `v0.5.96` publicada en GitHub y
+> desplegada en `opi5` (ARM64); **625 tests** en `main`;
+> **cola activa cerrada** (sin tareas `- [ ]` en `NEXT.md`) con
+> `FIX-DIAG-SPAM` completada (diagnóstico de arranque `Startup diag` de
+> `SharedFolders` congelado tras la primera pasada y log `shared cache:` solo
+> en la primera pasada o cambios reales de decisiones) y la cola de
+> optimización `OPT-*` cerrada con `OPT-FINAL-VERIFY-2`,
+> `OPT-HASHSET-CACHE`,
 > `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST`,
 > `OPT-WEB-SSE-POLL` y `OPT-WATCH-INOTIFY` completadas (caché de
 > MD4 de partes por fichero compartido, sidecar `LPHFSH2` compatible con
@@ -96,7 +100,7 @@
 > `ROADMAP-REMAINING.md` para el historial de tareas y `CHANGELOG.md`.
 
 - Repositorio: <https://github.com/ZiTAL/lphant-cli>
-- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.95>
+- Release actual: <https://github.com/ZiTAL/lphant-cli/releases/tag/v0.5.96>
 - T41f quedó **completada** el 2026-12-23 con la firma visual del usuario
   (corregido el botón **Save** de **Change web password** al azul primario).
   T41g se completó el 2026-12-22 (seeding entrante público en `51413`). No
@@ -630,6 +634,28 @@ verde).
   mantiene la lista de 8 hasta reconectar/recargar.
 - **Política**: el usuario autorizó el 2026-12-25 **publicar y desplegar
   siempre**; futuras releases/deploys no requieren pedir aprobación.
+
+## Handoff post-v0.5.96 — diagnóstico de arranque sin spam (2027-01-02)
+
+- **Repositorio**: `main` con la release `v0.5.96` publicada y el cierre
+  documental; **625 tests** en `main`; tag anotado `v0.5.96` publicado;
+  tarea `FIX-DIAG-SPAM` completada y **cola activa de `NEXT.md` vacía**
+  (sin tareas `- [ ]`).
+- **Cambio**: `startup_shared_diag_frozen` cierra la captura de
+  `shared_cache_exact/grace/miss/deferred` y `shared_hash_bytes/nanos` tras
+  la primera pasada/resultado de escaneo; los rescans y jobs de hash
+  posteriores actualizan `SharedCacheRuntimeStats` sin tocar `Startup diag`.
+  `SharedCacheLogState` emite `shared cache: ...` solo en la primera pasada o
+  cuando cambia el resumen de decisiones, suprimiendo escaneos idénticos.
+  `status`/`/metrics`/`/api/status` mantienen los contadores de arranque
+  (ayuda de métricas ajustada a startup/first pass).
+- **Tests**: **625** (+2:
+  `shared_cache_log_state_suppresses_unchanged_scans` y
+  `later_shared_folder_ticks_do_not_grow_startup_diag_or_repeat_logs`;
+  adaptados los tests previos de diagnóstico/gracia para comprobar el
+  congelado y los contadores runtime); `fmt`/tests/`./tests/all.sh`/
+  `clippy -D warnings` verdes.
+- **Release**: pendiente de cierre documental tras CI/despliegue.
 
 ## Handoff post-v0.5.95 — verificación final OPT-* y cierre de cola (2027-01-01)
 

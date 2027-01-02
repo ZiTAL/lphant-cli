@@ -7040,7 +7040,7 @@ fn render_metrics(state: &WebState) -> String {
     metric(
         "lphant_shared_hash_cache_hits_total",
         "counter",
-        "SharedFolders hash cache hits by decision.",
+        "SharedFolders startup/first-pass hash cache hits by decision.",
         &[
             format!(
                 "lphant_shared_hash_cache_hits_total{{kind=\"exact\"}} {}",
@@ -7055,7 +7055,7 @@ fn render_metrics(state: &WebState) -> String {
     metric(
         "lphant_shared_hash_misses_total",
         "counter",
-        "SharedFolders files scheduled for hashing (cache misses).",
+        "SharedFolders files scheduled for hashing during the startup/first pass.",
         &[format!(
             "lphant_shared_hash_misses_total {}",
             startup.shared_cache_miss
@@ -7064,7 +7064,7 @@ fn render_metrics(state: &WebState) -> String {
     metric(
         "lphant_shared_hash_deferred_total",
         "counter",
-        "SharedFolders scan decisions that deferred hashing.",
+        "SharedFolders startup/first-pass scan decisions that deferred hashing.",
         &[format!(
             "lphant_shared_hash_deferred_total {}",
             startup.shared_cache_deferred
@@ -7073,7 +7073,7 @@ fn render_metrics(state: &WebState) -> String {
     metric(
         "lphant_shared_hash_bytes_total",
         "counter",
-        "Cumulative bytes hashed for SharedFolders since startup.",
+        "Bytes hashed for SharedFolders during the startup/first pass.",
         &[format!(
             "lphant_shared_hash_bytes_total {}",
             startup.shared_hash_bytes
@@ -7082,7 +7082,7 @@ fn render_metrics(state: &WebState) -> String {
     metric(
         "lphant_shared_hash_duration_seconds_total",
         "counter",
-        "Cumulative time spent hashing SharedFolders files since startup.",
+        "Time spent hashing SharedFolders files during the startup/first pass.",
         &[format!(
             "lphant_shared_hash_duration_seconds_total {:.9}",
             startup.shared_hash_nanos as f64 / 1_000_000_000.0

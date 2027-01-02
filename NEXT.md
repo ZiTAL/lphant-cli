@@ -7,7 +7,7 @@ contexto completo está en `ROADMAP-REMAINING.md`.
 
 Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/deploy. El bucle debe tomar siempre la primera `- [ ]`, completarla y marcarla `[x]` solo tras CI verde y despliegue verificado en `opi5`.
 
-- [ ] FIX-DIAG-SPAM — El diagnóstico de arranque `Startup diag` no debe acumular los escaneos periódicos de `SharedFolders` (`exact/grace/miss/deferred`, bytes/tiempo hasheados deben quedar congelados en el arranque/primera pasada) ni escribir `shared cache: ...` en journal cada 2 s cuando no cambia nada. Registrar solo cambios reales o una vez por arranque, mantener contadores útiles en `status`/métricas y añadir tests de que ticks posteriores no incrementan el diagnóstico ni generan logs repetidos.
+- [x] FIX-DIAG-SPAM — El diagnóstico de arranque `Startup diag` no debe acumular los escaneos periódicos de `SharedFolders` (`exact/grace/miss/deferred`, bytes/tiempo hasheados deben quedar congelados en el arranque/primera pasada) ni escribir `shared cache: ...` en journal cada 2 s cuando no cambia nada. Registrar solo cambios reales o una vez por arranque, mantener contadores útiles en `status`/métricas y añadir tests de que ticks posteriores no incrementan el diagnóstico ni generan logs repetidos.
 - [x] OPT-HASHSET-CACHE — Cachear los hashes de partes eDonkey por fichero compartido: `hashset_answer_packet` no debe releer el fichero completo ni asignar `PART_SIZE` por parte en cada `OP_HASHSETREQUEST`. Reutilizar los MD4 de partes calculados por `hash_file`/`SharedFolders` (ampliar caché/sidecar o lazy cache por hash de fichero), invalidar al cambiar path/size/mtime, y añadir tests de caché, fichero modificado y respuesta hashset correcta.
 - [x] OPT-OPEN-FILES-PREAD — Caché LRU de ficheros compartidos abiertos en `Ed2kService` y lectura con `pread`/`read_at` sin `File::open` por cada bloque de 184 KB; evitar clonar `SharedFile` completo por bloque y reutilizar buffers de lectura. Tests de lectura concurrente, invalidación al descompartir/cambiar fichero y envío correcto de bloques.
 - [x] OPT-UPLOAD-STATS-DEBOUNCE — No persistir `uploaded.stats` (tmp+rename) tras cada bloque de subida: acumular en memoria, volcar cada 1–2 s y al parar el servicio, con test de que no se pierde el contador y no se escribe por bloque.
@@ -33,9 +33,12 @@ Cada tarea `- [ ]` es un bloque atómico: implementación + tests + release/depl
 - [x] A4AF-SWAP — Implementar A4AF mínimo en `ed2k`: cuando un peer encolado para un fichero no tenga bloque/parte útil o el fichero haya quedado sin fuentes activas, reutilizar su conexión/fuente para otro fichero pendiente con fuentes comunes, con límite por peer y sin romper la cola justa de subida. Tests con peers mock y documentación del alcance.
 - [x] ROADMAP-FINAL-AUDIT — Auditoría final del roadmap: comprobar cola vacía, README/CHANGELOG/ROADMAP/NEXT coherentes, `status`/`/metrics`/API v1, MCP y backups `opi5`; actualizar `analysis/amule-transmission-study.md` y docs de cierre; no dejar código sin tests ni `rust/` trackeado.
 
-Estado actual (2027-01-01): **623 tests** en `main` (455 en `v0.5.21`, 414 en
-`v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44) y la
-primera ronda de optimización OPT-* están completas, y en la nueva cola activa
+Estado actual (2027-01-02): **625 tests** en `main` (455 en `v0.5.21`, 414 en
+`v0.5.18`, 395 en `v0.5.17`); todas las tareas autónomas (T20–T44), la
+primera ronda de optimización OPT-* y `FIX-DIAG-SPAM` (diagnóstico de
+arranque de `SharedFolders` congelado tras la primera pasada y log
+`shared cache:` solo en la primera pasada o cambios reales) están completas,
+y en la cola activa
 **`OPT-HASHSET-CACHE`**, **`OPT-OPEN-FILES-PREAD`**,
 **`OPT-UPLOAD-STATS-DEBOUNCE`**, **`OPT-MD4-FAST`**,
 **`OPT-WEB-SSE-POLL`** y **`OPT-WATCH-INOTIFY`** ya están completadas
@@ -51,7 +54,7 @@ equivalencia/rendimiento, y Home/Files actualizados incrementalmente por SSE
 adaptativo de sondeo 2 s → 30 s para `SharedFolders`/`BTWatchDir` con reset
 inmediato en altas/borrados/renombrados); **`OPT-FINAL-VERIFY-2`** también
 está completada, por lo que **la cola activa queda vacía** (sin tareas
-`- [ ]`). **`v0.5.95`**
+`- [ ]`). **`v0.5.96`**
 está publicada en GitHub y desplegada en `opi5` (ARM64); la verificación
 final (**`v0.5.95`**, mismo código que `v0.5.94`) dejó con seeding activo
 (~1 MB/s) CPU 1,12 s/5 s, VmRSS ~23,6 MB, 17 hilos (8 `lphant-bt`),

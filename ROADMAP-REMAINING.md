@@ -4,14 +4,16 @@ Fecha: 2026-12-11
 Estado de partida: `main` con 200 tests, differential 3.51 en verde y release
 build OK.
 
-Estado actual (2027-01-01): T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
+Estado actual (2027-01-02): T20–T44, G1–G5, T41a–T41g, T42 y toda la cola
 posterior (web, red, API, métricas, doble pila, A4AF, auditoría final y
 optimización) están completadas. La cola de optimización `OPT-*` de
 `NEXT.md` queda **cerrada y vacía**: `OPT-HASHSET-CACHE`,
 `OPT-OPEN-FILES-PREAD`, `OPT-UPLOAD-STATS-DEBOUNCE`, `OPT-MD4-FAST`,
-`OPT-WEB-SSE-POLL`, `OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2` completadas.
-Última release: **`v0.5.95`**
-publicada en GitHub y desplegada en `opi5` (ARM64), con **623 tests** en
+`OPT-WEB-SSE-POLL`, `OPT-WATCH-INOTIFY` y `OPT-FINAL-VERIFY-2` completadas;
+también `FIX-DIAG-SPAM` (diagnóstico de arranque de `SharedFolders` congelado
+tras la primera pasada y log `shared cache:` sin repeticiones).
+Última release: **`v0.5.96`**
+publicada en GitHub y desplegada en `opi5` (ARM64), con **625 tests** en
 `main`,
 `./tests/all.sh`, `fmt` y `clippy -D warnings` verdes;
 `status`/`/metrics`/API `/api/v1`, MCP y backups de `opi5` (2 por tipo)
@@ -2416,3 +2418,17 @@ release/tag/publicación o decisión de producto, el agente imprime
   reiniciar CPU 1,38 s/5 s, VmRSS 22.264 kB, 17 hilos (8 `lphant-bt`),
   `MemoryCurrent` 70.926.336 B (anon 11.153.408 B; page cache 58.269.696 B) y
   `read_bytes` 57.995.264 B.
+
+## CX. FIX-DIAG-SPAM (2027-01-02) — [x]
+
+- `SharedFolders` congela `Startup diag` (`shared_cache_exact/grace/miss/
+  deferred`, `shared_hash_bytes/nanos`) tras la primera pasada; los rescans
+  periódicos y la finalización de jobs de hash posteriores actualizan
+  `SharedCacheRuntimeStats` sin incrementar el diagnóstico de arranque.
+- `SharedCacheLogState` registra `shared cache: ...` una vez por arranque o
+  cuando cambia el resumen de decisiones, suprimiendo escaneos idénticos cada
+  2 s; `status`/`/metrics`/`/api/status` conservan los contadores de arranque.
+- Tests: **625** (+2: `shared_cache_log_state_suppresses_unchanged_scans` y
+  `later_shared_folder_ticks_do_not_grow_startup_diag_or_repeat_logs`);
+  `fmt`/tests/`./tests/all.sh`/`clippy -D warnings` verdes.
+- Release `v0.5.96`: pendiente de cierre documental tras CI/despliegue.

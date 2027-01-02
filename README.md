@@ -7,7 +7,7 @@ Kad y BitTorrent, sin runtime Mono ni kernel .NET.
 
 El workspace `engine/` contiene los crates `core`, `ed2k`, `kad`,
 `bittorrent`, `hybrid`, `ipfilter`, `portmap`, `web` y `cli`, y el binario
-`lphant-engine`. Incluye **623 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
+`lphant-engine`. Incluye **625 tests** y es el único producto del repositorio; el antiguo host Mono/C# fue
 retirado en la versión `0.5.0`; la red real se validó en `0.5.1`, se cerró
 con descarga pública real de eDonkey en `0.5.2`, se endureció en `0.5.3` y
 quedó completa con seeding BitTorrent entrante público en `0.5.4`, se pulió
@@ -52,6 +52,13 @@ En `0.5.94` (release publicada en GitHub el 2027-01-01) `SharedFolders` y
 principio, duplicándose hasta 30 s sin cambios y volviendo a 2 s al detectar
 altas, borrados, renombrados o modificaciones), sin dependencias nuevas y
 manteniendo el refresco en caliente. Con **623 tests** en verde.
+
+En `0.5.96` (release publicada en GitHub el 2027-01-02) el diagnóstico de
+arranque `Startup diag` de `SharedFolders` queda congelado tras la primera
+pasada (exact/grace/miss/deferred, bytes y tiempo hasheados no se acumulan en
+los ticks periódicos) y el log `shared cache:` solo se escribe una vez por
+arranque o cuando cambian realmente las decisiones, manteniendo los
+contadores en `status`/`/metrics`/`/api/status`. Con **625 tests** en verde.
 
 En `0.5.95` (release publicada en GitHub el 2027-01-01) se cierra la cola de
 optimización `OPT-*` con la verificación final en `opi5` tras la caché de

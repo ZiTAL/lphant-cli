@@ -208,8 +208,15 @@ pub struct Session {
     /// Final paths of completed downloads (after `.part` -> real name).
     completed_paths: HashMap<[u8; 16], PathBuf>,
     /// Startup/shared-hash diagnostics exposed in `status` and `/metrics`
-    /// to locate large rehashes and BitTorrent restore work.
+    /// to locate large rehashes and BitTorrent restore work. SharedFolders
+    /// fields are frozen after the startup/first scan pass.
     startup_diag: StartupDiagnostics,
+    /// Whether the startup SharedFolders diagnostic snapshot is closed.
+    startup_shared_diag_frozen: bool,
+    /// Suppresses repeated `shared cache:` journal lines on unchanged scans.
+    shared_cache_log: SharedCacheLogState,
+    /// Post-startup SharedFolders cache/hash activity counters.
+    shared_cache_runtime: SharedCacheRuntimeStats,
     /// Start instant of a BitTorrent restore that still has initializing
     /// torrents; cleared once they settle or no restore is pending.
     bt_restore_started_at: Option<Instant>,
@@ -308,7 +315,7 @@ struct SharedFolderHashEntry {
 
 type SharedFolderHashCache = HashMap<PathBuf, SharedFolderHashEntry>;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct StartupDiagnostics {
     shared_cache_exact: u64,
     shared_cache_grace: u64,
@@ -320,6 +327,82 @@ struct StartupDiagnostics {
     bt_restore_torrents: u64,
     bt_restore_state: String,
     bt_restore_settled_nanos: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SharedCacheDecisions {
+    exact: u64,
+    grace: u64,
+    miss: u64,
+    deferred: u64,
+}
+
+impl SharedCacheDecisions {
+    fn total(self) -> u64 {
+        self.exact
+            .saturating_add(self.grace)
+            .saturating_add(self.miss)
+            .saturating_add(self.deferred)
+    }
+
+    fn add_to(self, diag: &mut StartupDiagnostics) {
+        diag.shared_cache_exact = diag.shared_cache_exact.saturating_add(self.exact);
+        diag.shared_cache_grace = diag.shared_cache_grace.saturating_add(self.grace);
+        diag.shared_cache_miss = diag.shared_cache_miss.saturating_add(self.miss);
+        diag.shared_cache_deferred = diag.shared_cache_deferred.saturating_add(self.deferred);
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SharedCacheRuntimeStats {
+    scans: u64,
+    exact: u64,
+    grace: u64,
+    miss: u64,
+    deferred: u64,
+    hashed_bytes: u64,
+    hashed_nanos: u64,
+}
+
+impl SharedCacheRuntimeStats {
+    fn record_scan(&mut self, decisions: SharedCacheDecisions) {
+        self.scans = self.scans.saturating_add(1);
+        self.exact = self.exact.saturating_add(decisions.exact);
+        self.grace = self.grace.saturating_add(decisions.grace);
+        self.miss = self.miss.saturating_add(decisions.miss);
+        self.deferred = self.deferred.saturating_add(decisions.deferred);
+    }
+
+    fn record_hash(&mut self, bytes: u64, nanos: u64) {
+        self.hashed_bytes = self.hashed_bytes.saturating_add(bytes);
+        self.hashed_nanos = self.hashed_nanos.saturating_add(nanos);
+    }
+}
+
+#[derive(Debug, Default)]
+struct SharedCacheLogState {
+    last_decisions: Option<SharedCacheDecisions>,
+    emitted: u64,
+}
+
+impl SharedCacheLogState {
+    /// Returns a log line only on the first pass or when the cache decision
+    /// summary actually changes; repeated scans with identical decisions are
+    /// suppressed to avoid journal spam.
+    fn observe(&mut self, decisions: SharedCacheDecisions) -> Option<String> {
+        if self.last_decisions == Some(decisions) {
+            return None;
+        }
+        self.last_decisions = Some(decisions);
+        if decisions.total() == 0 {
+            return None;
+        }
+        self.emitted = self.emitted.saturating_add(1);
+        Some(format!(
+            "shared cache: exact={} grace={} miss={} deferred={}",
+            decisions.exact, decisions.grace, decisions.miss, decisions.deferred
+        ))
+    }
 }
 
 struct SharedFolderScanResult {
@@ -1043,6 +1126,9 @@ impl Session {
             global_source_scheduler: GlobalSourceScheduler::default(),
             completed_paths: HashMap::new(),
             startup_diag: StartupDiagnostics::default(),
+            startup_shared_diag_frozen: false,
+            shared_cache_log: SharedCacheLogState::default(),
+            shared_cache_runtime: SharedCacheRuntimeStats::default(),
             bt_restore_started_at: None,
             shared_folders_stamp: Vec::new(),
             shared_folders_checked_at: Instant::now(),
@@ -1124,6 +1210,9 @@ impl Session {
     pub fn start_services(&mut self, services: &ServiceConfig) {
         self.reload_ip_filter();
         self.startup_diag = StartupDiagnostics::default();
+        self.startup_shared_diag_frozen = false;
+        self.shared_cache_log = SharedCacheLogState::default();
+        self.shared_cache_runtime = SharedCacheRuntimeStats::default();
         self.bt_restore_started_at = None;
         self.shared_folders_restore_grace_until = None;
         self.hybrid_listen_port = resolve_hybrid_listen_port(
@@ -5187,14 +5276,19 @@ impl Session {
                 self.shared_folders_scan = None;
                 self.shared_folders_hashes = result.hashes;
                 let _ = self.persist_shared_hash_cache();
-                self.startup_diag.shared_hash_bytes = self
-                    .startup_diag
-                    .shared_hash_bytes
-                    .saturating_add(result.hashed_bytes);
-                self.startup_diag.shared_hash_nanos = self
-                    .startup_diag
-                    .shared_hash_nanos
-                    .saturating_add(result.hash_nanos);
+                self.shared_cache_runtime
+                    .record_hash(result.hashed_bytes, result.hash_nanos);
+                if !self.startup_shared_diag_frozen {
+                    self.startup_diag.shared_hash_bytes = self
+                        .startup_diag
+                        .shared_hash_bytes
+                        .saturating_add(result.hashed_bytes);
+                    self.startup_diag.shared_hash_nanos = self
+                        .startup_diag
+                        .shared_hash_nanos
+                        .saturating_add(result.hash_nanos);
+                    self.startup_shared_diag_frozen = true;
+                }
                 if result.hashed_bytes > 0 {
                     eprintln!(
                         "shared hash: {} bytes in {} ms",
@@ -5228,14 +5322,18 @@ impl Session {
         for job in std::mem::take(&mut self.shared_folder_hash_jobs) {
             match job.receiver.try_recv() {
                 Ok(Some(outcome)) => {
-                    self.startup_diag.shared_hash_bytes = self
-                        .startup_diag
-                        .shared_hash_bytes
-                        .saturating_add(outcome.bytes);
-                    self.startup_diag.shared_hash_nanos = self
-                        .startup_diag
-                        .shared_hash_nanos
-                        .saturating_add(outcome.nanos);
+                    self.shared_cache_runtime
+                        .record_hash(outcome.bytes, outcome.nanos);
+                    if !self.startup_shared_diag_frozen {
+                        self.startup_diag.shared_hash_bytes = self
+                            .startup_diag
+                            .shared_hash_bytes
+                            .saturating_add(outcome.bytes);
+                        self.startup_diag.shared_hash_nanos = self
+                            .startup_diag
+                            .shared_hash_nanos
+                            .saturating_add(outcome.nanos);
+                    }
                     eprintln!(
                         "shared hash: {} bytes in {} ms ({})",
                         outcome.bytes,
@@ -5292,6 +5390,11 @@ impl Session {
         let stamp = shared_folders_stamp(&self.config);
         if stamp == self.shared_folders_stamp && !self.shared_folders_deferred {
             self.shared_folders_backoff.note_unchanged();
+            // No files or no changes on the first pass: close the startup
+            // snapshot so later live additions don't leak into it.
+            if !self.startup_shared_diag_frozen {
+                self.startup_shared_diag_frozen = true;
+            }
             return;
         }
         self.shared_folders_backoff.note_change();
@@ -5386,26 +5489,18 @@ impl Session {
                 deferred.push(path.clone());
             }
         }
-        self.startup_diag.shared_cache_exact = self
-            .startup_diag
-            .shared_cache_exact
-            .saturating_add(scan_exact);
-        self.startup_diag.shared_cache_grace = self
-            .startup_diag
-            .shared_cache_grace
-            .saturating_add(scan_grace);
-        self.startup_diag.shared_cache_miss = self
-            .startup_diag
-            .shared_cache_miss
-            .saturating_add(scan_miss);
-        self.startup_diag.shared_cache_deferred = self
-            .startup_diag
-            .shared_cache_deferred
-            .saturating_add(scan_deferred);
-        if scan_exact + scan_grace + scan_miss + scan_deferred > 0 {
-            eprintln!(
-                "shared cache: exact={scan_exact} grace={scan_grace} miss={scan_miss} deferred={scan_deferred}"
-            );
+        let decisions = SharedCacheDecisions {
+            exact: scan_exact,
+            grace: scan_grace,
+            miss: scan_miss,
+            deferred: scan_deferred,
+        };
+        self.shared_cache_runtime.record_scan(decisions);
+        if !self.startup_shared_diag_frozen {
+            decisions.add_to(&mut self.startup_diag);
+        }
+        if let Some(line) = self.shared_cache_log.observe(decisions) {
+            eprintln!("{line}");
         }
         let folders = configured_shared_folders(&self.config);
         let cache = std::mem::take(&mut self.shared_folders_hashes);
