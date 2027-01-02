@@ -655,7 +655,21 @@ verde).
   adaptados los tests previos de diagnóstico/gracia para comprobar el
   congelado y los contadores runtime); `fmt`/tests/`./tests/all.sh`/
   `clippy -D warnings` verdes.
-- **Release**: pendiente de cierre documental tras CI/despliegue.
+- **Release**: `v0.5.96` publicada en GitHub (commit `a3c2fd4`, tag anotado,
+  CI verde `53296848121`) con paquete `lphant-engine-20270102.tar.gz`
+  (SHA-256
+  `d30f6e0a1f89df7cbbe3e26aaeca1e0bc6d4ed882efbc5c7982287b6f3e7c7df`);
+  desplegada en `opi5` (ARM64, binario SHA-256
+  `5b93dc0d15eabf855e264518ab2e146f85d60141ed77f0890fdab86478006184`,
+  backups binario prev105 y config prev103/prev102, podados a 2): servicio
+  activo, web 302 `/login` (IPv4/IPv6), `config.xml` intacto
+  (`IPFilterEnabled=False`, SHA-256
+  `a28dcc83986637d4dfbfebc04e2f7be602de4accf98a3cce78285bae3217f83c`),
+  `lphant_status` por MCP OK (`HighID: True`, `Shared offered: 18`,
+  `Kad shared: 17 source(s), 118 keyword(s)`, `Startup diag: shared cache
+  exact=18 grace=0 miss=0 deferred=0; hashed 0 in 0 ns; bt restore 33.3 ms
+  (0 torrent(s), state none, settled 33.3 ms)`) y un único `shared cache: ...`
+  en journal del proceso nuevo tras ticks posteriores.
 
 ## Handoff post-v0.5.95 — verificación final OPT-* y cierre de cola (2027-01-01)
 
